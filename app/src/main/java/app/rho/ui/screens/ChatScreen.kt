@@ -115,6 +115,7 @@ import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.groupContentBlocks
+import app.rho.ui.components.rememberCodeDownloader
 import app.rho.ui.components.toAttachment
 import kotlinx.coroutines.launch
 import java.io.File
@@ -143,6 +144,7 @@ fun ChatScreen(
     onStopStreaming: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProviders: () -> Unit,
+    onPreviewHtml: (html: String, title: String) -> Unit,
     onResolveAttachment: suspend (Uri) -> Attachment?,
 ) {
     val context = LocalContext.current
@@ -151,6 +153,9 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val downloadCode = rememberCodeDownloader { _, message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
 
     val density = LocalDensity.current
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
@@ -480,6 +485,8 @@ fun ChatScreen(
                                             providerName = providerName,
                                             isStreaming = msg.id == streamingMessageId,
                                             onRegenerate = { onRegenerateMessage(msg.id) },
+                                            onPreviewHtml = onPreviewHtml,
+                                            onDownloadCode = downloadCode,
                                         )
                                     }
 
@@ -908,6 +915,8 @@ private fun AssistantReplyItem(
     providerName: String?,
     isStreaming: Boolean,
     onRegenerate: () -> Unit,
+    onPreviewHtml: (html: String, title: String) -> Unit,
+    onDownloadCode: (code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val segments = remember(message.blocks, isStreaming) {
@@ -937,7 +946,11 @@ private fun AssistantReplyItem(
         for (segment in segments) {
             when (segment) {
                 is MessageSegment.ActivityGroup -> ActivityGroupCard(group = segment)
-                is MessageSegment.Text -> MarkdownText(markdown = segment.block.text)
+                is MessageSegment.Text -> MarkdownText(
+                    markdown = segment.block.text,
+                    onPreviewHtml = onPreviewHtml,
+                    onDownloadCode = onDownloadCode,
+                )
             }
         }
 

@@ -24,6 +24,7 @@ import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.screens.AboutScreen
 import app.rho.ui.screens.ChatScreen
+import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.OnboardingScreen
 import app.rho.ui.screens.ProviderEditorScreen
 import app.rho.ui.screens.ProvidersListScreen
@@ -116,6 +117,9 @@ class MainActivity : ComponentActivity() {
                             onStopStreaming = viewModel::stopStreaming,
                             onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
                             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                            onPreviewHtml = { html, title ->
+                                viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title))
+                            },
                             onResolveAttachment = viewModel::copyTextAttachmentPreview,
                         )
 
@@ -156,6 +160,12 @@ class MainActivity : ComponentActivity() {
                                 onBack = { viewModel.navigateBack() },
                             )
                         }
+
+                        is RhoScreen.HtmlPreview -> HtmlPreviewScreen(
+                            html = screen.html,
+                            title = screen.title,
+                            onBack = { viewModel.navigateBack() },
+                        )
 
                         RhoScreen.About -> AboutScreen(
                             registryUpdatedAt = settings.registryUpdatedAt,

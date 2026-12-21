@@ -39,6 +39,7 @@ sealed interface RhoScreen {
     data object Settings : RhoScreen
     data object Providers : RhoScreen
     data class ProviderEditor(val editingProviderId: String?) : RhoScreen
+    data class HtmlPreview(val html: String, val title: String = "HTML 预览") : RhoScreen
     data object About : RhoScreen
 }
 

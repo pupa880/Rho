@@ -5,12 +5,15 @@ import android.graphics.Canvas
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import app.rho.ui.theme.LocalRhoIsDark
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,11 +48,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -56,6 +66,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.caverock.androidsvg.SVG
@@ -65,7 +76,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Fast, streaming-safe pure Compose Markdown + LaTeX renderer.
- * Supports headings, paragraphs, fenced code blocks (with copy button),
+ * Supports headings, paragraphs, fenced code blocks (10-line internal scroll, copy/download, HTML preview),
  * display/inline LaTeX math ($$...$$, \[...\], $...$, \(...\)),
  * blockquotes, unordered/ordered lists, horizontal rules, tables,
  * bold, italic, strikethrough, inline code, and markdown links.
@@ -75,6 +86,8 @@ fun MarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
     textColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+    onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -150,6 +163,7 @@ fun MarkdownText(
                             code = block.code,
                             headerColor = codeHeaderBg,
                             bodyColor = codeBg,
+                            onDownloadCode = onDownloadCode,
                         )
                     } else {
                         CodeBlockCard(
@@ -157,6 +171,8 @@ fun MarkdownText(
                             code = block.code,
                             headerColor = codeHeaderBg,
                             bodyColor = codeBg,
+                            onPreviewHtml = onPreviewHtml,
+                            onDownloadCode = onDownloadCode,
                         )
                     }
                 }
@@ -255,20 +271,103 @@ fun MarkdownText(
     }
 }
 
+private const val CODE_FONT_SIZE_SP = 13
+private const val CODE_LINE_HEIGHT_SP = 19
+private const val CODE_MAX_VISIBLE_LINES = 10
+private val CODE_BODY_PADDING = 12.dp
+
+private fun Modifier.verticalScrollbar(
+    scrollState: ScrollState,
+    color: Color,
+): Modifier = drawWithContent {
+    drawContent()
+    val maxScroll = scrollState.maxValue
+    if (maxScroll <= 0) return@drawWithContent
+    val viewportHeight = size.height
+    val inset = 6.dp.toPx()
+    val trackHeight = (viewportHeight - inset * 2).coerceAtLeast(1f)
+    val contentHeight = viewportHeight + maxScroll.toFloat()
+    val thumbHeight = (trackHeight * (viewportHeight / contentHeight)).coerceIn(20.dp.toPx(), trackHeight)
+    val fraction = scrollState.value.toFloat() / maxScroll.toFloat()
+    val thumbTop = inset + (trackHeight - thumbHeight) * fraction
+    val barWidth = 3.dp.toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(size.width - barWidth - 3.dp.toPx(), thumbTop),
+        size = Size(barWidth, thumbHeight),
+        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+    )
+}
+
+@Composable
+private fun ScrollableCodeBody(
+    code: String,
+    language: String,
+    isDark: Boolean,
+) {
+    val highlighted = remember(code, language, isDark) {
+        SyntaxHighlighter.highlight(code, language, isDark)
+    }
+    val density = LocalDensity.current
+    val maxViewportHeight = remember(density) {
+        with(density) { (CODE_LINE_HEIGHT_SP * CODE_MAX_VISIBLE_LINES).sp.toDp() }
+    }
+    val vScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
+    val scrollbarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScrollbar(vScroll, scrollbarColor)
+            .padding(vertical = CODE_BODY_PADDING),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxViewportHeight)
+                .verticalScroll(vScroll)
+                .horizontalScroll(hScroll)
+                .padding(horizontal = CODE_BODY_PADDING),
+        ) {
+            Text(
+                text = highlighted,
+                style = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = CODE_FONT_SIZE_SP.sp,
+                    lineHeight = CODE_LINE_HEIGHT_SP.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
 @Composable
 private fun CodeBlockCard(
     language: String,
     code: String,
     headerColor: androidx.compose.ui.graphics.Color,
     bodyColor: androidx.compose.ui.graphics.Color,
+    onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var downloaded by remember { mutableStateOf(false) }
+    val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
 
     LaunchedEffect(copied) {
         if (copied) {
             delay(1500)
             copied = false
+        }
+    }
+
+    LaunchedEffect(downloaded) {
+        if (downloaded) {
+            delay(1500)
+            downloaded = false
         }
     }
 
@@ -290,42 +389,68 @@ private fun CodeBlockCard(
                     text = language.ifBlank { "code" },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                IconButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        copied = true
-                    },
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = "复制代码",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isHtml && onPreviewHtml != null) {
+                        TextButton(
+                            onClick = { onPreviewHtml(code, extractHtmlTitle(code)) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "预览",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+                    if (onDownloadCode != null) {
+                        IconButton(
+                            onClick = {
+                                onDownloadCode(code, language.ifBlank { if (isHtml) "html" else "txt" }) { ok ->
+                                    if (ok) downloaded = true
+                                }
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (downloaded) Icons.Outlined.Check else Icons.Outlined.Download,
+                                contentDescription = "下载代码",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(code))
+                            copied = true
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = "复制代码",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             val isDark = LocalRhoIsDark.current
-            val highlighted = remember(code, language, isDark) {
-                SyntaxHighlighter.highlight(code, language, isDark)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp),
-            ) {
-                Text(
-                    text = highlighted,
-                    style = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
+            ScrollableCodeBody(
+                code = code,
+                language = language,
+                isDark = isDark,
+            )
         }
     }
 }
@@ -335,9 +460,11 @@ private fun SvgCodeBlockCard(
     code: String,
     headerColor: Color,
     bodyColor: Color,
+    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var downloaded by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
 
     val isCompleteSvg = remember(code) {
@@ -384,6 +511,13 @@ private fun SvgCodeBlockCard(
         }
     }
 
+    LaunchedEffect(downloaded) {
+        if (downloaded) {
+            delay(1500)
+            downloaded = false
+        }
+    }
+
     val modeState = when {
         showSource || renderFailed -> "source"
         renderedBitmap != null -> "preview"
@@ -422,6 +556,23 @@ private fun SvgCodeBlockCard(
                             Icon(
                                 imageVector = if (showSource) Icons.Outlined.Image else Icons.Outlined.Code,
                                 contentDescription = if (showSource) "返回绘图" else "查看源码",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (onDownloadCode != null) {
+                        IconButton(
+                            onClick = {
+                                onDownloadCode(code, "svg") { ok ->
+                                    if (ok) downloaded = true
+                                }
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (downloaded) Icons.Outlined.Check else Icons.Outlined.Download,
+                                contentDescription = "下载 SVG",
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -497,25 +648,11 @@ private fun SvgCodeBlockCard(
 
                     else -> {
                         val isDark = LocalRhoIsDark.current
-                        val highlighted = remember(code, isDark) {
-                            SyntaxHighlighter.highlight(code, "svg", isDark)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(12.dp),
-                        ) {
-                            Text(
-                                text = highlighted,
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        ScrollableCodeBody(
+                            code = code,
+                            language = "svg",
+                            isDark = isDark,
+                        )
                     }
                 }
             }
