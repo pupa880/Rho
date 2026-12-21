@@ -1,0 +1,97 @@
+package app.rho.core.protocol
+
+import app.rho.core.model.AppSettings
+import app.rho.core.model.ProviderConfig
+import okhttp3.Headers
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+object UrlNormalizer {
+    /**
+     * Normalizes a provider base URL and appends [endpointPath] (e.g. "chat/completions", "responses", "models").
+     *
+     * Rules:
+     * - If [baseUrl] ends with `#`, strip `#` and treat the URL as exact (only append path if not already complete).
+     * - Otherwise strip trailing slashes; if the URL has no path (just scheme + host) or doesn't contain a version
+     *   segment like `/v1`, `/v1beta`, `/v4`, etc., automatically append `/v1`.
+     */
+    fun buildEndpointUrl(baseUrl: String, endpointPath: String): String {
+        val raw = baseUrl.trim()
+        require(raw.isNotEmpty()) { "Base URL 不能为空" }
+
+        val cleanEndpoint = endpointPath.trimStart('/')
+        if (raw.endsWith("#")) {
+            val exact = raw.dropLast(1).trimEnd('/')
+            return if (exact.endsWith("/$cleanEndpoint")) exact else "$exact/$cleanEndpoint"
+        }
+
+        val normalized = raw.trimEnd('/')
+        val pathStart = normalized.indexOf('/', startIndex = normalized.indexOf("://").let { if (it >= 0) it + 3 else 0 })
+        val path = if (pathStart >= 0) normalized.substring(pathStart) else ""
+
+        val hasVersionSegment = Regex("""/v\d+([a-z0-9]*)?(/|$)""", RegexOption.IGNORE_CASE).containsMatchIn(path)
+        val hasKnownEndpoint = path.endsWith("/$cleanEndpoint")
+        if (hasKnownEndpoint) return normalized
+
+        val rootWithVersion = when {
+            path.isEmpty() || path == "/" -> "$normalized/v1"
+            hasVersionSegment -> normalized
+            else -> "$normalized/v1"
+        }
+        return "$rootWithVersion/$cleanEndpoint"
+    }
+}
+
+object HeaderBuilder {
+    /**
+     * Builds final HTTP headers for a provider request.
+     * Precedence (highest wins): provider.customHeaders > default Authorization/Content-Type/Accept/Firefox UA.
+     */
+    fun build(
+        provider: ProviderConfig,
+        defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
+        acceptEventStream: Boolean = false,
+    ): Headers {
+        // Case-insensitive map keyed by lowercase header name to preserve user casing.
+        val merged = linkedMapOf<String, Pair<String, String>>()
+
+        fun putDefault(name: String, value: String) {
+            if (value.isNotBlank()) {
+                merged[name.lowercase()] = name to value
+            }
+        }
+
+        if (provider.useDefaultUserAgent && defaultUserAgent.isNotBlank()) {
+            putDefault("User-Agent", defaultUserAgent)
+        }
+        if (provider.apiKey.isNotBlank()) {
+            putDefault("Authorization", "Bearer ${provider.apiKey.trim()}")
+        }
+        putDefault("Accept", if (acceptEventStream) "text/event-stream" else "application/json")
+        if (acceptEventStream) {
+            putDefault("Content-Type", "application/json")
+        }
+
+        // User-supplied headers override defaults cleanly (case-insensitive match).
+        provider.customHeaders.forEach { (rawKey, rawValue) ->
+            val key = rawKey.trim()
+            if (key.isNotEmpty()) {
+                merged[key.lowercase()] = key to rawValue.trim()
+            }
+        }
+
+        return Headers.Builder().apply {
+            merged.values.forEach { (k, v) -> add(k, v) }
+        }.build()
+    }
+}
+
+object LlmHttpClientFactory {
+    fun create(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        // SSE streaming responses may pause while reasoning models think.
+        .readTimeout(0, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+}

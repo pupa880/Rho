@@ -1,0 +1,171 @@
+package app.rho.core.protocol
+
+import app.rho.core.model.AppSettings
+import app.rho.core.model.CapabilitySource
+import app.rho.core.model.Modality
+import app.rho.core.model.ModelCapabilities
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+data class DiscoveredModel(
+    val id: String,
+    val displayName: String? = null,
+    val upstreamCapabilities: ModelCapabilities? = null,
+) {
+    /**
+     * Converts to [ModelConfig] using priority: upstream extended fields > registry fallback > default text-only.
+     */
+    fun toModelConfig(registryLookup: (String) -> ModelCapabilities?): ModelConfig {
+        val upstream = upstreamCapabilities
+        val fromRegistry = registryLookup(id)
+        return when {
+            upstream != null -> ModelConfig(
+                id = id,
+                displayName = displayName,
+                capabilities = upstream.mergeMissingFrom(fromRegistry),
+                capabilitySource = CapabilitySource.UPSTREAM,
+            )
+
+            fromRegistry != null -> ModelConfig(
+                id = id,
+                displayName = displayName,
+                capabilities = fromRegistry,
+                capabilitySource = CapabilitySource.REGISTRY,
+            )
+
+            else -> ModelConfig(
+                id = id,
+                displayName = displayName,
+                capabilities = ModelCapabilities(),
+                capabilitySource = CapabilitySource.MANUAL,
+            )
+        }
+    }
+
+    private fun ModelCapabilities.mergeMissingFrom(fallback: ModelCapabilities?): ModelCapabilities {
+        if (fallback == null) return this
+        return copy(
+            supportsReasoning = supportsReasoning || fallback.supportsReasoning,
+            reasoningEfforts = reasoningEfforts.ifEmpty { fallback.reasoningEfforts },
+            contextWindow = contextWindow ?: fallback.contextWindow,
+            maxOutputTokens = maxOutputTokens ?: fallback.maxOutputTokens,
+        )
+    }
+}
+
+class ModelsFetcher(
+    private val httpClient: OkHttpClient,
+    private val json: Json = OpenAiChatAdapter.DefaultJson,
+) {
+    suspend fun fetchModels(
+        provider: ProviderConfig,
+        defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
+    ): Result<List<DiscoveredModel>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = UrlNormalizer.buildEndpointUrl(provider.baseUrl, "models")
+            val headers = HeaderBuilder.build(
+                provider = provider,
+                defaultUserAgent = defaultUserAgent,
+                acceptEventStream = false,
+            )
+            val request = Request.Builder().url(url).headers(headers).get().build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    error("拉取模型失败（HTTP ${response.code}）：${body.take(200)}")
+                }
+                parseModelsResponse(body)
+            }
+        }
+    }
+
+    internal fun parseModelsResponse(body: String): List<DiscoveredModel> {
+        val root = json.parseToJsonElement(body).jsonObject
+        val dataArray = root["data"]?.jsonArray ?: return emptyList()
+        return dataArray.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != id }
+            DiscoveredModel(
+                id = id,
+                displayName = name,
+                upstreamCapabilities = parseUpstreamCapabilities(obj),
+            )
+        }.distinctBy { it.id }.sortedBy { it.id.lowercase() }
+    }
+
+    private fun parseUpstreamCapabilities(obj: JsonObject): ModelCapabilities? {
+        var foundAny = false
+        val modalities = linkedSetOf(Modality.TEXT)
+        var supportsReasoning = false
+        var contextWindow: Int? = null
+        var maxOutputTokens: Int? = null
+
+        // OpenRouter & compatible extension: architecture.input_modalities
+        obj["architecture"]?.takeIf { it is JsonObject }?.jsonObject?.let { arch ->
+            arch["input_modalities"]?.let { modsElem ->
+                foundAny = true
+                modsElem.jsonArray.forEach { m ->
+                    when (m.jsonPrimitive.contentOrNull?.lowercase()) {
+                        "image" -> modalities.add(Modality.IMAGE)
+                        "audio" -> modalities.add(Modality.AUDIO)
+                        "file" -> modalities.add(Modality.FILE)
+                    }
+                }
+            }
+        }
+
+        // OpenRouter top_provider & root context length fields
+        val rootCtx = obj["context_length"]?.jsonPrimitive?.intOrNull
+            ?: obj["max_context_length"]?.jsonPrimitive?.intOrNull
+        if (rootCtx != null) {
+            foundAny = true
+            contextWindow = rootCtx
+        }
+
+        obj["top_provider"]?.takeIf { it is JsonObject }?.jsonObject?.let { tp ->
+            tp["context_length"]?.jsonPrimitive?.intOrNull?.let {
+                foundAny = true
+                if (contextWindow == null) contextWindow = it
+            }
+            tp["max_completion_tokens"]?.jsonPrimitive?.intOrNull?.let {
+                foundAny = true
+                maxOutputTokens = it
+            }
+        }
+
+        // Generic boolean hints used by some relays
+        obj["supports_vision"]?.jsonPrimitive?.booleanOrNull?.let {
+            foundAny = true
+            if (it) modalities.add(Modality.IMAGE)
+        }
+        obj["supports_reasoning"]?.jsonPrimitive?.booleanOrNull?.let {
+            foundAny = true
+            supportsReasoning = it
+        }
+
+        return if (foundAny) {
+            ModelCapabilities(
+                inputModalities = modalities,
+                supportsReasoning = supportsReasoning,
+                contextWindow = contextWindow,
+                maxOutputTokens = maxOutputTokens,
+            )
+        } else {
+            null
+        }
+    }
+}

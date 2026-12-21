@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+
+    <linearGradient id="bowlGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#E2E8F0" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+  </defs>
+
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#bgGrad)" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="5.25" y="5.25" width="53.5" height="53.5" rx="13.75" fill="none" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1" />
+
+  <path d="M22 25.5 C25 16.5 41.5 15.5 45.5 25 C49 33.3 40.5 42 26.5 39.5 C21.5 38.5 20.3 32.5 22 25.5 Z" fill="#94A3B8" fill-opacity="0.25" />
+  <path d="M22 24 C25 15 41.5 14 45.5 23.5 C49 31.8 40.5 40.5 26.5 38 C21.5 37 20.3 31 22 24 Z" fill="url(#bowlGrad)" />
+  <path d="M19 48.5 C19 38.5 20 30 22 24 C25 15 41.5 14 45.5 23.5 C49 31.8 40.5 40.5 26.5 38" fill="none" stroke="#0F172A" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <circle cx="27.8" cy="28.4" r="2.2" fill="#334155" />
+  <circle cx="34" cy="27.6" r="2.2" fill="#0284C7" />
+  <circle cx="40.2" cy="26.8" r="2.2" fill="#D97706" />
+</svg>

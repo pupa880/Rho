@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="36"
+    android:viewportHeight="40">
+    <!-- Pure ρ mark adapted for dark backgrounds -->
+    <group
+        android:translateX="-14"
+        android:translateY="-13">
+        <path
+            android:pathData="M 19 48.5 C 19 38.5 20 30 22 24 C 25 15 41.5 14 45.5 23.5 C 49 31.8 40.5 40.5 26.5 38"
+            android:strokeColor="#FFF1F5F9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="4.5" />
+        <path
+            android:fillColor="#FF94A3B8"
+            android:pathData="M 25.6 28.4 a 2.2 2.2 0 1 0 4.4 0 a 2.2 2.2 0 1 0 -4.4 0" />
+        <path
+            android:fillColor="#FF38BDF8"
+            android:pathData="M 31.8 27.6 a 2.2 2.2 0 1 0 4.4 0 a 2.2 2.2 0 1 0 -4.4 0" />
+        <path
+            android:fillColor="#FFFBBF24"
+            android:pathData="M 38.0 26.8 a 2.2 2.2 0 1 0 4.4 0 a 2.2 2.2 0 1 0 -4.4 0" />
+    </group>
+</vector>

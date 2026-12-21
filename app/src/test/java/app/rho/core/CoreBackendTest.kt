@@ -1,0 +1,399 @@
+package app.rho.core
+
+import app.rho.core.data.JsonStore
+import app.rho.core.data.ModelRegistry
+import app.rho.core.model.AppSettings
+import app.rho.core.model.CapabilitySource
+import app.rho.core.model.ChatMessage
+import app.rho.core.model.ContentBlock
+import app.rho.core.model.Conversation
+import app.rho.core.model.LlmProtocolType
+import app.rho.core.model.MessageRole
+import app.rho.core.model.Modality
+import app.rho.core.model.ModelCapabilities
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ReasoningEffort
+import app.rho.core.protocol.HeaderBuilder
+import app.rho.core.protocol.LlmChatRequest
+import app.rho.core.protocol.LlmStreamEvent
+import app.rho.core.protocol.ModelsFetcher
+import app.rho.core.protocol.OpenAiChatAdapter
+import app.rho.core.protocol.OpenAiResponsesAdapter
+import app.rho.core.protocol.UrlNormalizer
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+
+class CoreBackendTest {
+
+    @Test
+    fun urlNormalizer_handlesCommonRelayFormats() {
+        assertEquals(
+            "https://api.deepseek.com/v1/chat/completions",
+            UrlNormalizer.buildEndpointUrl("https://api.deepseek.com", "chat/completions"),
+        )
+        assertEquals(
+            "https://api.openai.com/v1/responses",
+            UrlNormalizer.buildEndpointUrl("https://api.openai.com/v1/", "responses"),
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            UrlNormalizer.buildEndpointUrl("https://generativelanguage.googleapis.com/v1beta/openai", "chat/completions"),
+        )
+        assertEquals(
+            "https://open.bigmodel.cn/api/paas/v4/models",
+            UrlNormalizer.buildEndpointUrl("https://open.bigmodel.cn/api/paas/v4", "models"),
+        )
+        assertEquals(
+            "https://custom.relay.example/chat/completions",
+            UrlNormalizer.buildEndpointUrl("https://custom.relay.example/chat/completions#", "chat/completions"),
+        )
+    }
+
+    @Test
+    fun headerBuilder_injectsFirefoxUa_omitsBlankKey_andRespectsOverrides() {
+        val providerNoKey = ProviderConfig(
+            name = "Ollama",
+            protocol = LlmProtocolType.OPENAI_CHAT,
+            baseUrl = "http://localhost:11434/v1",
+            apiKey = "",
+            customHeaders = mapOf("user-agent" to "MyCustomUA/1.0", "X-Test" to "42"),
+        )
+        val headers = HeaderBuilder.build(providerNoKey, acceptEventStream = true)
+        assertNull(headers["Authorization"])
+        assertEquals("MyCustomUA/1.0", headers["User-Agent"])
+        assertEquals("42", headers["X-Test"])
+
+        val defaultUaProvider = ProviderConfig(
+            name = "DeepSeek",
+            protocol = LlmProtocolType.OPENAI_CHAT,
+            baseUrl = "https://api.deepseek.com",
+            apiKey = "sk-test",
+        )
+        val headers2 = HeaderBuilder.build(defaultUaProvider, acceptEventStream = true)
+        assertEquals(AppSettings.DEFAULT_FIREFOX_USER_AGENT, headers2["User-Agent"])
+        assertEquals("Bearer sk-test", headers2["Authorization"])
+
+        val disabledUa = defaultUaProvider.copy(useDefaultUserAgent = false)
+        assertNull(HeaderBuilder.build(disabledUa)["User-Agent"])
+    }
+
+    @Test
+    fun openAiChatAdapter_streamsReasoningTextToolCalls_andRetriesWithoutStreamOptions() = runTest {
+        val seenBodies = CopyOnWriteArrayList<String>()
+        val seenUserAgents = CopyOnWriteArrayList<String>()
+
+        withLocalServer(handler = { exchange ->
+            val body = exchange.requestBody.bufferedReader().readText()
+            seenBodies.add(body)
+            seenUserAgents.add(exchange.requestHeaders.getFirst("User-Agent").orEmpty())
+
+            if (body.contains("stream_options")) {
+                val err = """{"error":{"message":"Unknown parameter: stream_options"}}""".toByteArray()
+                exchange.sendResponseHeaders(400, err.size.toLong())
+                exchange.responseBody.use { it.write(err) }
+            } else {
+                val sse = buildString {
+                    appendLine("""data: {"choices":[{"delta":{"reasoning_content":"先想一下"}}]}""")
+                    appendLine()
+                    appendLine("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"web_search","arguments":"{\"q\":"}}]}}]}""")
+                    appendLine()
+                    appendLine("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"rho\"}"}}]}}]}""")
+                    appendLine()
+                    appendLine("""data: {"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}""")
+                    appendLine()
+                    appendLine("""data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}""")
+                    appendLine()
+                    appendLine("data: [DONE]")
+                    appendLine()
+                }.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                exchange.sendResponseHeaders(200, sse.size.toLong())
+                exchange.responseBody.use { it.write(sse) }
+            }
+        }) { baseUrl ->
+            val provider = ProviderConfig(
+                name = "TestChat",
+                protocol = LlmProtocolType.OPENAI_CHAT,
+                baseUrl = baseUrl,
+                apiKey = "sk-demo",
+            )
+            val model = ModelConfig(
+                id = "deepseek-reasoner",
+                capabilities = ModelCapabilities(supportsReasoning = true),
+            )
+            val adapter = OpenAiChatAdapter(OkHttpClient())
+            val events = adapter.streamChat(
+                LlmChatRequest(
+                    provider = provider,
+                    model = model,
+                    messages = listOf(ChatMessage.user("hi")),
+                    reasoningEffort = ReasoningEffort.HIGH,
+                )
+            ).toList()
+
+            assertEquals(2, seenBodies.size)
+            assertTrue(seenBodies[0].contains("stream_options"))
+            assertFalse(seenBodies[1].contains("stream_options"))
+            assertTrue(seenBodies[1].contains("\"reasoning_effort\":\"high\""))
+            assertEquals(AppSettings.DEFAULT_FIREFOX_USER_AGENT, seenUserAgents[0])
+
+            assertTrue(events.any { it == LlmStreamEvent.ReasoningDelta("先想一下") })
+            assertTrue(events.any { it == LlmStreamEvent.TextDelta("你好") })
+            assertTrue(events.any { it is LlmStreamEvent.ToolCallDelta && it.id == "call_1" && it.name == "web_search" })
+            assertTrue(events.any { it is LlmStreamEvent.UsageReported && it.usage.totalTokens == 30 })
+            assertTrue(events.last() is LlmStreamEvent.Completed)
+        }
+    }
+
+    @Test
+    fun openAiResponsesAdapter_usesStatefulFirst_andFallsBackToStatelessOnFailure() = runTest {
+        val seenBodies = CopyOnWriteArrayList<String>()
+
+        withLocalServer(handler = { exchange ->
+            val body = exchange.requestBody.bufferedReader().readText()
+            seenBodies.add(body)
+
+            if (body.contains("previous_response_id")) {
+                val err = """{"error":{"message":"previous_response_id is not supported"}}""".toByteArray()
+                exchange.sendResponseHeaders(400, err.size.toLong())
+                exchange.responseBody.use { it.write(err) }
+            } else {
+                val sse = buildString {
+                    appendLine("event: response.created")
+                    appendLine("""data: {"type":"response.created","response":{"id":"resp_new"}}""")
+                    appendLine()
+                    appendLine("event: response.reasoning_summary_text.delta")
+                    appendLine("""data: {"type":"response.reasoning_summary_text.delta","delta":"推理中"}""")
+                    appendLine()
+                    appendLine("event: response.output_text.delta")
+                    appendLine("""data: {"type":"response.output_text.delta","delta":"回退成功"}""")
+                    appendLine()
+                    appendLine("event: response.completed")
+                    appendLine("""data: {"type":"response.completed","response":{"id":"resp_new","status":"completed","usage":{"input_tokens":12,"output_tokens":8,"total_tokens":20}}}""")
+                    appendLine()
+                }.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                exchange.sendResponseHeaders(200, sse.size.toLong())
+                exchange.responseBody.use { it.write(sse) }
+            }
+        }) { baseUrl ->
+            val provider = ProviderConfig(
+                name = "TestResponses",
+                protocol = LlmProtocolType.OPENAI_RESPONSES,
+                baseUrl = baseUrl,
+                statefulResponses = true,
+            )
+            val model = ModelConfig(
+                id = "gpt-5",
+                capabilities = ModelCapabilities(supportsReasoning = true, reasoningEfforts = listOf("low", "medium", "high")),
+            )
+            val history = listOf(
+                ChatMessage.user("第一问"),
+                ChatMessage(
+                    role = MessageRole.ASSISTANT,
+                    blocks = listOf(ContentBlock.TextBlock(text = "第一答")),
+                    providerId = provider.id,
+                    modelId = model.id,
+                    responseId = "resp_prev",
+                ),
+                ChatMessage.user("第二问"),
+            )
+
+            val adapter = OpenAiResponsesAdapter(OkHttpClient())
+            val events = adapter.streamChat(
+                LlmChatRequest(
+                    provider = provider,
+                    model = model,
+                    messages = history,
+                    previousResponseId = "resp_prev",
+                    reasoningEffort = ReasoningEffort.MEDIUM,
+                )
+            ).toList()
+
+            assertEquals(2, seenBodies.size)
+            // First request should be stateful and only carry the newest user turn.
+            assertTrue(seenBodies[0].contains("\"previous_response_id\":\"resp_prev\""))
+            assertFalse(seenBodies[0].contains("第一问"))
+            assertTrue(seenBodies[0].contains("第二问"))
+            // Fallback request should drop previous_response_id and include full history.
+            assertFalse(seenBodies[1].contains("previous_response_id"))
+            assertTrue(seenBodies[1].contains("第一问"))
+            assertTrue(seenBodies[1].contains("第一答"))
+            assertTrue(seenBodies[1].contains("第二问"))
+
+            assertTrue(events.any { it is LlmStreamEvent.FallbackToStateless })
+            assertTrue(events.any { it == LlmStreamEvent.ResponseStarted("resp_new") })
+            assertTrue(events.any { it == LlmStreamEvent.ReasoningDelta("推理中") })
+            assertTrue(events.any { it == LlmStreamEvent.TextDelta("回退成功") })
+            assertTrue(events.any { it is LlmStreamEvent.UsageReported && it.usage.outputTokens == 8 })
+            assertEquals("resp_new", (events.last() as LlmStreamEvent.Completed).responseId)
+        }
+    }
+
+    @Test
+    fun modelsFetcher_andModelRegistry_parseUpstreamAndModelsDevMetadata() {
+        val fetcher = ModelsFetcher(OkHttpClient())
+        val raw = """
+            {
+              "data": [
+                {
+                  "id": "openai/gpt-4o:free",
+                  "name": "GPT-4o Free",
+                  "context_length": 128000,
+                  "architecture": {"input_modalities": ["text", "image"]},
+                  "top_provider": {"max_completion_tokens": 16384}
+                },
+                {
+                  "id": "deepseek-ai/DeepSeek-R1"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val registry = ModelRegistry()
+        val parsed = fetcher.parseModelsResponse(raw).map { it.toModelConfig(registry::lookup) }
+        val r1 = parsed.first { it.id == "deepseek-ai/DeepSeek-R1" }
+        val gpt4o = parsed.first { it.id == "openai/gpt-4o:free" }
+
+        assertEquals(CapabilitySource.UPSTREAM, gpt4o.capabilitySource)
+        assertTrue(gpt4o.capabilities.supportsVision)
+        assertEquals(128_000, gpt4o.capabilities.contextWindow)
+        assertEquals(16_384, gpt4o.capabilities.maxOutputTokens)
+
+        assertEquals(CapabilitySource.REGISTRY, r1.capabilitySource)
+        assertTrue(r1.capabilities.supportsReasoning)
+        assertFalse(r1.capabilities.supportsVision)
+
+        val devJson = """
+            {
+              "custom": {
+                "models": {
+                  "acme/vision-thinker": {
+                    "id": "acme/vision-thinker",
+                    "reasoning": true,
+                    "reasoning_options": {"effort": ["low", "high"]},
+                    "modalities": {"input": ["text", "image"]},
+                    "limit": {"context": 256000, "output": 32000}
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedDev = registry.parseModelsDevJson(devJson)
+        val caps = parsedDev["vision-thinker"]
+        assertNotNull(caps)
+        assertTrue(caps!!.supportsVision)
+        assertTrue(caps.supportsReasoning)
+        assertEquals(listOf("low", "high"), caps.reasoningEfforts)
+        assertEquals(256_000, caps.contextWindow)
+        assertEquals(32_000, caps.maxOutputTokens)
+    }
+
+    @Test
+    fun openAiChatAdapter_emitsChunksIncrementallyBeforeStreamEnds() = runTest {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val firstEventReceivedAt = java.util.concurrent.atomic.AtomicLong(0)
+        val secondChunkSentAt = java.util.concurrent.atomic.AtomicLong(0)
+
+        withLocalServer(handler = { exchange ->
+            exchange.requestBody.bufferedReader().readText()
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(200, 0) // chunked transfer
+            exchange.responseBody.bufferedWriter().use { writer ->
+                writer.write("""data: {"choices":[{"delta":{"content":"第一段"}}]}""" + "\n\n")
+                writer.flush()
+                gate.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                secondChunkSentAt.set(System.nanoTime())
+                writer.write("""data: {"choices":[{"delta":{"content":"第二段"}}]}""" + "\n\n")
+                writer.write("data: [DONE]\n\n")
+                writer.flush()
+            }
+        }) { baseUrl ->
+            val provider = ProviderConfig(
+                name = "StreamTest",
+                protocol = LlmProtocolType.OPENAI_CHAT,
+                baseUrl = baseUrl,
+            )
+            val model = ModelConfig(id = "gpt-4o")
+            val adapter = OpenAiChatAdapter(OkHttpClient())
+            val collected = mutableListOf<String>()
+            adapter.streamChat(LlmChatRequest(provider, model, listOf(ChatMessage.user("hi"))))
+                .collect { ev ->
+                    if (ev is LlmStreamEvent.TextDelta) {
+                        collected.add(ev.text)
+                        if (collected.size == 1) {
+                            firstEventReceivedAt.set(System.nanoTime())
+                            gate.countDown()
+                        }
+                    }
+                }
+            assertEquals(listOf("第一段", "第二段"), collected)
+            assertTrue(firstEventReceivedAt.get() > 0L)
+            assertTrue(secondChunkSentAt.get() >= firstEventReceivedAt.get())
+        }
+    }
+
+    @Test
+    fun jsonStore_andConversationResponseIdInvalidation() {
+        val dir = Files.createTempDirectory("rho-store-test").toFile()
+        try {
+            val store = JsonStore(dir)
+            val provider = ProviderConfig(
+                name = "OpenAI",
+                protocol = LlmProtocolType.OPENAI_RESPONSES,
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "",
+                models = listOf(ModelConfig(id = "gpt-5")),
+            )
+            store.saveProviders(listOf(provider))
+            assertEquals(provider.name, store.loadProviders().single().name)
+
+            val conv = Conversation(
+                messages = listOf(
+                    ChatMessage.user("hi"),
+                    ChatMessage(
+                        role = MessageRole.ASSISTANT,
+                        blocks = listOf(ContentBlock.TextBlock(text = "hello")),
+                        providerId = provider.id,
+                        modelId = "gpt-5",
+                        responseId = "resp_123",
+                    ),
+                )
+            )
+            store.saveConversations(listOf(conv))
+            val loaded = store.loadConversations().single()
+            assertEquals("resp_123", loaded.lastResponseIdFor(provider.id, "gpt-5"))
+            assertNull(loaded.lastResponseIdFor(provider.id, "other-model"))
+            assertNull(loaded.lastResponseIdFor("other-provider", "gpt-5"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private suspend fun withLocalServer(
+        handler: (com.sun.net.httpserver.HttpExchange) -> Unit,
+        block: suspend (String) -> Unit,
+    ) {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange -> handler(exchange) }
+        server.start()
+        try {
+            val port = server.address.port
+            block("http://127.0.0.1:$port")
+        } finally {
+            server.stop(0)
+        }
+    }
+}
