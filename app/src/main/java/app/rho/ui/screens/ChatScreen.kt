@@ -44,6 +44,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
@@ -59,6 +61,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -122,6 +125,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.rho.core.model.Attachment
+import app.rho.core.model.BranchInfo
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
@@ -146,6 +150,7 @@ import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.groupContentBlocks
 import app.rho.ui.components.rememberCodeDownloader
 import app.rho.ui.components.toAttachment
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -162,9 +167,13 @@ fun ChatScreen(
     statusBanner: String?,
     scrollToUserMessageId: String?,
     pendingJumpToLastUserTurn: Boolean = false,
+    pendingQuotedText: String? = null,
+    defaultSaveDirUri: String? = null,
+    defaultSaveDirName: String? = null,
     savedScrollPosition: Pair<Int, Int>? = null,
     onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit = { _, _, _ -> },
     onAcknowledgeJumpToLastUserTurn: () -> Unit = {},
+    onAcknowledgePendingQuotedText: () -> Unit = {},
     lookupCapabilities: (String) -> ModelCapabilities? = { null },
     onAcknowledgeUserScroll: () -> Unit,
     onDismissBanner: () -> Unit,
@@ -177,10 +186,12 @@ fun ChatScreen(
     onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,
     onEditAndResendMessage: (String, List<ContentBlock>, List<Attachment>) -> Unit,
     onRegenerateMessage: (String) -> Unit,
+    onSwitchBranch: (String) -> Unit = {},
     onStopStreaming: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProviders: () -> Unit,
     onPreviewHtml: (html: String, title: String) -> Unit,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onResolveAttachment: suspend (Uri) -> Attachment?,
 ) {
     val context = LocalContext.current
@@ -198,7 +209,10 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
-    val downloadCode = rememberCodeDownloader { _, message ->
+    val downloadCode = rememberCodeDownloader(
+        defaultSaveDirUri = defaultSaveDirUri,
+        defaultSaveDirName = defaultSaveDirName,
+    ) { _, message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
 
@@ -238,6 +252,31 @@ fun ChatScreen(
     LaunchedEffect(activeConvId) {
         editingMessage = null
         savedDraftBeforeEdit = null
+    }
+
+    var pendingFocusAfterQuote by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingQuotedText) {
+        val quoted = pendingQuotedText ?: return@LaunchedEffect
+        val inserted = QuoteComposer.insertQuote(
+            currentValue = inputValue,
+            currentQuotes = composerQuotes,
+            quotedText = quoted,
+        )
+        inputValue = inserted.value
+        composerQuotes = inserted.quotes
+        onAcknowledgePendingQuotedText()
+        pendingFocusAfterQuote = true
+    }
+
+    LaunchedEffect(pendingFocusAfterQuote) {
+        if (!pendingFocusAfterQuote) return@LaunchedEffect
+        // Wait for the slide-back transition from CodeViewerScreen to settle so focus + IME open reliably.
+        delay(280L)
+        withFrameNanos { }
+        runCatching { inputFocusRequester.requestFocus() }
+        keyboard?.show()
+        pendingFocusAfterQuote = false
     }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -289,7 +328,10 @@ fun ChatScreen(
 
     // Track rendered pixel heights of items in the last turn (last user message + following replies)
     // to compute exact bottom spacer S = max(0, H - T) immediately with zero animation lag.
-    val messages = activeConversation?.messages.orEmpty()
+    val messages = remember(activeConversation) { activeConversation?.activeMessages().orEmpty() }
+    val branchInfoMap = remember(activeConversation, messages) {
+        activeConversation?.branchInfoMap(messages).orEmpty()
+    }
     val lastUserIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.USER } }
     val lastAssistantIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.ASSISTANT } }
     val lastUserMsgId = if (lastUserIndex >= 0) messages[lastUserIndex].id else null
@@ -343,28 +385,15 @@ fun ChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RhoMark(size = 24.dp)
-                            Text("Rho", style = MaterialTheme.typography.titleMedium)
-                        }
-                        IconButton(
-                            onClick = {
-                                onNewConversation()
-                                scope.launch { drawerState.close() }
-                            }
-                        ) {
-                            Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
-                        }
+                        RhoMark(size = 24.dp)
+                        Text("Rho", style = MaterialTheme.typography.titleMedium)
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -374,7 +403,26 @@ fun ChatScreen(
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            onNewConversation()
+                            scope.launch { drawerState.close() }
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddComment,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("新建会话")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     val filteredConvs = remember(conversations, searchQuery) {
                         if (searchQuery.isBlank()) conversations
@@ -567,6 +615,13 @@ fun ChatScreen(
                                 when (msg.role) {
                                     MessageRole.USER -> UserBubbleItem(
                                         message = msg,
+                                        branchInfo = branchInfoMap[msg.id],
+                                        branchSwitchEnabled = !isStreaming,
+                                        onSwitchBranch = { targetId ->
+                                            editingMessage = null
+                                            savedDraftBeforeEdit = null
+                                            onSwitchBranch(targetId)
+                                        },
                                         onClick = {
                                             if (editingMessage == null) {
                                                 savedDraftBeforeEdit = Triple(
@@ -600,6 +655,13 @@ fun ChatScreen(
                                             isStreaming = msg.id == streamingMessageId,
                                             isLastAssistant = index == lastAssistantIndex,
                                             contextWindow = contextWindow,
+                                            branchInfo = branchInfoMap[msg.id],
+                                            branchSwitchEnabled = !isStreaming,
+                                            onSwitchBranch = { targetId ->
+                                                editingMessage = null
+                                                savedDraftBeforeEdit = null
+                                                onSwitchBranch(targetId)
+                                            },
                                             onQuoteText = { quoted ->
                                                 val inserted = QuoteComposer.insertQuote(
                                                     currentValue = inputValue,
@@ -625,6 +687,7 @@ fun ChatScreen(
                                                 }
                                             },
                                             onPreviewHtml = onPreviewHtml,
+                                            onOpenCodeViewer = onOpenCodeViewer,
                                             onDownloadCode = downloadCode,
                                         )
                                     }
@@ -888,36 +951,14 @@ fun ChatScreen(
                                     }
 
                                     if (supportsReasoning) {
-                                        val effortOptions = remember(selectedPair?.second?.capabilities?.reasoningEfforts) {
-                                            val supported = selectedPair?.second?.capabilities?.reasoningEfforts.orEmpty()
-                                            val all = listOf(
-                                                ReasoningEffort.AUTO to "自动（默认）",
-                                                ReasoningEffort.NONE to "关闭",
-                                                ReasoningEffort.LOW to "低",
-                                                ReasoningEffort.MEDIUM to "中",
-                                                ReasoningEffort.HIGH to "高",
-                                                ReasoningEffort.MAX to "极高",
-                                            )
-                                            if (supported.isEmpty()) {
-                                                all
-                                            } else {
-                                                all.filter { (e, _) ->
-                                                    when (e) {
-                                                        ReasoningEffort.AUTO -> true
-                                                        ReasoningEffort.MAX -> "max" in supported || "xhigh" in supported
-                                                        else -> e.apiValue in supported
-                                                    }
-                                                }
-                                            }
+                                        val activeCaps = selectedPair?.second?.capabilities
+                                        val effortOptions = remember(activeCaps) {
+                                            activeCaps?.effectiveEffortOptions() ?: listOf(ReasoningEffort.AUTO)
                                         }
-                                        val badgeLabel = when (currentEffort) {
-                                            ReasoningEffort.AUTO -> null
-                                            ReasoningEffort.NONE -> "关"
-                                            ReasoningEffort.LOW -> "低"
-                                            ReasoningEffort.MEDIUM -> "中"
-                                            ReasoningEffort.HIGH -> "高"
-                                            ReasoningEffort.MAX -> "极高"
+                                        val displayEffort = remember(activeCaps, currentEffort) {
+                                            activeCaps?.effectiveDisplayEffort(currentEffort) ?: ReasoningEffort.AUTO
                                         }
+                                        val badgeLabel = displayEffort.badgeLabel()
                                         Box {
                                             Surface(
                                                 onClick = { showEffortMenu = true },
@@ -956,12 +997,14 @@ fun ChatScreen(
                                                 expanded = showEffortMenu,
                                                 onDismissRequest = { showEffortMenu = false },
                                             ) {
-                                                effortOptions.forEach { (effort, label) ->
+                                                effortOptions.forEach { effort ->
+                                                    val label = effort.menuLabel()
+                                                    val isSelected = effort == displayEffort
                                                     DropdownMenuItem(
                                                         text = {
                                                             Text(
-                                                                if (effort == currentEffort) "✓ $label" else label,
-                                                                color = if (effort == currentEffort) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                                if (isSelected) "✓ $label" else label,
+                                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                             )
                                                         },
                                                         onClick = {
@@ -1125,8 +1168,65 @@ private fun EmptyChatPlaceholder(
 }
 
 @Composable
+private fun BranchSwitcherRow(
+    info: BranchInfo,
+    enabled: Boolean,
+    onSwitchBranch: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val canPrev = enabled && info.prevId != null
+    val canNext = enabled && info.nextId != null
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        IconButton(
+            onClick = { info.prevId?.let(onSwitchBranch) },
+            enabled = canPrev,
+            modifier = Modifier.size(28.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ChevronLeft,
+                contentDescription = "上一分支",
+                modifier = Modifier.size(18.dp),
+                tint = if (canPrev) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                },
+            )
+        }
+        Text(
+            text = "${info.index + 1}/${info.count}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        IconButton(
+            onClick = { info.nextId?.let(onSwitchBranch) },
+            enabled = canNext,
+            modifier = Modifier.size(28.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = "下一分支",
+                modifier = Modifier.size(18.dp),
+                tint = if (canNext) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun UserBubbleItem(
     message: ChatMessage,
+    branchInfo: BranchInfo? = null,
+    branchSwitchEnabled: Boolean = true,
+    onSwitchBranch: (String) -> Unit = {},
     onClick: () -> Unit,
 ) {
     Column(
@@ -1165,7 +1265,8 @@ private fun UserBubbleItem(
         }
         Surface(
             onClick = onClick,
-            color = MaterialTheme.colorScheme.primaryContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
             modifier = Modifier.widthIn(max = 310.dp),
         ) {
@@ -1174,54 +1275,70 @@ private fun UserBubbleItem(
                 Text(
                     text = message.plainText,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             } else {
-                val barColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.45f)
-                val quoteBg = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.08f)
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    message.blocks.forEach { block ->
-                        when (block) {
-                            is ContentBlock.TextBlock -> if (block.text.isNotEmpty()) {
-                                Text(
-                                    text = block.text,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-                            is ContentBlock.QuoteBlock -> {
-                                Surface(
-                                    color = quoteBg,
-                                    shape = RoundedCornerShape(8.dp),
-                                ) {
-                                    Text(
-                                        text = QuoteComposer.formatPreviewLine(block.text, maxChars = 64),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .drawBehind {
-                                                drawLine(
-                                                    color = barColor,
-                                                    start = Offset(4.dp.toPx(), 4.dp.toPx()),
-                                                    end = Offset(4.dp.toPx(), size.height - 4.dp.toPx()),
-                                                    strokeWidth = 2.5.dp.toPx(),
-                                                )
-                                            }
-                                            .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                                    )
+                val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+                val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+                val (transformed, quoteVisualSpans) = remember(message.blocks, quoteTextColor) {
+                    val restored = QuoteComposer.fromContentBlocks(message.blocks)
+                    QuoteComposer.buildTransformed(
+                        original = AnnotatedString(restored.value.text),
+                        quotes = restored.quotes,
+                        quoteTextColor = quoteTextColor,
+                        quoteBackgroundColor = Color.Transparent,
+                    )
+                }
+                var bubbleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                Text(
+                    text = transformed.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    onTextLayout = { bubbleLayoutResult = it },
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .drawBehind {
+                            val layout = bubbleLayoutResult ?: return@drawBehind
+                            val textLen = layout.layoutInput.text.length
+                            val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                            val hPad = 1.dp.toPx()
+                            val vPad = 1.dp.toPx()
+                            for (span in quoteVisualSpans) {
+                                if (span.transformedStart < 0 || span.transformedEnd <= span.transformedStart || span.transformedEnd > textLen) {
+                                    continue
+                                }
+                                val startLine = layout.getLineForOffset(span.transformedStart)
+                                val endLine = layout.getLineForOffset(span.transformedEnd - 1)
+                                for (line in startLine..endLine) {
+                                    val segStart = if (line == startLine) span.transformedStart else layout.getLineStart(line)
+                                    val segEnd = if (line == endLine) span.transformedEnd - 1 else (layout.getLineEnd(line, true) - 1).coerceAtLeast(segStart)
+                                    val firstBox = layout.getBoundingBox(segStart)
+                                    val lastBox = layout.getBoundingBox(segEnd)
+                                    val left = minOf(firstBox.left, lastBox.left) + hPad
+                                    val right = maxOf(firstBox.right, lastBox.right) - hPad
+                                    val top = layout.getLineTop(line) + vPad
+                                    val bottom = layout.getLineBottom(line) - vPad
+                                    if (right > left && bottom > top) {
+                                        drawRoundRect(
+                                            color = quoteBgColor,
+                                            topLeft = Offset(left, top),
+                                            size = Size(right - left, bottom - top),
+                                            cornerRadius = corner,
+                                        )
+                                    }
                                 }
                             }
-                            else -> Unit
-                        }
-                    }
-                }
+                        },
+                )
             }
+        }
+        if (branchInfo != null) {
+            BranchSwitcherRow(
+                info = branchInfo,
+                enabled = branchSwitchEnabled,
+                onSwitchBranch = onSwitchBranch,
+            )
         }
     }
 }
@@ -1233,10 +1350,14 @@ private fun AssistantReplyItem(
     isStreaming: Boolean,
     isLastAssistant: Boolean,
     contextWindow: Int?,
+    branchInfo: BranchInfo? = null,
+    branchSwitchEnabled: Boolean = true,
+    onSwitchBranch: (String) -> Unit = {},
     onQuoteText: (String) -> Unit,
     onRegenerate: () -> Unit,
     onCollapseScrollToHeader: (headerTopInWindowY: Float) -> Unit,
     onPreviewHtml: (html: String, title: String) -> Unit,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onDownloadCode: (code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit,
 ) {
     val realClipboard = LocalClipboardManager.current
@@ -1297,6 +1418,7 @@ private fun AssistantReplyItem(
                         MarkdownText(
                             markdown = segment.block.text,
                             onPreviewHtml = onPreviewHtml,
+                            onOpenCodeViewer = onOpenCodeViewer,
                             onDownloadCode = onDownloadCode,
                         )
                     }
@@ -1382,6 +1504,14 @@ private fun AssistantReplyItem(
                         contentDescription = "重新生成",
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (branchInfo != null) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    BranchSwitcherRow(
+                        info = branchInfo,
+                        enabled = branchSwitchEnabled,
+                        onSwitchBranch = onSwitchBranch,
                     )
                 }
             }
@@ -1573,6 +1703,28 @@ private fun ModelSwitchBottomSheet(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
+
+internal fun ReasoningEffort.menuLabel(): String = when (this) {
+    ReasoningEffort.AUTO -> "默认"
+    ReasoningEffort.NONE -> "关闭"
+    ReasoningEffort.MINIMAL -> "极低"
+    ReasoningEffort.LOW -> "低"
+    ReasoningEffort.MEDIUM -> "中"
+    ReasoningEffort.HIGH -> "高"
+    ReasoningEffort.XHIGH -> "超高"
+    ReasoningEffort.MAX -> "极高"
+}
+
+internal fun ReasoningEffort.badgeLabel(): String? = when (this) {
+    ReasoningEffort.AUTO -> null
+    ReasoningEffort.NONE -> "关"
+    ReasoningEffort.MINIMAL -> "极低"
+    ReasoningEffort.LOW -> "低"
+    ReasoningEffort.MEDIUM -> "中"
+    ReasoningEffort.HIGH -> "高"
+    ReasoningEffort.XHIGH -> "超高"
+    ReasoningEffort.MAX -> "极高"
 }
 
 private fun createTempImageUri(context: Context): Uri {

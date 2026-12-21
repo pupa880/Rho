@@ -33,18 +33,34 @@ enum class CapabilitySource {
 enum class ReasoningEffort(val apiValue: String?) {
     AUTO(null),
     NONE("none"),
+    MINIMAL("minimal"),
     LOW("low"),
     MEDIUM("medium"),
     HIGH("high"),
-    MAX("xhigh"),
+    XHIGH("xhigh"),
+    MAX("max");
+
+    companion object {
+        val ALL_CONFIGURABLE: List<ReasoningEffort> = listOf(
+            NONE,
+            MINIMAL,
+            LOW,
+            MEDIUM,
+            HIGH,
+            XHIGH,
+            MAX,
+        )
+    }
 }
 
 @Serializable
 data class ModelCapabilities(
     val inputModalities: Set<Modality> = setOf(Modality.TEXT),
     val supportsReasoning: Boolean = false,
-    /** Available effort values (e.g. ["low", "medium", "high"]). Empty if non-tunable. */
+    /** Available effort values (e.g. ["low", "high", "max"]). Empty if non-tunable or unknown. */
     val reasoningEfforts: List<String> = emptyList(),
+    /** Whether the model exposes a reasoning on/off toggle in metadata (e.g. models.dev "toggle"). */
+    val supportsReasoningToggle: Boolean = false,
     val contextWindow: Int? = null,
     val maxOutputTokens: Int? = null,
 ) {
@@ -52,7 +68,46 @@ data class ModelCapabilities(
         get() = Modality.IMAGE in inputModalities
 
     val supportsEffortControl: Boolean
-        get() = reasoningEfforts.isNotEmpty()
+        get() = reasoningEfforts.isNotEmpty() || supportsReasoningToggle
+
+    /**
+     * Returns selectable reasoning effort options for this model, always starting with [ReasoningEffort.AUTO] (默认).
+     */
+    fun effectiveEffortOptions(): List<ReasoningEffort> {
+        if (!supportsReasoning && !supportsEffortControl) {
+            return listOf(ReasoningEffort.AUTO)
+        }
+        val normalized = reasoningEfforts.map { it.trim().lowercase() }.filter { it.isNotEmpty() && it != "default" }.toSet()
+        if (normalized.isEmpty() && !supportsReasoningToggle) {
+            // Reasoning model without explicit tier metadata: show standard fallback tiers.
+            return listOf(
+                ReasoningEffort.AUTO,
+                ReasoningEffort.NONE,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.MAX,
+            )
+        }
+        return buildList {
+            add(ReasoningEffort.AUTO)
+            if (supportsReasoningToggle || ReasoningEffort.NONE.apiValue in normalized) {
+                add(ReasoningEffort.NONE)
+            }
+            for (effort in ReasoningEffort.ALL_CONFIGURABLE) {
+                if (effort == ReasoningEffort.NONE) continue
+                if (effort.apiValue in normalized) {
+                    add(effort)
+                }
+            }
+        }
+    }
+
+    /**
+     * Falls back to [ReasoningEffort.AUTO] if [requested] is not supported by this model.
+     */
+    fun effectiveDisplayEffort(requested: ReasoningEffort): ReasoningEffort =
+        if (requested in effectiveEffortOptions()) requested else ReasoningEffort.AUTO
 }
 
 @Serializable

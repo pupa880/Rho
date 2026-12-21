@@ -68,6 +68,8 @@ import kotlinx.coroutines.withContext
 fun HtmlPreviewScreen(
     html: String,
     title: String,
+    defaultSaveDirUri: String? = null,
+    defaultSaveDirName: String? = null,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -95,7 +97,10 @@ fun HtmlPreviewScreen(
         mountWebView = true
     }
 
-    val downloadCode = rememberCodeDownloader { success, message ->
+    val downloadCode = rememberCodeDownloader(
+        defaultSaveDirUri = defaultSaveDirUri,
+        defaultSaveDirName = defaultSaveDirName,
+    ) { success, message ->
         if (success) downloaded = true
         scope.launch { snackbarHostState.showSnackbar(message) }
     }

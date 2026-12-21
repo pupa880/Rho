@@ -3,6 +3,7 @@ package app.rho.core.protocol
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
+import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolCallStatus
@@ -138,10 +139,8 @@ class OpenAiChatAdapter(
                     buildJsonObject { put("include_usage", true) },
                 )
             }
-            resolveEffortValue(request.reasoningEffort, request.model.capabilities.reasoningEfforts)?.let { effort ->
-                if (request.model.capabilities.supportsReasoning || request.model.capabilities.supportsEffortControl) {
-                    put("reasoning_effort", effort)
-                }
+            resolveEffortValue(request.reasoningEffort, request.model.capabilities)?.let { effort ->
+                put("reasoning_effort", effort)
             }
             put("messages", buildMessagesJson(request))
         }
@@ -329,16 +328,10 @@ class OpenAiChatAdapter(
             }
         }
 
-        internal fun resolveEffortValue(effort: ReasoningEffort, supportedEfforts: List<String>): String? {
+        internal fun resolveEffortValue(effort: ReasoningEffort, capabilities: ModelCapabilities): String? {
             if (effort == ReasoningEffort.AUTO) return null
-            if (effort == ReasoningEffort.MAX) {
-                return when {
-                    "max" in supportedEfforts -> "max"
-                    "xhigh" in supportedEfforts -> "xhigh"
-                    else -> "max"
-                }
-            }
-            return effort.apiValue
+            val effective = capabilities.effectiveDisplayEffort(effort)
+            return effective.apiValue
         }
     }
 }

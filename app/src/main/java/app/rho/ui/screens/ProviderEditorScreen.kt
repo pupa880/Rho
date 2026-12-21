@@ -82,6 +82,7 @@ import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ReasoningEffort
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.UsageFormatter
@@ -93,7 +94,7 @@ import java.util.Locale
 @Composable
 fun ProviderEditorScreen(
     existing: ProviderConfig?,
-    lookupCapabilities: (String) -> ModelCapabilities?,
+    lookupCapabilities: (modelId: String, providerBaseUrl: String?, providerName: String?) -> ModelCapabilities?,
     onFetchModels: suspend (ProviderConfig) -> Result<List<DiscoveredModel>>,
     onTestModel: suspend (ProviderConfig, String) -> Result<ModelTestResult>,
     onSave: (ProviderConfig) -> Unit,
@@ -472,13 +473,17 @@ fun ProviderEditorScreen(
         }
     }
 
+    val scopedLookup: (String) -> ModelCapabilities? = remember(baseUrl, name, lookupCapabilities) {
+        { modelId -> lookupCapabilities(modelId, baseUrl, name) }
+    }
+
     // Fetched models picker sheet (user manually selects which ones to add!)
     discoveredModels?.let { fetched ->
         ModelPickerSheet(
             fetched = fetched,
             alreadyAddedIds = models.map { it.id }.toSet(),
             providerName = name,
-            lookupCapabilities = lookupCapabilities,
+            lookupCapabilities = scopedLookup,
             onDismiss = { discoveredModels = null },
             onConfirm = { picked ->
                 val existingIds = models.map { it.id }.toSet()
@@ -492,7 +497,7 @@ fun ProviderEditorScreen(
 
     if (showManualModelDialog) {
         ManualAddModelDialog(
-            lookupCapabilities = lookupCapabilities,
+            lookupCapabilities = scopedLookup,
             onDismiss = { showManualModelDialog = false },
             onAdd = { model ->
                 if (models.none { it.id == model.id }) models.add(model)
@@ -840,7 +845,7 @@ fun ModelPickerSheet(
                 items(filtered, key = { it.id }) { dm ->
                     val already = dm.id in alreadyAddedIds
                     val isChecked = already || dm.id in selected
-                    val previewCaps = remember(dm.id) { dm.toModelConfig(lookupCapabilities).capabilities }
+                    val previewCaps = remember(dm.id, lookupCapabilities) { dm.toModelConfig(lookupCapabilities).capabilities }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -865,6 +870,10 @@ fun ModelPickerSheet(
                                 if (already) add("已添加")
                                 if (previewCaps.supportsVision) add("视觉")
                                 if (previewCaps.supportsReasoning) add("思考")
+                                if (previewCaps.supportsEffortControl) {
+                                    val labels = previewCaps.effectiveEffortOptions().drop(1).mapNotNull { it.badgeLabel() }
+                                    if (labels.isNotEmpty()) add(labels.joinToString("/"))
+                                }
                                 previewCaps.contextWindow?.let { add("${it / 1000}K") }
                             }
                             if (tags.isNotEmpty()) {
@@ -890,7 +899,7 @@ private fun ManualAddModelDialog(
     onAdd: (ModelConfig) -> Unit,
 ) {
     var modelId by remember { mutableStateOf("") }
-    val matched = remember(modelId) {
+    val matched = remember(modelId, lookupCapabilities) {
         if (modelId.isBlank()) null else lookupCapabilities(modelId.trim())
     }
 
@@ -910,6 +919,10 @@ private fun ManualAddModelDialog(
                     val info = buildList {
                         if (matched.supportsVision) add("视觉")
                         if (matched.supportsReasoning) add("思考")
+                        if (matched.supportsEffortControl) {
+                            val labels = matched.effectiveEffortOptions().drop(1).mapNotNull { it.badgeLabel() }
+                            if (labels.isNotEmpty()) add("深度:${labels.joinToString("/")}")
+                        }
                         matched.contextWindow?.let { add("${it / 1000}K") }
                     }.ifEmpty { listOf("纯文本") }
                     Text(
@@ -972,7 +985,10 @@ fun ModelCapabilityListItem(
                 val tags = buildList {
                     if (model.capabilities.supportsVision) add("视觉")
                     if (model.capabilities.supportsReasoning) add("思考")
-                    if (model.capabilities.supportsEffortControl) add("可调深度")
+                    if (model.capabilities.supportsEffortControl) {
+                        val labels = model.capabilities.effectiveEffortOptions().drop(1).mapNotNull { it.badgeLabel() }
+                        add(if (labels.isNotEmpty()) labels.joinToString("/") else "可调深度")
+                    }
                     model.capabilities.contextWindow?.let { add("${it / 1000}K") }
                 }.ifEmpty { listOf("纯文本") }
                 Text(
@@ -1008,6 +1024,19 @@ fun EditModelCapabilitiesDialog(
     var vision by remember { mutableStateOf(model.capabilities.supportsVision) }
     var reasoning by remember { mutableStateOf(model.capabilities.supportsReasoning) }
     var effortControl by remember { mutableStateOf(model.capabilities.supportsEffortControl) }
+    val selectedEfforts = remember {
+        mutableStateListOf<String>().apply {
+            val initial = LinkedHashSet<String>()
+            model.capabilities.reasoningEfforts.forEach { raw ->
+                val v = raw.trim().lowercase()
+                if (v.isNotEmpty() && v != "default") initial.add(v)
+            }
+            if (model.capabilities.supportsReasoningToggle) {
+                initial.add(ReasoningEffort.NONE.apiValue!!)
+            }
+            addAll(initial)
+        }
+    }
     var contextText by remember { mutableStateOf(model.capabilities.contextWindow?.toString().orEmpty()) }
 
     AlertDialog(
@@ -1038,11 +1067,42 @@ fun EditModelCapabilitiesDialog(
                     FilterChip(
                         selected = effortControl,
                         onClick = {
-                            effortControl = !effortControl
-                            if (effortControl) reasoning = true
+                            val next = !effortControl
+                            effortControl = next
+                            if (next) {
+                                reasoning = true
+                                if (selectedEfforts.isEmpty()) {
+                                    selectedEfforts.addAll(listOf("none", "low", "medium", "high", "max"))
+                                }
+                            }
                         },
                         label = { Text("思考深度调节") },
                     )
+                }
+                if (effortControl) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "自定义可用档位（「默认」始终为第一项，不传该字段）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            ReasoningEffort.ALL_CONFIGURABLE.forEach { effort ->
+                                val apiVal = effort.apiValue ?: return@forEach
+                                val checked = apiVal in selectedEfforts
+                                FilterChip(
+                                    selected = checked,
+                                    onClick = {
+                                        if (checked) selectedEfforts.remove(apiVal) else selectedEfforts.add(apiVal)
+                                    },
+                                    label = { Text(effort.menuLabel()) },
+                                )
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = contextText,
@@ -1059,18 +1119,19 @@ fun EditModelCapabilitiesDialog(
                         add(Modality.TEXT)
                         if (vision) add(Modality.IMAGE)
                     }
-                    val efforts = when {
-                        !effortControl -> emptyList()
-                        model.capabilities.reasoningEfforts.isNotEmpty() -> model.capabilities.reasoningEfforts
-                        else -> listOf("none", "low", "medium", "high", "max")
+                    val orderedEfforts = if (!effortControl) {
+                        emptyList()
+                    } else {
+                        ReasoningEffort.ALL_CONFIGURABLE.mapNotNull { it.apiValue }.filter { it in selectedEfforts }
                     }
                     onSave(
                         model.copy(
                             displayName = displayName.trim().ifEmpty { null },
                             capabilities = model.capabilities.copy(
                                 inputModalities = mods,
-                                supportsReasoning = reasoning,
-                                reasoningEfforts = efforts,
+                                supportsReasoning = reasoning || orderedEfforts.isNotEmpty(),
+                                reasoningEfforts = orderedEfforts,
+                                supportsReasoningToggle = false,
                                 contextWindow = contextText.toIntOrNull(),
                             ),
                             capabilitySource = CapabilitySource.MANUAL,

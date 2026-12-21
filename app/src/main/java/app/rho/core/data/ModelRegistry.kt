@@ -17,16 +17,28 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.net.URI
 
 @Serializable
 private data class RegistryCacheFile(
     val updatedAt: Long = 0L,
     val entries: Map<String, ModelCapabilities> = emptyMap(),
+    val providerEntries: Map<String, Map<String, ModelCapabilities>> = emptyMap(),
+    val providerHosts: Map<String, String> = emptyMap(),
+)
+
+internal data class ParsedModelsDev(
+    val entries: Map<String, ModelCapabilities>,
+    val providerEntries: Map<String, Map<String, ModelCapabilities>>,
+    val providerHosts: Map<String, String>,
 )
 
 /**
  * Resolves default [ModelCapabilities] from an open-source `models.dev` JSON snapshot/cache
  * with a small built-in fallback table for offline first launches.
+ *
+ * When [providerBaseUrl] or [providerName] is supplied, matches against that provider's own
+ * entries first (since the same model ID can have different `reasoning_options` across hosts).
  */
 class ModelRegistry(
     private val cacheFile: File? = null,
@@ -34,12 +46,25 @@ class ModelRegistry(
     private val json: Json = OpenAiChatAdapter.DefaultJson,
 ) {
     @Volatile
-    private var cachedEntries: Map<String, ModelCapabilities> = loadCache()
+    private var cache: RegistryCacheFile = loadCache()
 
-    fun lookup(modelId: String): ModelCapabilities? {
+    fun lookup(
+        modelId: String,
+        providerBaseUrl: String? = null,
+        providerName: String? = null,
+    ): ModelCapabilities? {
         val candidates = normalizeCandidates(modelId)
+        val providerKey = resolveProviderKey(providerBaseUrl, providerName)
+        if (providerKey != null) {
+            val scoped = cache.providerEntries[providerKey]
+            if (scoped != null) {
+                for (candidate in candidates) {
+                    scoped[candidate]?.let { return it }
+                }
+            }
+        }
         for (candidate in candidates) {
-            cachedEntries[candidate]?.let { return it }
+            cache.entries[candidate]?.let { return it }
             BUILT_IN_SNAPSHOT[candidate]?.let { return it }
         }
         return null
@@ -60,39 +85,111 @@ class ModelRegistry(
                     error("拉取 models.dev 失败（HTTP ${resp.code}）")
                 }
                 val raw = resp.body?.string().orEmpty()
-                val parsed = parseModelsDevJson(raw)
-                if (parsed.isEmpty()) error("models.dev 返回内容为空或格式无法解析")
-                cachedEntries = parsed
-                saveCache(parsed)
-                parsed.size
+                val parsed = parseModelsDevData(raw)
+                if (parsed.entries.isEmpty()) error("models.dev 返回内容为空或格式无法解析")
+                val updated = RegistryCacheFile(
+                    updatedAt = System.currentTimeMillis(),
+                    entries = parsed.entries,
+                    providerEntries = parsed.providerEntries,
+                    providerHosts = parsed.providerHosts,
+                )
+                cache = updated
+                saveCache(updated)
+                parsed.entries.size
             }
         }
     }
 
-    internal fun parseModelsDevJson(raw: String): Map<String, ModelCapabilities> {
-        val root = json.parseToJsonElement(raw).jsonObject
-        val result = LinkedHashMap<String, ModelCapabilities>()
+    internal fun parseModelsDevJson(raw: String): Map<String, ModelCapabilities> =
+        parseModelsDevData(raw).entries
 
-        for ((_, providerValue) in root) {
+    internal fun parseModelsDevData(raw: String): ParsedModelsDev {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val globalEntries = LinkedHashMap<String, ModelCapabilities>()
+        val providerEntries = LinkedHashMap<String, Map<String, ModelCapabilities>>()
+        val providerHosts = LinkedHashMap<String, String>()
+
+        // Populate canonical first-party providers first so global fallback prefers official specs.
+        val sortedProviders = root.entries.sortedBy { (key, _) ->
+            val k = key.lowercase().trim()
+            val idx = CANONICAL_PROVIDER_PRIORITY.indexOf(k)
+            if (idx >= 0) idx else CANONICAL_PROVIDER_PRIORITY.size
+        }
+
+        for ((rawProviderKey, providerValue) in sortedProviders) {
             val providerObj = providerValue as? JsonObject ?: continue
+            val providerKey = rawProviderKey.lowercase().trim()
+            if (providerKey.isEmpty()) continue
+
+            providerObj["api"]?.jsonPrimitive?.contentOrNull?.let { apiUrl ->
+                extractHost(apiUrl)?.let { host ->
+                    providerHosts.putIfAbsent(host, providerKey)
+                }
+            }
+
             val modelsObj = providerObj["models"] as? JsonObject ?: continue
+            val scoped = LinkedHashMap<String, ModelCapabilities>()
             for ((modelKey, modelValue) in modelsObj) {
                 val modelObj = modelValue as? JsonObject ?: continue
                 val caps = parseSingleModel(modelObj) ?: continue
+
                 val normalized = modelKey.lowercase().trim()
-                result.putIfAbsent(normalized, caps)
+                scoped.putIfAbsent(normalized, caps)
+                globalEntries.putIfAbsent(normalized, caps)
+
                 val shortId = normalized.substringAfterLast('/')
                 if (shortId.isNotBlank()) {
-                    result.putIfAbsent(shortId, caps)
+                    scoped.putIfAbsent(shortId, caps)
+                    globalEntries.putIfAbsent(shortId, caps)
                 }
+
                 modelObj["id"]?.jsonPrimitive?.contentOrNull?.lowercase()?.trim()?.let { explicitId ->
-                    result.putIfAbsent(explicitId, caps)
+                    scoped.putIfAbsent(explicitId, caps)
+                    globalEntries.putIfAbsent(explicitId, caps)
                     val explicitShort = explicitId.substringAfterLast('/')
-                    if (explicitShort.isNotBlank()) result.putIfAbsent(explicitShort, caps)
+                    if (explicitShort.isNotBlank()) {
+                        scoped.putIfAbsent(explicitShort, caps)
+                        globalEntries.putIfAbsent(explicitShort, caps)
+                    }
                 }
             }
+            if (scoped.isNotEmpty()) {
+                providerEntries[providerKey] = scoped
+            }
         }
-        return result
+        return ParsedModelsDev(
+            entries = globalEntries,
+            providerEntries = providerEntries,
+            providerHosts = providerHosts,
+        )
+    }
+
+    internal fun resolveProviderKey(baseUrl: String?, providerName: String?): String? {
+        val host = extractHost(baseUrl)
+        if (host != null) {
+            cache.providerHosts[host]?.let { return it }
+            BUILT_IN_HOST_ALIASES[host]?.let { alias ->
+                if (alias in cache.providerEntries) return alias
+                // Even if cache has provider under another key or isn't loaded yet, return alias only if present.
+                return alias
+            }
+        }
+        val name = providerName?.trim()?.lowercase().orEmpty()
+        if (name.isNotEmpty()) {
+            if (name in cache.providerEntries) return name
+            for ((hint, targetKey) in BUILT_IN_NAME_ALIASES) {
+                if (name.contains(hint)) return targetKey
+            }
+        }
+        return null
+    }
+
+    private fun extractHost(rawUrl: String?): String? {
+        val cleaned = rawUrl?.trim()?.removeSuffix("#")?.takeIf { it.isNotEmpty() } ?: return null
+        val withScheme = if ("://" in cleaned) cleaned else "https://$cleaned"
+        return runCatching {
+            URI(withScheme).host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     private fun parseSingleModel(obj: JsonObject): ModelCapabilities? {
@@ -116,17 +213,30 @@ class ModelRegistry(
         val contextWindow = limitObj?.get("context")?.jsonPrimitive?.intOrNull
         val maxOutput = limitObj?.get("output")?.jsonPrimitive?.intOrNull
 
-        val efforts = ArrayList<String>()
-        val reasoningOptions = obj["reasoning_options"] as? JsonObject
-        val effortArray = reasoningOptions?.get("effort") as? JsonArray
-        effortArray?.forEach { elem ->
-            elem.jsonPrimitive.contentOrNull?.let { efforts.add(it) }
+        val efforts = LinkedHashSet<String>()
+        var supportsToggle = false
+        val reasoningOptions = obj["reasoning_options"] as? JsonArray
+        reasoningOptions?.forEach { elem ->
+            val optObj = elem as? JsonObject ?: return@forEach
+            when (optObj["type"]?.jsonPrimitive?.contentOrNull?.lowercase()) {
+                "toggle" -> supportsToggle = true
+                "effort" -> {
+                    val values = optObj["values"] as? JsonArray
+                    values?.forEach { v ->
+                        val normalized = v.jsonPrimitive.contentOrNull?.trim()?.lowercase()
+                        if (!normalized.isNullOrEmpty() && normalized != "default") {
+                            efforts.add(normalized)
+                        }
+                    }
+                }
+            }
         }
 
         return ModelCapabilities(
             inputModalities = modalities,
-            supportsReasoning = reasoning,
-            reasoningEfforts = efforts,
+            supportsReasoning = reasoning || supportsToggle || efforts.isNotEmpty(),
+            reasoningEfforts = efforts.toList(),
+            supportsReasoningToggle = supportsToggle,
             contextWindow = contextWindow,
             maxOutputTokens = maxOutput,
         )
@@ -154,19 +264,18 @@ class ModelRegistry(
         return set.filter { it.isNotBlank() }
     }
 
-    private fun loadCache(): Map<String, ModelCapabilities> {
-        val file = cacheFile ?: return emptyMap()
-        if (!file.exists()) return emptyMap()
+    private fun loadCache(): RegistryCacheFile {
+        val file = cacheFile ?: return RegistryCacheFile()
+        if (!file.exists()) return RegistryCacheFile()
         return runCatching {
-            json.decodeFromString(RegistryCacheFile.serializer(), file.readText()).entries
-        }.getOrDefault(emptyMap())
+            json.decodeFromString(RegistryCacheFile.serializer(), file.readText())
+        }.getOrDefault(RegistryCacheFile())
     }
 
-    private fun saveCache(entries: Map<String, ModelCapabilities>) {
+    private fun saveCache(payload: RegistryCacheFile) {
         val file = cacheFile ?: return
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, "${file.name}.tmp")
-        val payload = RegistryCacheFile(updatedAt = System.currentTimeMillis(), entries = entries)
         tmp.writeText(json.encodeToString(RegistryCacheFile.serializer(), payload))
         if (!tmp.renameTo(file)) {
             file.writeText(tmp.readText())
@@ -180,43 +289,87 @@ class ModelRegistry(
         private val TEXT_ONLY = setOf(Modality.TEXT)
         private val TEXT_IMAGE = setOf(Modality.TEXT, Modality.IMAGE)
         private val STANDARD_EFFORTS = listOf("low", "medium", "high")
+        private val DEEPSEEK_EFFORTS = listOf("low", "high", "max")
+
+        private val CANONICAL_PROVIDER_PRIORITY = listOf(
+            "openai",
+            "anthropic",
+            "deepseek",
+            "google",
+            "openrouter",
+            "moonshotai",
+            "zhipuai",
+            "alibaba",
+            "siliconflow",
+        )
+
+        private val BUILT_IN_HOST_ALIASES: Map<String, String> = mapOf(
+            "api.deepseek.com" to "deepseek",
+            "api.openai.com" to "openai",
+            "api.anthropic.com" to "anthropic",
+            "generativelanguage.googleapis.com" to "google",
+            "openrouter.ai" to "openrouter",
+            "api.moonshot.cn" to "moonshotai",
+            "api.siliconflow.cn" to "siliconflow",
+            "open.bigmodel.cn" to "zhipuai",
+            "dashscope.aliyuncs.com" to "alibaba",
+        )
+
+        private val BUILT_IN_NAME_ALIASES: List<Pair<String, String>> = listOf(
+            "deepseek" to "deepseek",
+            "openai" to "openai",
+            "anthropic" to "anthropic",
+            "claude" to "anthropic",
+            "gemini" to "google",
+            "google" to "google",
+            "openrouter" to "openrouter",
+            "moonshot" to "moonshotai",
+            "kimi" to "moonshotai",
+            "siliconflow" to "siliconflow",
+            "zhipu" to "zhipuai",
+            "智谱" to "zhipuai",
+            "qwen" to "alibaba",
+            "dashscope" to "alibaba",
+            "千问" to "alibaba",
+        )
 
         /** Compact offline defaults for common models until models.dev cache is refreshed. */
         private val BUILT_IN_SNAPSHOT: Map<String, ModelCapabilities> = mapOf(
             // OpenAI
-            "gpt-4o" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 128_000, 16_384),
-            "gpt-4o-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 128_000, 16_384),
-            "gpt-4.1" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 1_047_576, 32_768),
-            "gpt-4.1-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 1_047_576, 32_768),
-            "gpt-5" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, 400_000, 128_000),
-            "gpt-5-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, 400_000, 128_000),
-            "o3" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, 200_000, 100_000),
-            "o3-mini" to ModelCapabilities(TEXT_ONLY, true, STANDARD_EFFORTS, 200_000, 100_000),
-            "o4-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, 200_000, 100_000),
-            // DeepSeek
-            "deepseek-flash" to ModelCapabilities(TEXT_IMAGE, true, listOf("none", "low", "high", "max"), 1_000_000, 384_000),
-            "deepseek-v4.1-flash" to ModelCapabilities(TEXT_IMAGE, true, listOf("none", "low", "high", "max"), 1_000_000, 384_000),
-            "deepseek-v4-flash" to ModelCapabilities(TEXT_IMAGE, true, listOf("none", "low", "high", "max"), 1_000_000, 384_000),
-            "deepseek-v4-flash-vision-exp" to ModelCapabilities(TEXT_IMAGE, true, listOf("none", "low", "high", "max"), 1_000_000, 384_000),
-            "deepseek-chat" to ModelCapabilities(TEXT_ONLY, false, emptyList(), 128_000, 8_192),
-            "deepseek-reasoner" to ModelCapabilities(TEXT_ONLY, true, emptyList(), 128_000, 64_000),
-            "deepseek-r1" to ModelCapabilities(TEXT_ONLY, true, emptyList(), 128_000, 32_768),
-            "deepseek-v3" to ModelCapabilities(TEXT_ONLY, false, emptyList(), 128_000, 8_192),
+            "gpt-4o" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 128_000, 16_384),
+            "gpt-4o-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 128_000, 16_384),
+            "gpt-4.1" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_047_576, 32_768),
+            "gpt-4.1-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_047_576, 32_768),
+            "gpt-5" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 400_000, 128_000),
+            "gpt-5-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 400_000, 128_000),
+            "o3" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 200_000, 100_000),
+            "o3-mini" to ModelCapabilities(TEXT_ONLY, true, STANDARD_EFFORTS, false, 200_000, 100_000),
+            "o4-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 200_000, 100_000),
+            // DeepSeek (official models.dev: toggle + [low, high, max])
+            "deepseek-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
+            "deepseek-v4.1-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
+            "deepseek-v4-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
+            "deepseek-v4-pro" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
+            "deepseek-v4-flash-vision-exp" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
+            "deepseek-chat" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 128_000, 8_192),
+            "deepseek-reasoner" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 128_000, 64_000),
+            "deepseek-r1" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 128_000, 32_768),
+            "deepseek-v3" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 128_000, 8_192),
             // Anthropic
-            "claude-sonnet-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), 200_000, 64_000),
-            "claude-sonnet-4-5" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), 200_000, 64_000),
-            "claude-opus-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), 200_000, 32_000),
-            "claude-3-7-sonnet" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), 200_000, 64_000),
-            "claude-3-5-sonnet" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 200_000, 8_192),
+            "claude-sonnet-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000),
+            "claude-sonnet-4-5" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000),
+            "claude-opus-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 32_000),
+            "claude-3-7-sonnet" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000),
+            "claude-3-5-sonnet" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 200_000, 8_192),
             // Google Gemini
-            "gemini-2.5-pro" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, 1_048_576, 65_536),
-            "gemini-2.5-flash" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, 1_048_576, 65_536),
-            "gemini-2.0-flash" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 1_048_576, 8_192),
+            "gemini-2.5-pro" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 1_048_576, 65_536),
+            "gemini-2.5-flash" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 1_048_576, 65_536),
+            "gemini-2.0-flash" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_048_576, 8_192),
             // Chinese official providers
-            "kimi-k2" to ModelCapabilities(TEXT_ONLY, false, emptyList(), 131_072, 16_384),
-            "glm-4.5" to ModelCapabilities(TEXT_ONLY, true, emptyList(), 131_072, 98_304),
-            "glm-4v" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), 8_192, 4_096),
-            "qwen3-235b-a22b" to ModelCapabilities(TEXT_ONLY, true, emptyList(), 131_072, 16_384),
+            "kimi-k2" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 131_072, 16_384),
+            "glm-4.5" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 131_072, 98_304),
+            "glm-4v" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 8_192, 4_096),
+            "qwen3-235b-a22b" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 131_072, 16_384),
         )
     }
 }

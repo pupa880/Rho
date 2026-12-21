@@ -1,0 +1,309 @@
+package app.rho.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.WrapText
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.rho.ui.components.QuoteInterceptingClipboardManager
+import app.rho.ui.components.QuoteTextToolbar
+import app.rho.ui.components.SyntaxHighlighter
+import app.rho.ui.components.extractHtmlTitle
+import app.rho.ui.components.isHtmlCodeBlock
+import app.rho.ui.components.rememberCodeDownloader
+import app.rho.ui.theme.LocalRhoIsDark
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CodeViewerScreen(
+    code: String,
+    language: String,
+    defaultSaveDirUri: String?,
+    defaultSaveDirName: String?,
+    onQuoteText: (String) -> Unit,
+    onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onBack: () -> Unit,
+) {
+    val realClipboard = LocalClipboardManager.current
+    val view = LocalView.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val isDark = LocalRhoIsDark.current
+
+    var softWrap by remember { mutableStateOf(true) }
+    var copied by remember { mutableStateOf(false) }
+    var downloaded by remember { mutableStateOf(false) }
+    val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
+
+    val highlighted = remember(code, language, isDark) {
+        SyntaxHighlighter.highlight(code, language, isDark)
+    }
+
+    val interceptingClipboard = remember(realClipboard, onQuoteText) {
+        QuoteInterceptingClipboardManager(realClipboard) { quoted ->
+            onQuoteText(quoted)
+        }
+    }
+    val quoteToolbar = remember(view, interceptingClipboard) {
+        QuoteTextToolbar(view) { onCopyRequested ->
+            interceptingClipboard.captureVia(onCopyRequested)
+        }
+    }
+    DisposableEffect(quoteToolbar) {
+        onDispose { quoteToolbar.hide() }
+    }
+
+    val downloadCode = rememberCodeDownloader(
+        defaultSaveDirUri = defaultSaveDirUri,
+        defaultSaveDirName = defaultSaveDirName,
+    ) { success, message ->
+        if (success) downloaded = true
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    LaunchedEffect(downloaded) {
+        if (downloaded) {
+            delay(1500)
+            downloaded = false
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = language.ifBlank { "code" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "返回",
+                        )
+                    }
+                },
+                actions = {
+                    if (isHtml && onPreviewHtml != null) {
+                        IconButton(
+                            onClick = { onPreviewHtml(code, extractHtmlTitle(code)) },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = "预览 HTML",
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { softWrap = !softWrap },
+                        colors = if (softWrap) {
+                            IconButtonDefaults.iconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.WrapText,
+                            contentDescription = if (softWrap) "切换为横向滚动" else "切换为自动换行",
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            downloadCode(code, language.ifBlank { if (isHtml) "html" else "txt" }, null)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (downloaded) Icons.Outlined.Check else Icons.Outlined.Download,
+                            contentDescription = "下载代码",
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            realClipboard.setText(AnnotatedString(code))
+                            copied = true
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = "复制代码",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        val vScroll = rememberScrollState()
+        val hScroll = rememberScrollState()
+        val density = LocalDensity.current
+        val textMeasurer = rememberTextMeasurer()
+        val lineNumberColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        val lineNumberStyle = remember(lineNumberColor) {
+            TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                lineHeight = 20.sp,
+                color = lineNumberColor,
+            )
+        }
+        val logicalLineStarts = remember(code) {
+            val starts = ArrayList<Int>()
+            starts.add(0)
+            for (i in code.indices) {
+                if (code[i] == '\n') starts.add(i + 1)
+            }
+            starts.toIntArray()
+        }
+        val lineCount = logicalLineStarts.size
+        val gutterWidthDp = remember(lineCount, lineNumberStyle, density) {
+            val widest = textMeasurer.measure(lineCount.toString(), style = lineNumberStyle).size.width
+            with(density) { widest.toDp() } + 10.dp
+        }
+        var codeLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .verticalScroll(vScroll)
+                .padding(vertical = 14.dp),
+        ) {
+            // Non-selectable line number gutter pinned on the left even during horizontal scroll.
+            DisableSelection {
+                val gutterHeightDp = with(density) { (codeLayoutResult?.size?.height ?: 0).toDp() }
+                Spacer(
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .width(gutterWidthDp)
+                        .height(gutterHeightDp)
+                        .drawBehind {
+                            val layout = codeLayoutResult ?: return@drawBehind
+                            val textLen = layout.layoutInput.text.length
+                            val dividerX = size.width
+                            drawLine(
+                                color = dividerColor,
+                                start = Offset(dividerX, 0f),
+                                end = Offset(dividerX, layout.size.height.toFloat()),
+                                strokeWidth = 0.75.dp.toPx(),
+                            )
+                            val rightPad = 8.dp.toPx()
+                            for (idx in logicalLineStarts.indices) {
+                                val startOffset = logicalLineStarts[idx].coerceIn(0, textLen)
+                                val visualLine = layout.getLineForOffset(startOffset)
+                                val top = layout.getLineTop(visualLine)
+                                val bottom = layout.getLineBottom(visualLine)
+                                val measured = textMeasurer.measure(
+                                    text = (idx + 1).toString(),
+                                    style = lineNumberStyle,
+                                )
+                                val x = (dividerX - rightPad - measured.size.width).coerceAtLeast(0f)
+                                val y = top + (bottom - top - measured.size.height) / 2f
+                                drawText(
+                                    textLayoutResult = measured,
+                                    topLeft = Offset(x, y),
+                                )
+                            }
+                        },
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (softWrap) Modifier else Modifier.horizontalScroll(hScroll))
+                    .padding(start = 12.dp, end = 16.dp),
+            ) {
+                CompositionLocalProvider(
+                    LocalClipboardManager provides interceptingClipboard,
+                    LocalTextToolbar provides quoteToolbar,
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = highlighted,
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                            ),
+                            softWrap = softWrap,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            onTextLayout = { codeLayoutResult = it },
+                            modifier = if (softWrap) Modifier.fillMaxWidth() else Modifier,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

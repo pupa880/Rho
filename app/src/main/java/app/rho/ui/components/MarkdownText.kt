@@ -7,6 +7,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import app.rho.ui.theme.LocalRhoIsDark
@@ -19,12 +20,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -32,6 +37,8 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -88,6 +96,7 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     textColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
@@ -165,6 +174,7 @@ fun MarkdownText(
                                 code = block.code,
                                 headerColor = codeHeaderBg,
                                 bodyColor = codeBg,
+                                onOpenCodeViewer = onOpenCodeViewer,
                                 onDownloadCode = onDownloadCode,
                             )
                         } else {
@@ -174,6 +184,7 @@ fun MarkdownText(
                                 headerColor = codeHeaderBg,
                                 bodyColor = codeBg,
                                 onPreviewHtml = onPreviewHtml,
+                                onOpenCodeViewer = onOpenCodeViewer,
                                 onDownloadCode = onDownloadCode,
                             )
                         }
@@ -307,6 +318,7 @@ private fun ScrollableCodeBody(
     code: String,
     language: String,
     isDark: Boolean,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
 ) {
     val highlighted = remember(code, language, isDark) {
         SyntaxHighlighter.highlight(code, language, isDark)
@@ -316,21 +328,35 @@ private fun ScrollableCodeBody(
         with(density) { (CODE_LINE_HEIGHT_SP * CODE_MAX_VISIBLE_LINES).sp.toDp() }
     }
     val vScroll = rememberScrollState()
-    val hScroll = rememberScrollState()
     val scrollbarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+    var showOpenMenu by remember { mutableStateOf(false) }
+    var pressOffsetPx by remember { mutableStateOf(IntOffset.Zero) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScrollbar(vScroll, scrollbarColor)
-            .padding(vertical = CODE_BODY_PADDING),
+            .then(
+                if (onOpenCodeViewer != null) {
+                    Modifier.pointerInput(code, language) {
+                        detectTapGestures(
+                            onLongPress = { pos ->
+                                pressOffsetPx = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                                showOpenMenu = true
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            ),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(vertical = CODE_BODY_PADDING)
                 .heightIn(max = maxViewportHeight)
                 .verticalScroll(vScroll)
-                .horizontalScroll(hScroll)
                 .padding(horizontal = CODE_BODY_PADDING),
         ) {
             Text(
@@ -340,8 +366,39 @@ private fun ScrollableCodeBody(
                     fontSize = CODE_FONT_SIZE_SP.sp,
                     lineHeight = CODE_LINE_HEIGHT_SP.sp,
                 ),
+                softWrap = true,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (onOpenCodeViewer != null) {
+            // Zero-size anchor at the exact long-press coordinates so DropdownMenu opens right where the finger pressed.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { pressOffsetPx }
+                    .size(0.dp),
+            ) {
+                DropdownMenu(
+                    expanded = showOpenMenu,
+                    onDismissRequest = { showOpenMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("在新页面打开") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            showOpenMenu = false
+                            onOpenCodeViewer(code, language)
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -353,6 +410,7 @@ private fun CodeBlockCard(
     headerColor: androidx.compose.ui.graphics.Color,
     bodyColor: androidx.compose.ui.graphics.Color,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -415,6 +473,19 @@ private fun CodeBlockCard(
                             )
                         }
                     }
+                    if (onOpenCodeViewer != null) {
+                        IconButton(
+                            onClick = { onOpenCodeViewer(code, language) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = "在新页面打开",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     if (onDownloadCode != null) {
                         IconButton(
                             onClick = {
@@ -453,6 +524,7 @@ private fun CodeBlockCard(
                 code = code,
                 language = language,
                 isDark = isDark,
+                onOpenCodeViewer = onOpenCodeViewer,
             )
         }
     }
@@ -463,6 +535,7 @@ private fun SvgCodeBlockCard(
     code: String,
     headerColor: Color,
     bodyColor: Color,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -564,6 +637,19 @@ private fun SvgCodeBlockCard(
                             )
                         }
                     }
+                    if (onOpenCodeViewer != null) {
+                        IconButton(
+                            onClick = { onOpenCodeViewer(code, "svg") },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = "在新页面打开",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     if (onDownloadCode != null) {
                         IconButton(
                             onClick = {
@@ -655,6 +741,7 @@ private fun SvgCodeBlockCard(
                             code = code,
                             language = "svg",
                             isDark = isDark,
+                            onOpenCodeViewer = onOpenCodeViewer,
                         )
                     }
                 }

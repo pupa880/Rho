@@ -181,10 +181,8 @@ class OpenAiResponsesAdapter(
             if (request.systemPrompt.isNotBlank()) {
                 put("instructions", request.systemPrompt)
             }
-            OpenAiChatAdapter.resolveEffortValue(request.reasoningEffort, request.model.capabilities.reasoningEfforts)?.let { effort ->
-                if (request.model.capabilities.supportsReasoning || request.model.capabilities.supportsEffortControl) {
-                    put("reasoning", buildJsonObject { put("effort", effort) })
-                }
+            OpenAiChatAdapter.resolveEffortValue(request.reasoningEffort, request.model.capabilities)?.let { effort ->
+                put("reasoning", buildJsonObject { put("effort", effort) })
             }
             put("input", buildInputJson(inputMessages, request))
         }

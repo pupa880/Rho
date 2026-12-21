@@ -9,6 +9,7 @@ import app.rho.core.model.ProviderConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -56,9 +57,11 @@ data class DiscoveredModel(
 
     private fun ModelCapabilities.mergeMissingFrom(fallback: ModelCapabilities?): ModelCapabilities {
         if (fallback == null) return this
+        val useFallbackEfforts = reasoningEfforts.isEmpty() && !supportsReasoningToggle
         return copy(
             supportsReasoning = supportsReasoning || fallback.supportsReasoning,
-            reasoningEfforts = reasoningEfforts.ifEmpty { fallback.reasoningEfforts },
+            reasoningEfforts = if (useFallbackEfforts) fallback.reasoningEfforts else reasoningEfforts,
+            supportsReasoningToggle = if (useFallbackEfforts) fallback.supportsReasoningToggle else supportsReasoningToggle,
             contextWindow = contextWindow ?: fallback.contextWindow,
             maxOutputTokens = maxOutputTokens ?: fallback.maxOutputTokens,
         )
@@ -111,6 +114,8 @@ class ModelsFetcher(
         var foundAny = false
         val modalities = linkedSetOf(Modality.TEXT)
         var supportsReasoning = false
+        val reasoningEfforts = LinkedHashSet<String>()
+        var supportsReasoningToggle = false
         var contextWindow: Int? = null
         var maxOutputTokens: Int? = null
 
@@ -118,13 +123,36 @@ class ModelsFetcher(
         obj["architecture"]?.takeIf { it is JsonObject }?.jsonObject?.let { arch ->
             arch["input_modalities"]?.let { modsElem ->
                 foundAny = true
-                modsElem.jsonArray.forEach { m ->
+                (modsElem as? JsonArray)?.forEach { m ->
                     when (m.jsonPrimitive.contentOrNull?.lowercase()) {
                         "image" -> modalities.add(Modality.IMAGE)
                         "audio" -> modalities.add(Modality.AUDIO)
                         "file" -> modalities.add(Modality.FILE)
                     }
                 }
+            }
+        }
+
+        // OpenRouter supported_parameters hint (e.g. ["temperature", "reasoning", "tools"])
+        (obj["supported_parameters"] as? JsonArray)?.let { params ->
+            if (params.any { it.jsonPrimitive.contentOrNull?.equals("reasoning", ignoreCase = true) == true }) {
+                foundAny = true
+                supportsReasoning = true
+            }
+        }
+
+        // OpenRouter reasoning metadata object: { supported_efforts, mandatory, default_effort }
+        (obj["reasoning"] as? JsonObject)?.let { reasoningObj ->
+            foundAny = true
+            supportsReasoning = true
+            (reasoningObj["supported_efforts"] as? JsonArray)?.forEach { elem ->
+                val normalized = elem.jsonPrimitive.contentOrNull?.trim()?.lowercase()
+                if (!normalized.isNullOrEmpty() && normalized != "default") {
+                    reasoningEfforts.add(normalized)
+                }
+            }
+            if (reasoningObj["mandatory"]?.jsonPrimitive?.booleanOrNull == false) {
+                supportsReasoningToggle = true
             }
         }
 
@@ -161,6 +189,8 @@ class ModelsFetcher(
             ModelCapabilities(
                 inputModalities = modalities,
                 supportsReasoning = supportsReasoning,
+                reasoningEfforts = reasoningEfforts.toList(),
+                supportsReasoningToggle = supportsReasoningToggle,
                 contextWindow = contextWindow,
                 maxOutputTokens = maxOutputTokens,
             )

@@ -24,6 +24,7 @@ import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.screens.AboutScreen
 import app.rho.ui.screens.ChatScreen
+import app.rho.ui.screens.CodeViewerScreen
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.OnboardingScreen
 import app.rho.ui.screens.ProviderEditorScreen
@@ -50,6 +51,7 @@ class MainActivity : ComponentActivity() {
                 val statusBanner by viewModel.statusBanner.collectAsState()
                 val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
                 val pendingJumpToLastUserTurn by viewModel.pendingJumpToLastUserTurn.collectAsState()
+                val pendingQuotedText by viewModel.pendingQuotedText.collectAsState()
 
                 var lastDepth by remember { mutableIntStateOf(stack.size) }
                 val isForward = stack.size >= lastDepth
@@ -107,9 +109,13 @@ class MainActivity : ComponentActivity() {
                             statusBanner = statusBanner,
                             scrollToUserMessageId = scrollToUserMessageId,
                             pendingJumpToLastUserTurn = pendingJumpToLastUserTurn,
+                            pendingQuotedText = pendingQuotedText,
+                            defaultSaveDirUri = settings.defaultSaveDirUri,
+                            defaultSaveDirName = settings.defaultSaveDirName,
                             savedScrollPosition = viewModel.getSavedScrollPosition(activeConversation?.id),
                             onSaveScrollPosition = viewModel::saveScrollPosition,
                             onAcknowledgeJumpToLastUserTurn = viewModel::acknowledgeJumpToLastUserTurn,
+                            onAcknowledgePendingQuotedText = viewModel::acknowledgePendingQuotedText,
                             lookupCapabilities = viewModel::lookupCapabilities,
                             onAcknowledgeUserScroll = viewModel::acknowledgeUserScroll,
                             onDismissBanner = viewModel::clearStatusBanner,
@@ -122,11 +128,15 @@ class MainActivity : ComponentActivity() {
                             onSendMessage = viewModel::sendMessage,
                             onEditAndResendMessage = viewModel::editAndResendMessage,
                             onRegenerateMessage = viewModel::regenerateAssistantMessage,
+                            onSwitchBranch = viewModel::switchBranch,
                             onStopStreaming = viewModel::stopStreaming,
                             onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
                             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
                             onPreviewHtml = { html, title ->
                                 viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title))
+                            },
+                            onOpenCodeViewer = { code, language ->
+                                viewModel.navigateTo(RhoScreen.CodeViewer(code = code, language = language))
                             },
                             onResolveAttachment = viewModel::copyTextAttachmentPreview,
                         )
@@ -134,7 +144,10 @@ class MainActivity : ComponentActivity() {
                         RhoScreen.Settings -> SettingsScreen(
                             providerCount = providers.size,
                             themeMode = settings.themeMode,
+                            defaultSaveDirUri = settings.defaultSaveDirUri,
+                            defaultSaveDirName = settings.defaultSaveDirName,
                             onThemeModeChange = viewModel::setThemeMode,
+                            onDefaultSaveDirChange = viewModel::setDefaultSaveDir,
                             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
                             onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
                             onBack = { viewModel.navigateBack() },
@@ -173,6 +186,20 @@ class MainActivity : ComponentActivity() {
                         is RhoScreen.HtmlPreview -> HtmlPreviewScreen(
                             html = screen.html,
                             title = screen.title,
+                            defaultSaveDirUri = settings.defaultSaveDirUri,
+                            defaultSaveDirName = settings.defaultSaveDirName,
+                            onBack = { viewModel.navigateBack() },
+                        )
+
+                        is RhoScreen.CodeViewer -> CodeViewerScreen(
+                            code = screen.code,
+                            language = screen.language,
+                            defaultSaveDirUri = settings.defaultSaveDirUri,
+                            defaultSaveDirName = settings.defaultSaveDirName,
+                            onQuoteText = viewModel::quoteTextFromViewer,
+                            onPreviewHtml = { html, title ->
+                                viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title))
+                            },
                             onBack = { viewModel.navigateBack() },
                         )
 

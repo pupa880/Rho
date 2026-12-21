@@ -1,5 +1,9 @@
 package app.rho.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
@@ -48,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.LlmProtocolType
@@ -55,6 +61,8 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ThemeMode
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
+import app.rho.ui.components.extractTreeDirDisplayName
+import app.rho.ui.components.formatSaveDirLabel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,16 +72,34 @@ import java.util.Locale
 fun SettingsScreen(
     providerCount: Int,
     themeMode: ThemeMode,
+    defaultSaveDirUri: String?,
+    defaultSaveDirName: String?,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onDefaultSaveDirChange: (uri: String?, displayName: String?) -> Unit,
     onOpenProviders: () -> Unit,
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showSaveDirDialog by remember { mutableStateOf(false) }
     val themeLabel = when (themeMode) {
         ThemeMode.SYSTEM -> "跟随系统"
         ThemeMode.LIGHT -> "浅色模式"
         ThemeMode.DARK -> "深色模式"
+    }
+    val saveDirLabel = "${formatSaveDirLabel(defaultSaveDirName)}文件夹"
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+        }
+        val displayName = extractTreeDirDisplayName(uri)
+        onDefaultSaveDirChange(uri.toString(), displayName)
     }
 
     Scaffold(
@@ -110,6 +136,14 @@ fun SettingsScreen(
             )
             HorizontalDivider()
             ListItem(
+                headlineContent = { Text("代码保存位置") },
+                supportingContent = { Text("默认：$saveDirLabel") },
+                leadingContent = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
+                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable { showSaveDirDialog = true },
+            )
+            HorizontalDivider()
+            ListItem(
                 headlineContent = { Text("关于") },
                 supportingContent = { Text("Rho v0.1.0") },
                 leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
@@ -117,6 +151,52 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(onClick = onOpenAbout),
             )
         }
+    }
+
+    if (showSaveDirDialog) {
+        val hasCustomDir = !defaultSaveDirUri.isNullOrBlank()
+        AlertDialog(
+            onDismissRequest = { showSaveDirDialog = false },
+            title = { Text("代码保存位置") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "当前默认保存到「$saveDirLabel」",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showSaveDirDialog = false
+                            folderPickerLauncher.launch(null)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("选择文件夹")
+                    }
+                    if (hasCustomDir) {
+                        OutlinedButton(
+                            onClick = {
+                                onDefaultSaveDirChange(null, null)
+                                showSaveDirDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("恢复为下载文件夹")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSaveDirDialog = false }) { Text("关闭") }
+            },
+        )
     }
 
     if (showThemeDialog) {

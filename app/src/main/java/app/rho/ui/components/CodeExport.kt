@@ -5,16 +5,45 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,27 +190,55 @@ internal fun buildCodeFileName(language: String, timestampMillis: Long = System.
 private data class PendingCodeSave(
     val code: String,
     val fileName: String,
+    val mimeType: String,
     val onDone: ((Boolean) -> Unit)?,
 )
 
+/** Formats a user-facing folder label for dialogs and settings. */
+internal fun formatSaveDirLabel(customDirName: String?): String {
+    val cleaned = customDirName?.trim().orEmpty()
+    return if (cleaned.isNotEmpty()) cleaned else "下载"
+}
+
+/** Derives a readable folder name from an Android SAF tree URI. */
+internal fun extractTreeDirDisplayName(uri: Uri): String {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+    if (docId.isNotEmpty()) {
+        val afterColon = docId.substringAfter(':', docId).trim('/')
+        val segment = afterColon.substringAfterLast('/').trim()
+        if (segment.isNotEmpty()) return segment
+    }
+    return uri.lastPathSegment?.substringAfter(':')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: "已选文件夹"
+}
+
 /**
- * Reusable code-file downloader:
- * - Android 10+ (API 29+): writes directly to public Downloads via MediaStore (no permission required).
- * - Android 8–9 (API 26–28): launches SAF CreateDocument so no storage permission is required.
+ * Reusable code-file downloader with confirmation dialog:
+ * - Shows a confirmation dialog naming the file and default target folder.
+ * - Top button row: `选择其他位置` (one-off SAF CreateDocument without changing default settings).
+ * - Bottom button row: `取消` and `确认` (writes to configured custom SAF tree or system Downloads).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun rememberCodeDownloader(
+    defaultSaveDirUri: String? = null,
+    defaultSaveDirName: String? = null,
     onResult: (success: Boolean, message: String) -> Unit,
 ): (code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingSave by remember { mutableStateOf<PendingCodeSave?>(null) }
+    val currentDefaultUri by rememberUpdatedState(defaultSaveDirUri)
+    val currentDefaultName by rememberUpdatedState(defaultSaveDirName)
+    val currentOnResult by rememberUpdatedState(onResult)
+
+    var confirmTarget by remember { mutableStateOf<PendingCodeSave?>(null) }
+    var pendingPickerSave by remember { mutableStateOf<PendingCodeSave?>(null) }
 
     val createDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*"),
     ) { uri: Uri? ->
-        val payload = pendingSave
-        pendingSave = null
+        val payload = pendingPickerSave
+        pendingPickerSave = null
         if (uri == null || payload == null) return@rememberLauncherForActivityResult
         scope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -190,36 +247,187 @@ fun rememberCodeDownloader(
             val ok = res.isSuccess
             payload.onDone?.invoke(ok)
             if (ok) {
-                onResult(true, "已保存：${payload.fileName}")
+                currentOnResult(true, "已保存：${payload.fileName}")
             } else {
-                onResult(false, "保存失败：${res.exceptionOrNull()?.message ?: "未知错误"}")
+                currentOnResult(false, "保存失败：${res.exceptionOrNull()?.message ?: "未知错误"}")
             }
         }
     }
 
-    return remember(context, scope, onResult) {
+    confirmTarget?.let { target ->
+        val targetLabel = formatSaveDirLabel(currentDefaultName)
+        val hasCustomDir = !currentDefaultUri.isNullOrBlank()
+        val folderSummary = if (hasCustomDir || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "默认保存到「$targetLabel」文件夹"
+        } else {
+            "请选择保存位置"
+        }
+        BasicAlertDialog(
+            onDismissRequest = { confirmTarget = null },
+        ) {
+            Surface(
+                shape = AlertDialogDefaults.shape,
+                color = AlertDialogDefaults.containerColor,
+                tonalElevation = AlertDialogDefaults.TonalElevation,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    Text(
+                        text = "保存文件",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = AlertDialogDefaults.titleContentColor,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = target.fileName,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = folderSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(20.dp))
+                    OutlinedButton(
+                        onClick = {
+                            confirmTarget = null
+                            pendingPickerSave = target
+                            createDocLauncher.launch(target.fileName)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("选择其他位置")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = { confirmTarget = null },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
+                            Text("取消")
+                        }
+                        Button(
+                            onClick = {
+                                confirmTarget = null
+                                val customUriStr = currentDefaultUri?.takeIf { it.isNotBlank() }
+                                if (customUriStr != null) {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            saveToTreeUri(
+                                                context = context,
+                                                treeUri = Uri.parse(customUriStr),
+                                                fileName = target.fileName,
+                                                mimeType = target.mimeType,
+                                                content = target.code,
+                                            )
+                                        }
+                                        val ok = res.isSuccess
+                                        target.onDone?.invoke(ok)
+                                        if (ok) {
+                                            currentOnResult(true, "已保存到「$targetLabel」文件夹：${target.fileName}")
+                                        } else {
+                                            currentOnResult(
+                                                false,
+                                                "保存失败：${res.exceptionOrNull()?.message ?: "目录不可用，请在设置中重新选择"}",
+                                            )
+                                        }
+                                    }
+                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            saveToDownloadsMediaStore(context, target.fileName, target.mimeType, target.code)
+                                        }
+                                        val ok = res.isSuccess
+                                        target.onDone?.invoke(ok)
+                                        if (ok) {
+                                            currentOnResult(true, "已保存到下载文件夹：${target.fileName}")
+                                        } else {
+                                            currentOnResult(false, "保存失败：${res.exceptionOrNull()?.message ?: "未知错误"}")
+                                        }
+                                    }
+                                } else {
+                                    pendingPickerSave = target
+                                    createDocLauncher.launch(target.fileName)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
+                            Text("确认")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return remember(context) {
         { code: String, language: String, onDone: ((Boolean) -> Unit)? ->
             val ext = fileExtensionForLanguage(language)
             val mime = mimeTypeForExtension(ext)
             val fileName = buildCodeFileName(language)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        saveToDownloadsMediaStore(context, fileName, mime, code)
-                    }
-                    val ok = res.isSuccess
-                    onDone?.invoke(ok)
-                    if (ok) {
-                        onResult(true, "已保存到下载目录：$fileName")
-                    } else {
-                        onResult(false, "保存失败：${res.exceptionOrNull()?.message ?: "未知错误"}")
-                    }
-                }
-            } else {
-                pendingSave = PendingCodeSave(code = code, fileName = fileName, onDone = onDone)
-                createDocLauncher.launch(fileName)
-            }
+            confirmTarget = PendingCodeSave(
+                code = code,
+                fileName = fileName,
+                mimeType = mime,
+                onDone = onDone,
+            )
         }
+    }
+}
+
+private fun saveToTreeUri(
+    context: Context,
+    treeUri: Uri,
+    fileName: String,
+    mimeType: String,
+    content: String,
+): Result<Unit> = runCatching {
+    val resolver = context.contentResolver
+    val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+    val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+    val targetUri = DocumentsContract.createDocument(resolver, parentDocUri, mimeType, fileName)
+        ?: error("无法在所选目录创建文件，请确认目录仍可访问")
+    try {
+        val out = resolver.openOutputStream(targetUri) ?: error("无法写入目标文件")
+        out.use { stream ->
+            stream.write(content.toByteArray(Charsets.UTF_8))
+            stream.flush()
+        }
+    } catch (e: Throwable) {
+        runCatching { DocumentsContract.deleteDocument(resolver, targetUri) }
+        throw e
     }
 }
 

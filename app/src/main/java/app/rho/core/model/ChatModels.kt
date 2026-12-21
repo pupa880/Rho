@@ -92,8 +92,17 @@ data class TokenUsage(
 }
 
 @Serializable
+data class BranchInfo(
+    val index: Int,
+    val count: Int,
+    val prevId: String?,
+    val nextId: String?,
+)
+
+@Serializable
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
+    val parentId: String? = null,
     val role: MessageRole,
     /** Ordered segments for assistant replies (interleaved thinking, tool calls, text). */
     val blocks: List<ContentBlock> = emptyList(),
@@ -114,7 +123,7 @@ data class ChatMessage(
                 is ContentBlock.QuoteBlock -> block.text
                     .trim { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
                     .takeIf { it.isNotEmpty() }
-                    ?.let { q -> q.lines().joinToString("\n") { "> $it" } }
+                    ?.let { q -> "\"$q\"" }
                 else -> null
             }
         }.joinToString("\n\n")
@@ -123,13 +132,16 @@ data class ChatMessage(
         fun user(
             text: String,
             attachments: List<Attachment> = emptyList(),
+            parentId: String? = null,
         ): ChatMessage = ChatMessage(
+            parentId = parentId,
             role = MessageRole.USER,
             blocks = if (text.isNotEmpty()) listOf(ContentBlock.TextBlock(text = text)) else emptyList(),
             attachments = attachments,
         )
 
-        fun system(text: String): ChatMessage = ChatMessage(
+        fun system(text: String, parentId: String? = null): ChatMessage = ChatMessage(
+            parentId = parentId,
             role = MessageRole.SYSTEM,
             blocks = listOf(ContentBlock.TextBlock(text = text)),
         )
@@ -141,7 +153,10 @@ data class Conversation(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "新对话",
     val isTitleCustom: Boolean = false,
-    val messages: List<ChatMessage> = emptyList(),
+    /** Single source of truth: all message nodes keyed by [ChatMessage.id]. */
+    val nodes: Map<String, ChatMessage> = emptyMap(),
+    /** Active child ID chosen at each fork point; root fork uses [ROOT_PARENT_KEY]. */
+    val selectedChildByParent: Map<String, String> = emptyMap(),
     val selectedProviderId: String? = null,
     val selectedModelId: String? = null,
     val reasoningEffort: ReasoningEffort = ReasoningEffort.AUTO,
@@ -149,16 +164,163 @@ data class Conversation(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
+    val isEmpty: Boolean
+        get() = nodes.isEmpty()
+
+    /** Returns sibling messages sharing the same [parentId] in creation order. */
+    fun childrenOf(parentId: String?): List<ChatMessage> =
+        nodes.values.filter { it.parentId == parentId }
+
+    /** Resolves the active linear path from root down through [selectedChildByParent]. */
+    fun activeMessages(): List<ChatMessage> {
+        if (nodes.isEmpty()) return emptyList()
+        val childrenByParent = nodes.values.groupBy { it.parentId }
+        val result = ArrayList<ChatMessage>()
+        val visited = HashSet<String>()
+        var currentParentId: String? = null
+
+        while (true) {
+            val children = childrenByParent[currentParentId]
+            if (children.isNullOrEmpty()) break
+            val key = parentKey(currentParentId)
+            val chosenId = selectedChildByParent[key]
+            val next = children.firstOrNull { it.id == chosenId } ?: children.last()
+            if (!visited.add(next.id)) break
+            result.add(next)
+            currentParentId = next.id
+        }
+        return result
+    }
+
+    /** Resolves the linear ancestor path ending at [messageId] (inclusive). */
+    fun pathTo(messageId: String?): List<ChatMessage> {
+        if (messageId == null || nodes.isEmpty()) return emptyList()
+        val reversed = ArrayList<ChatMessage>()
+        val visited = HashSet<String>()
+        var cur: String? = messageId
+        while (cur != null && visited.add(cur)) {
+            val node = nodes[cur] ?: break
+            reversed.add(node)
+            cur = node.parentId
+        }
+        reversed.reverse()
+        return reversed
+    }
+
+    /** Returns sibling pagination info only when [messageId] has multiple branches. */
+    fun branchInfoFor(messageId: String): BranchInfo? {
+        val node = nodes[messageId] ?: return null
+        val siblings = childrenOf(node.parentId)
+        if (siblings.size <= 1) return null
+        val idx = siblings.indexOfFirst { it.id == messageId }
+        if (idx < 0) return null
+        return BranchInfo(
+            index = idx,
+            count = siblings.size,
+            prevId = siblings.getOrNull(idx - 1)?.id,
+            nextId = siblings.getOrNull(idx + 1)?.id,
+        )
+    }
+
+    /** Computes [BranchInfo] for every message on the given active path that has siblings. */
+    fun branchInfoMap(path: List<ChatMessage> = activeMessages()): Map<String, BranchInfo> {
+        if (nodes.size <= 1 || path.isEmpty()) return emptyMap()
+        val childrenByParent = nodes.values.groupBy { it.parentId }
+        val result = HashMap<String, BranchInfo>()
+        for (msg in path) {
+            val siblings = childrenByParent[msg.parentId] ?: continue
+            if (siblings.size <= 1) continue
+            val idx = siblings.indexOfFirst { it.id == msg.id }
+            if (idx < 0) continue
+            result[msg.id] = BranchInfo(
+                index = idx,
+                count = siblings.size,
+                prevId = siblings.getOrNull(idx - 1)?.id,
+                nextId = siblings.getOrNull(idx + 1)?.id,
+            )
+        }
+        return result
+    }
+
+    /** Inserts [message] into [nodes] and selects it under its parent fork. */
+    fun appendMessage(message: ChatMessage): Conversation {
+        val nextNodes = LinkedHashMap(nodes).apply { put(message.id, message) }
+        val nextSelected = LinkedHashMap(selectedChildByParent).apply {
+            put(parentKey(message.parentId), message.id)
+        }
+        return copy(nodes = nextNodes, selectedChildByParent = nextSelected)
+    }
+
+    /** Updates an existing node in place without altering sibling selection. */
+    fun updateMessage(messageId: String, transform: (ChatMessage) -> ChatMessage): Conversation {
+        val existing = nodes[messageId] ?: return this
+        val updated = transform(existing)
+        if (updated == existing) return this
+        val nextNodes = LinkedHashMap(nodes).apply { put(messageId, updated) }
+        return copy(nodes = nextNodes)
+    }
+
+    /** Switches the active branch at [targetMessageId]'s fork point to [targetMessageId]. */
+    fun switchBranch(targetMessageId: String): Conversation {
+        val target = nodes[targetMessageId] ?: return this
+        val nextSelected = LinkedHashMap(selectedChildByParent).apply {
+            put(parentKey(target.parentId), target.id)
+        }
+        return copy(selectedChildByParent = nextSelected)
+    }
+
     /**
-     * Returns the last usable server response ID only if the previous assistant turn came from
-     * the exact same provider and model. Switching provider/model invalidates server-side chaining.
+     * Returns the last usable server response ID only if the previous assistant turn in the
+     * active branch came from the exact same provider and model.
      */
-    fun lastResponseIdFor(providerId: String, modelId: String): String? {
-        val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
-        return if (lastAssistant.providerId == providerId && lastAssistant.modelId == modelId) {
-            lastAssistant.responseId?.takeIf { it.isNotBlank() }
-        } else {
-            null
+    fun lastResponseIdFor(providerId: String, modelId: String): String? =
+        lastResponseIdIn(activeMessages(), providerId, modelId)
+
+    companion object {
+        const val ROOT_PARENT_KEY: String = "__root__"
+
+        fun parentKey(parentId: String?): String = parentId ?: ROOT_PARENT_KEY
+
+        fun lastResponseIdIn(
+            messages: List<ChatMessage>,
+            providerId: String,
+            modelId: String,
+        ): String? {
+            val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
+            return if (lastAssistant.providerId == providerId && lastAssistant.modelId == modelId) {
+                lastAssistant.responseId?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+
+        /** Convenience builder for creating a single linear conversation (e.g. tests). */
+        fun fromLinear(
+            messages: List<ChatMessage>,
+            id: String = UUID.randomUUID().toString(),
+            title: String = "新对话",
+            isTitleCustom: Boolean = false,
+            selectedProviderId: String? = null,
+            selectedModelId: String? = null,
+            reasoningEffort: ReasoningEffort = ReasoningEffort.AUTO,
+            systemPrompt: String = "",
+        ): Conversation {
+            var conv = Conversation(
+                id = id,
+                title = title,
+                isTitleCustom = isTitleCustom,
+                selectedProviderId = selectedProviderId,
+                selectedModelId = selectedModelId,
+                reasoningEffort = reasoningEffort,
+                systemPrompt = systemPrompt,
+            )
+            var prevId: String? = null
+            for (msg in messages) {
+                val linked = msg.copy(parentId = prevId)
+                conv = conv.appendMessage(linked)
+                prevId = linked.id
+            }
+            return conv
         }
     }
 }
@@ -178,6 +340,10 @@ data class AppSettings(
     val lastProviderId: String? = null,
     val lastModelId: String? = null,
     val registryUpdatedAt: Long = 0L,
+    /** Optional SAF tree URI string for saving exported code files; null uses system Downloads. */
+    val defaultSaveDirUri: String? = null,
+    /** Human-readable label for [defaultSaveDirUri] shown in dialogs and settings. */
+    val defaultSaveDirName: String? = null,
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

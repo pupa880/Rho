@@ -57,7 +57,7 @@ class RhoRepository(
 
     private val _conversations = MutableStateFlow(
         store.loadConversations()
-            .filter { it.messages.isNotEmpty() }
+            .filter { !it.isEmpty }
             .sortedByDescending { it.updatedAt }
     )
     val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
@@ -87,9 +87,9 @@ class RhoRepository(
 
     fun upsertConversation(conversation: Conversation, persist: Boolean = true) {
         // Never persist empty placeholder conversations into the history list.
-        if (conversation.messages.isEmpty()) return
+        if (conversation.isEmpty) return
         val withTitle = if (!conversation.isTitleCustom && conversation.title == "新对话") {
-            val firstUserText = conversation.messages
+            val firstUserText = conversation.activeMessages()
                 .firstOrNull { it.role == MessageRole.USER }
                 ?.plainText
                 ?.trim()
@@ -118,7 +118,11 @@ class RhoRepository(
         store.saveConversations(updated)
     }
 
-    fun lookupCapabilities(modelId: String): ModelCapabilities? = modelRegistry.lookup(modelId)
+    fun lookupCapabilities(
+        modelId: String,
+        providerBaseUrl: String? = null,
+        providerName: String? = null,
+    ): ModelCapabilities? = modelRegistry.lookup(modelId, providerBaseUrl, providerName)
 
     suspend fun fetchModels(provider: ProviderConfig): Result<List<DiscoveredModel>> =
         modelsFetcher.fetchModels(provider, _settings.value.defaultUserAgent)
@@ -228,6 +232,7 @@ class RhoRepository(
         conversation: Conversation,
         provider: ProviderConfig,
         model: ModelConfig,
+        messages: List<ChatMessage> = conversation.activeMessages(),
         attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
     ): Flow<LlmStreamEvent> {
         val adapter = when (provider.protocol) {
@@ -235,14 +240,14 @@ class RhoRepository(
             LlmProtocolType.OPENAI_RESPONSES -> responsesAdapter
         }
         val previousResponseId = if (provider.protocol == LlmProtocolType.OPENAI_RESPONSES) {
-            conversation.lastResponseIdFor(provider.id, model.id)
+            Conversation.lastResponseIdIn(messages, provider.id, model.id)
         } else {
             null
         }
         val request = LlmChatRequest(
             provider = provider,
             model = model,
-            messages = conversation.messages,
+            messages = messages,
             systemPrompt = conversation.systemPrompt,
             reasoningEffort = conversation.reasoningEffort,
             previousResponseId = previousResponseId,

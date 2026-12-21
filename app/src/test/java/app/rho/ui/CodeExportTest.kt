@@ -3,6 +3,7 @@ package app.rho.ui
 import app.rho.ui.components.buildCodeFileName
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.fileExtensionForLanguage
+import app.rho.ui.components.formatSaveDirLabel
 import app.rho.ui.components.isHtmlCodeBlock
 import app.rho.ui.components.mimeTypeForExtension
 import app.rho.ui.components.prepareHtmlForPreview
@@ -67,5 +68,9 @@ class CodeExportTest {
 
         val fileName = buildCodeFileName("html", timestampMillis = 1700000000000L)
         assertTrue(fileName.startsWith("rho_") && fileName.endsWith(".html"))
+
+        assertEquals("下载", formatSaveDirLabel(null))
+        assertEquals("下载", formatSaveDirLabel("   "))
+        assertEquals("MyCode", formatSaveDirLabel(" MyCode "))
     }
 }

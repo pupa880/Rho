@@ -41,6 +41,7 @@ sealed interface RhoScreen {
     data object Providers : RhoScreen
     data class ProviderEditor(val editingProviderId: String?) : RhoScreen
     data class HtmlPreview(val html: String, val title: String = "HTML 预览") : RhoScreen
+    data class CodeViewer(val code: String, val language: String = "") : RhoScreen
     data object About : RhoScreen
 }
 
@@ -91,6 +92,10 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingJumpToLastUserTurn = MutableStateFlow(_activeConversationId.value != null)
     val pendingJumpToLastUserTurn: StateFlow<Boolean> = _pendingJumpToLastUserTurn.asStateFlow()
 
+    /** One-shot quoted text returned from [RhoScreen.CodeViewer] back to [RhoScreen.Chat]. */
+    private val _pendingQuotedText = MutableStateFlow<String?>(null)
+    val pendingQuotedText: StateFlow<String?> = _pendingQuotedText.asStateFlow()
+
     /** In-memory scroll positions preserved across screen navigation (e.g. HTML preview -> back). */
     private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
@@ -116,6 +121,24 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: app.rho.core.model.ThemeMode) {
         repository.updateSettings { it.copy(themeMode = mode) }
+    }
+
+    fun setDefaultSaveDir(uri: String?, displayName: String?) {
+        repository.updateSettings {
+            it.copy(defaultSaveDirUri = uri, defaultSaveDirName = displayName)
+        }
+    }
+
+    fun quoteTextFromViewer(text: String) {
+        val cleaned = text.trim { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
+        if (cleaned.isNotEmpty()) {
+            _pendingQuotedText.value = cleaned
+        }
+        navigateBack()
+    }
+
+    fun acknowledgePendingQuotedText() {
+        _pendingQuotedText.value = null
     }
 
     fun clearStatusBanner() {
@@ -219,7 +242,11 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.deleteProvider(providerId)
     }
 
-    fun lookupCapabilities(modelId: String): ModelCapabilities? = repository.lookupCapabilities(modelId)
+    fun lookupCapabilities(
+        modelId: String,
+        providerBaseUrl: String? = null,
+        providerName: String? = null,
+    ): ModelCapabilities? = repository.lookupCapabilities(modelId, providerBaseUrl, providerName)
 
     suspend fun fetchModels(provider: ProviderConfig): Result<List<DiscoveredModel>> =
         repository.fetchModels(provider)
@@ -230,7 +257,10 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
             return Result.failure(IllegalArgumentException("请先指定要测试的模型 ID"))
         }
         val model = provider.models.firstOrNull { it.id == cleanedId }
-            ?: ModelConfig(id = cleanedId, capabilities = lookupCapabilities(cleanedId) ?: ModelCapabilities())
+            ?: ModelConfig(
+                id = cleanedId,
+                capabilities = lookupCapabilities(cleanedId, provider.baseUrl, provider.name) ?: ModelCapabilities(),
+            )
         return repository.testModel(provider, model)
     }
 
@@ -267,20 +297,27 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
             selectedProviderId = provider.id,
             selectedModelId = model.id,
         )
+        val parentId = baseConv.activeMessages().lastOrNull()?.id
         val userMsg = ChatMessage(
+            parentId = parentId,
             role = MessageRole.USER,
             blocks = blocks,
             attachments = attachments,
         )
-        val updatedConv = baseConv.copy(
-            messages = baseConv.messages + userMsg,
-            updatedAt = System.currentTimeMillis(),
-        )
+        val updatedConv = baseConv
+            .appendMessage(userMsg)
+            .copy(updatedAt = System.currentTimeMillis())
         _activeConversationId.value = updatedConv.id
         _pendingJumpToLastUserTurn.value = false
         repository.upsertConversation(updatedConv)
         _scrollToUserMessageId.value = userMsg.id
-        launchStreamForConversation(updatedConv, provider, model)
+        launchStreamForConversation(
+            requestConv = updatedConv,
+            requestMessages = updatedConv.pathTo(userMsg.id),
+            replyParentId = userMsg.id,
+            provider = provider,
+            model = model,
+        )
     }
 
     fun editAndResendMessage(
@@ -290,8 +327,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (blocks.isEmpty() && attachments.isEmpty()) return
         val conv = activeConversation.value ?: return
-        val idx = conv.messages.indexOfFirst { it.id == messageId }
-        if (idx < 0) return
+        val target = conv.nodes[messageId] ?: return
 
         val pair = selectedProviderAndModel()
         if (pair == null) {
@@ -302,27 +338,35 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
         stopStreaming()
         val updatedUserMsg = ChatMessage(
+            parentId = target.parentId,
             role = MessageRole.USER,
             blocks = blocks,
             attachments = attachments,
         )
-        val updatedConv = conv.copy(
-            messages = conv.messages.take(idx) + updatedUserMsg,
-            selectedProviderId = provider.id,
-            selectedModelId = model.id,
-            updatedAt = System.currentTimeMillis(),
-        )
+        val updatedConv = conv
+            .appendMessage(updatedUserMsg)
+            .copy(
+                selectedProviderId = provider.id,
+                selectedModelId = model.id,
+                updatedAt = System.currentTimeMillis(),
+            )
         savedScrollPositions.remove(updatedConv.id)
         _pendingJumpToLastUserTurn.value = false
         repository.upsertConversation(updatedConv)
         _scrollToUserMessageId.value = updatedUserMsg.id
-        launchStreamForConversation(updatedConv, provider, model)
+        launchStreamForConversation(
+            requestConv = updatedConv,
+            requestMessages = updatedConv.pathTo(updatedUserMsg.id),
+            replyParentId = updatedUserMsg.id,
+            provider = provider,
+            model = model,
+        )
     }
 
     fun regenerateAssistantMessage(assistantMessageId: String) {
         val conv = activeConversation.value ?: return
-        val idx = conv.messages.indexOfFirst { it.id == assistantMessageId }
-        if (idx < 0) return
+        val target = conv.nodes[assistantMessageId] ?: return
+        val replyParentId = target.parentId
 
         val pair = selectedProviderAndModel()
         if (pair == null) {
@@ -331,15 +375,31 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
         val (provider, model) = pair
 
-        // Drop the assistant message being regenerated (and anything after it) so Responses chains cleanly.
-        val truncated = conv.copy(
-            messages = conv.messages.take(idx),
+        stopStreaming()
+        val requestMessages = conv.pathTo(replyParentId)
+        val preparedConv = conv.copy(
             selectedProviderId = provider.id,
             selectedModelId = model.id,
             updatedAt = System.currentTimeMillis(),
         )
-        repository.upsertConversation(truncated)
-        launchStreamForConversation(truncated, provider, model)
+        savedScrollPositions.remove(preparedConv.id)
+        _pendingJumpToLastUserTurn.value = false
+        launchStreamForConversation(
+            requestConv = preparedConv,
+            requestMessages = requestMessages,
+            replyParentId = replyParentId,
+            provider = provider,
+            model = model,
+        )
+    }
+
+    fun switchBranch(targetMessageId: String) {
+        if (_streamingMessageId.value != null) return
+        val conv = activeConversation.value ?: return
+        if (!conv.nodes.containsKey(targetMessageId)) return
+        savedScrollPositions.remove(conv.id)
+        _pendingJumpToLastUserTurn.value = false
+        repository.upsertConversation(conv.switchBranch(targetMessageId))
     }
 
     fun stopStreaming() {
@@ -348,22 +408,20 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         val streamingId = _streamingMessageId.value ?: return
         _streamingMessageId.value = null
         val conv = activeConversation.value ?: return
-        val updatedMsgs = conv.messages.map { msg ->
-            if (msg.id == streamingId) {
-                msg.copy(
-                    blocks = msg.blocks.map { blk ->
-                        if (blk is ContentBlock.ThinkingBlock && blk.isStreaming) blk.copy(isStreaming = false) else blk
-                    }
-                )
-            } else {
-                msg
-            }
+        val updated = conv.updateMessage(streamingId) { msg ->
+            msg.copy(
+                blocks = msg.blocks.map { blk ->
+                    if (blk is ContentBlock.ThinkingBlock && blk.isStreaming) blk.copy(isStreaming = false) else blk
+                }
+            )
         }
-        repository.upsertConversation(conv.copy(messages = updatedMsgs))
+        repository.upsertConversation(updated)
     }
 
     private fun launchStreamForConversation(
         requestConv: Conversation,
+        requestMessages: List<ChatMessage>,
+        replyParentId: String?,
         provider: ProviderConfig,
         model: ModelConfig,
     ) {
@@ -375,6 +433,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
         val placeholder = ChatMessage(
             id = assistantMsgId,
+            parentId = replyParentId,
             role = MessageRole.ASSISTANT,
             blocks = emptyList(),
             providerId = provider.id,
@@ -383,7 +442,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         repository.upsertConversation(
-            requestConv.copy(messages = requestConv.messages + placeholder, updatedAt = startMs)
+            requestConv.appendMessage(placeholder).copy(updatedAt = startMs)
         )
         _streamingMessageId.value = assistantMsgId
 
@@ -411,24 +470,20 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     currentBlocks
                 }
-                val updated = conv.messages.map { msg ->
-                    if (msg.id == assistantMsgId) {
-                        msg.copy(
-                            blocks = finalizedBlocks,
-                            responseId = responseId,
-                            usage = usage,
-                            durationMs = now - startMs,
-                            errorMessage = errorMsg,
-                        )
-                    } else {
-                        msg
-                    }
-                }
+                val updatedConv = conv.updateMessage(assistantMsgId) { msg ->
+                    msg.copy(
+                        blocks = finalizedBlocks,
+                        responseId = responseId,
+                        usage = usage,
+                        durationMs = now - startMs,
+                        errorMessage = errorMsg,
+                    )
+                }.copy(updatedAt = now)
                 // Update in-memory StateFlow immediately for smooth token-by-token streaming;
                 // throttle JSON disk writes to at most every 500ms (plus always on completion).
                 val shouldPersist = done || (now - lastPersistAtMs >= 500L)
                 if (shouldPersist) lastPersistAtMs = now
-                repository.upsertConversation(conv.copy(messages = updated, updatedAt = now), persist = shouldPersist)
+                repository.upsertConversation(updatedConv, persist = shouldPersist)
             }
 
             try {
@@ -436,6 +491,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
                     conversation = requestConv,
                     provider = provider,
                     model = model,
+                    messages = requestMessages,
                     attachmentDataUrlResolver = { att -> encodeAttachmentToDataUrl(att) },
                 ).collect { event ->
                     val now = System.currentTimeMillis()

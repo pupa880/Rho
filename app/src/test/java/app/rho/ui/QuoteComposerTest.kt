@@ -47,8 +47,8 @@ class QuoteComposerTest {
         assertEquals("你怎么看？", (blocks[4] as ContentBlock.TextBlock).text)
 
         val msg = ChatMessage(role = MessageRole.USER, blocks = blocks)
-        assertTrue(msg.plainText.contains("> 第一段引用的内容有点长超过十个字"))
-        assertTrue(msg.plainText.contains("> 第二段引用"))
+        assertTrue(msg.plainText.contains("\"第一段引用的内容有点长超过十个字\""))
+        assertTrue(msg.plainText.contains("\"第二段引用\""))
 
         val restored = QuoteComposer.fromContentBlocks(blocks)
         assertEquals(2, restored.quotes.size)
