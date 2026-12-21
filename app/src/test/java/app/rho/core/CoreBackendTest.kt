@@ -2,6 +2,7 @@ package app.rho.core
 
 import app.rho.core.data.JsonStore
 import app.rho.core.data.ModelRegistry
+import app.rho.core.data.RhoRepository
 import app.rho.core.model.AppSettings
 import app.rho.core.model.CapabilitySource
 import app.rho.core.model.ChatMessage
@@ -379,6 +380,124 @@ class CoreBackendTest {
             assertNull(loaded.lastResponseIdFor("other-provider", "gpt-5"))
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun usageParsing_extractsReasoningCacheAndExtraDetails_forBothProtocols() {
+        val chatAdapter = OpenAiChatAdapter(OkHttpClient())
+        val chatJson = """
+            {
+              "choices": [],
+              "usage": {
+                "prompt_tokens": 1200,
+                "completion_tokens": 450,
+                "total_tokens": 1650,
+                "prompt_cache_miss_tokens": 200,
+                "prompt_tokens_details": {
+                  "cached_tokens": 1000,
+                  "audio_tokens": 50
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 300,
+                  "accepted_prediction_tokens": 12
+                }
+              }
+            }
+        """.trimIndent()
+        val chatEvents = chatAdapter.parseChunk(chatJson)
+        val chatUsage = (chatEvents.single() as LlmStreamEvent.UsageReported).usage
+        assertEquals(1200, chatUsage.inputTokens)
+        assertEquals(450, chatUsage.outputTokens)
+        assertEquals(300, chatUsage.reasoningTokens)
+        assertEquals(1000, chatUsage.cachedInputTokens)
+        assertEquals(200, chatUsage.cacheMissTokens)
+        assertEquals(50, chatUsage.extraDetails["audio_tokens"])
+        assertEquals(12, chatUsage.extraDetails["accepted_prediction_tokens"])
+
+        val responsesAdapter = OpenAiResponsesAdapter(OkHttpClient())
+        val responsesJson = """
+            {
+              "type": "response.completed",
+              "response": {
+                "id": "resp_u1",
+                "status": "completed",
+                "usage": {
+                  "input_tokens": 2500,
+                  "output_tokens": 800,
+                  "total_tokens": 3300,
+                  "input_tokens_details": {
+                    "cached_tokens": 1500
+                  },
+                  "output_tokens_details": {
+                    "reasoning_tokens": 500
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val respEvents = responsesAdapter.parseSseEvent("response.completed", responsesJson)
+        val respUsage = (respEvents.first { it is LlmStreamEvent.UsageReported } as LlmStreamEvent.UsageReported).usage
+        assertEquals(2500, respUsage.inputTokens)
+        assertEquals(800, respUsage.outputTokens)
+        assertEquals(500, respUsage.reasoningTokens)
+        assertEquals(1500, respUsage.cachedInputTokens)
+        assertEquals(3300, respUsage.effectiveTotalTokens)
+    }
+
+    @Test
+    fun modelRegistry_stripsFourDigitSnapshotSuffix() {
+        val registry = ModelRegistry()
+        val caps = registry.lookup("deepseek-v4.1-flash-1214")
+        assertNotNull(caps)
+        assertEquals(1_000_000, caps!!.contextWindow)
+        assertTrue(caps.supportsReasoning)
+    }
+
+    @Test
+    fun repository_testModel_returnsReplyPreviewAndFailureOnHttpError() = runTest {
+        withLocalServer(handler = { exchange ->
+            exchange.requestBody.bufferedReader().readText()
+            val auth = exchange.requestHeaders.getFirst("Authorization")
+            if (auth == "Bearer bad-key") {
+                val err = """{"error":{"message":"Invalid API key"}}""".toByteArray()
+                exchange.sendResponseHeaders(401, err.size.toLong())
+                exchange.responseBody.use { it.write(err) }
+            } else {
+                val sse = buildString {
+                    appendLine("""data: {"choices":[{"delta":{"content":"OK"}}]}""")
+                    appendLine()
+                    appendLine("""data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10}}""")
+                    appendLine()
+                    appendLine("data: [DONE]")
+                    appendLine()
+                }.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                exchange.sendResponseHeaders(200, sse.size.toLong())
+                exchange.responseBody.use { it.write(sse) }
+            }
+        }) { baseUrl ->
+            val dir = Files.createTempDirectory("rho-test-model").toFile()
+            try {
+                val repo = RhoRepository(dir)
+                val okProvider = ProviderConfig(
+                    name = "LocalOk",
+                    protocol = LlmProtocolType.OPENAI_CHAT,
+                    baseUrl = baseUrl,
+                    apiKey = "good-key",
+                )
+                val model = ModelConfig(id = "demo-model")
+                val okRes = repo.testModel(okProvider, model)
+                assertTrue("Expected success but got: ${okRes.exceptionOrNull()}", okRes.isSuccess)
+                assertEquals("OK", okRes.getOrThrow().replyPreview)
+                assertEquals(10, okRes.getOrThrow().usage?.totalTokens)
+
+                val badRes = repo.testModel(okProvider.copy(apiKey = "bad-key"), model)
+                assertTrue(badRes.isFailure)
+                assertTrue("Unexpected error: ${badRes.exceptionOrNull()}", badRes.exceptionOrNull()?.message?.contains("Invalid API key") == true)
+            } finally {
+                dir.deleteRecursively()
+            }
         }
     }
 

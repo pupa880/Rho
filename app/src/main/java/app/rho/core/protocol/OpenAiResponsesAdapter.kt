@@ -331,10 +331,21 @@ class OpenAiResponsesAdapter(
                     val input = usageObj["input_tokens"]?.jsonPrimitive?.intOrNull
                     val output = usageObj["output_tokens"]?.jsonPrimitive?.intOrNull
                     val total = usageObj["total_tokens"]?.jsonPrimitive?.intOrNull
-                    val reasoning = usageObj["output_tokens_details"]
-                        ?.takeIf { it is JsonObject }?.jsonObject
-                        ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
-                    val usage = TokenUsage(input, output, reasoning, total)
+                    val inputDetails = usageObj["input_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
+                    val outputDetails = usageObj["output_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
+                    val reasoning = outputDetails?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
+                    val cachedInput = inputDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+                    val extras = linkedMapOf<String, Int>()
+                    OpenAiChatAdapter.collectIntDetails(inputDetails, setOf("cached_tokens"), extras)
+                    OpenAiChatAdapter.collectIntDetails(outputDetails, setOf("reasoning_tokens"), extras)
+                    val usage = TokenUsage(
+                        inputTokens = input,
+                        outputTokens = output,
+                        reasoningTokens = reasoning,
+                        totalTokens = total,
+                        cachedInputTokens = cachedInput,
+                        extraDetails = extras,
+                    )
                     if (usage.hasAnyValue) out.add(LlmStreamEvent.UsageReported(usage))
                 }
                 out.add(LlmStreamEvent.Completed(finishReason = status, responseId = id))

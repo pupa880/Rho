@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 val streamingMessageId by viewModel.streamingMessageId.collectAsState()
                 val statusBanner by viewModel.statusBanner.collectAsState()
                 val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
+                val pendingJumpToLastUserTurn by viewModel.pendingJumpToLastUserTurn.collectAsState()
 
                 var lastDepth by remember { mutableIntStateOf(stack.size) }
                 val isForward = stack.size >= lastDepth
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
                         RhoScreen.Onboarding -> OnboardingScreen(
                             lookupCapabilities = viewModel::lookupCapabilities,
                             onFetchModels = viewModel::fetchModels,
+                            onTestModel = viewModel::testModel,
                             onCompleteWithProvider = { provider ->
                                 viewModel.saveProvider(provider)
                                 viewModel.finishOnboarding()
@@ -104,6 +106,11 @@ class MainActivity : ComponentActivity() {
                             streamingMessageId = streamingMessageId,
                             statusBanner = statusBanner,
                             scrollToUserMessageId = scrollToUserMessageId,
+                            pendingJumpToLastUserTurn = pendingJumpToLastUserTurn,
+                            savedScrollPosition = viewModel.getSavedScrollPosition(activeConversation?.id),
+                            onSaveScrollPosition = viewModel::saveScrollPosition,
+                            onAcknowledgeJumpToLastUserTurn = viewModel::acknowledgeJumpToLastUserTurn,
+                            lookupCapabilities = viewModel::lookupCapabilities,
                             onAcknowledgeUserScroll = viewModel::acknowledgeUserScroll,
                             onDismissBanner = viewModel::clearStatusBanner,
                             onSelectModel = viewModel::selectModel,
@@ -113,6 +120,7 @@ class MainActivity : ComponentActivity() {
                             onRenameConversation = viewModel::renameConversation,
                             onDeleteConversation = viewModel::deleteConversation,
                             onSendMessage = viewModel::sendMessage,
+                            onEditAndResendMessage = viewModel::editAndResendMessage,
                             onRegenerateMessage = viewModel::regenerateAssistantMessage,
                             onStopStreaming = viewModel::stopStreaming,
                             onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
@@ -147,6 +155,7 @@ class MainActivity : ComponentActivity() {
                                 existing = existing,
                                 lookupCapabilities = viewModel::lookupCapabilities,
                                 onFetchModels = viewModel::fetchModels,
+                                onTestModel = viewModel::testModel,
                                 onSave = { updated ->
                                     viewModel.saveProvider(updated)
                                     viewModel.navigateBack()

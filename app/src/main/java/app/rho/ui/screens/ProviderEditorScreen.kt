@@ -1,8 +1,10 @@
 package app.rho.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,11 +24,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -34,6 +40,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +74,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.core.data.ModelTestResult
 import app.rho.core.model.BuiltInProviderPresets
 import app.rho.core.model.CapabilitySource
 import app.rho.core.model.LlmProtocolType
@@ -74,7 +84,10 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.UsageFormatter
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -82,32 +95,63 @@ fun ProviderEditorScreen(
     existing: ProviderConfig?,
     lookupCapabilities: (String) -> ModelCapabilities?,
     onFetchModels: suspend (ProviderConfig) -> Result<List<DiscoveredModel>>,
+    onTestModel: suspend (ProviderConfig, String) -> Result<ModelTestResult>,
     onSave: (ProviderConfig) -> Unit,
     onDelete: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var protocol by remember { mutableStateOf(existing?.protocol ?: LlmProtocolType.OPENAI_CHAT) }
-    var baseUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
-    var apiKey by remember { mutableStateOf(existing?.apiKey.orEmpty()) }
+    var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+    var protocol by remember(existing?.id) { mutableStateOf(existing?.protocol ?: LlmProtocolType.OPENAI_CHAT) }
+    var baseUrl by remember(existing?.id) { mutableStateOf(existing?.baseUrl.orEmpty()) }
+    var apiKey by remember(existing?.id) { mutableStateOf(existing?.apiKey.orEmpty()) }
     var showApiKey by remember { mutableStateOf(false) }
-    var useDefaultUa by remember { mutableStateOf(existing?.useDefaultUserAgent ?: true) }
-    var statefulResponses by remember { mutableStateOf(existing?.statefulResponses ?: true) }
-    var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
+    var useDefaultUa by remember(existing?.id) { mutableStateOf(existing?.useDefaultUserAgent ?: true) }
+    var statefulResponses by remember(existing?.id) { mutableStateOf(existing?.statefulResponses ?: true) }
+    var enabled by remember(existing?.id) { mutableStateOf(existing?.enabled ?: true) }
     var showAdvanced by remember { mutableStateOf(false) }
 
-    val headers = remember {
+    val headers = remember(existing?.id) {
         mutableStateListOf<Pair<String, String>>().apply {
             existing?.customHeaders?.forEach { (k, v) -> add(k to v) }
         }
     }
-    val models = remember {
+    val models = remember(existing?.id) {
         mutableStateListOf<ModelConfig>().apply {
             existing?.models?.let { addAll(it) }
         }
     }
 
+    val initialName = remember(existing?.id) { existing?.name?.trim().orEmpty() }
+    val initialProtocol = remember(existing?.id) { existing?.protocol ?: LlmProtocolType.OPENAI_CHAT }
+    val initialBaseUrl = remember(existing?.id) { existing?.baseUrl?.trim().orEmpty() }
+    val initialApiKey = remember(existing?.id) { existing?.apiKey?.trim().orEmpty() }
+    val initialUseDefaultUa = remember(existing?.id) { existing?.useDefaultUserAgent ?: true }
+    val initialStatefulResponses = remember(existing?.id) { existing?.statefulResponses ?: true }
+    val initialEnabled = remember(existing?.id) { existing?.enabled ?: true }
+    val initialHeaders = remember(existing?.id) {
+        existing?.customHeaders
+            ?.filter { it.key.isNotBlank() }
+            ?.entries
+            ?.associate { it.key.trim() to it.value.trim() }
+            .orEmpty()
+    }
+    val initialModels = remember(existing?.id) { existing?.models.orEmpty() }
+
+    val currentHeadersMap = headers
+        .filter { it.first.isNotBlank() }
+        .associate { it.first.trim() to it.second.trim() }
+    val hasUnsavedChanges = name.trim() != initialName ||
+        protocol != initialProtocol ||
+        baseUrl.trim() != initialBaseUrl ||
+        apiKey.trim() != initialApiKey ||
+        useDefaultUa != initialUseDefaultUa ||
+        statefulResponses != initialStatefulResponses ||
+        enabled != initialEnabled ||
+        currentHeadersMap != initialHeaders ||
+        models.toList() != initialModels
+
+    var showUnsavedDialog by remember { mutableStateOf(false) }
     var fetching by remember { mutableStateOf(false) }
     var fetchError by remember { mutableStateOf<String?>(null) }
     var discoveredModels by remember { mutableStateOf<List<DiscoveredModel>?>(null) }
@@ -120,7 +164,7 @@ fun ProviderEditorScreen(
         protocol = protocol,
         baseUrl = baseUrl.trim(),
         apiKey = apiKey.trim(),
-        customHeaders = headers.filter { it.first.isNotBlank() }.associate { it.first.trim() to it.second.trim() },
+        customHeaders = currentHeadersMap,
         useDefaultUserAgent = useDefaultUa,
         enabled = enabled,
         statefulResponses = statefulResponses,
@@ -128,12 +172,20 @@ fun ProviderEditorScreen(
         createdAt = existing?.createdAt ?: System.currentTimeMillis(),
     )
 
+    fun requestBack() {
+        if (hasUnsavedChanges) showUnsavedDialog = true else onBack()
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        showUnsavedDialog = true
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(if (existing == null) "添加提供商" else "编辑提供商") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -328,6 +380,14 @@ fun ProviderEditorScreen(
                 }
             }
 
+            ProviderTestSection(
+                baseUrl = baseUrl,
+                models = models,
+                providerName = name,
+                onBuildDraft = { buildDraft() },
+                onTestModel = onTestModel,
+            )
+
             // Advanced section
             Row(
                 modifier = Modifier
@@ -451,6 +511,255 @@ fun ProviderEditorScreen(
                 editingModel = null
             },
         )
+    }
+
+    if (showUnsavedDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedDialog = false },
+            title = { Text("未保存的更改") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("离开前是否保存对提供商配置的更改？")
+                    if (baseUrl.isBlank()) {
+                        Text(
+                            text = "请先填写 Base URL 才能保存",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUnsavedDialog = false
+                        onSave(buildDraft())
+                    },
+                    enabled = baseUrl.isNotBlank(),
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showUnsavedDialog = false
+                            onBack()
+                        },
+                    ) {
+                        Text("不保存")
+                    }
+                    TextButton(onClick = { showUnsavedDialog = false }) {
+                        Text("取消")
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun ProviderTestSection(
+    baseUrl: String,
+    models: List<ModelConfig>,
+    providerName: String,
+    onBuildDraft: () -> ProviderConfig,
+    onTestModel: suspend (ProviderConfig, String) -> Result<ModelTestResult>,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    var testModelId by remember { mutableStateOf(models.firstOrNull()?.id.orEmpty()) }
+    var showModelMenu by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<Result<ModelTestResult>?>(null) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(models.map { it.id }) {
+        if (testModelId.isBlank() && models.isNotEmpty()) {
+            testModelId = models.first().id
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "连接测试",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "实际发送一条消息验证回复",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        testJob?.cancel()
+                        testing = true
+                        testResult = null
+                        val draft = onBuildDraft()
+                        val targetId = testModelId.trim()
+                        testJob = scope.launch {
+                            val res = onTestModel(draft, targetId)
+                            testing = false
+                            testResult = res
+                        }
+                    },
+                    enabled = baseUrl.isNotBlank() && testModelId.isNotBlank() && !testing,
+                ) {
+                    if (testing) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (testing) "测试中" else "测试")
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = testModelId,
+                    onValueChange = {
+                        testModelId = it
+                        testResult = null
+                    },
+                    label = { Text("测试模型") },
+                    placeholder = { Text("选择或输入模型 ID") },
+                    leadingIcon = if (testModelId.isNotBlank()) {
+                        { BrandIcon(modelId = testModelId, providerName = providerName, size = 18.dp) }
+                    } else null,
+                    trailingIcon = if (models.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { showModelMenu = true }) {
+                                Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择模型")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DropdownMenu(
+                    expanded = showModelMenu,
+                    onDismissRequest = { showModelMenu = false },
+                ) {
+                    models.forEach { m ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = m.effectiveName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            leadingIcon = { BrandIcon(modelId = m.id, providerName = providerName, size = 18.dp) },
+                            onClick = {
+                                testModelId = m.id
+                                testResult = null
+                                showModelMenu = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (testing) {
+                Text(
+                    text = "正在向 ${testModelId.trim()} 发送测试消息…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            testResult?.let { result ->
+                result.fold(
+                    onSuccess = { info ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    val meta = buildList {
+                                        add("连接成功")
+                                        add("${String.format(Locale.US, "%.1f", info.durationMs / 1000.0)}s")
+                                        info.usage?.effectiveTotalTokens?.let {
+                                            add("${UsageFormatter.formatCompactCount(it)} tokens")
+                                        }
+                                        if (info.fellBackToStateless) add("已回退无状态")
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                                Text(
+                                    text = "回复：${info.replyPreview}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ErrorOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = "测试失败：${err.message ?: "未知错误"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 

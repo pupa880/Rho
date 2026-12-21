@@ -1,12 +1,14 @@
 package app.rho.core.data
 
 import app.rho.core.model.AppSettings
+import app.rho.core.model.ChatMessage
 import app.rho.core.model.Conversation
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.TokenUsage
 import app.rho.core.protocol.AttachmentDataUrlResolver
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.core.protocol.LlmChatRequest
@@ -15,12 +17,24 @@ import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.io.File
+
+data class ModelTestResult(
+    val modelId: String,
+    val replyPreview: String,
+    val durationMs: Long,
+    val usage: TokenUsage? = null,
+    val fellBackToStateless: Boolean = false,
+)
 
 /**
  * Central application repository decoupling data persistence, protocol adapters, and metadata lookup from UI.
@@ -108,6 +122,92 @@ class RhoRepository(
 
     suspend fun fetchModels(provider: ProviderConfig): Result<List<DiscoveredModel>> =
         modelsFetcher.fetchModels(provider, _settings.value.defaultUserAgent)
+
+    suspend fun testModel(
+        provider: ProviderConfig,
+        model: ModelConfig,
+        timeoutMs: Long = 30_000L,
+    ): Result<ModelTestResult> {
+        val adapter = when (provider.protocol) {
+            LlmProtocolType.OPENAI_CHAT -> chatAdapter
+            LlmProtocolType.OPENAI_RESPONSES -> responsesAdapter
+        }
+        val request = LlmChatRequest(
+            provider = provider,
+            model = model,
+            messages = listOf(ChatMessage.user("请只回复 OK")),
+            defaultUserAgent = _settings.value.defaultUserAgent,
+        )
+        val startMs = System.currentTimeMillis()
+        val textBuilder = StringBuilder()
+        val reasoningBuilder = StringBuilder()
+        var usage: TokenUsage? = null
+        var fellBack = false
+        var completed = false
+        var errorMessage: String? = null
+
+        return try {
+            val finishedInTime = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(timeoutMs) {
+                    adapter.streamChat(request).collect { event ->
+                        when (event) {
+                            is LlmStreamEvent.TextDelta -> {
+                                if (textBuilder.length < 400) textBuilder.append(event.text)
+                            }
+                            is LlmStreamEvent.ReasoningDelta -> {
+                                if (reasoningBuilder.length < 400) reasoningBuilder.append(event.text)
+                            }
+                            is LlmStreamEvent.UsageReported -> usage = event.usage
+                            is LlmStreamEvent.FallbackToStateless -> fellBack = true
+                            is LlmStreamEvent.Completed -> completed = true
+                            is LlmStreamEvent.Error -> errorMessage = event.message
+                            is LlmStreamEvent.ResponseStarted,
+                            is LlmStreamEvent.ToolCallDelta,
+                            -> Unit
+                        }
+                    }
+                    true
+                } ?: false
+            }
+
+            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            errorMessage?.let { return Result.failure(IllegalStateException(it)) }
+
+            val replyText = textBuilder.toString().trim()
+            val reasoningText = reasoningBuilder.toString().trim()
+            if (!finishedInTime && replyText.isEmpty() && reasoningText.isEmpty()) {
+                return Result.failure(IllegalStateException("请求超时（${timeoutMs / 1000}s），未收到回复"))
+            }
+            if (!completed && replyText.isEmpty() && reasoningText.isEmpty()) {
+                return Result.failure(IllegalStateException("未收到模型回复"))
+            }
+
+            val preview = when {
+                replyText.isNotEmpty() -> {
+                    val clipped = replyText.replace(Regex("""\s+"""), " ").take(120)
+                    if (!finishedInTime) "$clipped…（已超时截断）" else clipped
+                }
+                reasoningText.isNotEmpty() -> {
+                    "（仅收到思考内容）${reasoningText.replace(Regex("""\s+"""), " ").take(100)}"
+                }
+                else -> "（收到空回复）"
+            }
+
+            Result.success(
+                ModelTestResult(
+                    modelId = model.id,
+                    replyPreview = preview,
+                    durationMs = elapsed,
+                    usage = usage,
+                    fellBackToStateless = fellBack,
+                )
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun refreshModelRegistry(): Result<Int> {
         val res = modelRegistry.refreshFromModelsDev(userAgent = _settings.value.defaultUserAgent)

@@ -58,6 +58,13 @@ sealed interface ContentBlock {
         val id: String = UUID.randomUUID().toString(),
         val text: String = "",
     ) : ContentBlock
+
+    @Serializable
+    @SerialName("quote")
+    data class QuoteBlock(
+        val id: String = UUID.randomUUID().toString(),
+        val text: String = "",
+    ) : ContentBlock
 }
 
 @Serializable
@@ -66,9 +73,22 @@ data class TokenUsage(
     val outputTokens: Int? = null,
     val reasoningTokens: Int? = null,
     val totalTokens: Int? = null,
+    val cachedInputTokens: Int? = null,
+    val cacheMissTokens: Int? = null,
+    /** Additional numeric usage fields returned by upstream (e.g. audio_tokens). */
+    val extraDetails: Map<String, Int> = emptyMap(),
 ) {
     val hasAnyValue: Boolean
-        get() = inputTokens != null || outputTokens != null || totalTokens != null
+        get() = inputTokens != null || outputTokens != null || reasoningTokens != null ||
+            totalTokens != null || cachedInputTokens != null || cacheMissTokens != null ||
+            extraDetails.isNotEmpty()
+
+    val effectiveTotalTokens: Int?
+        get() = totalTokens ?: if (inputTokens != null || outputTokens != null) {
+            (inputTokens ?: 0) + (outputTokens ?: 0)
+        } else {
+            null
+        }
 }
 
 @Serializable
@@ -88,7 +108,16 @@ data class ChatMessage(
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     val plainText: String
-        get() = blocks.filterIsInstance<ContentBlock.TextBlock>().joinToString("\n\n") { it.text }
+        get() = blocks.mapNotNull { block ->
+            when (block) {
+                is ContentBlock.TextBlock -> block.text.takeIf { it.isNotEmpty() }
+                is ContentBlock.QuoteBlock -> block.text
+                    .trim { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { q -> q.lines().joinToString("\n") { "> $it" } }
+                else -> null
+            }
+        }.joinToString("\n\n")
 
     companion object {
         fun user(

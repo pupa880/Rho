@@ -144,8 +144,8 @@ class ModelRegistry(
         val withoutPrefix = withoutTag.substringAfterLast('/')
         set.add(withoutPrefix)
 
-        // Strip trailing date suffixes like -20250514 or -2025-04-14
-        val withoutDate = withoutPrefix.replace(Regex("""-(\d{8}|\d{4}-\d{2}-\d{2})$"""), "")
+        // Strip trailing date suffixes like -20250514, -2025-04-14, or -1214
+        val withoutDate = withoutPrefix.replace(Regex("""-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$"""), "")
         set.add(withoutDate)
 
         // Strip trailing -latest alias

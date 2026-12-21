@@ -26,12 +26,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +66,7 @@ fun groupContentBlocks(blocks: List<ContentBlock>, isMessageStreaming: Boolean):
                 is ContentBlock.ThinkingBlock -> first.id
                 is ContentBlock.ToolCallBlock -> first.id
                 is ContentBlock.TextBlock -> first.id
+                is ContentBlock.QuoteBlock -> first.id
             }
             result.add(MessageSegment.ActivityGroup(id = id, items = pendingActivity.toList(), isActive = active))
             pendingActivity.clear()
@@ -85,8 +89,10 @@ fun groupContentBlocks(blocks: List<ContentBlock>, isMessageStreaming: Boolean):
 fun ActivityGroupCard(
     group: MessageSegment.ActivityGroup,
     modifier: Modifier = Modifier,
+    onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
 ) {
     var expanded by remember(group.id) { mutableStateOf(false) }
+    var headerTopInWindowY by remember(group.id) { mutableFloatStateOf(Float.NaN) }
 
     val thinkingBlocks = group.items.filterIsInstance<ContentBlock.ThinkingBlock>()
     val toolBlocks = group.items.filterIsInstance<ContentBlock.ToolCallBlock>()
@@ -103,8 +109,17 @@ fun ActivityGroupCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                headerTopInWindowY = coords.positionInWindow().y
+            }
             .clip(RoundedCornerShape(10.dp))
-            .clickable { expanded = !expanded }
+            .clickable {
+                val nextExpanded = !expanded
+                expanded = nextExpanded
+                if (!nextExpanded && !headerTopInWindowY.isNaN()) {
+                    onCollapseScrollToHeader?.invoke(headerTopInWindowY)
+                }
+            }
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -195,7 +210,9 @@ fun ActivityGroupCard(
                             ToolCallExpandedRow(item)
                         }
 
-                        is ContentBlock.TextBlock -> Unit
+                        is ContentBlock.TextBlock,
+                        is ContentBlock.QuoteBlock,
+                        -> Unit
                     }
                 }
             }

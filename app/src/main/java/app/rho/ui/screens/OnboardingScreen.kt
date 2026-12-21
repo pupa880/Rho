@@ -17,10 +17,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,7 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import app.rho.core.data.ModelTestResult
 import app.rho.core.model.BuiltInProviderPresets
 import app.rho.core.model.CapabilitySource
 import app.rho.core.model.LlmProtocolType
@@ -56,6 +61,7 @@ import kotlinx.coroutines.launch
 fun OnboardingScreen(
     lookupCapabilities: (String) -> ModelCapabilities?,
     onFetchModels: suspend (ProviderConfig) -> Result<List<DiscoveredModel>>,
+    onTestModel: suspend (ProviderConfig, String) -> Result<ModelTestResult>,
     onCompleteWithProvider: (ProviderConfig) -> Unit,
     onSkip: () -> Unit,
 ) {
@@ -64,6 +70,7 @@ fun OnboardingScreen(
     var protocol by remember { mutableStateOf(LlmProtocolType.OPENAI_CHAT) }
     var baseUrl by remember { mutableStateOf("https://api.deepseek.com") }
     var apiKey by remember { mutableStateOf("") }
+    var showApiKey by remember { mutableStateOf(false) }
     var manualModelId by remember { mutableStateOf("") }
     val pickedModels = remember { mutableStateListOf<ModelConfig>() }
 
@@ -159,7 +166,15 @@ fun OnboardingScreen(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 label = { Text("API Key（可留空）") },
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                        Icon(
+                            if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (showApiKey) "隐藏 API Key" else "显示 API Key",
+                        )
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -243,6 +258,14 @@ fun OnboardingScreen(
                     }
                 }
             }
+
+            ProviderTestSection(
+                baseUrl = baseUrl,
+                models = pickedModels,
+                providerName = name,
+                onBuildDraft = { draft() },
+                onTestModel = onTestModel,
+            )
 
             Spacer(modifier = Modifier.weight(1f, fill = true))
             Button(

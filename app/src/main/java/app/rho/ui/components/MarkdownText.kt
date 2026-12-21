@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
@@ -158,22 +159,24 @@ fun MarkdownText(
                 is MdBlock.CodeBlock -> {
                     val isSvg = block.language.equals("svg", ignoreCase = true) ||
                         (block.language.equals("xml", ignoreCase = true) && block.code.trimStart().startsWith("<svg", ignoreCase = true))
-                    if (isSvg) {
-                        SvgCodeBlockCard(
-                            code = block.code,
-                            headerColor = codeHeaderBg,
-                            bodyColor = codeBg,
-                            onDownloadCode = onDownloadCode,
-                        )
-                    } else {
-                        CodeBlockCard(
-                            language = block.language,
-                            code = block.code,
-                            headerColor = codeHeaderBg,
-                            bodyColor = codeBg,
-                            onPreviewHtml = onPreviewHtml,
-                            onDownloadCode = onDownloadCode,
-                        )
+                    DisableSelection {
+                        if (isSvg) {
+                            SvgCodeBlockCard(
+                                code = block.code,
+                                headerColor = codeHeaderBg,
+                                bodyColor = codeBg,
+                                onDownloadCode = onDownloadCode,
+                            )
+                        } else {
+                            CodeBlockCard(
+                                language = block.language,
+                                code = block.code,
+                                headerColor = codeHeaderBg,
+                                bodyColor = codeBg,
+                                onPreviewHtml = onPreviewHtml,
+                                onDownloadCode = onDownloadCode,
+                            )
+                        }
                     }
                 }
 

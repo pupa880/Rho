@@ -271,10 +271,25 @@ class OpenAiChatAdapter(
             val input = usageObj["prompt_tokens"]?.jsonPrimitive?.intOrNull
             val output = usageObj["completion_tokens"]?.jsonPrimitive?.intOrNull
             val total = usageObj["total_tokens"]?.jsonPrimitive?.intOrNull
-            val reasoning = usageObj["completion_tokens_details"]
-                ?.takeIf { it is JsonObject }?.jsonObject
-                ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
-            val usage = TokenUsage(input, output, reasoning, total)
+            val promptDetails = usageObj["prompt_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
+            val completionDetails = usageObj["completion_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
+            val reasoning = completionDetails?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
+                ?: usageObj["reasoning_tokens"]?.jsonPrimitive?.intOrNull
+            val cachedInput = promptDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+                ?: usageObj["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
+            val cacheMiss = usageObj["prompt_cache_miss_tokens"]?.jsonPrimitive?.intOrNull
+            val extras = linkedMapOf<String, Int>()
+            collectIntDetails(promptDetails, setOf("cached_tokens"), extras)
+            collectIntDetails(completionDetails, setOf("reasoning_tokens"), extras)
+            val usage = TokenUsage(
+                inputTokens = input,
+                outputTokens = output,
+                reasoningTokens = reasoning,
+                totalTokens = total,
+                cachedInputTokens = cachedInput,
+                cacheMissTokens = cacheMiss,
+                extraDetails = extras,
+            )
             if (usage.hasAnyValue) out.add(LlmStreamEvent.UsageReported(usage))
         }
 
@@ -300,6 +315,18 @@ class OpenAiChatAdapter(
             ignoreUnknownKeys = true
             isLenient = true
             encodeDefaults = false
+        }
+
+        internal fun collectIntDetails(
+            obj: JsonObject?,
+            skipKeys: Set<String>,
+            target: MutableMap<String, Int>,
+        ) {
+            obj?.forEach { (key, value) ->
+                if (key in skipKeys) return@forEach
+                val intVal = (value as? JsonPrimitive)?.intOrNull ?: return@forEach
+                if (intVal > 0) target[key] = intVal
+            }
         }
 
         internal fun resolveEffortValue(effort: ReasoningEffort, supportedEfforts: List<String>): String? {

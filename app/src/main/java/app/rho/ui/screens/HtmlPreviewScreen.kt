@@ -9,6 +9,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -52,8 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.ui.components.prepareHtmlForPreview
 import app.rho.ui.components.rememberCodeDownloader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -70,12 +77,23 @@ fun HtmlPreviewScreen(
     var copied by remember { mutableStateOf(false) }
     var downloaded by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var pageReady by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBackInWeb by remember { mutableStateOf(false) }
+    var mountWebView by remember { mutableStateOf(false) }
 
-    val preparedHtml = remember(html) { prepareHtmlForPreview(html) }
+    val preparedHtml by produceState<String?>(initialValue = null, key1 = html) {
+        value = withContext(Dispatchers.Default) { prepareHtmlForPreview(html) }
+    }
     val surfaceArgb = MaterialTheme.colorScheme.surface.toArgb()
+
+    // Defer heavy WebView initialization until after the page slide-in animation completes
+    // so navigation feels instant with a smooth loading indicator.
+    LaunchedEffect(Unit) {
+        delay(280L)
+        mountWebView = true
+    }
 
     val downloadCode = rememberCodeDownloader { success, message ->
         if (success) downloaded = true
@@ -135,16 +153,19 @@ fun HtmlPreviewScreen(
                 actions = {
                     IconButton(
                         onClick = {
+                            val content = preparedHtml ?: return@IconButton
                             pageError = null
+                            pageReady = false
                             loadProgress = 0
                             webViewRef?.loadDataWithBaseURL(
                                 PREVIEW_BASE_URL,
-                                preparedHtml,
+                                content,
                                 "text/html",
                                 "UTF-8",
                                 null,
                             )
                         },
+                        enabled = preparedHtml != null,
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
@@ -187,71 +208,103 @@ fun HtmlPreviewScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            setBackgroundColor(surfaceArgb)
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                useWideViewPort = true
-                                loadWithOverviewMode = true
-                                builtInZoomControls = true
-                                displayZoomControls = false
-                                allowFileAccess = false
-                                allowContentAccess = false
-                                setSupportMultipleWindows(false)
-                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            }
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    loadProgress = newProgress
+                val content = preparedHtml
+                if (mountWebView && content != null) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setBackgroundColor(surfaceArgb)
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
+                                    builtInZoomControls = true
+                                    displayZoomControls = false
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    setSupportMultipleWindows(false)
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                 }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    loadProgress = 100
-                                    canGoBackInWeb = view?.canGoBack() == true
-                                }
-
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?,
-                                ) {
-                                    if (request?.isForMainFrame == true) {
-                                        pageError = error?.description?.toString() ?: "页面加载失败"
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        loadProgress = newProgress
+                                        if (newProgress >= 100) {
+                                            pageReady = true
+                                        }
                                     }
                                 }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        loadProgress = 100
+                                        pageReady = true
+                                        canGoBackInWeb = view?.canGoBack() == true
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            pageError = error?.description?.toString() ?: "页面加载失败"
+                                            pageReady = true
+                                        }
+                                    }
+                                }
+                                tag = content
+                                loadDataWithBaseURL(
+                                    PREVIEW_BASE_URL,
+                                    content,
+                                    "text/html",
+                                    "UTF-8",
+                                    null,
+                                )
+                                webViewRef = this
                             }
-                            tag = preparedHtml
-                            loadDataWithBaseURL(
-                                PREVIEW_BASE_URL,
-                                preparedHtml,
-                                "text/html",
-                                "UTF-8",
-                                null,
-                            )
-                            webViewRef = this
-                        }
-                    },
-                    update = { webView ->
-                        webView.setBackgroundColor(surfaceArgb)
-                        if (webView.tag != preparedHtml) {
-                            webView.tag = preparedHtml
-                            pageError = null
-                            loadProgress = 0
-                            webView.loadDataWithBaseURL(
-                                PREVIEW_BASE_URL,
-                                preparedHtml,
-                                "text/html",
-                                "UTF-8",
-                                null,
-                            )
-                        }
-                    },
-                )
+                        },
+                        update = { webView ->
+                            webView.setBackgroundColor(surfaceArgb)
+                            if (webView.tag != content) {
+                                webView.tag = content
+                                pageError = null
+                                pageReady = false
+                                loadProgress = 0
+                                webView.loadDataWithBaseURL(
+                                    PREVIEW_BASE_URL,
+                                    content,
+                                    "text/html",
+                                    "UTF-8",
+                                    null,
+                                )
+                            }
+                        },
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !pageReady && pageError == null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                        Text(
+                            text = "正在加载 HTML 预览…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
                 pageError?.let { err ->
                     Column(
@@ -268,11 +321,13 @@ fun HtmlPreviewScreen(
                         )
                         Button(
                             onClick = {
+                                val retryHtml = preparedHtml ?: return@Button
                                 pageError = null
+                                pageReady = false
                                 loadProgress = 0
                                 webViewRef?.loadDataWithBaseURL(
                                     PREVIEW_BASE_URL,
-                                    preparedHtml,
+                                    retryHtml,
                                     "text/html",
                                     "UTF-8",
                                     null,

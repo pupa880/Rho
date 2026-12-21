@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.rho.core.data.ModelTestResult
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
@@ -86,6 +87,13 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     private val _scrollToUserMessageId = MutableStateFlow<String?>(null)
     val scrollToUserMessageId: StateFlow<String?> = _scrollToUserMessageId.asStateFlow()
 
+    /** Set when entering an existing conversation from cold start or the drawer so it snaps to the last user turn at top. */
+    private val _pendingJumpToLastUserTurn = MutableStateFlow(_activeConversationId.value != null)
+    val pendingJumpToLastUserTurn: StateFlow<Boolean> = _pendingJumpToLastUserTurn.asStateFlow()
+
+    /** In-memory scroll positions preserved across screen navigation (e.g. HTML preview -> back). */
+    private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
+
     private var streamJob: Job? = null
 
     fun currentScreen(): RhoScreen = _screenStack.value.lastOrNull() ?: RhoScreen.Chat
@@ -117,6 +125,17 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     fun acknowledgeUserScroll() {
         _scrollToUserMessageId.value = null
     }
+
+    fun acknowledgeJumpToLastUserTurn() {
+        _pendingJumpToLastUserTurn.value = false
+    }
+
+    fun saveScrollPosition(conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) {
+        savedScrollPositions[conversationId] = firstVisibleItemIndex to firstVisibleItemScrollOffset
+    }
+
+    fun getSavedScrollPosition(conversationId: String?): Pair<Int, Int>? =
+        if (conversationId == null) null else savedScrollPositions[conversationId]
 
     fun selectedProviderAndModel(): Pair<ProviderConfig, ModelConfig>? {
         val conv = activeConversation.value
@@ -159,11 +178,14 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         // Reuse the single blank draft screen instead of inserting empty conversations into history.
         _activeConversationId.value = null
         _draftReasoningEffort.value = ReasoningEffort.AUTO
+        _pendingJumpToLastUserTurn.value = false
     }
 
     fun openConversation(conversationId: String) {
         stopStreaming()
+        savedScrollPositions.remove(conversationId)
         _activeConversationId.value = conversationId
+        _pendingJumpToLastUserTurn.value = true
     }
 
     fun renameConversation(conversationId: String, newTitle: String) {
@@ -202,6 +224,16 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun fetchModels(provider: ProviderConfig): Result<List<DiscoveredModel>> =
         repository.fetchModels(provider)
 
+    suspend fun testModel(provider: ProviderConfig, modelId: String): Result<ModelTestResult> {
+        val cleanedId = modelId.trim()
+        if (cleanedId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请先指定要测试的模型 ID"))
+        }
+        val model = provider.models.firstOrNull { it.id == cleanedId }
+            ?: ModelConfig(id = cleanedId, capabilities = lookupCapabilities(cleanedId) ?: ModelCapabilities())
+        return repository.testModel(provider, model)
+    }
+
     fun refreshModelRegistry() {
         if (_registryRefreshing.value) return
         viewModelScope.launch {
@@ -218,9 +250,8 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendMessage(rawText: String, attachments: List<Attachment>) {
-        val text = rawText.trim()
-        if (text.isEmpty() && attachments.isEmpty()) return
+    fun sendMessage(blocks: List<ContentBlock>, attachments: List<Attachment>) {
+        if (blocks.isEmpty() && attachments.isEmpty()) return
 
         val pair = selectedProviderAndModel()
         if (pair == null) {
@@ -236,14 +267,55 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
             selectedProviderId = provider.id,
             selectedModelId = model.id,
         )
-        val userMsg = ChatMessage.user(text = text, attachments = attachments)
+        val userMsg = ChatMessage(
+            role = MessageRole.USER,
+            blocks = blocks,
+            attachments = attachments,
+        )
         val updatedConv = baseConv.copy(
             messages = baseConv.messages + userMsg,
             updatedAt = System.currentTimeMillis(),
         )
         _activeConversationId.value = updatedConv.id
+        _pendingJumpToLastUserTurn.value = false
         repository.upsertConversation(updatedConv)
         _scrollToUserMessageId.value = userMsg.id
+        launchStreamForConversation(updatedConv, provider, model)
+    }
+
+    fun editAndResendMessage(
+        messageId: String,
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+    ) {
+        if (blocks.isEmpty() && attachments.isEmpty()) return
+        val conv = activeConversation.value ?: return
+        val idx = conv.messages.indexOfFirst { it.id == messageId }
+        if (idx < 0) return
+
+        val pair = selectedProviderAndModel()
+        if (pair == null) {
+            _statusBanner.value = "请先配置提供商和模型"
+            return
+        }
+        val (provider, model) = pair
+
+        stopStreaming()
+        val updatedUserMsg = ChatMessage(
+            role = MessageRole.USER,
+            blocks = blocks,
+            attachments = attachments,
+        )
+        val updatedConv = conv.copy(
+            messages = conv.messages.take(idx) + updatedUserMsg,
+            selectedProviderId = provider.id,
+            selectedModelId = model.id,
+            updatedAt = System.currentTimeMillis(),
+        )
+        savedScrollPositions.remove(updatedConv.id)
+        _pendingJumpToLastUserTurn.value = false
+        repository.upsertConversation(updatedConv)
+        _scrollToUserMessageId.value = updatedUserMsg.id
         launchStreamForConversation(updatedConv, provider, model)
     }
 
@@ -331,7 +403,9 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
                         when (blk) {
                             is ContentBlock.ThinkingBlock -> if (blk.isStreaming) blk.copy(isStreaming = false) else blk
                             is ContentBlock.ToolCallBlock -> if (blk.status == ToolCallStatus.RUNNING) blk.copy(status = ToolCallStatus.DONE) else blk
-                            is ContentBlock.TextBlock -> blk
+                            is ContentBlock.TextBlock,
+                            is ContentBlock.QuoteBlock,
+                            -> blk
                         }
                     }
                 } else {

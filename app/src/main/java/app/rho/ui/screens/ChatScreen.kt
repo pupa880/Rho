@@ -76,35 +76,57 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
+import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
+import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
@@ -112,13 +134,21 @@ import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.AttachmentPanel
+import app.rho.ui.components.ComposerQuote
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.MessageSegment
+import app.rho.ui.components.QuoteComposer
+import app.rho.ui.components.QuoteInterceptingClipboardManager
+import app.rho.ui.components.QuoteTextToolbar
+import app.rho.ui.components.QuoteVisualSpan
+import app.rho.ui.components.QuoteVisualTransformation
+import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.groupContentBlocks
 import app.rho.ui.components.rememberCodeDownloader
 import app.rho.ui.components.toAttachment
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,6 +161,11 @@ fun ChatScreen(
     streamingMessageId: String?,
     statusBanner: String?,
     scrollToUserMessageId: String?,
+    pendingJumpToLastUserTurn: Boolean = false,
+    savedScrollPosition: Pair<Int, Int>? = null,
+    onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit = { _, _, _ -> },
+    onAcknowledgeJumpToLastUserTurn: () -> Unit = {},
+    lookupCapabilities: (String) -> ModelCapabilities? = { null },
     onAcknowledgeUserScroll: () -> Unit,
     onDismissBanner: () -> Unit,
     onSelectModel: (ProviderConfig, ModelConfig) -> Unit,
@@ -139,7 +174,8 @@ fun ChatScreen(
     onOpenConversation: (String) -> Unit,
     onRenameConversation: (String, String) -> Unit,
     onDeleteConversation: (String) -> Unit,
-    onSendMessage: (String, List<Attachment>) -> Unit,
+    onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,
+    onEditAndResendMessage: (String, List<ContentBlock>, List<Attachment>) -> Unit,
     onRegenerateMessage: (String) -> Unit,
     onStopStreaming: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -150,24 +186,59 @@ fun ChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val listState = rememberLazyListState()
+    val activeConvId = activeConversation?.id
+    val listState = key(activeConvId) {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = if (!pendingJumpToLastUserTurn) savedScrollPosition?.first ?: 0 else 0,
+            initialFirstVisibleItemScrollOffset = if (!pendingJumpToLastUserTurn) savedScrollPosition?.second ?: 0 else 0,
+        )
+    }
+    val currentListState by rememberUpdatedState(listState)
+    val currentOnSaveScroll by rememberUpdatedState(onSaveScrollPosition)
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val inputFocusRequester = remember { FocusRequester() }
     val downloadCode = rememberCodeDownloader { _, message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
+    }
+
+    DisposableEffect(activeConvId) {
+        onDispose {
+            if (activeConvId != null) {
+                currentOnSaveScroll(
+                    activeConvId,
+                    currentListState.firstVisibleItemIndex,
+                    currentListState.firstVisibleItemScrollOffset,
+                )
+            }
+        }
     }
 
     val density = LocalDensity.current
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     val bottomOverlayHeightDp = with(density) { bottomOverlayHeightPx.toDp() }
+    var listViewportTopInWindow by remember { mutableFloatStateOf(0f) }
+    val listTopPaddingPx = with(density) { 12.dp.toPx() }
 
-    var inputText by remember { mutableStateOf("") }
+    var inputValue by remember { mutableStateOf(TextFieldValue("")) }
+    var composerQuotes by remember { mutableStateOf<List<ComposerQuote>>(emptyList()) }
+    var inputLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var savedDraftBeforeEdit by remember {
+        mutableStateOf<Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>?>(null)
+    }
+
     var showAttachmentPanel by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showEffortMenu by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     val selectedAttachments = remember { mutableStateListOf<Attachment>() }
+
+    LaunchedEffect(activeConvId) {
+        editingMessage = null
+        savedDraftBeforeEdit = null
+    }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -220,6 +291,7 @@ fun ChatScreen(
     // to compute exact bottom spacer S = max(0, H - T) immediately with zero animation lag.
     val messages = activeConversation?.messages.orEmpty()
     val lastUserIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.USER } }
+    val lastAssistantIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.ASSISTANT } }
     val lastUserMsgId = if (lastUserIndex >= 0) messages[lastUserIndex].id else null
     val turnItemHeightsPx = remember { mutableStateMapOf<String, Int>() }
 
@@ -228,7 +300,19 @@ fun ChatScreen(
         turnItemHeightsPx.keys.retainAll(validIds)
     }
 
-    // Snap newly sent user message bubble to top of viewport after the frame lays out the spacer;
+    // Jump directly to the last user message at the top when opening a conversation from the drawer / cold start.
+    LaunchedEffect(activeConvId, pendingJumpToLastUserTurn, messages.size) {
+        if (!pendingJumpToLastUserTurn) return@LaunchedEffect
+        if (lastUserIndex >= 0) {
+            withFrameNanos { }
+            listState.scrollToItem(index = lastUserIndex, scrollOffset = 0)
+            onAcknowledgeJumpToLastUserTurn()
+        } else if (messages.isNotEmpty()) {
+            onAcknowledgeJumpToLastUserTurn()
+        }
+    }
+
+    // Snap newly sent / edited user message bubble to top of viewport after the frame lays out the spacer;
     // never auto-scroll during streaming.
     LaunchedEffect(scrollToUserMessageId, messages.size) {
         val targetId = scrollToUserMessageId ?: return@LaunchedEffect
@@ -457,7 +541,11 @@ fun ChatScreen(
                             bottom = bottomOverlayHeightDp + 16.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coords ->
+                                listViewportTopInWindow = coords.positionInWindow().y
+                            },
                     ) {
                         itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
                             val isInLastTurn = lastUserIndex >= 0 && index >= lastUserIndex
@@ -477,14 +565,65 @@ fun ChatScreen(
                                     ),
                             ) {
                                 when (msg.role) {
-                                    MessageRole.USER -> UserBubbleItem(msg)
+                                    MessageRole.USER -> UserBubbleItem(
+                                        message = msg,
+                                        onClick = {
+                                            if (editingMessage == null) {
+                                                savedDraftBeforeEdit = Triple(
+                                                    inputValue,
+                                                    composerQuotes,
+                                                    selectedAttachments.toList(),
+                                                )
+                                            }
+                                            val restored = QuoteComposer.fromContentBlocks(msg.blocks)
+                                            inputValue = restored.value
+                                            composerQuotes = restored.quotes
+                                            selectedAttachments.clear()
+                                            selectedAttachments.addAll(msg.attachments)
+                                            editingMessage = msg
+                                            showAttachmentPanel = false
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                runCatching { inputFocusRequester.requestFocus() }
+                                                keyboard?.show()
+                                            }
+                                        },
+                                    )
                                     MessageRole.ASSISTANT -> {
-                                        val providerName = providers.firstOrNull { it.id == msg.providerId }?.name
+                                        val matchedProvider = providers.firstOrNull { it.id == msg.providerId }
+                                        val matchedModel = matchedProvider?.models?.firstOrNull { it.id == msg.modelId }
+                                        val contextWindow = matchedModel?.capabilities?.contextWindow
+                                            ?: msg.modelId?.let { lookupCapabilities(it)?.contextWindow }
                                         AssistantReplyItem(
                                             message = msg,
-                                            providerName = providerName,
+                                            providerName = matchedProvider?.name,
                                             isStreaming = msg.id == streamingMessageId,
+                                            isLastAssistant = index == lastAssistantIndex,
+                                            contextWindow = contextWindow,
+                                            onQuoteText = { quoted ->
+                                                val inserted = QuoteComposer.insertQuote(
+                                                    currentValue = inputValue,
+                                                    currentQuotes = composerQuotes,
+                                                    quotedText = quoted,
+                                                )
+                                                inputValue = inserted.value
+                                                composerQuotes = inserted.quotes
+                                                scope.launch {
+                                                    withFrameNanos { }
+                                                    runCatching { inputFocusRequester.requestFocus() }
+                                                    keyboard?.show()
+                                                }
+                                            },
                                             onRegenerate = { onRegenerateMessage(msg.id) },
+                                            onCollapseScrollToHeader = { headerTopY ->
+                                                val targetTopY = listViewportTopInWindow + listTopPaddingPx
+                                                val delta = headerTopY - targetTopY
+                                                if (delta < 0f) {
+                                                    scope.launch {
+                                                        listState.animateScrollBy(delta)
+                                                    }
+                                                }
+                                            },
                                             onPreviewHtml = onPreviewHtml,
                                             onDownloadCode = downloadCode,
                                         )
@@ -540,7 +679,66 @@ fun ChatScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
+                            editingMessage?.let { target ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "编辑消息",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = QuoteComposer.formatPreviewLine(
+                                                target.plainText.ifBlank { "（附件消息）" },
+                                                maxChars = 48,
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                val prev = savedDraftBeforeEdit
+                                                editingMessage = null
+                                                savedDraftBeforeEdit = null
+                                                if (prev != null) {
+                                                    inputValue = prev.first
+                                                    composerQuotes = prev.second
+                                                    selectedAttachments.clear()
+                                                    selectedAttachments.addAll(prev.third)
+                                                } else {
+                                                    inputValue = TextFieldValue("")
+                                                    composerQuotes = emptyList()
+                                                    selectedAttachments.clear()
+                                                }
+                                            },
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "取消编辑",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             if (selectedAttachments.isNotEmpty()) {
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -581,22 +779,82 @@ fun ChatScreen(
                                 }
                             }
 
+                            val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+                            val (transformedQuotePair, quoteVisualTransformation) = remember(
+                                inputValue.text,
+                                composerQuotes,
+                                quoteTextColor,
+                            ) {
+                                val pair = QuoteComposer.buildTransformed(
+                                    original = AnnotatedString(inputValue.text),
+                                    quotes = composerQuotes,
+                                    quoteTextColor = quoteTextColor,
+                                    quoteBackgroundColor = Color.Transparent,
+                                )
+                                pair to QuoteVisualTransformation(pair.first)
+                            }
+                            val quoteVisualSpans = transformedQuotePair.second
+
                             BasicTextField(
-                                value = inputText,
-                                onValueChange = { inputText = it },
+                                value = inputValue,
+                                onValueChange = { incoming ->
+                                    val reconciled = QuoteComposer.applyChange(
+                                        oldValue = inputValue,
+                                        newValue = incoming,
+                                        oldQuotes = composerQuotes,
+                                    )
+                                    inputValue = reconciled.value
+                                    composerQuotes = reconciled.quotes
+                                },
                                 minLines = 1,
                                 maxLines = 4,
+                                visualTransformation = quoteVisualTransformation,
+                                onTextLayout = { inputLayoutResult = it },
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.focusRequester(inputFocusRequester),
                                 decorationBox = { innerTextField ->
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            .drawBehind {
+                                                val layout = inputLayoutResult ?: return@drawBehind
+                                                val textLen = layout.layoutInput.text.length
+                                                val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                                                val hPad = 1.dp.toPx()
+                                                val vPad = 1.dp.toPx()
+                                                for (span in quoteVisualSpans) {
+                                                    if (span.transformedStart < 0 || span.transformedEnd <= span.transformedStart || span.transformedEnd > textLen) {
+                                                        continue
+                                                    }
+                                                    val startLine = layout.getLineForOffset(span.transformedStart)
+                                                    val endLine = layout.getLineForOffset(span.transformedEnd - 1)
+                                                    for (line in startLine..endLine) {
+                                                        val segStart = if (line == startLine) span.transformedStart else layout.getLineStart(line)
+                                                        val segEnd = if (line == endLine) span.transformedEnd - 1 else (layout.getLineEnd(line, true) - 1).coerceAtLeast(segStart)
+                                                        val firstBox = layout.getBoundingBox(segStart)
+                                                        val lastBox = layout.getBoundingBox(segEnd)
+                                                        val left = minOf(firstBox.left, lastBox.left) + hPad
+                                                        val right = maxOf(firstBox.right, lastBox.right) - hPad
+                                                        val top = layout.getLineTop(line) + vPad
+                                                        val bottom = layout.getLineBottom(line) - vPad
+                                                        if (right > left && bottom > top) {
+                                                            drawRoundRect(
+                                                                color = quoteBgColor,
+                                                                topLeft = Offset(left, top),
+                                                                size = Size(right - left, bottom - top),
+                                                                cornerRadius = corner,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
                                     ) {
-                                        if (inputText.isEmpty()) {
+                                        if (inputValue.text.isEmpty()) {
                                             Text(
                                                 text = if (selectedPair == null) "先配置提供商和模型…" else "输入消息…",
                                                 style = MaterialTheme.typography.bodyLarge,
@@ -608,7 +866,7 @@ fun ChatScreen(
                                 },
                             )
 
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -717,22 +975,30 @@ fun ChatScreen(
                                     }
                                 }
 
-                                val canSend = inputText.isNotBlank() || selectedAttachments.isNotEmpty()
+                                val canSend = inputValue.text.isNotBlank() || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
                                 FilledIconButton(
                                     onClick = {
-                                        if (isStreaming) {
+                                        if (isStreaming && editingMessage == null) {
                                             onStopStreaming()
                                         } else {
-                                            val text = inputText
+                                            val blocks = QuoteComposer.toContentBlocks(inputValue.text, composerQuotes)
                                             val atts = selectedAttachments.toList()
-                                            inputText = ""
+                                            val editTarget = editingMessage
+                                            inputValue = TextFieldValue("")
+                                            composerQuotes = emptyList()
                                             selectedAttachments.clear()
+                                            editingMessage = null
+                                            savedDraftBeforeEdit = null
                                             showAttachmentPanel = false
                                             keyboard?.hide()
-                                            onSendMessage(text, atts)
+                                            if (editTarget != null) {
+                                                onEditAndResendMessage(editTarget.id, blocks, atts)
+                                            } else {
+                                                onSendMessage(blocks, atts)
+                                            }
                                         }
                                     },
-                                    enabled = isStreaming || canSend,
+                                    enabled = (isStreaming && editingMessage == null) || canSend,
                                     colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -740,8 +1006,8 @@ fun ChatScreen(
                                     modifier = Modifier.size(38.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (isStreaming) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
-                                        contentDescription = if (isStreaming) "停止" else "发送",
+                                        imageVector = if (isStreaming && editingMessage == null) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                                        contentDescription = if (isStreaming && editingMessage == null) "停止" else "发送",
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -859,7 +1125,10 @@ private fun EmptyChatPlaceholder(
 }
 
 @Composable
-private fun UserBubbleItem(message: ChatMessage) {
+private fun UserBubbleItem(
+    message: ChatMessage,
+    onClick: () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
@@ -895,16 +1164,64 @@ private fun UserBubbleItem(message: ChatMessage) {
             }
         }
         Surface(
+            onClick = onClick,
             color = MaterialTheme.colorScheme.primaryContainer,
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
             modifier = Modifier.widthIn(max = 310.dp),
         ) {
-            Text(
-                text = message.plainText,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            )
+            val hasQuotes = message.blocks.any { it is ContentBlock.QuoteBlock }
+            if (!hasQuotes) {
+                Text(
+                    text = message.plainText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            } else {
+                val barColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.45f)
+                val quoteBg = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.08f)
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    message.blocks.forEach { block ->
+                        when (block) {
+                            is ContentBlock.TextBlock -> if (block.text.isNotEmpty()) {
+                                Text(
+                                    text = block.text,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            is ContentBlock.QuoteBlock -> {
+                                Surface(
+                                    color = quoteBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        text = QuoteComposer.formatPreviewLine(block.text, maxChars = 64),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .drawBehind {
+                                                drawLine(
+                                                    color = barColor,
+                                                    start = Offset(4.dp.toPx(), 4.dp.toPx()),
+                                                    end = Offset(4.dp.toPx(), size.height - 4.dp.toPx()),
+                                                    strokeWidth = 2.5.dp.toPx(),
+                                                )
+                                            }
+                                            .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -914,11 +1231,30 @@ private fun AssistantReplyItem(
     message: ChatMessage,
     providerName: String?,
     isStreaming: Boolean,
+    isLastAssistant: Boolean,
+    contextWindow: Int?,
+    onQuoteText: (String) -> Unit,
     onRegenerate: () -> Unit,
+    onCollapseScrollToHeader: (headerTopInWindowY: Float) -> Unit,
     onPreviewHtml: (html: String, title: String) -> Unit,
     onDownloadCode: (code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val realClipboard = LocalClipboardManager.current
+    val view = LocalView.current
+    val interceptingClipboard = remember(realClipboard) {
+        QuoteInterceptingClipboardManager(realClipboard) { quoted ->
+            onQuoteText(quoted)
+        }
+    }
+    val quoteToolbar = remember(view, interceptingClipboard) {
+        QuoteTextToolbar(view) { onCopyRequested ->
+            interceptingClipboard.captureVia(onCopyRequested)
+        }
+    }
+    DisposableEffect(quoteToolbar) {
+        onDispose { quoteToolbar.hide() }
+    }
+    var showUsagePopup by remember(message.id) { mutableStateOf(false) }
     val segments = remember(message.blocks, isStreaming) {
         groupContentBlocks(message.blocks, isStreaming)
     }
@@ -942,15 +1278,29 @@ private fun AssistantReplyItem(
             )
         }
 
-        // Ordered blocks without bubble: collapsible activity groups + streamed Markdown/LaTeX.
+        // Keep ActivityGroupCard outside SelectionContainer so clicking/collapsing thinking or tool calls
+        // never competes with text selection gestures or leaves a stuck selection magnifier.
         for (segment in segments) {
             when (segment) {
-                is MessageSegment.ActivityGroup -> ActivityGroupCard(group = segment)
-                is MessageSegment.Text -> MarkdownText(
-                    markdown = segment.block.text,
-                    onPreviewHtml = onPreviewHtml,
-                    onDownloadCode = onDownloadCode,
+                is MessageSegment.ActivityGroup -> ActivityGroupCard(
+                    group = segment,
+                    onCollapseScrollToHeader = { headerTopY ->
+                        quoteToolbar.hide()
+                        onCollapseScrollToHeader(headerTopY)
+                    },
                 )
+                is MessageSegment.Text -> CompositionLocalProvider(
+                    LocalClipboardManager provides interceptingClipboard,
+                    LocalTextToolbar provides quoteToolbar,
+                ) {
+                    SelectionContainer {
+                        MarkdownText(
+                            markdown = segment.block.text,
+                            onPreviewHtml = onPreviewHtml,
+                            onDownloadCode = onDownloadCode,
+                        )
+                    }
+                }
             }
         }
 
@@ -976,23 +1326,44 @@ private fun AssistantReplyItem(
             }
         }
 
-        // Footer (left -> right): token usage, copy icon, regenerate icon.
+        // Footer (left -> right): token usage (clickable for details), copy icon, regenerate icon.
         if (!isStreaming) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                val usageText = buildUsageLabel(message)
-                if (usageText.isNotEmpty()) {
-                    Text(
-                        text = usageText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        modifier = Modifier.padding(end = 6.dp),
+                val usageText = remember(message.usage, message.durationMs, isLastAssistant, contextWindow) {
+                    UsageFormatter.buildFooterLabel(
+                        message = message,
+                        isLastAssistant = isLastAssistant,
+                        contextWindow = contextWindow,
                     )
                 }
+                if (usageText.isNotEmpty()) {
+                    Box {
+                        Text(
+                            text = usageText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { showUsagePopup = true }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                        DropdownMenu(
+                            expanded = showUsagePopup,
+                            onDismissRequest = { showUsagePopup = false },
+                        ) {
+                            UsageDetailsContent(
+                                message = message,
+                                contextWindow = contextWindow,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                }
                 IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(message.plainText)) },
+                    onClick = { realClipboard.setText(AnnotatedString(message.plainText)) },
                     modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
@@ -1018,19 +1389,95 @@ private fun AssistantReplyItem(
     }
 }
 
-private fun buildUsageLabel(message: ChatMessage): String {
-    val parts = ArrayList<String>()
-    message.usage?.let { u ->
-        if (u.inputTokens != null || u.outputTokens != null) {
-            parts.add("↑${u.inputTokens ?: 0} ↓${u.outputTokens ?: 0}")
-        } else if (u.totalTokens != null) {
-            parts.add("${u.totalTokens} tok")
+@Composable
+private fun UsageDetailsContent(
+    message: ChatMessage,
+    contextWindow: Int?,
+) {
+    val usage = message.usage
+    val durationMs = message.durationMs?.takeIf { it > 0 }
+    Column(
+        modifier = Modifier
+            .widthIn(min = 216.dp, max = 288.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "用量详情",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (usage != null) {
+            usage.inputTokens?.let {
+                UsageDetailRow("输入 tokens", UsageFormatter.formatExact(it))
+            }
+            usage.cachedInputTokens?.takeIf { it > 0 }?.let {
+                UsageDetailRow("缓存命中", UsageFormatter.formatExact(it))
+            }
+            usage.cacheMissTokens?.takeIf { it > 0 }?.let {
+                UsageDetailRow("缓存未命中", UsageFormatter.formatExact(it))
+            }
+            usage.outputTokens?.let {
+                UsageDetailRow("输出 tokens", UsageFormatter.formatExact(it))
+            }
+            usage.reasoningTokens?.let {
+                UsageDetailRow("思考 tokens", UsageFormatter.formatExact(it))
+            }
+            usage.extraDetails.forEach { (key, value) ->
+                UsageDetailRow(UsageFormatter.extraDetailLabel(key), UsageFormatter.formatExact(value))
+            }
+            usage.effectiveTotalTokens?.let { total ->
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                UsageDetailRow(
+                    label = "总计 tokens",
+                    value = UsageFormatter.formatExact(total),
+                    emphasize = true,
+                )
+            }
+            if (contextWindow != null && contextWindow > 0) {
+                val occupied = usage.effectiveTotalTokens
+                if (occupied != null) {
+                    val pct = UsageFormatter.formatContextPercent(occupied, contextWindow)
+                    val ctxText = "$pct (${UsageFormatter.formatExact(occupied)} / ${UsageFormatter.formatContextWindow(contextWindow)})"
+                    UsageDetailRow("上下文占用", ctxText)
+                }
+            }
+        }
+        if (durationMs != null) {
+            UsageDetailRow("耗时", "${String.format(Locale.US, "%.2f", durationMs / 1000.0)}s")
+            usage?.outputTokens?.takeIf { it > 0 }?.let { out ->
+                val speed = out / (durationMs / 1000.0)
+                UsageDetailRow("生成速度", "${String.format(Locale.US, "%.1f", speed)} tok/s")
+            }
         }
     }
-    message.durationMs?.takeIf { it > 0 }?.let { ms ->
-        parts.add("${"%.1f".format(ms / 1000.0)}s")
+}
+
+@Composable
+private fun UsageDetailRow(
+    label: String,
+    value: String,
+    emphasize: Boolean = false,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (emphasize) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (emphasize) FontWeight.Medium else FontWeight.Normal,
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (emphasize) FontWeight.Medium else FontWeight.Normal,
+        )
     }
-    return parts.joinToString(" · ")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
