@@ -28,10 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -85,7 +85,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -198,10 +197,10 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val activeConvId = activeConversation?.id
-    val listState = key(activeConvId) {
-        rememberLazyListState(
-            initialFirstVisibleItemIndex = if (!pendingJumpToLastUserTurn) savedScrollPosition?.first ?: 0 else 0,
-            initialFirstVisibleItemScrollOffset = if (!pendingJumpToLastUserTurn) savedScrollPosition?.second ?: 0 else 0,
+    val listState = remember(activeConvId) {
+        LazyListState(
+            firstVisibleItemIndex = if (!pendingJumpToLastUserTurn) savedScrollPosition?.first ?: 0 else 0,
+            firstVisibleItemScrollOffset = if (!pendingJumpToLastUserTurn) savedScrollPosition?.second ?: 0 else 0,
         )
     }
     val currentListState by rememberUpdatedState(listState)
