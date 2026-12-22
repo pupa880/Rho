@@ -32,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
@@ -48,7 +50,10 @@ import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.OnboardingScreen
 import app.rho.ui.screens.ProviderEditorScreen
 import app.rho.ui.screens.ProvidersListScreen
+import app.rho.ui.screens.QuickJsSettingsScreen
+import app.rho.ui.screens.SettingsActions
 import app.rho.ui.screens.SettingsScreen
+import app.rho.ui.screens.SettingsUiState
 import app.rho.ui.screens.ToolsSettingsScreen
 import app.rho.ui.screens.WebProviderEditorScreen
 import app.rho.ui.screens.WebToolsSettingsScreen
@@ -97,6 +102,14 @@ class MainActivity : ComponentActivity() {
                     // Keep ChatScreen alive underneath pushed screens (CodeViewer, Settings, HtmlPreview, etc.)
                     // so returning back to Chat never re-composes LazyColumn/Markdown/LaTeX or loses scroll offset.
                     val overlayScreen = currentScreen.takeIf { it != RhoScreen.Chat && it != RhoScreen.Onboarding }
+                    val rootFocusManager = LocalFocusManager.current
+                    val rootKeyboard = LocalSoftwareKeyboardController.current
+                    LaunchedEffect(overlayScreen != null) {
+                        if (overlayScreen != null) {
+                            rootFocusManager.clearFocus(force = true)
+                            rootKeyboard?.hide()
+                        }
+                    }
                     val chatParallaxState = animateFloatAsState(
                         targetValue = if (overlayScreen != null) -0.125f else 0f,
                         animationSpec = tween(
@@ -192,6 +205,7 @@ private fun ChatRootHost(viewModel: RhoViewModel) {
     val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
     val connectorConfigs by viewModel.connectorConfigs.collectAsState()
     val streamingMessageId by viewModel.streamingMessageId.collectAsState()
+    val streamingMessageIds by viewModel.streamingMessageIds.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
     val pendingJumpToLastUserTurn by viewModel.pendingJumpToLastUserTurn.collectAsState()
@@ -219,12 +233,14 @@ private fun ChatRootHost(viewModel: RhoViewModel) {
             onSendMessage = viewModel::sendMessage,
             onEditAndResendMessage = viewModel::editAndResendMessage,
             onRegenerateMessage = viewModel::regenerateAssistantMessage,
+            onRetryCurrentRound = viewModel::retryCurrentRound,
             onSwitchBranch = viewModel::switchBranch,
             onStopStreaming = viewModel::stopStreaming,
             onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
             onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
             onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
+            onOpenQuickJsSettings = { viewModel.navigateTo(RhoScreen.QuickJsSettings) },
             onPreviewHtml = { html, title ->
                 viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title))
             },
@@ -249,6 +265,7 @@ private fun ChatRootHost(viewModel: RhoViewModel) {
         activeWebProviderId = settings.activeWebProviderId,
         selectedPair = selectedPair,
         streamingMessageId = streamingMessageId,
+        streamingConversationIds = streamingMessageIds.keys,
         statusBanner = statusBanner,
         scrollToUserMessageId = scrollToUserMessageId,
         pendingJumpToLastUserTurn = pendingJumpToLastUserTurn,
@@ -277,17 +294,26 @@ private fun OverlayScreenHost(
         RhoScreen.Settings -> {
             val settings by viewModel.settings.collectAsState()
             val providers by viewModel.providers.collectAsState()
+            val conversations by viewModel.conversations.collectAsState()
             SettingsScreen(
-                providerCount = providers.size,
-                themeMode = settings.themeMode,
-                defaultSaveDirUri = settings.defaultSaveDirUri,
-                defaultSaveDirName = settings.defaultSaveDirName,
-                onThemeModeChange = viewModel::setThemeMode,
-                onDefaultSaveDirChange = viewModel::setDefaultSaveDir,
-                onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
-                onOpenWebTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
-                onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
-                onBack = { viewModel.navigateBack() },
+                state = SettingsUiState(
+                    providerCount = providers.size,
+                    conversationCount = conversations.size,
+                    themeMode = settings.themeMode,
+                    defaultSaveDirUri = settings.defaultSaveDirUri,
+                    defaultSaveDirName = settings.defaultSaveDirName,
+                ),
+                actions = SettingsActions(
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onDefaultSaveDirChange = viewModel::setDefaultSaveDir,
+                    onExportBackup = viewModel::exportBackupToUri,
+                    onParseBackup = viewModel::parseBackupFromUri,
+                    onApplyBackup = viewModel::applyImportedBackup,
+                    onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                    onOpenWebTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                    onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
+                    onBack = { viewModel.navigateBack() },
+                ),
             )
         }
 
@@ -304,12 +330,23 @@ private fun OverlayScreenHost(
                 configuredWebProviderCount = configuredCount,
                 enabledConnectorCount = enabledConnectors,
                 totalConnectorCount = ConnectorId.entries.size,
+                quickJsConfig = settings.quickJsConfig,
                 onOpenCategory = { category ->
                     when (category) {
                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
                         ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)
+                        ToolCategory.SCRIPTING -> viewModel.navigateTo(RhoScreen.QuickJsSettings)
                     }
                 },
+                onBack = { viewModel.navigateBack() },
+            )
+        }
+
+        RhoScreen.QuickJsSettings -> {
+            val settings by viewModel.settings.collectAsState()
+            QuickJsSettingsScreen(
+                config = settings.quickJsConfig,
+                onSave = viewModel::updateQuickJsConfig,
                 onBack = { viewModel.navigateBack() },
             )
         }

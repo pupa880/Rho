@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ToolCategory
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
@@ -88,9 +90,11 @@ fun ToolsSettingsScreen(
     configuredWebProviderCount: Int,
     enabledConnectorCount: Int = 0,
     totalConnectorCount: Int = 0,
+    quickJsConfig: QuickJsConfig = QuickJsConfig(),
     onOpenCategory: (ToolCategory) -> Unit,
     onBack: () -> Unit,
 ) {
+    val normJs = remember(quickJsConfig) { quickJsConfig.normalized() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -120,6 +124,7 @@ fun ToolsSettingsScreen(
                         totalConnectorCount > 0 -> "内置 $totalConnectorCount 个连接器"
                         else -> "暂无可用连接器"
                     }
+                    ToolCategory.SCRIPTING -> "QuickJS · 默认超时 ${normJs.defaultTimeoutSeconds}s · 上限 ${normJs.maxExternalCalls} 次调用"
                 }
                 ListItem(
                     leadingContent = {
@@ -127,6 +132,7 @@ fun ToolsSettingsScreen(
                             imageVector = when (category) {
                                 ToolCategory.INTERNET -> Icons.Outlined.Language
                                 ToolCategory.CONNECTORS -> Icons.Outlined.Extension
+                                ToolCategory.SCRIPTING -> Icons.Outlined.Code
                             },
                             contentDescription = null,
                         )

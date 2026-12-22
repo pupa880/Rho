@@ -63,10 +63,12 @@ dependencies {
     implementation(libs.markdown.renderer.m3)
     implementation(libs.markdown.renderer.code)
     implementation(libs.highlights)
+    implementation(libs.quickjs.kt)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.quickjs.kt.jvm)
 }
 
 tasks.register<Exec>("syncBrandIcons") {

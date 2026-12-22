@@ -12,6 +12,7 @@ androidsvg = "1.4"
 jlatexmath = "0.2.0"
 markdownRenderer = "0.33.0"
 highlights = "1.0.0"
+quickjsKt = "1.0.5"
 junit = "4.13.2"
 
 [libraries]
@@ -35,6 +36,8 @@ jlatexmath = { group = "ru.noties", name = "jlatexmath-android", version.ref = "
 markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 markdown-renderer-code = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-code", version.ref = "markdownRenderer" }
 highlights = { group = "dev.snipme", name = "highlights", version.ref = "highlights" }
+quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt", version.ref = "quickjsKt" }
+quickjs-kt-jvm = { group = "io.github.dokar3", name = "quickjs-kt-jvm", version.ref = "quickjsKt" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

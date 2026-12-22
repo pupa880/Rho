@@ -15,6 +15,10 @@ enum class ToolCategory(
         label = "连接器",
         description = "通过统一虚拟 CLI 按需访问外部服务（如 B 站）",
     ),
+    SCRIPTING(
+        label = "脚本执行",
+        description = "在 QuickJS 沙箱中运行脚本，批量编排连接器与联网工具",
+    ),
 }
 
 @Serializable
@@ -35,6 +39,12 @@ enum class BuiltInToolId(
         label = "网页抓取",
         description = "读取指定 URL 的网页正文内容",
         category = ToolCategory.INTERNET,
+    ),
+    RUN_JS(
+        apiName = "run_js",
+        label = "脚本执行 (QuickJS)",
+        description = "运行沙箱 JavaScript，批量调用连接器与联网工具并本地过滤",
+        category = ToolCategory.SCRIPTING,
     );
 
     companion object {
@@ -54,12 +64,16 @@ fun effectiveEnabledToolsInCategory(
     enabledTools: Set<BuiltInToolId>,
     activeProvider: WebProviderConfig?,
 ): List<BuiltInToolId> {
+    if (category == ToolCategory.SCRIPTING) {
+        return BuiltInToolId.byCategory(category).filter { it in enabledTools }
+    }
     if (activeProvider == null || !activeProvider.isConfigured) return emptyList()
     return BuiltInToolId.byCategory(category).filter { tool ->
         if (tool !in enabledTools) return@filter false
         when (tool) {
             BuiltInToolId.WEB_SEARCH -> activeProvider.supportsSearch
             BuiltInToolId.WEB_FETCH -> activeProvider.supportsFetch
+            BuiltInToolId.RUN_JS -> true
         }
     }
 }
@@ -86,6 +100,54 @@ fun formatToolCategorySummary(
         }
     }
     ToolCategory.CONNECTORS -> "按会话显式启用"
+    ToolCategory.SCRIPTING -> if (BuiltInToolId.RUN_JS in enabledTools) {
+        "已启用 · 可桥接 CLI 与联网工具"
+    } else {
+        "未启用 · 支持批量检索与本地过滤"
+    }
+}
+
+/**
+ * User-configurable resource and safety limits for the QuickJS scripting sandbox (`run_js`).
+ */
+@Serializable
+data class QuickJsConfig(
+    /** Default execution timeout in seconds when the LLM omits `timeout_seconds`. */
+    val defaultTimeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
+    /** Upper bound for per-call `timeout_seconds` passed by the LLM. */
+    val maxTimeoutSeconds: Int = DEFAULT_MAX_TIMEOUT_SECONDS,
+    /** Maximum number of bridged external calls (`cli` / `web_search` / `web_fetch`) per script run. */
+    val maxExternalCalls: Int = DEFAULT_MAX_EXTERNAL_CALLS,
+    /** Optional minimum interval in milliseconds between consecutive bridged external calls (0 = no throttle). */
+    val callIntervalMs: Int = DEFAULT_CALL_INTERVAL_MS,
+    /** QuickJS runtime memory limit in MB. */
+    val memoryLimitMb: Int = DEFAULT_MEMORY_LIMIT_MB,
+    /** Maximum combined output size (console logs + return value) in KB. */
+    val maxOutputKb: Int = DEFAULT_MAX_OUTPUT_KB,
+) {
+    fun normalized(): QuickJsConfig {
+        val safeMaxTimeout = maxTimeoutSeconds.coerceIn(MIN_TIMEOUT_SECONDS, HARD_MAX_TIMEOUT_SECONDS)
+        val safeDefaultTimeout = defaultTimeoutSeconds.coerceIn(MIN_TIMEOUT_SECONDS, safeMaxTimeout)
+        return copy(
+            defaultTimeoutSeconds = safeDefaultTimeout,
+            maxTimeoutSeconds = safeMaxTimeout,
+            maxExternalCalls = maxExternalCalls.coerceIn(1, 1000),
+            callIntervalMs = callIntervalMs.coerceIn(0, 10_000),
+            memoryLimitMb = memoryLimitMb.coerceIn(16, 512),
+            maxOutputKb = maxOutputKb.coerceIn(4, 256),
+        )
+    }
+
+    companion object {
+        const val MIN_TIMEOUT_SECONDS: Int = 5
+        const val HARD_MAX_TIMEOUT_SECONDS: Int = 600
+        const val DEFAULT_TIMEOUT_SECONDS: Int = 90
+        const val DEFAULT_MAX_TIMEOUT_SECONDS: Int = 300
+        const val DEFAULT_MAX_EXTERNAL_CALLS: Int = 150
+        const val DEFAULT_CALL_INTERVAL_MS: Int = 0
+        const val DEFAULT_MEMORY_LIMIT_MB: Int = 128
+        const val DEFAULT_MAX_OUTPUT_KB: Int = 32
+    }
 }
 
 @Serializable
@@ -281,18 +343,35 @@ object BuiltInToolDefinitions {
         parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"The HTTP or HTTPS URL of the page to read."}},"required":["url"]}""",
     )
 
+    fun runJs(config: QuickJsConfig = QuickJsConfig()): ToolDefinition {
+        val norm = config.normalized()
+        return ToolDefinition(
+            name = BuiltInToolId.RUN_JS.apiName,
+            description = "Execute sandboxed JavaScript (ES2020+, QuickJS) with top-level `await` for batch searching, filtering, aggregation, and computation. " +
+                "Bridged async host interfaces: " +
+                "(1) `await cli(command)` -> `{ok, output, errorCode}` and `await cliJson(command)` -> `{ok, data, output, errorCode}` to invoke enabled virtual CLI connectors (e.g. `bili search \"...\" --json`, `bili video subtitle <BV> --json`); " +
+                "(2) `await web_search(query, count?)` -> `{ok, data, error}` for web search when enabled; " +
+                "(3) `await web_fetch(url)` -> `{ok, data, error}` for fetching web pages when enabled. " +
+                "Use `console.log(...)` or `return <value>` to output concise matched results. No filesystem, arbitrary network, or shell access.",
+            parametersJson = """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript code to execute in the QuickJS sandbox. Top-level await is supported; use console.log(...) or return to produce output."},"timeout_seconds":{"type":"integer","description":"Optional execution timeout in seconds (${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}, default ${norm.defaultTimeoutSeconds})."}},"required":["code"]}""",
+        )
+    }
+
     fun forEnabledTools(
         enabledTools: Set<BuiltInToolId>,
         activeProvider: WebProviderConfig?,
-    ): List<ToolDefinition> {
-        if (activeProvider == null || !activeProvider.isConfigured) return emptyList()
-        return buildList {
+        quickJsConfig: QuickJsConfig = QuickJsConfig(),
+    ): List<ToolDefinition> = buildList {
+        if (activeProvider != null && activeProvider.isConfigured) {
             if (BuiltInToolId.WEB_SEARCH in enabledTools && activeProvider.supportsSearch) {
                 add(WEB_SEARCH)
             }
             if (BuiltInToolId.WEB_FETCH in enabledTools && activeProvider.supportsFetch) {
                 add(WEB_FETCH)
             }
+        }
+        if (BuiltInToolId.RUN_JS in enabledTools) {
+            add(runJs(quickJsConfig))
         }
     }
 }

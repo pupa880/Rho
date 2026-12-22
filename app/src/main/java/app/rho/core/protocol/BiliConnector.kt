@@ -4,9 +4,6 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.CoreJson
 import kotlinx.serialization.encodeToString
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Bilibili virtual CLI connector (`bili`).
@@ -198,7 +195,7 @@ class BiliConnector(
             apiClient.searchUsers(query, page, limit, context.readCookie(), context.defaultUserAgent).fold(
                 onSuccess = { res ->
                     if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
-                    else CliResult.ok(formatSearchUsersOutput(res))
+                    else CliResult.ok(BiliCliFormatters.formatSearchUsersOutput(res))
                 },
                 onFailure = { mapApiError(it, "搜索 UP 主失败") },
             )
@@ -207,7 +204,7 @@ class BiliConnector(
             apiClient.searchVideos(query, page, limit, sort, context.readCookie(), context.defaultUserAgent).fold(
                 onSuccess = { res ->
                     if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
-                    else CliResult.ok(formatSearchOutput(res))
+                    else CliResult.ok(BiliCliFormatters.formatSearchOutput(res))
                 },
                 onFailure = { mapApiError(it, "搜索视频失败") },
             )
@@ -222,7 +219,7 @@ class BiliConnector(
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_POPULAR") }
 
-        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_POPULAR")
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_POPULAR\n  --json  返回视频数组 [{bvid, aid, title, author, mid, duration, play, pubdate}]")
         if (!context.hasPermission(PERM_POPULAR)) return denyPermission("热门视频")
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20)
@@ -233,7 +230,7 @@ class BiliConnector(
         return apiClient.getPopularVideos(page, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { items ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
-                else CliResult.ok(formatVideoListOutput("综合热门（第 $page 页，共 ${items.size} 条）", items, "bili popular --page ${page + 1}"))
+                else CliResult.ok(BiliCliFormatters.formatVideoListOutput("综合热门（第 $page 页，共 ${items.size} 条）", items, "bili popular --page ${page + 1}"))
             },
             onFailure = { mapApiError(it, "获取热门视频失败") },
         )
@@ -267,7 +264,7 @@ class BiliConnector(
         return apiClient.getVideoInfo(target, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { info ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(info))
-                else CliResult.ok(formatVideoInfoOutput(info))
+                else CliResult.ok(BiliCliFormatters.formatVideoInfoOutput(info))
             },
             onFailure = { mapApiError(it, "获取视频详情失败") },
         )
@@ -297,7 +294,7 @@ class BiliConnector(
         return apiClient.getVideoSubtitles(target, part, lang, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { sub ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(sub))
-                else CliResult.ok(formatSubtitleOutput(sub, offset, limit, withTimestamps))
+                else CliResult.ok(BiliCliFormatters.formatSubtitleOutput(sub, offset, limit, withTimestamps))
             },
             onFailure = { mapApiError(it, "获取字幕失败") },
         )
@@ -310,7 +307,7 @@ class BiliConnector(
             shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_VIDEO_COMMENTS") }
-        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_VIDEO_COMMENTS")
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_VIDEO_COMMENTS\n  --json  返回 {bvid, title, page, totalCount, sort, items: [{rpid, author, mid, message, like, replyCount, topReplies}]}")
         if (!context.hasPermission(PERM_VIDEO_COMMENTS)) return denyPermission("视频评论")
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少视频标识。\n用法：$USAGE_VIDEO_COMMENTS")
@@ -324,7 +321,7 @@ class BiliConnector(
         return apiClient.getVideoComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { res ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
-                else CliResult.ok(formatCommentsOutput(res))
+                else CliResult.ok(BiliCliFormatters.formatCommentsOutput(res))
             },
             onFailure = { mapApiError(it, "获取视频评论失败") },
         )
@@ -337,7 +334,7 @@ class BiliConnector(
             shortAliases = mapOf("p" to "part", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_VIDEO_DANMAKU") }
-        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_VIDEO_DANMAKU")
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_VIDEO_DANMAKU\n  --json  返回 {bvid, title, part, totalCount, items: [{timeSec, text}]}")
         if (!context.hasPermission(PERM_VIDEO_DANMAKU)) return denyPermission("视频弹幕")
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少视频标识。\n用法：$USAGE_VIDEO_DANMAKU")
@@ -350,7 +347,7 @@ class BiliConnector(
         return apiClient.getVideoDanmaku(target, part, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { res ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
-                else CliResult.ok(formatDanmakuOutput(res))
+                else CliResult.ok(BiliCliFormatters.formatDanmakuOutput(res))
             },
             onFailure = { mapApiError(it, "获取视频弹幕失败") },
         )
@@ -374,7 +371,7 @@ class BiliConnector(
     private suspend fun handleUserInfo(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(args, emptySet(), booleanFlags = setOf("help", "h", "json"))
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_USER_INFO") }
-        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_INFO")
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_INFO\n  --json  返回 {mid, name, sign, level, follower, following, archiveCount, officialTitle}")
         if (!context.hasPermission(PERM_USER_INFO)) return denyPermission("UP 主主页")
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少 UP 主 UID 或主页链接。\n用法：$USAGE_USER_INFO")
@@ -385,7 +382,7 @@ class BiliConnector(
                 else CliResult.ok(buildString {
                     appendLine("UP主：${u.name} (mid:${u.mid}) | Lv${u.level}")
                     if (u.officialTitle.isNotBlank()) appendLine("认证：${u.officialTitle}")
-                    appendLine("粉丝：${formatCount(u.follower)} | 关注：${formatCount(u.following)}" + if (u.archiveCount > 0) " | 投稿：${u.archiveCount}" else "")
+                    appendLine("粉丝：${BiliCliFormatters.formatCount(u.follower)} | 关注：${BiliCliFormatters.formatCount(u.following)}" + if (u.archiveCount > 0) " | 投稿：${u.archiveCount}" else "")
                     if (u.sign.isNotBlank()) appendLine("签名：${u.sign}")
                     append("提示：查看投稿 -> bili user videos ${u.mid}")
                 })
@@ -401,7 +398,7 @@ class BiliConnector(
             shortAliases = mapOf("p" to "page", "n" to "limit", "s" to "sort"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_USER_VIDEOS") }
-        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_VIDEOS")
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_VIDEOS\n  --json  返回 {mid, page, totalCount, items: [{bvid, title, length, play, comment, created}]}")
         if (!context.hasPermission(PERM_USER_VIDEOS)) return denyPermission("UP 主投稿")
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少 UP 主 UID 或主页链接。\n用法：$USAGE_USER_VIDEOS")
@@ -421,7 +418,7 @@ class BiliConnector(
                     } else {
                         appendLine("UP主 mid:${res.mid} 投稿（第 ${res.page} 页，共 ${res.totalCount} 个，显示 ${res.items.size} 条）：")
                         res.items.forEachIndexed { idx, v ->
-                            appendLine("${idx + 1}. [${v.bvid}] ${v.title} | ${v.length} | ${formatCount(v.play)}播放 | ${formatUnixDate(v.created)}")
+                            appendLine("${idx + 1}. [${v.bvid}] ${v.title} | ${v.length} | ${BiliCliFormatters.formatCount(v.play)}播放 | ${BiliCliFormatters.formatUnixDate(v.created)}")
                         }
                         append("提示：查看详情 -> bili video info <BV号>；翻页 -> --page ${res.page + 1}")
                     }
@@ -481,7 +478,7 @@ class BiliConnector(
             shortAliases = mapOf("n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        if (parsed.wantsHelp) return CliResult.ok("用法：bili me history [--limit 20] [--json]")
+        if (parsed.wantsHelp) return CliResult.ok("用法：bili me history [--limit 20] [--json]\n  --json  返回数组 [{bvid, title, author, progressSec, durationSec, viewAt}]")
         if (!context.hasPermission(PERM_ME_HISTORY)) return denyPermission("观看历史")
         val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
@@ -493,8 +490,8 @@ class BiliConnector(
                 else CliResult.ok(buildString {
                     appendLine("最近观看历史（${items.size} 条）：")
                     items.forEachIndexed { idx, h ->
-                        val prog = if (h.progressSec < 0) "已看完" else "${formatDurationSec(h.progressSec)}/${formatDurationSec(h.durationSec)}"
-                        appendLine("${idx + 1}. [${h.bvid}] ${h.title} | UP: ${h.author} | $prog | ${formatUnixDate(h.viewAt)}")
+                        val prog = if (h.progressSec < 0) "已看完" else "${BiliCliFormatters.formatDurationSec(h.progressSec)}/${BiliCliFormatters.formatDurationSec(h.durationSec)}"
+                        appendLine("${idx + 1}. [${h.bvid}] ${h.title} | UP: ${h.author} | $prog | ${BiliCliFormatters.formatUnixDate(h.viewAt)}")
                     }
                     append("提示：查看详情 -> bili video info <BV号>")
                 })
@@ -510,7 +507,7 @@ class BiliConnector(
             shortAliases = mapOf("p" to "page", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        if (parsed.wantsHelp) return CliResult.ok("用法：bili me favorites [folder_id] [--page 1] [--limit 20] [--json]")
+        if (parsed.wantsHelp) return CliResult.ok("用法：bili me favorites [folder_id] [--page 1] [--limit 20] [--json]\n  --json  不传 folder_id 返回 [{id, title, mediaCount}]；传 folder_id 返回 {folderTitle, folderId, page, totalCount, items: [{bvid, title, upperName, durationSec, play}]}")
         if (!context.hasPermission(PERM_ME_FAVORITES)) return denyPermission("收藏夹")
 
         val folderIdArg = parsed.positionals.firstOrNull()?.trim()
@@ -544,7 +541,7 @@ class BiliConnector(
                 else CliResult.ok(buildString {
                     appendLine("收藏夹「${res.folderTitle}」（id:${res.folderId}，第 ${res.page} 页，共 ${res.totalCount} 条）：")
                     res.items.forEachIndexed { idx, item ->
-                        appendLine("${idx + 1}. [${item.bvid}] ${item.title} | UP: ${item.upperName} | ${formatDurationSec(item.durationSec)} | ${formatCount(item.play)}播放")
+                        appendLine("${idx + 1}. [${item.bvid}] ${item.title} | UP: ${item.upperName} | ${BiliCliFormatters.formatDurationSec(item.durationSec)} | ${BiliCliFormatters.formatCount(item.play)}播放")
                     }
                     if (res.items.isNotEmpty()) {
                         append("提示：查看详情 -> bili video info <BV号>；翻页 -> --page ${res.page + 1}")
@@ -626,130 +623,6 @@ class BiliConnector(
         append("  favorites [folder_id] [--page 1] [--json]        [${stateTag(context, PERM_ME_FAVORITES, true)}] 收藏夹列表/内容")
     }
 
-    private fun formatSearchOutput(res: BiliSearchResult): String {
-        if (res.items.isEmpty()) return "未找到与「${res.query}」相关的视频（第 ${res.page} 页）。"
-        return formatVideoListOutput(
-            header = "搜索「${res.query}」（第 ${res.page} 页，共约 ${res.totalResults} 条，显示 ${res.items.size} 条）",
-            items = res.items,
-            nextHint = "--page ${res.page + 1}",
-        )
-    }
-
-    private fun formatVideoListOutput(header: String, items: List<BiliSearchVideoItem>, nextHint: String): String =
-        buildString {
-            appendLine("$header：")
-            items.forEachIndexed { idx, item ->
-                appendLine(
-                    "${idx + 1}. [${item.bvid}] ${item.title} | UP: ${item.author} (mid:${item.mid}) | ${item.duration} | ${formatCount(item.play)}播放 | ${formatUnixDate(item.pubdate)}"
-                )
-            }
-            append("提示：查看详情 -> bili video info <BV号>；翻页 -> $nextHint")
-        }
-
-    private fun formatSearchUsersOutput(res: BiliSearchUserResult): String {
-        if (res.items.isEmpty()) return "未找到与「${res.query}」相关的 UP 主（第 ${res.page} 页）。"
-        return buildString {
-            appendLine("搜索 UP 主「${res.query}」（第 ${res.page} 页，共约 ${res.totalResults} 个，显示 ${res.items.size} 个）：")
-            res.items.forEachIndexed { idx, u ->
-                val sign = if (u.sign.isNotBlank()) " | ${u.sign.take(40)}" else ""
-                appendLine("${idx + 1}. [mid:${u.mid}] ${u.uname} | ${formatCount(u.fans)}粉丝 | ${u.videos}投稿 | Lv${u.level}$sign")
-            }
-            append("提示：查看主页 -> bili user info <mid>；查看投稿 -> bili user videos <mid>")
-        }
-    }
-
-    private fun formatVideoInfoOutput(info: BiliVideoInfo): String = buildString {
-        appendLine("标题：${info.title}")
-        appendLine("标识：${info.bvid} (av${info.aid})")
-        appendLine("UP主：${info.ownerName} (mid:${info.ownerMid})")
-        if (info.tname.isNotBlank()) appendLine("分区：${info.tname}")
-        appendLine("发布：${formatUnixDate(info.pubdate)} | 时长：${formatDurationSec(info.durationSec)}")
-        appendLine(
-            "数据：${formatCount(info.view)}播放 · ${formatCount(info.like)}点赞 · " +
-                "${formatCount(info.coin)}投币 · ${formatCount(info.favorite)}收藏 · " +
-                "${formatCount(info.danmaku)}弹幕 · ${formatCount(info.reply)}评论"
-        )
-        if (info.desc.isNotBlank()) {
-            val descPreview = if (info.desc.length > 600) info.desc.take(600) + "…" else info.desc
-            appendLine("简介：$descPreview")
-        }
-        if (info.pages.size > 1) {
-            appendLine("分P（共 ${info.pages.size} P）：")
-            info.pages.take(20).forEach { p ->
-                appendLine("  P${p.page}: ${p.partTitle} (${formatDurationSec(p.durationSec)})")
-            }
-            if (info.pages.size > 20) appendLine("  ...其余 ${info.pages.size - 20} P 已省略")
-        }
-        append("提示：字幕 -> bili video subtitle ${info.bvid}；评论 -> bili video comments ${info.bvid}")
-    }
-
-    private fun formatSubtitleOutput(sub: BiliSubtitleResult, offset: Int, limit: Int, withTimestamps: Boolean): String {
-        val fullText = if (withTimestamps) {
-            sub.lines.joinToString("\n") { "[${formatDurationSec(it.fromSec.toInt())}] ${it.content}" }
-        } else {
-            sub.lines.joinToString("\n") { it.content }
-        }
-        val totalLen = fullText.length
-        val safeOffset = offset.coerceIn(0, totalLen)
-        val safeEnd = (safeOffset + limit).coerceAtMost(totalLen)
-        val slice = fullText.substring(safeOffset, safeEnd)
-        val langsNote = if (sub.availableLangs.size > 1) " | 可选语言: ${sub.availableLangs.joinToString(", ")}" else ""
-        return buildString {
-            appendLine("字幕：${sub.title} [${sub.bvid} P${sub.part}] (${sub.langDoc.ifBlank { sub.lang }}$langsNote)")
-            appendLine("字符范围：$safeOffset..$safeEnd / $totalLen")
-            appendLine(slice)
-            if (safeEnd < totalLen) {
-                val tsFlag = if (withTimestamps) " --timestamps" else ""
-                append("[未完，继续读取：bili video subtitle ${sub.bvid} --part ${sub.part} --offset $safeEnd --limit $limit$tsFlag]")
-            }
-        }
-    }
-
-    private fun formatCommentsOutput(res: BiliCommentResult): String {
-        if (res.items.isEmpty()) return "该视频暂无评论（第 ${res.page} 页）。"
-        return buildString {
-            appendLine("评论：${res.title} [${res.bvid}]（${if (res.sort == "new") "最新" else "热门"} · 第 ${res.page} 页，共约 ${res.totalCount} 条）：")
-            res.items.forEachIndexed { idx, c ->
-                val text = c.message.replace('\n', ' ').take(220)
-                appendLine("${idx + 1}. ${c.author} (👍${formatCount(c.like)}, ${c.replyCount}回复)：$text")
-                c.topReplies.forEach { sub ->
-                    appendLine("   ↳ ${sub.replace('\n', ' ').take(120)}")
-                }
-            }
-            append("提示：翻页 -> bili video comments ${res.bvid} --sort ${res.sort} --page ${res.page + 1}")
-        }
-    }
-
-    private fun formatDanmakuOutput(res: BiliDanmakuResult): String {
-        if (res.items.isEmpty()) return "该视频（P${res.part}）暂无弹幕。"
-        return buildString {
-            appendLine("弹幕：${res.title} [${res.bvid} P${res.part}]（共 ${res.totalCount} 条，按时间展示前 ${res.items.size} 条）：")
-            res.items.forEach { d ->
-                appendLine("[${formatDurationSec(d.timeSec.toInt())}] ${d.text}")
-            }
-        }
-    }
-
-    private fun formatCount(n: Long): String = when {
-        n >= 100_000_000L -> String.format(Locale.US, "%.1f亿", n / 100_000_000.0)
-        n >= 10_000L -> String.format(Locale.US, "%.1f万", n / 10_000.0)
-        else -> n.toString()
-    }
-
-    private fun formatDurationSec(totalSec: Int): String {
-        val s = totalSec.coerceAtLeast(0)
-        val h = s / 3600
-        val m = (s % 3600) / 60
-        val sec = s % 60
-        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
-        else String.format(Locale.US, "%02d:%02d", m, sec)
-    }
-
-    private fun formatUnixDate(unixSec: Long): String {
-        if (unixSec <= 0L) return "未知日期"
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(unixSec * 1000L))
-    }
-
     companion object {
         const val GROUP_DISCOVER = "discover"
         const val GROUP_VIDEO = "video"
@@ -783,11 +656,11 @@ class BiliConnector(
   --page, -p    页码（默认 1）
   --limit, -n   每页条数（1-30，默认 10）
   --sort, -s    视频排序：default | pubdate | click | dm
-  --json        输出结构化 JSON"""
+  --json        输出结构化 JSON：{query, page, totalResults, items: [{bvid, title, author, mid, duration, play, pubdate} | {mid, uname, fans, videos}]}"""
 
         private const val HELP_VIDEO_INFO = """用法：$USAGE_VIDEO_INFO
 支持 BV 号、av 号、bilibili.com/video/... 链接与 b23.tv 短链。
-  --json        输出结构化 JSON"""
+  --json        输出结构化 JSON：{bvid, aid, title, ownerName, ownerMid, durationSec, desc, view, like, pages: [{page, cid, partTitle, durationSec}]}"""
 
         private const val HELP_VIDEO_SUBTITLE = """用法：$USAGE_VIDEO_SUBTITLE
 支持 BV 号、av 号、bilibili.com/video/... 链接与 b23.tv 短链。
@@ -796,6 +669,6 @@ class BiliConnector(
   --offset, -o      起始字符偏移（默认 0）
   --limit, -n       单次返回最大字符数（默认 4000）
   --timestamps, --ts 附带时间戳
-  --json            输出结构化 JSON"""
+  --json            输出结构化 JSON：{bvid, title, part, lang, availableLangs, lines: [{fromSec, toSec, content}]}（含完整字幕）"""
     }
 }

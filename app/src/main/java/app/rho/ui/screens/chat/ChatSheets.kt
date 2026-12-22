@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
@@ -45,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -164,24 +166,35 @@ internal fun ModelSwitchBottomSheet(
     }
 }
 
+@Immutable
+internal data class ToolsSheetState(
+    val enabledTools: Set<BuiltInToolId>,
+    val configuredProviders: List<WebProviderConfig>,
+    val activeProvider: WebProviderConfig?,
+    val enabledConnectors: Set<ConnectorId> = emptySet(),
+    val connectorConfigs: Map<ConnectorId, ConnectorConfig> = emptyMap(),
+)
+
+@Immutable
+internal data class ToolsSheetActions(
+    val onToggleTool: (BuiltInToolId) -> Unit,
+    val onSelectProvider: (String?) -> Unit,
+    val onManageProviders: () -> Unit,
+    val onToggleConnector: (ConnectorId) -> Unit = {},
+    val onManageConnectors: () -> Unit = {},
+    val onManageQuickJs: () -> Unit = {},
+    val onDismiss: () -> Unit,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ToolsQuickSheet(
-    enabledTools: Set<BuiltInToolId>,
-    configuredProviders: List<WebProviderConfig>,
-    activeProvider: WebProviderConfig?,
-    enabledConnectors: Set<ConnectorId> = emptySet(),
-    connectorConfigs: Map<ConnectorId, ConnectorConfig> = emptyMap(),
-    onToggleTool: (BuiltInToolId) -> Unit,
-    onSelectProvider: (String?) -> Unit,
-    onManageProviders: () -> Unit,
-    onToggleConnector: (ConnectorId) -> Unit = {},
-    onManageConnectors: () -> Unit = {},
-    onDismiss: () -> Unit,
+    state: ToolsSheetState,
+    actions: ToolsSheetActions,
 ) {
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = actions.onDismiss) {
         AnimatedContent(
             targetState = selectedCategory,
             transitionSpec = {
@@ -196,31 +209,23 @@ internal fun ToolsQuickSheet(
             label = "tools_sheet_level",
         ) { category ->
             when (category) {
-                null -> ToolsCategoryListContent(
-                    enabledTools = enabledTools,
-                    configuredProviders = configuredProviders,
-                    activeProvider = activeProvider,
-                    enabledConnectors = enabledConnectors,
-                    connectorConfigs = connectorConfigs,
+                null, ToolCategory.SCRIPTING -> ToolsCategoryListContent(
+                    state = state,
                     onSelectCategory = { selectedCategory = it },
+                    onToggleQuickJs = { actions.onToggleTool(BuiltInToolId.RUN_JS) },
+                    onManageQuickJs = actions.onManageQuickJs,
                 )
 
                 ToolCategory.INTERNET -> InternetToolsDetailContent(
-                    enabledTools = enabledTools,
-                    configuredProviders = configuredProviders,
-                    activeProvider = activeProvider,
+                    state = state,
+                    actions = actions,
                     onBack = { selectedCategory = null },
-                    onToggleTool = onToggleTool,
-                    onSelectProvider = onSelectProvider,
-                    onManageProviders = onManageProviders,
                 )
 
                 ToolCategory.CONNECTORS -> ConnectorsToolsDetailContent(
-                    enabledConnectors = enabledConnectors,
-                    connectorConfigs = connectorConfigs,
+                    state = state,
+                    actions = actions,
                     onBack = { selectedCategory = null },
-                    onToggleConnector = onToggleConnector,
-                    onManageConnectors = onManageConnectors,
                 )
             }
         }
@@ -229,13 +234,16 @@ internal fun ToolsQuickSheet(
 
 @Composable
 private fun ToolsCategoryListContent(
-    enabledTools: Set<BuiltInToolId>,
-    configuredProviders: List<WebProviderConfig>,
-    activeProvider: WebProviderConfig?,
-    enabledConnectors: Set<ConnectorId>,
-    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    state: ToolsSheetState,
     onSelectCategory: (ToolCategory) -> Unit,
+    onToggleQuickJs: () -> Unit,
+    onManageQuickJs: () -> Unit,
 ) {
+    val enabledTools = state.enabledTools
+    val configuredProviders = state.configuredProviders
+    val activeProvider = state.activeProvider
+    val enabledConnectors = state.enabledConnectors
+    val connectorConfigs = state.connectorConfigs
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -246,6 +254,69 @@ private fun ToolsCategoryListContent(
         Text("工具", style = MaterialTheme.typography.titleMedium)
 
         for (category in ToolCategory.entries) {
+            if (category == ToolCategory.SCRIPTING) {
+                val isEnabled = BuiltInToolId.RUN_JS in enabledTools
+                val summary = formatToolCategorySummary(
+                    category = category,
+                    enabledTools = enabledTools,
+                    activeProvider = activeProvider,
+                    hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                )
+                Surface(
+                    onClick = onToggleQuickJs,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Code,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = if (isEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(BuiltInToolId.RUN_JS.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = onManageQuickJs,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "配置脚本限制",
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = isEnabled,
+                            onCheckedChange = { onToggleQuickJs() },
+                        )
+                    }
+                }
+                continue
+            }
+
             val summary = when (category) {
                 ToolCategory.INTERNET -> formatToolCategorySummary(
                     category = category,
@@ -257,6 +328,7 @@ private fun ToolsCategoryListContent(
                     enabledConnectors = enabledConnectors,
                     connectorConfigs = connectorConfigs,
                 )
+                ToolCategory.SCRIPTING -> ""
             }
             val isHighlighted = summary.startsWith("已启用")
             Surface(
@@ -274,6 +346,7 @@ private fun ToolsCategoryListContent(
                         imageVector = when (category) {
                             ToolCategory.INTERNET -> Icons.Outlined.Language
                             ToolCategory.CONNECTORS -> Icons.Outlined.Extension
+                            ToolCategory.SCRIPTING -> Icons.Outlined.Code
                         },
                         contentDescription = null,
                         modifier = Modifier.size(22.dp),
@@ -311,14 +384,16 @@ private fun ToolsCategoryListContent(
 
 @Composable
 private fun InternetToolsDetailContent(
-    enabledTools: Set<BuiltInToolId>,
-    configuredProviders: List<WebProviderConfig>,
-    activeProvider: WebProviderConfig?,
+    state: ToolsSheetState,
+    actions: ToolsSheetActions,
     onBack: () -> Unit,
-    onToggleTool: (BuiltInToolId) -> Unit,
-    onSelectProvider: (String?) -> Unit,
-    onManageProviders: () -> Unit,
 ) {
+    val enabledTools = state.enabledTools
+    val configuredProviders = state.configuredProviders
+    val activeProvider = state.activeProvider
+    val onToggleTool = actions.onToggleTool
+    val onSelectProvider = actions.onSelectProvider
+    val onManageProviders = actions.onManageProviders
     val fetchSupported = activeProvider?.supportsFetch != false
     Column(
         modifier = Modifier
@@ -497,12 +572,14 @@ private fun InternetToolsDetailContent(
 
 @Composable
 private fun ConnectorsToolsDetailContent(
-    enabledConnectors: Set<ConnectorId>,
-    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    state: ToolsSheetState,
+    actions: ToolsSheetActions,
     onBack: () -> Unit,
-    onToggleConnector: (ConnectorId) -> Unit,
-    onManageConnectors: () -> Unit,
 ) {
+    val enabledConnectors = state.enabledConnectors
+    val connectorConfigs = state.connectorConfigs
+    val onToggleConnector = actions.onToggleConnector
+    val onManageConnectors = actions.onManageConnectors
     Column(
         modifier = Modifier
             .fillMaxWidth()

@@ -1,6 +1,9 @@
 package app.rho.core.data
 
 import app.rho.core.model.AppSettings
+import app.rho.core.model.BackupImportMode
+import app.rho.core.model.BackupImportSummary
+import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
@@ -11,6 +14,7 @@ import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.RhoBackupData
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolDefinition
 import app.rho.core.model.WebFetchResponse
@@ -29,6 +33,7 @@ import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
+import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
@@ -61,6 +66,15 @@ data class ExecutedToolResult(
     val protocolResult: ToolCallExecutionResult,
     val isError: Boolean,
     val displayResult: String,
+)
+
+data class StreamReplyOptions(
+    val attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
+    val tools: List<ToolDefinition> = emptyList(),
+    val toolExchanges: List<ToolLoopExchange> = emptyList(),
+    val systemPromptOverride: String? = null,
+    val previousResponseIdOverride: String? = null,
+    val forceStateless: Boolean = false,
 )
 
 /**
@@ -230,15 +244,38 @@ class RhoRepository(
 
     suspend fun executeBuiltInTool(
         invocation: ToolCallInvocation,
+        enabledTools: Set<BuiltInToolId> = emptySet(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
+        onProgress: ((String) -> Unit)? = null,
     ): ExecutedToolResult =
         toolExecutor.execute(
             invocation = invocation,
             activeWebProvider = activeWebProvider(),
             defaultUserAgent = _settings.value.defaultUserAgent,
+            enabledTools = enabledTools,
             enabledConnectors = enabledConnectors,
             connectorContextFor = ::connectorContextFor,
+            quickJsConfig = _settings.value.quickJsConfig,
+            onProgress = onProgress,
         )
+
+    fun buildQuickJsSystemPrompt(
+        enabledTools: Set<BuiltInToolId>,
+        enabledConnectors: Set<ConnectorId>,
+    ): String {
+        if (BuiltInToolId.RUN_JS !in enabledTools) return ""
+        val activeWeb = activeWebProvider()
+        val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
+            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsSearch
+        val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
+            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsFetch
+        return QuickJsRunner.buildSystemPromptSection(
+            config = _settings.value.quickJsConfig,
+            enabledConnectors = enabledConnectors,
+            webSearchEnabled = webSearchEnabled,
+            webFetchEnabled = webFetchEnabled,
+        )
+    }
 
     fun permissionsForConnector(id: ConnectorId): List<ConnectorPermission> =
         cliRouter.connectorFor(id)?.permissions.orEmpty()
@@ -437,20 +474,133 @@ class RhoRepository(
         return provider to model
     }
 
+    fun exportBackupJson(): String {
+        val snapshot = RhoBackupData(
+            version = RhoBackupData.CURRENT_VERSION,
+            exportedAt = System.currentTimeMillis(),
+            providers = _providers.value,
+            webProviders = _webProviders.value,
+            connectors = _connectorConfigs.value.values.map { cfg ->
+                // Strip account login flags in portable export since cookies live in hardware Keystore.
+                cfg.copy(isLoggedIn = false, accountLabel = null)
+            },
+            conversations = _conversations.value.filter { !it.isEmpty },
+            settings = _settings.value.copy(
+                // SAF tree URIs are device- and permission-grant-specific; omit from portable export.
+                defaultSaveDirUri = null,
+                defaultSaveDirName = null,
+            ),
+        )
+        return JsonStore.PrettyJson.encodeToString(RhoBackupData.serializer(), snapshot)
+    }
+
+    fun parseBackupJson(rawJson: String): Result<RhoBackupData> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.isNotEmpty()) { "备份文件为空" }
+        val parsed = JsonStore.PrettyJson.decodeFromString(RhoBackupData.serializer(), trimmed)
+        require(parsed.version >= 1) { "不支持的备份文件版本：${parsed.version}" }
+        parsed
+    }
+
+    fun importBackup(
+        backup: RhoBackupData,
+        mode: BackupImportMode = BackupImportMode.MERGE,
+    ): BackupImportSummary {
+        val nextProviders = when (mode) {
+            BackupImportMode.REPLACE -> backup.providers
+            BackupImportMode.MERGE -> {
+                val merged = LinkedHashMap<String, ProviderConfig>()
+                _providers.value.forEach { merged[it.id] = it }
+                backup.providers.forEach { merged[it.id] = it }
+                merged.values.toList()
+            }
+        }
+        val nextWebProviders = when (mode) {
+            BackupImportMode.REPLACE -> backup.webProviders
+            BackupImportMode.MERGE -> {
+                val merged = LinkedHashMap<String, WebProviderConfig>()
+                _webProviders.value.forEach { merged[it.id] = it }
+                backup.webProviders.forEach { merged[it.id] = it }
+                merged.values.toList()
+            }
+        }
+        val incomingConnectors = backup.connectors.associateBy { it.id }
+        val nextConnectors = LinkedHashMap<ConnectorId, ConnectorConfig>()
+        for (id in ConnectorId.entries) {
+            val local = _connectorConfigs.value[id] ?: ConnectorConfig(id = id)
+            val imported = incomingConnectors[id]
+            val hasLocalSecret = !credentialStore.getSecret(id).isNullOrBlank()
+            val mergedPermissions = when {
+                imported != null -> imported.enabledPermissions
+                mode == BackupImportMode.REPLACE -> null
+                else -> local.enabledPermissions
+            }
+            nextConnectors[id] = ConnectorConfig(
+                id = id,
+                enabledPermissions = mergedPermissions,
+                isLoggedIn = local.isLoggedIn && hasLocalSecret,
+                accountLabel = if (local.isLoggedIn && hasLocalSecret) local.accountLabel else null,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+        val validImportedConvs = backup.conversations.filter { !it.isEmpty }
+        val nextConversations = when (mode) {
+            BackupImportMode.REPLACE -> validImportedConvs.sortedByDescending { it.updatedAt }
+            BackupImportMode.MERGE -> {
+                val merged = LinkedHashMap<String, Conversation>()
+                _conversations.value.forEach { merged[it.id] = it }
+                validImportedConvs.forEach { incoming ->
+                    val existing = merged[incoming.id]
+                    if (existing == null || incoming.updatedAt >= existing.updatedAt) {
+                        merged[incoming.id] = incoming
+                    }
+                }
+                merged.values.sortedByDescending { it.updatedAt }
+            }
+        }
+        val localSettings = _settings.value
+        val validWebIds = nextWebProviders.filter { it.isConfigured }.map { it.id }.toSet()
+        val rawSettings = backup.settings
+        val resolvedActiveWebId = rawSettings.activeWebProviderId?.takeIf { it in validWebIds }
+            ?: if (mode == BackupImportMode.MERGE) localSettings.activeWebProviderId?.takeIf { it in validWebIds } else null
+        val nextSettings = rawSettings.copy(
+            onboardingCompleted = localSettings.onboardingCompleted || rawSettings.onboardingCompleted || nextProviders.isNotEmpty(),
+            defaultSaveDirUri = localSettings.defaultSaveDirUri,
+            defaultSaveDirName = localSettings.defaultSaveDirName,
+            activeWebProviderId = resolvedActiveWebId,
+            quickJsConfig = rawSettings.quickJsConfig.normalized(),
+        )
+
+        _providers.value = nextProviders
+        _webProviders.value = nextWebProviders
+        _connectorConfigs.value = nextConnectors
+        _conversations.value = nextConversations
+        _settings.value = nextSettings
+
+        schedulePersist(providersSavePending) { store.saveProviders(_providers.value) }
+        schedulePersist(webProvidersSavePending) { store.saveWebProviders(_webProviders.value) }
+        schedulePersist(connectorsSavePending) { store.saveConnectors(_connectorConfigs.value.values.toList()) }
+        schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
+        schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
+
+        return BackupImportSummary(
+            providerCount = backup.providers.size,
+            webProviderCount = backup.webProviders.size,
+            connectorCount = backup.connectors.size,
+            conversationCount = validImportedConvs.size,
+        )
+    }
+
     fun streamReply(
         conversation: Conversation,
         provider: ProviderConfig,
         model: ModelConfig,
         messages: List<ChatMessage> = conversation.activeMessages(),
-        attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
-        tools: List<ToolDefinition> = emptyList(),
-        toolExchanges: List<ToolLoopExchange> = emptyList(),
-        systemPromptOverride: String? = null,
-        previousResponseIdOverride: String? = null,
+        options: StreamReplyOptions = StreamReplyOptions(),
     ): Flow<LlmStreamEvent> {
         val adapter = adapterFor(provider.protocol)
-        val previousResponseId = if (provider.protocol == LlmProtocolType.OPENAI_RESPONSES) {
-            previousResponseIdOverride ?: Conversation.lastResponseIdIn(messages, provider.id, model.id)
+        val previousResponseId = if (!options.forceStateless && provider.protocol == LlmProtocolType.OPENAI_RESPONSES) {
+            options.previousResponseIdOverride ?: Conversation.lastResponseIdIn(messages, provider.id, model.id)
         } else {
             null
         }
@@ -458,13 +608,13 @@ class RhoRepository(
             provider = provider,
             model = model,
             messages = messages,
-            systemPrompt = systemPromptOverride ?: conversation.systemPrompt,
+            systemPrompt = options.systemPromptOverride ?: conversation.systemPrompt,
             reasoningEffort = conversation.reasoningEffort,
             previousResponseId = previousResponseId,
             defaultUserAgent = _settings.value.defaultUserAgent,
-            attachmentDataUrlResolver = attachmentDataUrlResolver,
-            tools = tools,
-            toolExchanges = toolExchanges,
+            attachmentDataUrlResolver = options.attachmentDataUrlResolver,
+            tools = options.tools,
+            toolExchanges = options.toolExchanges,
         )
         return adapter.streamChat(request)
     }

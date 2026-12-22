@@ -9,6 +9,8 @@ import app.rho.core.data.ModelTestResult
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
+import app.rho.core.model.BackupImportMode
+import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ConnectorConfig
@@ -21,7 +23,9 @@ import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ReasoningEffort
+import app.rho.core.model.RhoBackupData
 import app.rho.core.model.ThemeMode
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
@@ -114,8 +118,23 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope,
         encodeAttachmentToDataUrl = ::encodeAttachmentToDataUrl,
         onStatusBanner = { _statusBanner.value = it },
+        onActiveStreamCountChanged = { count ->
+            RhoStreamService.syncActiveStreams(appContext, count)
+        },
     )
-    val streamingMessageId: StateFlow<String?> = streamController.streamingMessageId
+    val streamingMessageIds: StateFlow<Map<String, String>> = streamController.streamingMessageIds
+    val streamingMessageId: StateFlow<String?> = combine(
+        streamController.streamingMessageIds,
+        _activeConversationId,
+    ) { map, convId ->
+        if (convId == null) null else map[convId]
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    override fun onCleared() {
+        streamController.stopAllStreams()
+        RhoStreamService.syncActiveStreams(appContext, 0)
+        super.onCleared()
+    }
 
     fun currentScreen(): RhoScreen = _screenStack.value.lastOrNull() ?: RhoScreen.Chat
 
@@ -265,6 +284,10 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.logoutConnector(connectorId)
     }
 
+    fun updateQuickJsConfig(config: QuickJsConfig) {
+        repository.updateSettings { it.copy(quickJsConfig = config.normalized()) }
+    }
+
     fun activeWebProvider(): WebProviderConfig? = repository.activeWebProvider()
 
     fun selectWebProvider(providerId: String?) {
@@ -289,7 +312,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.effectiveSupportsTools(provider, model)
 
     fun startNewConversation() {
-        stopStreaming()
+        // Keep any existing background conversation streams running untouched.
         _activeConversationId.value = null
         _draftReasoningEffort.value = ReasoningEffort.AUTO
         _draftEnabledTools.value = settings.value.defaultEnabledTools
@@ -299,7 +322,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConversation(conversationId: String) {
-        stopStreaming()
+        // Keep other conversations streaming in the background while switching views.
         savedScrollPositions.remove(conversationId)
         _activeConversationId.value = conversationId
         _pendingJumpToLastUserTurn.value = true
@@ -313,8 +336,8 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteConversation(conversationId: String) {
+        streamController.stopStreaming(conversationId)
         if (_activeConversationId.value == conversationId) {
-            stopStreaming()
             _activeConversationId.value = null
         }
         repository.deleteConversation(conversationId)
@@ -432,7 +455,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
         val (provider, model) = pair
 
-        stopStreaming()
+        streamController.stopStreaming(conv.id)
         val updatedUserMsg = ChatMessage(
             parentId = target.parentId,
             role = MessageRole.USER,
@@ -471,7 +494,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
         val (provider, model) = pair
 
-        stopStreaming()
+        streamController.stopStreaming(conv.id)
         val requestMessages = conv.pathTo(replyParentId)
         val preparedConv = conv.copy(
             selectedProviderId = provider.id,
@@ -489,9 +512,38 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun switchBranch(targetMessageId: String) {
-        if (streamingMessageId.value != null) return
+    fun retryCurrentRound(assistantMessageId: String) {
         val conv = activeConversation.value ?: return
+        val target = conv.nodes[assistantMessageId] ?: return
+        val replyParentId = target.parentId
+
+        val pair = selectedProviderAndModel()
+        if (pair == null) {
+            _statusBanner.value = "请先配置提供商和模型"
+            return
+        }
+        val (provider, model) = pair
+
+        val requestMessages = conv.pathTo(replyParentId)
+        val preparedConv = conv.copy(
+            selectedProviderId = provider.id,
+            selectedModelId = model.id,
+            updatedAt = System.currentTimeMillis(),
+        )
+        savedScrollPositions.remove(preparedConv.id)
+        _pendingJumpToLastUserTurn.value = false
+        streamController.retryCurrentRound(
+            requestConv = preparedConv,
+            requestMessages = requestMessages,
+            targetMessage = target,
+            provider = provider,
+            model = model,
+        )
+    }
+
+    fun switchBranch(targetMessageId: String) {
+        val conv = activeConversation.value ?: return
+        if (streamController.isConversationStreaming(conv.id)) return
         if (!conv.nodes.containsKey(targetMessageId)) return
         savedScrollPositions.remove(conv.id)
         _pendingJumpToLastUserTurn.value = false
@@ -499,7 +551,48 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopStreaming() {
-        streamController.stopStreaming(activeConversation.value)
+        streamController.stopStreaming(_activeConversationId.value)
+    }
+
+    suspend fun exportBackupToUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = repository.exportBackupJson()
+            appContext.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("无法打开目标文件进行写入")
+            val name = queryDisplayName(uri) ?: "备份文件"
+            "已导出至「$name」"
+        }
+    }
+
+    suspend fun parseBackupFromUri(uri: Uri): Result<RhoBackupData> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            } ?: error("无法读取所选文件")
+            repository.parseBackupJson(raw).getOrThrow()
+        }
+    }
+
+    fun applyImportedBackup(
+        backup: RhoBackupData,
+        mode: BackupImportMode,
+    ): BackupImportSummary {
+        if (mode == BackupImportMode.REPLACE) {
+            streamController.stopAllStreams()
+        }
+        val summary = repository.importBackup(backup, mode)
+        val currentId = _activeConversationId.value
+        val convs = repository.conversations.value
+        if (currentId != null && convs.none { it.id == currentId }) {
+            _activeConversationId.value = convs.firstOrNull()?.id
+        } else if (currentId == null && mode == BackupImportMode.REPLACE) {
+            _activeConversationId.value = convs.firstOrNull()?.id
+        }
+        _draftEnabledTools.value = repository.settings.value.defaultEnabledTools
+        _draftEnabledConnectors.value = repository.settings.value.defaultEnabledConnectors
+        return summary
     }
 
     private fun encodeAttachmentToDataUrl(attachment: Attachment): String? {

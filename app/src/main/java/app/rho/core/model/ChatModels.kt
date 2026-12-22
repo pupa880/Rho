@@ -49,6 +49,8 @@ sealed interface ContentBlock {
         val name: String,
         val arguments: String = "",
         val result: String? = null,
+        /** Full protocol tool output sent back to the LLM (preserved for retrying an interrupted round). */
+        val protocolOutput: String? = null,
         val durationMs: Long = 0L,
         val status: ToolCallStatus = ToolCallStatus.RUNNING,
     ) : ContentBlock
@@ -356,6 +358,8 @@ data class AppSettings(
     val defaultEnabledTools: Set<BuiltInToolId> = emptySet(),
     /** Default enabled virtual CLI connectors inherited by new conversations. */
     val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
+    /** Configurable sandbox limits for the QuickJS scripting tool (`run_js`). */
+    val quickJsConfig: QuickJsConfig = QuickJsConfig(),
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

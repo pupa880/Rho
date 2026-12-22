@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
@@ -41,7 +42,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ContentBlock
+import app.rho.core.model.CoreJson
 import app.rho.core.model.ToolCallStatus
+import app.rho.core.model.int
+import app.rho.core.model.str
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,6 +150,7 @@ internal fun ToolCallDetailBottomSheet(
     val icon = when (toolId) {
         BuiltInToolId.WEB_SEARCH -> Icons.Outlined.Search
         BuiltInToolId.WEB_FETCH -> Icons.Outlined.Language
+        BuiltInToolId.RUN_JS -> Icons.Outlined.Code
         null -> Icons.Outlined.Build
     }
     val statusText = when (tool.status) {
@@ -154,11 +159,21 @@ internal fun ToolCallDetailBottomSheet(
         ToolCallStatus.ERROR -> "执行失败"
         ToolCallStatus.CANCELLED -> "已停止"
     }
+    val parsedArgs = remember(tool.arguments) { CoreJson.parseObjectOrNull(tool.arguments.ifBlank { "{}" }) }
+    val jsCode = remember(toolId, parsedArgs) {
+        if (toolId == BuiltInToolId.RUN_JS) parsedArgs?.str("code") else null
+    }
+    val jsTimeoutSec = remember(toolId, parsedArgs) {
+        if (toolId == BuiltInToolId.RUN_JS) parsedArgs?.int("timeout_seconds") else null
+    }
     val prettyArgs = remember(tool.arguments) { formatPrettyJson(tool.arguments) }
-    val copyPayload = remember(tool.name, tool.arguments, tool.result) {
+    val copyPayload = remember(tool.name, tool.arguments, jsCode, tool.result) {
         buildString {
             appendLine("工具：${tool.name}")
-            if (tool.arguments.isNotBlank()) {
+            if (!jsCode.isNullOrBlank()) {
+                appendLine("脚本代码：")
+                appendLine(jsCode)
+            } else if (tool.arguments.isNotBlank()) {
                 appendLine("参数：")
                 appendLine(prettyArgs)
             }
@@ -238,7 +253,29 @@ internal fun ToolCallDetailBottomSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (prettyArgs.isNotBlank()) {
+                if (!jsCode.isNullOrBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (jsTimeoutSec != null) "脚本代码（超时 ${jsTimeoutSec}s）" else "脚本代码",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = jsCode,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (prettyArgs.isNotBlank()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "调用参数",

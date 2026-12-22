@@ -1,6 +1,7 @@
 package app.rho.ui
 
 import app.rho.core.data.RhoRepository
+import app.rho.core.data.StreamReplyOptions
 import app.rho.core.model.Attachment
 import app.rho.core.model.BuiltInToolDefinitions
 import app.rho.core.model.ChatMessage
@@ -16,6 +17,7 @@ import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
 import app.rho.core.protocol.VirtualCliToolDefinition
+import app.rho.core.protocol.extractToolLoopResumeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,42 +25,60 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val STREAM_UI_THROTTLE_MS = 50L
 private const val STREAM_PERSIST_THROTTLE_MS = 500L
 
 /**
- * Coordinates streaming LLM replies, multi-round built-in tool execution,
- * throttled persistence, and clean cancellation handling.
+ * Coordinates per-conversation concurrent streaming LLM replies, multi-round built-in tool execution,
+ * in-place round retries with preserved tool history, throttled persistence, and foreground keep-alive hooks.
  */
 internal class ChatStreamController(
     private val repository: RhoRepository,
     private val scope: CoroutineScope,
     private val encodeAttachmentToDataUrl: (Attachment) -> String?,
     private val onStatusBanner: (String) -> Unit,
+    private val onActiveStreamCountChanged: (Int) -> Unit = {},
 ) {
-    private val _streamingMessageId = MutableStateFlow<String?>(null)
-    val streamingMessageId: StateFlow<String?> = _streamingMessageId.asStateFlow()
+    /** Map of `conversationId -> actively streaming assistantMessageId`. */
+    private val _streamingMessageIds = MutableStateFlow<Map<String, String>>(emptyMap())
+    val streamingMessageIds: StateFlow<Map<String, String>> = _streamingMessageIds.asStateFlow()
 
-    private var streamJob: Job? = null
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
-    fun stopStreaming(activeConversation: Conversation?) {
-        val jobToCancel = streamJob
-        streamJob = null
+    fun isConversationStreaming(conversationId: String?): Boolean =
+        conversationId != null && _streamingMessageIds.value.containsKey(conversationId)
+
+    fun stopStreaming(conversationId: String?) {
+        if (conversationId == null) return
+        val jobToCancel = activeJobs.remove(conversationId)
+        val streamingMsgId = _streamingMessageIds.value[conversationId]
+        if (streamingMsgId != null) {
+            removeStreamingEntry(conversationId, streamingMsgId)
+        }
         jobToCancel?.cancel()
 
-        val streamingId = _streamingMessageId.value ?: return
-        _streamingMessageId.value = null
-        val conv = activeConversation ?: return
-        val updated = conv.updateMessage(streamingId) { msg ->
-            msg.copy(
-                blocks = finalizeBlocks(msg.blocks, cancelled = true),
-                isInterrupted = true,
-            )
+        if (streamingMsgId != null) {
+            val conv = repository.conversations.value.firstOrNull { it.id == conversationId } ?: return
+            val updated = conv.updateMessage(streamingMsgId) { msg ->
+                msg.copy(
+                    blocks = finalizeBlocks(msg.blocks, cancelled = true),
+                    isInterrupted = true,
+                )
+            }
+            repository.upsertConversation(updated)
         }
-        repository.upsertConversation(updated)
+    }
+
+    fun stopAllStreams() {
+        val convIds = activeJobs.keys.toList()
+        for (id in convIds) {
+            stopStreaming(id)
+        }
     }
 
     fun launchStream(
@@ -68,12 +88,9 @@ internal class ChatStreamController(
         provider: ProviderConfig,
         model: ModelConfig,
     ) {
-        stopStreaming(repository.conversations.value.firstOrNull { it.id == requestConv.id })
+        stopStreaming(requestConv.id)
         val assistantMsgId = UUID.randomUUID().toString()
         val startMs = System.currentTimeMillis()
-        var currentThinkingStartMs: Long? = null
-        val toolStartMsMap = mutableMapOf<String, Long>()
-
         val placeholder = ChatMessage(
             id = assistantMsgId,
             parentId = replyParentId,
@@ -83,17 +100,100 @@ internal class ChatStreamController(
             modelId = model.id,
             createdAt = startMs,
         )
-
+        val latestConv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: requestConv
         repository.upsertConversation(
-            requestConv.appendMessage(placeholder).copy(updatedAt = startMs)
+            latestConv.appendMessage(placeholder).copy(updatedAt = startMs)
         )
-        _streamingMessageId.value = assistantMsgId
+        startStreamJob(
+            StreamJobParams(
+                requestConv = requestConv,
+                requestMessages = requestMessages,
+                assistantMsgId = assistantMsgId,
+                provider = provider,
+                model = model,
+            )
+        )
+    }
 
-        streamJob = scope.launch {
+    /**
+     * Retries only the failed/interrupted round in place on [targetMessage], keeping all previously
+     * completed thinking and tool-call rounds intact and resending their full protocol outputs.
+     */
+    fun retryCurrentRound(
+        requestConv: Conversation,
+        requestMessages: List<ChatMessage>,
+        targetMessage: ChatMessage,
+        provider: ProviderConfig,
+        model: ModelConfig,
+    ) {
+        stopStreaming(requestConv.id)
+        val resumeState = extractToolLoopResumeState(targetMessage.blocks)
+        val now = System.currentTimeMillis()
+        val latestConv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: requestConv
+        repository.upsertConversation(
+            latestConv.updateMessage(targetMessage.id) { msg ->
+                msg.copy(
+                    blocks = resumeState.preservedBlocks,
+                    providerId = provider.id,
+                    modelId = model.id,
+                    responseId = null,
+                    errorMessage = null,
+                    isInterrupted = false,
+                )
+            }.copy(updatedAt = now)
+        )
+        startStreamJob(
+            StreamJobParams(
+                requestConv = requestConv,
+                requestMessages = requestMessages,
+                assistantMsgId = targetMessage.id,
+                provider = provider,
+                model = model,
+                initialBlocks = resumeState.preservedBlocks,
+                initialToolExchanges = resumeState.toolExchanges,
+                initialUsage = if (resumeState.hasCompletedToolRounds) targetMessage.usage else null,
+                initialDurationMs = if (resumeState.hasCompletedToolRounds) (targetMessage.durationMs ?: 0L) else 0L,
+                forceInitialStateless = resumeState.hasCompletedToolRounds,
+            )
+        )
+    }
+
+    private data class StreamJobParams(
+        val requestConv: Conversation,
+        val requestMessages: List<ChatMessage>,
+        val assistantMsgId: String,
+        val provider: ProviderConfig,
+        val model: ModelConfig,
+        val initialBlocks: List<ContentBlock> = emptyList(),
+        val initialToolExchanges: List<ToolLoopExchange> = emptyList(),
+        val initialUsage: TokenUsage? = null,
+        val initialDurationMs: Long = 0L,
+        val forceInitialStateless: Boolean = false,
+    )
+
+    private fun startStreamJob(params: StreamJobParams) {
+        val requestConv = params.requestConv
+        val requestMessages = params.requestMessages
+        val assistantMsgId = params.assistantMsgId
+        val provider = params.provider
+        val model = params.model
+        val initialBlocks = params.initialBlocks
+        val initialToolExchanges = params.initialToolExchanges
+        val initialUsage = params.initialUsage
+        val initialDurationMs = params.initialDurationMs
+        val forceInitialStateless = params.forceInitialStateless
+        val convId = requestConv.id
+        val startMs = System.currentTimeMillis()
+        var currentThinkingStartMs: Long? = null
+        val toolStartMsMap = mutableMapOf<String, Long>()
+
+        putStreamingEntry(convId, assistantMsgId)
+
+        val job = scope.launch {
             val streamScope = this
-            var currentBlocks = emptyList<ContentBlock>()
+            var currentBlocks = initialBlocks
             var responseId: String? = null
-            var usage = placeholder.usage
+            var usage = initialUsage
             var errorMsg: String? = null
             var lastUiFlushAtMs = 0L
             var lastPersistAtMs = 0L
@@ -102,10 +202,17 @@ internal class ChatStreamController(
 
             val activeWeb = repository.activeWebProvider()
             val modelSupportsTools = repository.effectiveSupportsTools(provider, model)
+            val enabledTools = if (modelSupportsTools) requestConv.enabledTools else emptySet()
             val enabledConnectors = if (modelSupportsTools) requestConv.enabledConnectors else emptySet()
             val availableTools = if (modelSupportsTools) {
                 buildList {
-                    addAll(BuiltInToolDefinitions.forEnabledTools(requestConv.enabledTools, activeWeb))
+                    addAll(
+                        BuiltInToolDefinitions.forEnabledTools(
+                            enabledTools = enabledTools,
+                            activeProvider = activeWeb,
+                            quickJsConfig = repository.settings.value.quickJsConfig,
+                        )
+                    )
                     if (enabledConnectors.isNotEmpty()) {
                         add(VirtualCliToolDefinition.RUN_COMMAND)
                     }
@@ -118,16 +225,29 @@ internal class ChatStreamController(
             } else {
                 ""
             }
-            val effectiveSystemPrompt = listOf(requestConv.systemPrompt.trim(), connectorPrompt.trim())
+            val quickJsPrompt = if (modelSupportsTools) {
+                repository.buildQuickJsSystemPrompt(
+                    enabledTools = enabledTools,
+                    enabledConnectors = enabledConnectors,
+                )
+            } else {
+                ""
+            }
+            val effectiveSystemPrompt = listOf(
+                requestConv.systemPrompt.trim(),
+                connectorPrompt.trim(),
+                quickJsPrompt.trim(),
+            )
                 .filter { it.isNotEmpty() }
                 .joinToString("\n\n")
-            val toolExchanges = mutableListOf<ToolLoopExchange>()
+            val toolExchanges = initialToolExchanges.toMutableList()
             var roundPrevResponseId: String? = null
+            var forceStatelessRound = forceInitialStateless
 
             fun flushMessage(done: Boolean = false, cancelled: Boolean = false) {
                 pendingUiFlushJob?.cancel()
                 pendingUiFlushJob = null
-                val conv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: return
+                val conv = repository.conversations.value.firstOrNull { it.id == convId } ?: return
                 val now = System.currentTimeMillis()
                 lastUiFlushAtMs = now
                 val finalizedBlocks = if (done) {
@@ -140,7 +260,7 @@ internal class ChatStreamController(
                         blocks = finalizedBlocks,
                         responseId = responseId,
                         usage = usage,
-                        durationMs = now - startMs,
+                        durationMs = initialDurationMs + (now - startMs),
                         errorMessage = errorMsg,
                         isInterrupted = if (done) cancelled else msg.isInterrupted,
                     )
@@ -183,11 +303,14 @@ internal class ChatStreamController(
                         provider = provider,
                         model = model,
                         messages = requestMessages,
-                        attachmentDataUrlResolver = encodeAttachmentToDataUrl,
-                        tools = availableTools,
-                        toolExchanges = toolExchanges.toList(),
-                        systemPromptOverride = effectiveSystemPrompt,
-                        previousResponseIdOverride = roundPrevResponseId,
+                        options = StreamReplyOptions(
+                            attachmentDataUrlResolver = encodeAttachmentToDataUrl,
+                            tools = availableTools,
+                            toolExchanges = toolExchanges.toList(),
+                            systemPromptOverride = effectiveSystemPrompt,
+                            previousResponseIdOverride = roundPrevResponseId,
+                            forceStateless = forceStatelessRound,
+                        ),
                     ).collect { event ->
                         val now = System.currentTimeMillis()
                         when (event) {
@@ -348,9 +471,32 @@ internal class ChatStreamController(
                     val execResults = mutableListOf<ToolCallExecutionResult>()
                     for (call in executableCalls) {
                         val callStart = toolStartMsMap.getOrPut(call.id) { System.currentTimeMillis() }
+                        var lastProgressFlushAtMs = 0L
                         val executed = repository.executeBuiltInTool(
                             invocation = call,
+                            enabledTools = enabledTools,
                             enabledConnectors = enabledConnectors,
+                            onProgress = { progressText ->
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgressFlushAtMs >= 200L) {
+                                    lastProgressFlushAtMs = now
+                                    streamScope.launch {
+                                        val list = currentBlocks.toMutableList()
+                                        val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
+                                        if (idx >= 0) {
+                                            val blk = list[idx] as ContentBlock.ToolCallBlock
+                                            if (blk.status == ToolCallStatus.RUNNING) {
+                                                list[idx] = blk.copy(
+                                                    result = progressText,
+                                                    durationMs = (now - callStart).coerceAtLeast(1L),
+                                                )
+                                                currentBlocks = list
+                                                flushMessageThrottled()
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                         )
                         val callEnd = System.currentTimeMillis()
                         execResults.add(executed.protocolResult)
@@ -361,6 +507,7 @@ internal class ChatStreamController(
                             val blk = list[idx] as ContentBlock.ToolCallBlock
                             list[idx] = blk.copy(
                                 result = executed.displayResult,
+                                protocolOutput = executed.protocolResult.output,
                                 durationMs = (callEnd - callStart).coerceAtLeast(1L),
                                 status = if (executed.isError) ToolCallStatus.ERROR else ToolCallStatus.DONE,
                             )
@@ -378,16 +525,47 @@ internal class ChatStreamController(
                         )
                     )
                     roundPrevResponseId = roundResponseId
+                    forceStatelessRound = roundResponseId == null && forceStatelessRound
                 }
             } catch (ce: CancellationException) {
                 wasCancelled = true
                 throw ce
             } finally {
-                if (_streamingMessageId.value == assistantMsgId) {
-                    _streamingMessageId.value = null
-                }
+                removeStreamingEntry(convId, assistantMsgId)
+                activeJobs.remove(convId, coroutineContext[Job])
                 flushMessage(done = true, cancelled = wasCancelled)
             }
+        }
+        activeJobs[convId] = job
+    }
+
+    private fun putStreamingEntry(conversationId: String, messageId: String) {
+        var nextCount = 0
+        _streamingMessageIds.update { current ->
+            val next = LinkedHashMap(current)
+            next[conversationId] = messageId
+            nextCount = next.size
+            next
+        }
+        onActiveStreamCountChanged(nextCount)
+    }
+
+    private fun removeStreamingEntry(conversationId: String, messageId: String) {
+        var changed = false
+        var nextCount = 0
+        _streamingMessageIds.update { current ->
+            if (current[conversationId] != messageId) {
+                nextCount = current.size
+                return@update current
+            }
+            changed = true
+            val next = LinkedHashMap(current)
+            next.remove(conversationId)
+            nextCount = next.size
+            next
+        }
+        if (changed) {
+            onActiveStreamCountChanged(nextCount)
         }
     }
 

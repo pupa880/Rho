@@ -46,3 +46,7 @@
 # Highlights & IntelliJ Markdown
 -dontwarn dev.snipme.highlights.**
 -dontwarn org.intellij.markdown.**
+
+# QuickJS-kt JNI bindings and callbacks
+-keep class com.dokar.quickjs.** { *; }
+-dontwarn com.dokar.quickjs.**

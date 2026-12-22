@@ -22,7 +22,9 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,18 +48,23 @@ import androidx.compose.ui.unit.dp
 import app.rho.core.model.Conversation
 import app.rho.ui.RhoMark
 
+@Immutable
+internal data class ChatDrawerActions(
+    val onNewConversation: () -> Unit,
+    val onOpenConversation: (String) -> Unit,
+    val onRenameRequest: (Conversation) -> Unit,
+    val onDeleteConversation: (String) -> Unit,
+    val onOpenSettings: () -> Unit,
+)
+
 @Composable
 internal fun ChatDrawerSheetContent(
     conversations: List<Conversation>,
     activeConversationId: String?,
-    searchQuery: String,
-    onSearchQueryChange: (String) -> Unit,
-    onNewConversation: () -> Unit,
-    onOpenConversation: (String) -> Unit,
-    onRenameRequest: (Conversation) -> Unit,
-    onDeleteConversation: (String) -> Unit,
-    onOpenSettings: () -> Unit,
+    streamingConversationIds: Set<String> = emptySet(),
+    actions: ChatDrawerActions,
 ) {
+    var searchQuery by remember { mutableStateOf("") }
     ModalDrawerSheet(modifier = Modifier.widthIn(max = 310.dp)) {
         Column(
             modifier = Modifier
@@ -77,7 +85,7 @@ internal fun ChatDrawerSheetContent(
             Spacer(modifier = Modifier.height(4.dp))
             OutlinedTextField(
                 value = searchQuery,
-                onValueChange = onSearchQueryChange,
+                onValueChange = { searchQuery = it },
                 placeholder = { Text("搜索会话…") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
@@ -86,7 +94,7 @@ internal fun ChatDrawerSheetContent(
             )
             Spacer(modifier = Modifier.height(10.dp))
             FilledTonalButton(
-                onClick = onNewConversation,
+                onClick = actions.onNewConversation,
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -113,9 +121,10 @@ internal fun ChatDrawerSheetContent(
             ) {
                 items(filteredConvs, key = { it.id }) { conv ->
                     val isActive = conv.id == activeConversationId
+                    val isGenerating = conv.id in streamingConversationIds
                     var menuOpen by remember { mutableStateOf(false) }
                     Surface(
-                        onClick = { onOpenConversation(conv.id) },
+                        onClick = { actions.onOpenConversation(conv.id) },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth(),
@@ -123,7 +132,15 @@ internal fun ChatDrawerSheetContent(
                         Row(
                             modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            if (isGenerating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                             Text(
                                 text = conv.title,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -151,7 +168,7 @@ internal fun ChatDrawerSheetContent(
                                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                                         onClick = {
                                             menuOpen = false
-                                            onRenameRequest(conv)
+                                            actions.onRenameRequest(conv)
                                         },
                                     )
                                     DropdownMenuItem(
@@ -159,7 +176,7 @@ internal fun ChatDrawerSheetContent(
                                         leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
                                         onClick = {
                                             menuOpen = false
-                                            onDeleteConversation(conv.id)
+                                            actions.onDeleteConversation(conv.id)
                                         },
                                     )
                                 }
@@ -171,7 +188,7 @@ internal fun ChatDrawerSheetContent(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             Surface(
-                onClick = onOpenSettings,
+                onClick = actions.onOpenSettings,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {

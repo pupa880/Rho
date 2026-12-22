@@ -62,53 +62,80 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.rho.core.model.Attachment
-import app.rho.core.model.ChatMessage
-import app.rho.core.model.ModelConfig
-import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.AttachmentThumbnailImage
-import app.rho.ui.components.ComposerQuote
 import app.rho.ui.components.QuoteComposer
 import app.rho.ui.components.QuoteVisualTransformation
-import app.rho.ui.components.RecentPhoto
 import app.rho.ui.components.badgeLabel
 import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
 import app.rho.ui.components.quoteHighlights
+import app.rho.ui.components.toAttachment
 
 @Composable
 internal fun ChatInputOverlay(
-    selectedPair: Pair<ProviderConfig, ModelConfig>?,
-    inputValue: TextFieldValue,
-    onInputValueChange: (TextFieldValue) -> Unit,
-    composerQuotes: List<ComposerQuote>,
-    editingMessage: ChatMessage?,
-    onCancelEdit: () -> Unit,
-    selectedAttachments: List<Attachment>,
-    onRemoveAttachment: (String) -> Unit,
-    showAttachmentPanel: Boolean,
-    onToggleAttachmentPanel: () -> Unit,
-    supportsVision: Boolean,
-    supportsReasoning: Boolean,
-    currentEffort: ReasoningEffort,
-    onSelectReasoningEffort: (ReasoningEffort) -> Unit,
-    supportsTools: Boolean,
-    activeToolCount: Int,
-    onOpenToolsSheet: () -> Unit,
-    isStreaming: Boolean,
-    onSendOrStop: () -> Unit,
-    onToggleRecentPhoto: (RecentPhoto) -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickFromGallery: () -> Unit,
-    onPickFile: () -> Unit,
+    composerState: ChatComposerState,
+    capabilities: ChatInputCapabilities,
+    actions: ChatInputActions,
     inputFocusRequester: FocusRequester,
     inputInteractionSource: MutableInteractionSource,
-    onInputFocused: () -> Unit,
-    onOverlayHeightChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectedPair = capabilities.selectedPair
+    val supportsVision = capabilities.supportsVision
+    val supportsReasoning = capabilities.supportsReasoning
+    val currentEffort = capabilities.currentEffort
+    val supportsTools = capabilities.supportsTools
+    val activeToolCount = capabilities.activeToolCount
+    val isStreaming = capabilities.isStreaming
+
+    val inputValue = composerState.inputValue
+    val composerQuotes = composerState.composerQuotes
+    val editingMessage = composerState.editingMessage
+    val selectedAttachments = composerState.selectedAttachments
+    val showAttachmentPanel = composerState.showAttachmentPanel
+
+    val onInputValueChange: (TextFieldValue) -> Unit = { incoming ->
+        val reconciled = QuoteComposer.applyChange(
+            oldValue = composerState.inputValue,
+            newValue = incoming,
+            oldQuotes = composerState.composerQuotes,
+        )
+        composerState.inputValue = reconciled.value
+        composerState.composerQuotes = reconciled.quotes
+    }
+    val onCancelEdit = composerState::cancelEdit
+    val onRemoveAttachment: (String) -> Unit = { id ->
+        composerState.selectedAttachments.removeAll { it.id == id }
+    }
+    val onToggleAttachmentPanel = {
+        val next = !composerState.showAttachmentPanel
+        if (next) {
+            actions.onHideKeyboardAndClearFocus()
+        }
+        composerState.showAttachmentPanel = next
+    }
+    val onSendOrStop = {
+        if (isStreaming && composerState.editingMessage == null) {
+            actions.onStopStreaming()
+        } else {
+            val blocks = QuoteComposer.toContentBlocks(
+                composerState.inputValue.text,
+                composerState.composerQuotes,
+            )
+            val atts = composerState.selectedAttachments.toList()
+            val editTarget = composerState.editingMessage
+            composerState.resetDraft()
+            actions.onHideKeyboard()
+            if (editTarget != null) {
+                actions.onEditAndResendMessage(editTarget.id, blocks, atts)
+            } else {
+                actions.onSendMessage(blocks, atts)
+            }
+        }
+    }
+
     var inputLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showEffortMenu by remember { mutableStateOf(false) }
 
@@ -118,7 +145,7 @@ internal fun ChatInputOverlay(
             .background(Color.Transparent)
             .imePadding()
             .navigationBarsPadding()
-            .onSizeChanged { onOverlayHeightChanged(it.height) },
+            .onSizeChanged { actions.onOverlayHeightChanged(it.height) },
     ) {
         Surface(
             shape = RoundedCornerShape(26.dp),
@@ -287,10 +314,12 @@ internal fun ChatInputOverlay(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     interactionSource = inputInteractionSource,
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                         .focusRequester(inputFocusRequester)
                         .onFocusChanged { state ->
                             if (state.isFocused || state.hasFocus) {
-                                onInputFocused()
+                                actions.onInputFocused()
                             }
                         },
                     decorationBox = { innerTextField ->
@@ -298,7 +327,6 @@ internal fun ChatInputOverlay(
                             contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
                                 .quoteHighlights(
                                     layoutResultProvider = { inputLayoutResult },
                                     spans = quoteVisualSpans,
@@ -395,7 +423,7 @@ internal fun ChatInputOverlay(
                                                 )
                                             },
                                             onClick = {
-                                                onSelectReasoningEffort(effort)
+                                                actions.onSelectReasoningEffort(effort)
                                                 showEffortMenu = false
                                             },
                                         )
@@ -407,7 +435,7 @@ internal fun ChatInputOverlay(
                         if (supportsTools) {
                             val isToolsActive = activeToolCount > 0
                             Surface(
-                                onClick = onOpenToolsSheet,
+                                onClick = actions.onOpenToolsSheet,
                                 shape = RoundedCornerShape(18.dp),
                                 color = if (isToolsActive) {
                                     MaterialTheme.colorScheme.secondaryContainer
@@ -467,10 +495,10 @@ internal fun ChatInputOverlay(
             AttachmentPanel(
                 supportsVision = supportsVision,
                 selectedAttachments = selectedAttachments,
-                onToggleRecentPhoto = onToggleRecentPhoto,
-                onTakePhoto = onTakePhoto,
-                onPickFromGallery = onPickFromGallery,
-                onPickFile = onPickFile,
+                onToggleRecentPhoto = { photo -> composerState.toggleAttachment(photo.toAttachment()) },
+                onTakePhoto = actions.onTakePhoto,
+                onPickFromGallery = actions.onPickFromGallery,
+                onPickFile = actions.onPickFile,
             )
         }
     }

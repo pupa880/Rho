@@ -3,10 +3,13 @@ package app.rho.core.data
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
+import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.int
 import app.rho.core.model.str
 import app.rho.core.protocol.ConnectorExecutionContext
+import app.rho.core.protocol.QuickJsBridgeContext
+import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.VirtualCliRouter
@@ -17,19 +20,23 @@ import kotlinx.serialization.json.JsonObject
 private val WHITESPACE_RE = Regex("""\s+""")
 
 /**
- * Executes built-in tool invocations (`web_search`, `web_fetch`, `run_command`) and formats both
+ * Executes built-in tool invocations (`web_search`, `web_fetch`, `run_js`, `run_command`) and formats both
  * protocol outputs (for the LLM) and concise display summaries (for the UI).
  */
 internal class BuiltInToolExecutor(
     private val webToolClient: WebToolClient,
     private val cliRouter: VirtualCliRouter? = null,
+    private val quickJsRunner: QuickJsRunner = QuickJsRunner(),
 ) {
     suspend fun execute(
         invocation: ToolCallInvocation,
         activeWebProvider: WebProviderConfig?,
         defaultUserAgent: String,
+        enabledTools: Set<BuiltInToolId> = emptySet(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
+        quickJsConfig: QuickJsConfig = QuickJsConfig(),
+        onProgress: ((String) -> Unit)? = null,
     ): ExecutedToolResult {
         val argsObj = CoreJson.parseObjectOrNull(invocation.arguments.ifBlank { "{}" })
             ?: JsonObject(emptyMap())
@@ -43,16 +50,6 @@ internal class BuiltInToolExecutor(
             )
         }
 
-        val active = activeWebProvider
-            ?: return ExecutedToolResult(
-                protocolResult = ToolCallExecutionResult(
-                    callId = invocation.id,
-                    name = invocation.name,
-                    output = "错误：未配置或未启用任何搜索/网页工具提供商。",
-                ),
-                isError = true,
-                displayResult = "未配置或未启用搜索提供商",
-            )
         val toolId = BuiltInToolId.fromApiName(invocation.name)
             ?: return ExecutedToolResult(
                 protocolResult = ToolCallExecutionResult(
@@ -64,10 +61,118 @@ internal class BuiltInToolExecutor(
                 displayResult = "不支持的工具：${invocation.name}",
             )
 
+        if (toolId == BuiltInToolId.RUN_JS) {
+            return executeRunJs(
+                invocation = invocation,
+                argsObj = argsObj,
+                activeWebProvider = activeWebProvider,
+                defaultUserAgent = defaultUserAgent,
+                enabledTools = enabledTools,
+                enabledConnectors = enabledConnectors,
+                connectorContextFor = connectorContextFor,
+                quickJsConfig = quickJsConfig,
+                onProgress = onProgress,
+            )
+        }
+
+        val active = activeWebProvider
+            ?: return ExecutedToolResult(
+                protocolResult = ToolCallExecutionResult(
+                    callId = invocation.id,
+                    name = invocation.name,
+                    output = "错误：未配置或未启用任何搜索/网页工具提供商。",
+                ),
+                isError = true,
+                displayResult = "未配置或未启用搜索提供商",
+            )
+
         return when (toolId) {
             BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent)
             BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent)
+            BuiltInToolId.RUN_JS -> error("Handled above")
         }
+    }
+
+    private suspend fun executeRunJs(
+        invocation: ToolCallInvocation,
+        argsObj: JsonObject,
+        activeWebProvider: WebProviderConfig?,
+        defaultUserAgent: String,
+        enabledTools: Set<BuiltInToolId>,
+        enabledConnectors: Set<ConnectorId>,
+        connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
+        quickJsConfig: QuickJsConfig,
+        onProgress: ((String) -> Unit)?,
+    ): ExecutedToolResult {
+        val code = argsObj.str("code").orEmpty()
+        val timeoutSeconds = argsObj.int("timeout_seconds")
+        val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
+            activeWebProvider != null && activeWebProvider.isConfigured && activeWebProvider.supportsSearch
+        val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
+            activeWebProvider != null && activeWebProvider.isConfigured && activeWebProvider.supportsFetch
+
+        val bridge = QuickJsBridgeContext(
+            cliExecutor = if (cliRouter != null && connectorContextFor != null && enabledConnectors.isNotEmpty()) {
+                { cmd ->
+                    cliRouter.execute(
+                        rawCommand = cmd,
+                        enabledConnectors = enabledConnectors,
+                        contextFor = connectorContextFor,
+                    )
+                }
+            } else {
+                null
+            },
+            webSearchExecutor = activeWebProvider?.takeIf { webSearchEnabled }?.let { provider ->
+                { query, count ->
+                    webToolClient.search(
+                        config = provider,
+                        query = query,
+                        count = count,
+                        defaultUserAgent = defaultUserAgent,
+                    )
+                }
+            },
+            webFetchExecutor = activeWebProvider?.takeIf { webFetchEnabled }?.let { provider ->
+                { url ->
+                    webToolClient.fetch(
+                        config = provider,
+                        targetUrl = url,
+                        defaultUserAgent = defaultUserAgent,
+                    )
+                }
+            },
+            enabledConnectors = enabledConnectors,
+            webSearchEnabled = webSearchEnabled,
+            webFetchEnabled = webFetchEnabled,
+        )
+
+        val result = quickJsRunner.execute(
+            code = code,
+            config = quickJsConfig,
+            requestedTimeoutSeconds = timeoutSeconds,
+            bridge = bridge,
+            onProgress = onProgress,
+        )
+        val header = if (result.externalCalls > 0) {
+            "（共调用 ${result.externalCalls} 次外部接口）\n"
+        } else {
+            ""
+        }
+        val displayBody = if (result.output.length > 2400) {
+            result.output.take(2400) + "\n…"
+        } else {
+            result.output
+        }
+        return ExecutedToolResult(
+            protocolResult = ToolCallExecutionResult(
+                callId = invocation.id,
+                name = invocation.name,
+                output = result.output,
+            ),
+            isError = result.isError,
+            displayResult = (header + displayBody).trim(),
+        )
     }
 
     private suspend fun executeRunCommand(

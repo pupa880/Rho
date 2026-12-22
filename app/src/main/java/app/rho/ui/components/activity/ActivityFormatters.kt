@@ -45,6 +45,14 @@ internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
             val url = argsObj?.str("url")?.trim()
             if (!url.isNullOrEmpty()) "抓取 ${url.removePrefix("https://").removePrefix("http://").take(40)}" else "网页抓取"
         }
+        BuiltInToolId.RUN_JS -> {
+            val progress = tool.result?.lineSequence()?.firstOrNull()?.trim()
+            if (tool.status == app.rho.core.model.ToolCallStatus.RUNNING && !progress.isNullOrEmpty()) {
+                "执行脚本 · ${progress.take(36)}"
+            } else {
+                "执行脚本 (QuickJS)"
+            }
+        }
     }
 }
 

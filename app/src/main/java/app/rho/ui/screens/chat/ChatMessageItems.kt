@@ -54,6 +54,7 @@ import app.rho.core.model.ContentBlock
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ProviderConfig
+import app.rho.core.protocol.extractToolLoopResumeState
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.AttachmentThumbnailImage
@@ -159,9 +160,18 @@ internal sealed interface ChatListItem {
         override val key: String,
         override val messageId: String,
         val errorMessage: String,
+        val hasCompletedToolRounds: Boolean = false,
     ) : ChatListItem {
         override val isMessageStart: Boolean = false
         override val contentType: String = "asst_error"
+    }
+
+    data class AssistantResumeHint(
+        override val key: String,
+        override val messageId: String,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_resume"
     }
 
     data class AssistantFooter(
@@ -302,12 +312,24 @@ internal fun buildChatListItems(
                     )
                 }
 
-                msg.errorMessage?.let { err ->
+                val hasCompletedToolRounds = !isMsgStreaming &&
+                    extractToolLoopResumeState(msg.blocks).hasCompletedToolRounds
+
+                val errMsg = msg.errorMessage
+                if (errMsg != null) {
                     result.add(
                         ChatListItem.AssistantError(
                             key = "a:${msg.id}:err",
                             messageId = msg.id,
-                            errorMessage = err,
+                            errorMessage = errMsg,
+                            hasCompletedToolRounds = hasCompletedToolRounds,
+                        )
+                    )
+                } else if (!isMsgStreaming && msg.isInterrupted && hasCompletedToolRounds) {
+                    result.add(
+                        ChatListItem.AssistantResumeHint(
+                            key = "a:${msg.id}:resume",
+                            messageId = msg.id,
                         )
                     )
                 }
@@ -352,6 +374,7 @@ internal fun AssistantHeaderRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AssistantFooterRow(
     message: ChatMessage,
@@ -365,9 +388,10 @@ internal fun AssistantFooterRow(
     val realClipboard = LocalClipboardManager.current
     var showUsagePopup by remember(message.id) { mutableStateOf(false) }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         val usageText = remember(message.usage, message.durationMs, message.isInterrupted, isLastAssistant, contextWindow) {
             UsageFormatter.buildFooterLabel(
@@ -378,11 +402,13 @@ internal fun AssistantFooterRow(
         }
         if (usageText.isNotEmpty()) {
             val hasUsageDetails = message.usage != null || (message.durationMs ?: 0L) > 0L
-            Box {
+            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
                 Text(
                     text = usageText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .then(
@@ -404,37 +430,42 @@ internal fun AssistantFooterRow(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(2.dp))
         }
-        IconButton(
-            onClick = { realClipboard.setText(AnnotatedString(message.plainText)) },
-            modifier = Modifier.size(30.dp),
+        Row(
+            modifier = Modifier.align(Alignment.CenterVertically),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.ContentCopy,
-                contentDescription = "复制",
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(
-            onClick = onRegenerate,
-            modifier = Modifier.size(30.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Refresh,
-                contentDescription = "重新生成",
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (branchInfo != null) {
-            Spacer(modifier = Modifier.width(2.dp))
-            BranchSwitcherRow(
-                info = branchInfo,
-                enabled = branchSwitchEnabled,
-                onSwitchBranch = onSwitchBranch,
-            )
+            IconButton(
+                onClick = { realClipboard.setText(AnnotatedString(message.plainText)) },
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = "复制",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onRegenerate,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = "重新生成",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (branchInfo != null) {
+                Spacer(modifier = Modifier.width(2.dp))
+                BranchSwitcherRow(
+                    info = branchInfo,
+                    enabled = branchSwitchEnabled,
+                    onSwitchBranch = onSwitchBranch,
+                )
+            }
         }
     }
 }
@@ -508,6 +539,8 @@ internal fun BranchSwitcherRow(
             text = "${info.index + 1}/${info.count}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
         )
         IconButton(
             onClick = { info.nextId?.let(onSwitchBranch) },

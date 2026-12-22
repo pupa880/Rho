@@ -1,0 +1,166 @@
+package app.rho.ui.screens.chat
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.core.content.FileProvider
+import app.rho.core.model.Attachment
+import app.rho.core.model.ChatMessage
+import app.rho.core.model.ContentBlock
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ReasoningEffort
+import app.rho.ui.components.ComposerQuote
+import app.rho.ui.components.QuoteComposer
+import java.io.File
+
+@Stable
+internal class ChatComposerState {
+    var inputValue by mutableStateOf(TextFieldValue(""))
+    var composerQuotes by mutableStateOf<List<ComposerQuote>>(emptyList())
+    var editingMessage by mutableStateOf<ChatMessage?>(null)
+    var savedDraftBeforeEdit: Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>? = null
+    var showAttachmentPanel by mutableStateOf(false)
+    val selectedAttachments = mutableStateListOf<Attachment>()
+
+    val isBlankIdle: Boolean
+        get() = editingMessage == null &&
+            inputValue.text.isEmpty() &&
+            composerQuotes.isEmpty() &&
+            selectedAttachments.isEmpty()
+
+    fun addAttachmentIfAbsent(att: Attachment) {
+        if (selectedAttachments.none { it.uri == att.uri }) {
+            selectedAttachments.add(att)
+        }
+    }
+
+    fun toggleAttachment(att: Attachment) {
+        val existing = selectedAttachments.indexOfFirst { it.uri == att.uri }
+        if (existing >= 0) selectedAttachments.removeAt(existing)
+        else selectedAttachments.add(att)
+    }
+
+    fun insertQuote(quoted: String) {
+        val inserted = QuoteComposer.insertQuote(
+            currentValue = inputValue,
+            currentQuotes = composerQuotes,
+            quotedText = quoted,
+        )
+        inputValue = inserted.value
+        composerQuotes = inserted.quotes
+    }
+
+    fun startEditing(msg: ChatMessage) {
+        if (editingMessage == null) {
+            savedDraftBeforeEdit = Triple(
+                inputValue,
+                composerQuotes,
+                selectedAttachments.toList(),
+            )
+        }
+        val restored = QuoteComposer.fromContentBlocks(msg.blocks)
+        inputValue = restored.value
+        composerQuotes = restored.quotes
+        selectedAttachments.clear()
+        selectedAttachments.addAll(msg.attachments)
+        editingMessage = msg
+        showAttachmentPanel = false
+    }
+
+    fun clearEditing() {
+        editingMessage = null
+        savedDraftBeforeEdit = null
+    }
+
+    fun cancelEdit() {
+        val prev = savedDraftBeforeEdit
+        editingMessage = null
+        savedDraftBeforeEdit = null
+        if (prev != null) {
+            inputValue = prev.first
+            composerQuotes = prev.second
+            selectedAttachments.clear()
+            selectedAttachments.addAll(prev.third)
+        } else {
+            inputValue = TextFieldValue("")
+            composerQuotes = emptyList()
+            selectedAttachments.clear()
+        }
+    }
+
+    fun resetDraft() {
+        editingMessage = null
+        savedDraftBeforeEdit = null
+        inputValue = TextFieldValue("")
+        composerQuotes = emptyList()
+        selectedAttachments.clear()
+        showAttachmentPanel = false
+    }
+}
+
+@Immutable
+internal data class ChatInputCapabilities(
+    val selectedPair: Pair<ProviderConfig, ModelConfig>?,
+    val supportsVision: Boolean,
+    val supportsReasoning: Boolean,
+    val currentEffort: ReasoningEffort,
+    val supportsTools: Boolean,
+    val activeToolCount: Int,
+    val isStreaming: Boolean,
+)
+
+@Immutable
+internal data class ChatInputActions(
+    val onSelectReasoningEffort: (ReasoningEffort) -> Unit,
+    val onOpenToolsSheet: () -> Unit,
+    val onStopStreaming: () -> Unit,
+    val onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,
+    val onEditAndResendMessage: (String, List<ContentBlock>, List<Attachment>) -> Unit,
+    val onTakePhoto: () -> Unit,
+    val onPickFromGallery: () -> Unit,
+    val onPickFile: () -> Unit,
+    val onInputFocused: () -> Unit,
+    val onHideKeyboardAndClearFocus: () -> Unit,
+    val onHideKeyboard: () -> Unit,
+    val onOverlayHeightChanged: (Int) -> Unit,
+)
+
+internal fun createTempImageUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val file = File(dir, "rho_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
+
+/**
+ * Isolates composer state reads (`inputValue`, quotes, attachments, edit target) inside its own
+ * recomposition scope so typing or IME composition never recomposes `ChatScreen`, `LazyColumn`, or `ChatDrawer`.
+ */
+@Composable
+internal fun ChatComposerOverlaySection(
+    composerState: ChatComposerState,
+    capabilities: ChatInputCapabilities,
+    actions: ChatInputActions,
+    inputFocusRequester: FocusRequester,
+    inputInteractionSource: MutableInteractionSource,
+    modifier: Modifier = Modifier,
+) {
+    ChatInputOverlay(
+        composerState = composerState,
+        capabilities = capabilities,
+        actions = actions,
+        inputFocusRequester = inputFocusRequester,
+        inputInteractionSource = inputInteractionSource,
+        modifier = modifier,
+    )
+}
