@@ -7,7 +7,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +16,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -31,8 +30,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,7 +55,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -65,7 +62,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.ui.components.SyntaxHighlighter
@@ -143,7 +139,7 @@ internal fun ScrollableCodeBody(
     language: String,
     isDark: Boolean,
     isStreaming: Boolean = false,
-    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
+    onOverflowChanged: ((Boolean) -> Unit)? = null,
 ) {
     val cachedHighlight = remember(code, language, isDark) {
         SyntaxHighlighter.getCached(code, language, isDark)
@@ -167,7 +163,8 @@ internal fun ScrollableCodeBody(
         with(density) { (CODE_LINE_HEIGHT_SP * (CODE_MAX_VISIBLE_LINES + 0.5f)).sp.toDp() }
     }
     var measuredPeekHeightPx by remember { mutableIntStateOf(0) }
-    val maxViewportHeight = if (measuredPeekHeightPx > 0) {
+    val isOverflowing = measuredPeekHeightPx > 0
+    val maxViewportHeight = if (isOverflowing) {
         with(density) { measuredPeekHeightPx.toDp() }
     } else {
         fallbackMaxViewportHeight
@@ -206,89 +203,76 @@ internal fun ScrollableCodeBody(
     }
 
     val scrollbarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-    var showOpenMenu by remember { mutableStateOf(false) }
-    var pressOffsetPx by remember { mutableStateOf(IntOffset.Zero) }
+    val currentOnOverflowChanged by rememberUpdatedState(onOverflowChanged)
+    val updatePeekHeight: (Int) -> Unit = remember {
+        { targetPx ->
+            if (measuredPeekHeightPx != targetPx) {
+                val wasOverflowing = measuredPeekHeightPx > 0
+                measuredPeekHeightPx = targetPx
+                val nowOverflowing = targetPx > 0
+                if (wasOverflowing != nowOverflowing) {
+                    currentOnOverflowChanged?.invoke(nowOverflowing)
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScrollbar(vScroll, scrollbarColor)
-            .then(
-                if (onOpenCodeViewer != null) {
-                    Modifier.pointerInput(code, language) {
-                        detectTapGestures(
-                            onLongPress = { pos ->
-                                pressOffsetPx = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
-                                showOpenMenu = true
-                            },
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-            ),
+            .verticalScrollbar(vScroll, scrollbarColor),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = CODE_BODY_PADDING)
                 .heightIn(max = maxViewportHeight)
-                .verticalScroll(vScroll)
+                .verticalScroll(vScroll, enabled = isOverflowing)
                 .padding(horizontal = CODE_BODY_PADDING),
         ) {
-            Text(
-                text = highlighted,
-                style = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = CODE_FONT_SIZE_SP.sp,
-                    lineHeight = CODE_LINE_HEIGHT_SP.sp,
-                ),
-                softWrap = true,
-                color = MaterialTheme.colorScheme.onSurface,
-                onTextLayout = { layout ->
-                    val targetPx = if (layout.lineCount > CODE_MAX_VISIBLE_LINES) {
-                        val lineTop = layout.getLineTop(CODE_MAX_VISIBLE_LINES)
-                        val lineBottom = layout.getLineBottom(CODE_MAX_VISIBLE_LINES)
-                        ((lineTop + lineBottom) * 0.5f).roundToInt()
-                    } else {
-                        0
-                    }
-                    if (measuredPeekHeightPx != targetPx) {
-                        measuredPeekHeightPx = targetPx
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (onOpenCodeViewer != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset { pressOffsetPx }
-                    .size(0.dp),
-            ) {
-                DropdownMenu(
-                    expanded = showOpenMenu,
-                    onDismissRequest = { showOpenMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("在新页面打开") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        onClick = {
-                            showOpenMenu = false
-                            onOpenCodeViewer(code, language)
-                        },
+            if (isStreaming) {
+                CodeBodyText(
+                    highlighted = highlighted,
+                    onMeasuredPeekHeightPx = updatePeekHeight,
+                )
+            } else {
+                SelectionContainer {
+                    CodeBodyText(
+                        highlighted = highlighted,
+                        onMeasuredPeekHeightPx = updatePeekHeight,
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun CodeBodyText(
+    highlighted: AnnotatedString,
+    onMeasuredPeekHeightPx: (Int) -> Unit,
+) {
+    Text(
+        text = highlighted,
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = CODE_FONT_SIZE_SP.sp,
+            lineHeight = CODE_LINE_HEIGHT_SP.sp,
+        ),
+        softWrap = true,
+        color = MaterialTheme.colorScheme.onSurface,
+        onTextLayout = { layout ->
+            val targetPx = if (layout.lineCount > CODE_MAX_VISIBLE_LINES) {
+                val lineTop = layout.getLineTop(CODE_MAX_VISIBLE_LINES)
+                val lineBottom = layout.getLineBottom(CODE_MAX_VISIBLE_LINES)
+                ((lineTop + lineBottom) * 0.5f).roundToInt()
+            } else {
+                0
+            }
+            onMeasuredPeekHeightPx(targetPx)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -304,8 +288,10 @@ internal fun CodeBlockCard(
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var isBodyOverflowing by remember { mutableStateOf(false) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
-    val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
+    val lineCount = remember(code) { countCodeLines(code) }
+    val showOpenInNew = lineCount > CODE_MAX_VISIBLE_LINES || isBodyOverflowing
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -359,9 +345,10 @@ internal fun CodeBlockCard(
                                 )
                             }
                         }
-                        if (onOpenCodeViewer != null) {
+                        val openViewer = onOpenCodeViewer
+                        if (openViewer != null && showOpenInNew) {
                             IconButton(
-                                onClick = { onOpenCodeViewer(code, language) },
+                                onClick = { openViewer(code, language) },
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
@@ -390,12 +377,13 @@ internal fun CodeBlockCard(
                 }
             }
             val isDark = LocalRhoIsDark.current
+            val handleOverflowChanged = remember { { overflowing: Boolean -> isBodyOverflowing = overflowing } }
             ScrollableCodeBody(
                 code = code,
                 language = language,
                 isDark = isDark,
                 isStreaming = isStreaming,
-                onOpenCodeViewer = if (isStreaming) null else onOpenCodeViewer,
+                onOverflowChanged = handleOverflowChanged,
             )
         }
     }
@@ -598,7 +586,6 @@ internal fun SvgCodeBlockCard(
                             language = "svg",
                             isDark = isDark,
                             isStreaming = isStreaming,
-                            onOpenCodeViewer = if (isStreaming) null else onOpenCodeViewer,
                         )
                     }
                 }

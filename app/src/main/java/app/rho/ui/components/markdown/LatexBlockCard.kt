@@ -358,7 +358,6 @@ internal fun LatexBlockCard(
                             language = "latex",
                             isDark = isDark,
                             isStreaming = isStreaming,
-                            onOpenCodeViewer = if (isStreaming) null else onOpenCodeViewer,
                         )
                     }
                 }
