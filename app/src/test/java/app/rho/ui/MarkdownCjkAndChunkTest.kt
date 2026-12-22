@@ -1,0 +1,234 @@
+package app.rho.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import app.rho.ui.components.createRhoMarkdownAnnotator
+import app.rho.ui.components.markdown.MarkdownRenderChunk
+import app.rho.ui.components.markdown.RHO_MARKDOWN_PARSER
+import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks
+import com.mikepenz.markdown.annotator.DefaultAnnotatorSettings
+import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
+import com.mikepenz.markdown.model.DefaultMarkdownAnnotator
+import com.mikepenz.markdown.model.DefaultMarkdownAnnotatorConfig
+import com.mikepenz.markdown.model.ReferenceLinkHandlerImpl
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.ast.ASTNode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MarkdownCjkAndChunkTest {
+
+    private fun collectStrongTexts(markdown: String): List<String> {
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(markdown)
+        val out = ArrayList<String>()
+        fun walk(node: ASTNode) {
+            if (node.type == MarkdownElementTypes.STRONG) {
+                out.add(markdown.substring(node.startOffset, node.endOffset))
+            }
+            for (child in node.children) {
+                walk(child)
+            }
+        }
+        walk(root)
+        return out
+    }
+
+    private fun collectEmphTexts(markdown: String): List<String> {
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(markdown)
+        val out = ArrayList<String>()
+        fun walk(node: ASTNode) {
+            if (node.type == MarkdownElementTypes.EMPH) {
+                out.add(markdown.substring(node.startOffset, node.endOffset))
+            }
+            for (child in node.children) {
+                walk(child)
+            }
+        }
+        walk(root)
+        return out
+    }
+
+    @Test
+    fun cjkBoldWithPunctuationParsesAsStrong() {
+        val cases = listOf(
+            "过搜索可以按**最新发布（`--sort pubdate`）**排序，所以只" to listOf("**最新发布（`--sort pubdate`）**"),
+            "这是**「重点」**内容" to listOf("**「重点」**"),
+            "**注意：**请查看" to listOf("**注意：**"),
+            "**小提示**：`\\,` 用于调整间距" to listOf("**小提示**"),
+            "1. **总论：他把 2026 年的一批动作称为“组合拳”**的解释" to listOf("**总论：他把 2026 年的一批动作称为“组合拳”**"),
+            "气温 **12.1℃**左右，多云" to listOf("**12.1℃**"),
+            "请看**（重要）**说明" to listOf("**（重要）**"),
+            "使用**`code`**测试" to listOf("**`code`**"),
+            "这是**「重点」**abc和xyz**「结尾」**" to listOf("**「重点」**", "**「结尾」**"),
+        )
+        for ((md, expected) in cases) {
+            assertEquals("Failed for: $md", expected, collectStrongTexts(md))
+        }
+    }
+
+    @Test
+    fun snakeCaseAndMathMultiplyAreNotTreatedAsEmphasis() {
+        assertTrue(collectEmphTexts("变量 foo_bar_baz 和 a_b_c 不应斜体").isEmpty())
+        assertTrue(collectEmphTexts("计算 2 * 3 * 4 = 24").isEmpty())
+    }
+
+    @Test
+    fun cjkAndEnglishBoldProduceFontWeightBoldSpans() {
+        val sample = """
+            1. **纯中文加粗**
+            2. **bold text**
+            21. **加粗。**后面紧跟汉字
+            22. **加粗（括号）**后面紧跟汉字
+            23. 前面汉字**（加粗）**
+            24. 前面汉字**「加粗」**
+            25. **加粗：**说明文字
+            45. **中文“弯引号”与"直引号"**
+        """.trimIndent()
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(sample)
+        val settings = DefaultAnnotatorSettings(
+            linkTextSpanStyle = TextLinkStyles(),
+            codeSpanStyle = SpanStyle(),
+            referenceLinkHandler = ReferenceLinkHandlerImpl(),
+            annotator = DefaultMarkdownAnnotator(
+                config = DefaultMarkdownAnnotatorConfig(),
+                annotate = null,
+            ),
+        )
+        val boldTexts = ArrayList<String>()
+        fun walk(node: ASTNode) {
+            if (node.type == MarkdownElementTypes.PARAGRAPH) {
+                val annotated = buildAnnotatedString {
+                    buildMarkdownAnnotatedString(
+                        content = sample,
+                        node = node,
+                        annotatorSettings = settings,
+                    )
+                }
+                annotated.spanStyles
+                    .filter { it.item.fontWeight == FontWeight.Bold }
+                    .forEach { boldTexts.add(annotated.text.substring(it.start, it.end)) }
+                return
+            }
+            for (child in node.children) walk(child)
+        }
+        walk(root)
+        assertEquals(
+            listOf(
+                "纯中文加粗",
+                "bold text",
+                "加粗。",
+                "加粗（括号）",
+                "（加粗）",
+                "「加粗」",
+                "加粗：",
+                "中文“弯引号”与\"直引号\"",
+            ),
+            boldTexts,
+        )
+    }
+
+    @Test
+    fun chunkSplitterSeparatesLatexCodeSvgAndProse() {
+        val md = """
+            # 标题
+
+            前文 ${'$'}E=mc^2${'$'} 说明：
+
+            ```latex
+            x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+            ```
+
+            $$\int_{-\infty}^{+\infty} e^{-x^2}\,\mathrm{d}x = \sqrt{\pi}$$
+
+            ```kotlin
+            println("hello")
+            ```
+
+            ```svg
+            <svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
+            ```
+
+            总结文本。
+        """.trimIndent()
+
+        val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
+        assertEquals(7, chunks.size)
+        assertTrue(chunks[0] is MarkdownRenderChunk.Prose)
+        assertTrue(chunks[1] is MarkdownRenderChunk.Prose)
+        val latex1 = chunks[2] as MarkdownRenderChunk.LatexBlock
+        assertEquals("latex", latex1.languageLabel)
+        assertTrue(latex1.isClosed)
+        assertTrue(latex1.code.contains("\\frac"))
+
+        val latex2 = chunks[3] as MarkdownRenderChunk.LatexBlock
+        assertEquals("latex", latex2.languageLabel)
+        assertTrue(latex2.isClosed)
+        assertTrue(latex2.code.contains("\\int"))
+
+        val code = chunks[4] as MarkdownRenderChunk.CodeBlock
+        assertEquals("kotlin", code.language)
+        assertTrue(code.isClosed)
+
+        val svg = chunks[5] as MarkdownRenderChunk.SvgBlock
+        assertTrue(svg.isClosed)
+
+        val tail = chunks[6] as MarkdownRenderChunk.Prose
+        assertEquals("总结文本。", tail.markdown)
+    }
+
+    @Test
+    fun chunkSplitterMarksUnclosedStreamingMathAndCodeAsOpen() {
+        val unclosedMath = "推导：\n$$\na + b"
+        val chunks1 = splitMarkdownIntoRenderChunks(unclosedMath, useCache = false)
+        assertEquals(2, chunks1.size)
+        val math = chunks1[1] as MarkdownRenderChunk.LatexBlock
+        assertFalse(math.isClosed)
+        assertEquals("a + b", math.code)
+
+        val unclosedCode = "示例：\n```python\nprint(1)"
+        val chunks2 = splitMarkdownIntoRenderChunks(unclosedCode, useCache = false)
+        assertEquals(2, chunks2.size)
+        val code = chunks2[1] as MarkdownRenderChunk.CodeBlock
+        assertFalse(code.isClosed)
+        assertEquals("python", code.language)
+    }
+
+    @Test
+    fun inlineCodeAnnotatorPreservesVerbatimSpanTextAndCleanOuterGaps() {
+        val codeBg = Color(0xFFCCCCCC)
+        val codeStyle = SpanStyle(background = codeBg)
+        val annotator = createRhoMarkdownAnnotator(codeStyle)
+        val settings = DefaultAnnotatorSettings(
+            linkTextSpanStyle = TextLinkStyles(),
+            codeSpanStyle = codeStyle,
+            referenceLinkHandler = ReferenceLinkHandlerImpl(),
+            annotator = annotator,
+        )
+
+        fun renderParagraph(md: String) = buildAnnotatedString {
+            val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(md)
+            val para = root.children.first { it.type == MarkdownElementTypes.PARAGRAPH }
+            buildMarkdownAnnotatedString(content = md, node = para, annotatorSettings = settings)
+        }
+
+        val case1 = renderParagraph("标注`Full - Netflix`（意为解锁版）")
+        assertEquals("标注 Full - Netflix（意为解锁版）", case1.text)
+        val spans1 = case1.spanStyles.filter { it.item.background == codeBg }
+        assertEquals(listOf("Full - Netflix"), spans1.map { case1.text.substring(it.start, it.end) })
+
+        val case2 = renderParagraph("使用 `git status` 查看")
+        assertEquals("使用 git status 查看", case2.text)
+        val spans2 = case2.spanStyles.filter { it.item.background == codeBg }
+        assertEquals(listOf("git status"), spans2.map { case2.text.substring(it.start, it.end) })
+
+        val case3 = renderParagraph("`` `quoted` `` 结尾")
+        assertEquals("`quoted` 结尾", case3.text)
+        val spans3 = case3.spanStyles.filter { it.item.background == codeBg }
+        assertEquals(listOf("`quoted`"), spans3.map { case3.text.substring(it.start, it.end) })
+    }
+}

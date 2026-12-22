@@ -22,6 +22,26 @@ class MarkdownFixesTest {
     }
 
     @Test
+    fun renderLatexToUnicode_handlesNestedBracesOperatorsAndAligned() {
+        assertEquals(
+            "x = (-b ± √(b² - 4ac)) / (2a)",
+            renderLatexToUnicode("""x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"""),
+        )
+        assertEquals(
+            "lim_(n → ∞) (1 + (1) / (n))ⁿ = e",
+            renderLatexToUnicode("""\lim_{n \to \infty} \left(1 + \frac{1}{n}\right)^n = e"""),
+        )
+        assertEquals(
+            "a     b",
+            renderLatexToUnicode("""a\qquad b"""),
+        )
+        assertEquals(
+            "a = 1\nb = 2",
+            renderLatexToUnicode("\\begin{aligned}\na &= 1 \\\\\nb &= 2\n\\end{aligned}"),
+        )
+    }
+
+    @Test
     fun parseMarkdownBlocks_supportsNestedCodeFence() {
         val md = """
             ````markdown

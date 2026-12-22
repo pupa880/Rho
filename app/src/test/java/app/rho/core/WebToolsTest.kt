@@ -321,7 +321,7 @@ class WebToolsTest {
             assertEquals("思考中…", buildActiveSummaryText(isCurrentlyThinking = true, activeThinkingMs = 0L, runningToolCount = 0))
             assertEquals("思考中 · 18 秒", buildActiveSummaryText(isCurrentlyThinking = true, activeThinkingMs = 18_000L, runningToolCount = 0))
             assertEquals("正在调用工具…", buildActiveSummaryText(isCurrentlyThinking = false, activeThinkingMs = 0L, runningToolCount = 2))
-            assertEquals("处理中…", buildActiveSummaryText(isCurrentlyThinking = false, activeThinkingMs = 0L, runningToolCount = 0))
+            assertEquals("等待回复…", buildActiveSummaryText(isCurrentlyThinking = false, activeThinkingMs = 0L, runningToolCount = 0))
             assertEquals("思考了 2.0 秒，调用了 2 个工具（1 个失败）", buildSummaryText(true, 2000L, 2, errorToolCount = 1))
             assertEquals("调用了 1 个工具（1 个失败）", buildSummaryText(false, 0L, 1, errorToolCount = 1))
         } finally {

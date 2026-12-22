@@ -26,9 +26,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,13 +43,14 @@ import androidx.compose.ui.unit.dp
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
 import app.rho.ui.components.activity.ACTIVITY_WHITESPACE_RE
+import app.rho.ui.components.activity.LiveDurationText
 import app.rho.ui.components.activity.ThinkingDetailBottomSheet
 import app.rho.ui.components.activity.ToolCallDetailBottomSheet
 import app.rho.ui.components.activity.buildActiveSummaryText as buildActiveSummaryInternal
 import app.rho.ui.components.activity.buildSummaryText as buildSummaryInternal
-import app.rho.ui.components.activity.formatDuration
 import app.rho.ui.components.activity.formatToolCompactLabel
 
+@Immutable
 sealed interface MessageSegment {
     data class ActivityGroup(
         val id: String,
@@ -184,6 +185,15 @@ internal fun buildSummaryText(
     isInterrupted,
 )
 
+private class StickyMeasureState {
+    var headerTopInWindowY: Float = Float.NaN
+    var cardHeightPx: Float = 0f
+    var headerHeightPx: Float = 0f
+    var wasPinned: Boolean = false
+    var lastPinnedSummary: String = ""
+    var lastPinnedThinking: Boolean = false
+}
+
 @Composable
 fun ActivityGroupCard(
     group: MessageSegment.ActivityGroup,
@@ -202,12 +212,7 @@ fun ActivityGroupCard(
     }
     var detailTool by remember { mutableStateOf<ContentBlock.ToolCallBlock?>(null) }
     var detailThinking by remember { mutableStateOf<ContentBlock.ThinkingBlock?>(null) }
-    var headerTopInWindowY by remember(group.id) { mutableFloatStateOf(Float.NaN) }
-    var cardHeightPx by remember(group.id) { mutableFloatStateOf(0f) }
-    var headerHeightPx by remember(group.id) { mutableFloatStateOf(0f) }
-    var wasPinned by remember(group.id) { mutableStateOf(false) }
-    var lastPinnedSummary by remember(group.id) { mutableStateOf("") }
-    var lastPinnedThinking by remember(group.id) { mutableStateOf(false) }
+    val measure = remember(group.id) { StickyMeasureState() }
 
     val thinkingBlocks = group.items.filterIsInstance<ContentBlock.ThinkingBlock>()
     val toolBlocks = group.items.filterIsInstance<ContentBlock.ToolCallBlock>()
@@ -265,14 +270,14 @@ fun ActivityGroupCard(
 
     val evaluateSticky = {
         val cb = currentOnStickyChange
-        if (cb != null && isThinkingOnlyExpanded && !stickyThresholdInWindowY.isNaN() && !headerTopInWindowY.isNaN() && headerHeightPx > 0f) {
-            val shouldPin = headerTopInWindowY < stickyThresholdInWindowY &&
-                (headerTopInWindowY + cardHeightPx) > (stickyThresholdInWindowY + headerHeightPx)
+        if (cb != null && isThinkingOnlyExpanded && !stickyThresholdInWindowY.isNaN() && !measure.headerTopInWindowY.isNaN() && measure.headerHeightPx > 0f) {
+            val shouldPin = measure.headerTopInWindowY < stickyThresholdInWindowY &&
+                (measure.headerTopInWindowY + measure.cardHeightPx) > (stickyThresholdInWindowY + measure.headerHeightPx)
             if (shouldPin) {
-                if (!wasPinned || lastPinnedSummary != summaryText || lastPinnedThinking != isCurrentlyThinkingIcon) {
-                    wasPinned = true
-                    lastPinnedSummary = summaryText
-                    lastPinnedThinking = isCurrentlyThinkingIcon
+                if (!measure.wasPinned || measure.lastPinnedSummary != summaryText || measure.lastPinnedThinking != isCurrentlyThinkingIcon) {
+                    measure.wasPinned = true
+                    measure.lastPinnedSummary = summaryText
+                    measure.lastPinnedThinking = isCurrentlyThinkingIcon
                     cb(
                         group.id,
                         StickyThinkingHeader(
@@ -280,9 +285,9 @@ fun ActivityGroupCard(
                             summaryText = summaryText,
                             isThinking = isCurrentlyThinkingIcon,
                             onCollapse = {
-                                val topY = headerTopInWindowY
+                                val topY = measure.headerTopInWindowY
                                 setExpanded(false)
-                                wasPinned = false
+                                measure.wasPinned = false
                                 cb(group.id, null)
                                 if (!topY.isNaN()) {
                                     currentOnCollapseScroll?.invoke(topY)
@@ -291,12 +296,12 @@ fun ActivityGroupCard(
                         ),
                     )
                 }
-            } else if (wasPinned) {
-                wasPinned = false
+            } else if (measure.wasPinned) {
+                measure.wasPinned = false
                 cb(group.id, null)
             }
-        } else if (wasPinned) {
-            wasPinned = false
+        } else if (measure.wasPinned) {
+            measure.wasPinned = false
             cb?.invoke(group.id, null)
         }
     }
@@ -307,8 +312,8 @@ fun ActivityGroupCard(
 
     DisposableEffect(group.id) {
         onDispose {
-            if (wasPinned) {
-                wasPinned = false
+            if (measure.wasPinned) {
+                measure.wasPinned = false
                 currentOnStickyChange?.invoke(group.id, null)
             }
         }
@@ -318,8 +323,8 @@ fun ActivityGroupCard(
         modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { coords ->
-                headerTopInWindowY = coords.positionInWindow().y
-                cardHeightPx = coords.size.height.toFloat()
+                measure.headerTopInWindowY = coords.positionInWindow().y
+                measure.cardHeightPx = coords.size.height.toFloat()
                 evaluateSticky()
             },
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -330,14 +335,14 @@ fun ActivityGroupCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coords ->
-                    headerHeightPx = coords.size.height.toFloat()
+                    measure.headerHeightPx = coords.size.height.toFloat()
                 }
                 .clip(RoundedCornerShape(10.dp))
                 .clickable {
                     val nextExpanded = !isExpanded
                     setExpanded(nextExpanded)
-                    if (!nextExpanded && !headerTopInWindowY.isNaN()) {
-                        onCollapseScrollToHeader?.invoke(headerTopInWindowY)
+                    if (!nextExpanded && !measure.headerTopInWindowY.isNaN()) {
+                        onCollapseScrollToHeader?.invoke(measure.headerTopInWindowY)
                     }
                 }
                 .padding(vertical = 4.dp),
@@ -396,6 +401,13 @@ fun ActivityGroupCard(
                     ToolCallCompactRow(
                         tool = tool,
                         onClick = { detailTool = tool },
+                    )
+                }
+            } else {
+                toolBlocks.lastOrNull()?.let { latestTool ->
+                    ToolCallCompactRow(
+                        tool = latestTool,
+                        onClick = { detailTool = latestTool },
                     )
                 }
             }
@@ -522,8 +534,10 @@ private fun ThinkingCompactRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = formatDuration(block.durationMs),
+        LiveDurationText(
+            key = "thinking:${block.id}",
+            reportedDurationMs = block.durationMs,
+            isRunning = block.isStreaming,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
@@ -591,8 +605,10 @@ private fun ToolCallCompactRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = formatDuration(tool.durationMs),
+        LiveDurationText(
+            key = "tool:${tool.id}",
+            reportedDurationMs = tool.durationMs,
+            isRunning = tool.status == ToolCallStatus.RUNNING,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )

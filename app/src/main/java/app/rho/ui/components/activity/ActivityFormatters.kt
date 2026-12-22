@@ -1,10 +1,21 @@
 package app.rho.ui.components.activity
 
+import android.os.SystemClock
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.CoreJson
 import app.rho.core.model.str
 import app.rho.core.protocol.VirtualCliToolDefinition
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 
 internal val ACTIVITY_WHITESPACE_RE = Regex("""\s+""")
@@ -44,7 +55,7 @@ internal fun buildActiveSummaryText(
 ): String = when {
     isCurrentlyThinking -> if (activeThinkingMs > 0L) "思考中 · ${formatDuration(activeThinkingMs)}" else "思考中…"
     runningToolCount > 0 -> "正在调用工具…"
-    else -> "处理中…"
+    else -> "等待回复…"
 }
 
 internal fun buildSummaryText(
@@ -84,4 +95,80 @@ internal fun formatDuration(ms: Long): String {
     if (ms < 1000L) return "${(ms / 100L) / 10.0} 秒"
     val secs = ms / 1000.0
     return if (secs < 10.0) "${"%.1f".format(secs)} 秒" else "${secs.toInt()} 秒"
+}
+
+/**
+ * Keeps a monotonic start anchor per running activity block ID so live duration timers stay
+ * continuous across expand/collapse or opening detail sheets without churning ViewModel state.
+ */
+internal object LiveDurationClock {
+    private val startElapsedByKey = HashMap<String, Long>()
+
+    fun anchorElapsedMs(key: String, reportedDurationMs: Long): Long {
+        val now = SystemClock.elapsedRealtime()
+        val candidate = now - reportedDurationMs.coerceAtLeast(0L)
+        val existing = startElapsedByKey[key]
+        if (existing != null) {
+            if (candidate < existing) {
+                startElapsedByKey[key] = candidate
+                return candidate
+            }
+            return existing
+        }
+        if (startElapsedByKey.size > 64) {
+            startElapsedByKey.clear()
+        }
+        startElapsedByKey[key] = candidate
+        return candidate
+    }
+
+    fun clear(key: String) {
+        startElapsedByKey.remove(key)
+    }
+}
+
+@Composable
+internal fun rememberLiveDurationMs(
+    key: String,
+    reportedDurationMs: Long,
+    isRunning: Boolean,
+): Long {
+    if (!isRunning) {
+        LiveDurationClock.clear(key)
+        return reportedDurationMs
+    }
+    var displayMs by remember(key) {
+        val anchor = LiveDurationClock.anchorElapsedMs(key, reportedDurationMs)
+        mutableLongStateOf((SystemClock.elapsedRealtime() - anchor).coerceAtLeast(reportedDurationMs))
+    }
+    LaunchedEffect(key, isRunning) {
+        val anchor = LiveDurationClock.anchorElapsedMs(key, reportedDurationMs)
+        while (true) {
+            val elapsed = (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(reportedDurationMs)
+            if (elapsed != displayMs) displayMs = elapsed
+            delay(100L)
+        }
+    }
+    return maxOf(displayMs, reportedDurationMs)
+}
+
+@Composable
+internal fun LiveDurationText(
+    key: String,
+    reportedDurationMs: Long,
+    isRunning: Boolean,
+    style: TextStyle,
+    color: Color,
+    prefix: String = "",
+) {
+    val shownMs = rememberLiveDurationMs(
+        key = key,
+        reportedDurationMs = reportedDurationMs,
+        isRunning = isRunning,
+    )
+    Text(
+        text = if (prefix.isEmpty()) formatDuration(shownMs) else "$prefix${formatDuration(shownMs)}",
+        style = style,
+        color = color,
+    )
 }

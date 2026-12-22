@@ -1,6 +1,7 @@
 package app.rho.core
 
 import app.rho.core.data.JsonStore
+import app.rho.core.data.RhoRepository
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
@@ -148,6 +149,37 @@ class ConversationAndStoreTest {
             assertEquals(2, loaded.branchInfoFor(u1.id)!!.count)
             assertEquals(2, loaded.branchInfoFor(a1v1.id)!!.count)
             assertEquals(listOf(u1.id, a1v2.id), loaded.switchBranch(a1v2.id).activeMessages().map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repository_asyncPersistenceCoalescesAndFlushesLatestState() = kotlinx.coroutines.test.runTest {
+        val dir = Files.createTempDirectory("rho-async-persist-test").toFile()
+        try {
+            val repo = RhoRepository(
+                dataDir = dir,
+                persistDispatcher = kotlinx.coroutines.Dispatchers.IO,
+            )
+            val base = Conversation().appendMessage(ChatMessage.user("第一条消息"))
+            repeat(5) { step ->
+                repo.upsertConversation(
+                    base.copy(
+                        title = "标题-$step",
+                        isTitleCustom = true,
+                        updatedAt = 1000L + step,
+                    )
+                )
+            }
+            repo.updateSettings { it.copy(onboardingCompleted = true) }
+            repo.flushPersistence()
+
+            val store = JsonStore(dir)
+            val loadedConvs = store.loadConversations()
+            assertEquals(1, loadedConvs.size)
+            assertEquals("标题-4", loadedConvs.single().title)
+            assertTrue(store.loadSettings().onboardingCompleted)
         } finally {
             dir.deleteRecursively()
         }

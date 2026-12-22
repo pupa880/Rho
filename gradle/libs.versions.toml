@@ -9,6 +9,9 @@ coroutines = "1.9.0"
 serializationJson = "1.8.0"
 okhttp = "4.12.0"
 androidsvg = "1.4"
+jlatexmath = "0.2.0"
+markdownRenderer = "0.33.0"
+highlights = "1.0.0"
 junit = "4.13.2"
 
 [libraries]
@@ -28,6 +31,10 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 androidsvg = { group = "com.caverock", name = "androidsvg-aar", version.ref = "androidsvg" }
+jlatexmath = { group = "ru.noties", name = "jlatexmath-android", version.ref = "jlatexmath" }
+markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
+markdown-renderer-code = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-code", version.ref = "markdownRenderer" }
+highlights = { group = "dev.snipme", name = "highlights", version.ref = "highlights" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

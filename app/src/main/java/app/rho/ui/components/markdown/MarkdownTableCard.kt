@@ -13,16 +13,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mikepenz.markdown.compose.extendedspans.ExtendedSpans
+
+private val TABLE_INLINE_CODE_PAINTER = InlineCodePillPainter(
+    cornerRadius = 4.sp,
+    horizontalPadding = 3.sp,
+    minHorizontalGap = 3.sp,
+    minVerticalGap = 1.5.sp,
+)
 
 @Composable
 internal fun MarkdownTableCard(
@@ -54,8 +68,8 @@ internal fun MarkdownTableCard(
     val resolvedAlignments = remember(alignments, colCount) {
         List(colCount) { c -> alignments.getOrElse(c) { TableColumnAlign.START } }
     }
-    val headerStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-    val bodyStyle = MaterialTheme.typography.bodyMedium
+    val headerStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)
     val outerBorderColor = borderColor.copy(alpha = 0.7f)
     val headerDividerColor = borderColor.copy(alpha = 0.7f)
     val innerDividerColor = borderColor.copy(alpha = 0.4f)
@@ -107,12 +121,33 @@ internal fun MarkdownTableCard(
                                     TableColumnAlign.CENTER -> TextAlign.Center
                                     TableColumnAlign.END -> TextAlign.End
                                 }
-                                Text(
-                                    text = row[c],
-                                    style = (if (isHeader) headerStyle else bodyStyle).copy(textAlign = textAlign),
-                                    color = textColor,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                )
+                                val cellText = row[c]
+                                val hasInlineCodeBg = remember(cellText) {
+                                    cellText.spanStyles.any { it.item.background != Color.Unspecified }
+                                }
+                                if (hasInlineCodeBg) {
+                                    val cellSpans = remember { ExtendedSpans(TABLE_INLINE_CODE_PAINTER) }
+                                    val extendedText = remember(cellText, cellSpans) { cellSpans.extend(cellText) }
+                                    var cellLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                                    Text(
+                                        text = extendedText,
+                                        style = (if (isHeader) headerStyle else bodyStyle).copy(textAlign = textAlign),
+                                        color = textColor,
+                                        onTextLayout = { cellLayout = it },
+                                        modifier = Modifier
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            .drawBehind {
+                                                cellLayout?.let { TABLE_INLINE_CODE_PAINTER.drawPills(this, it) }
+                                            },
+                                    )
+                                } else {
+                                    Text(
+                                        text = cellText,
+                                        style = (if (isHeader) headerStyle else bodyStyle).copy(textAlign = textAlign),
+                                        color = textColor,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    )
+                                }
                             }
                         }
                     },

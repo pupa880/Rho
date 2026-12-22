@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -38,16 +39,23 @@ import java.io.File
 internal fun Attachment.isImageAttachment(): Boolean =
     modality == Modality.IMAGE || mimeType.startsWith("image/", ignoreCase = true)
 
+private data class CachedThumbnail(
+    val imageBitmap: ImageBitmap,
+    val widthPx: Int,
+    val heightPx: Int,
+    val byteCount: Int,
+)
+
 private object AttachmentThumbnailCache {
     // Keep up to ~12 MB of decoded small thumbnails in memory so scrolling stays smooth.
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    private val cache = object : LruCache<String, CachedThumbnail>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: CachedThumbnail): Int = value.byteCount.coerceAtLeast(1)
     }
 
-    fun get(key: String): Bitmap? = cache.get(key)
+    fun get(key: String): CachedThumbnail? = cache.get(key)
 
-    fun put(key: String, bitmap: Bitmap) {
-        cache.put(key, bitmap)
+    fun put(key: String, thumb: CachedThumbnail) {
+        cache.put(key, thumb)
     }
 }
 
@@ -61,24 +69,31 @@ internal fun AttachmentThumbnailImage(
 ) {
     val context = LocalContext.current
     val cacheKey = "${attachment.uri}@$maxSizePx"
-    var bitmap by remember(cacheKey) { mutableStateOf(AttachmentThumbnailCache.get(cacheKey)) }
+    var thumbnail by remember(cacheKey) { mutableStateOf(AttachmentThumbnailCache.get(cacheKey)) }
     var failed by remember(cacheKey) { mutableStateOf(false) }
 
     LaunchedEffect(cacheKey) {
-        if (bitmap != null) return@LaunchedEffect
+        if (thumbnail != null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
-            decodeAttachmentThumbnail(context, attachment.uri, maxSizePx)
+            decodeAttachmentThumbnail(context, attachment.uri, maxSizePx)?.let { bmp ->
+                CachedThumbnail(
+                    imageBitmap = bmp.asImageBitmap(),
+                    widthPx = bmp.width,
+                    heightPx = bmp.height,
+                    byteCount = bmp.allocationByteCount,
+                )
+            }
         }
         if (loaded != null) {
             AttachmentThumbnailCache.put(cacheKey, loaded)
-            bitmap = loaded
+            thumbnail = loaded
         } else {
             failed = true
         }
     }
 
-    val aspectModifier = if (preserveAspectRatio && bitmap != null && bitmap!!.height > 0) {
-        val ratio = (bitmap!!.width.toFloat() / bitmap!!.height.toFloat()).coerceIn(0.45f, 2.2f)
+    val aspectModifier = if (preserveAspectRatio && thumbnail != null && thumbnail!!.heightPx > 0) {
+        val ratio = (thumbnail!!.widthPx.toFloat() / thumbnail!!.heightPx.toFloat()).coerceIn(0.45f, 2.2f)
         Modifier.aspectRatio(ratio)
     } else {
         Modifier
@@ -90,10 +105,10 @@ internal fun AttachmentThumbnailImage(
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
-        val bmp = bitmap
+        val thumb = thumbnail
         when {
-            bmp != null -> Image(
-                bitmap = bmp.asImageBitmap(),
+            thumb != null -> Image(
+                bitmap = thumb.imageBitmap,
                 contentDescription = attachment.displayName,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),

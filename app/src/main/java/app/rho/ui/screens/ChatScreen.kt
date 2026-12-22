@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -48,13 +49,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,9 +79,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,92 +92,219 @@ import androidx.core.content.FileProvider
 import app.rho.core.model.Attachment
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
-import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
-import app.rho.core.model.ModelCapabilities
-import app.rho.core.model.ModelConfig
-import app.rho.core.model.ProviderConfig
-import app.rho.core.model.ReasoningEffort
-import app.rho.core.model.WebProviderConfig
+import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.ComposerQuote
+import app.rho.ui.components.MarkdownProseChunk
+import app.rho.ui.components.ProvideRhoMarkdownEnvironment
 import app.rho.ui.components.QuoteComposer
+import app.rho.ui.components.QuoteInterceptingClipboardManager
+import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
+import app.rho.ui.components.markdown.CodeBlockCard
+import app.rho.ui.components.markdown.LatexBlockCard
+import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.rememberCodeDownloader
 import app.rho.ui.components.toAttachment
-import app.rho.ui.screens.chat.AssistantReplyItem
+import app.rho.ui.screens.chat.AssistantFooterRow
+import app.rho.ui.screens.chat.AssistantHeaderRow
+import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatDrawerSheetContent
 import app.rho.ui.screens.chat.ChatInputOverlay
+import app.rho.ui.screens.chat.ChatListItem
+import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.chat.EmptyChatPlaceholder
 import app.rho.ui.screens.chat.ModelSwitchBottomSheet
 import app.rho.ui.screens.chat.ToolsQuickSheet
 import app.rho.ui.screens.chat.UserBubbleItem
+import app.rho.ui.screens.chat.buildChatListItems
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
+@Stable
+private class ChatComposerState {
+    var inputValue by mutableStateOf(TextFieldValue(""))
+    var composerQuotes by mutableStateOf<List<ComposerQuote>>(emptyList())
+    var editingMessage by mutableStateOf<ChatMessage?>(null)
+    var savedDraftBeforeEdit: Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>? = null
+    var showAttachmentPanel by mutableStateOf(false)
+    val selectedAttachments = mutableStateListOf<Attachment>()
+
+    val isBlankIdle: Boolean
+        get() = editingMessage == null &&
+            inputValue.text.isEmpty() &&
+            composerQuotes.isEmpty() &&
+            selectedAttachments.isEmpty()
+
+    fun addAttachmentIfAbsent(att: Attachment) {
+        if (selectedAttachments.none { it.uri == att.uri }) {
+            selectedAttachments.add(att)
+        }
+    }
+
+    fun toggleAttachment(att: Attachment) {
+        val existing = selectedAttachments.indexOfFirst { it.uri == att.uri }
+        if (existing >= 0) selectedAttachments.removeAt(existing)
+        else selectedAttachments.add(att)
+    }
+
+    fun insertQuote(quoted: String) {
+        val inserted = QuoteComposer.insertQuote(
+            currentValue = inputValue,
+            currentQuotes = composerQuotes,
+            quotedText = quoted,
+        )
+        inputValue = inserted.value
+        composerQuotes = inserted.quotes
+    }
+
+    fun startEditing(msg: ChatMessage) {
+        if (editingMessage == null) {
+            savedDraftBeforeEdit = Triple(
+                inputValue,
+                composerQuotes,
+                selectedAttachments.toList(),
+            )
+        }
+        val restored = QuoteComposer.fromContentBlocks(msg.blocks)
+        inputValue = restored.value
+        composerQuotes = restored.quotes
+        selectedAttachments.clear()
+        selectedAttachments.addAll(msg.attachments)
+        editingMessage = msg
+        showAttachmentPanel = false
+    }
+
+    fun clearEditing() {
+        editingMessage = null
+        savedDraftBeforeEdit = null
+    }
+
+    fun cancelEdit() {
+        val prev = savedDraftBeforeEdit
+        editingMessage = null
+        savedDraftBeforeEdit = null
+        if (prev != null) {
+            inputValue = prev.first
+            composerQuotes = prev.second
+            selectedAttachments.clear()
+            selectedAttachments.addAll(prev.third)
+        } else {
+            inputValue = TextFieldValue("")
+            composerQuotes = emptyList()
+            selectedAttachments.clear()
+        }
+    }
+
+    fun resetDraft() {
+        editingMessage = null
+        savedDraftBeforeEdit = null
+        inputValue = TextFieldValue("")
+        composerQuotes = emptyList()
+        selectedAttachments.clear()
+        showAttachmentPanel = false
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
-    providers: List<ProviderConfig>,
-    conversations: List<Conversation>,
-    activeConversation: Conversation?,
-    draftReasoningEffort: ReasoningEffort,
-    draftEnabledTools: Set<BuiltInToolId> = emptySet(),
-    draftEnabledConnectors: Set<app.rho.core.model.ConnectorId> = emptySet(),
-    connectorConfigs: Map<app.rho.core.model.ConnectorId, app.rho.core.model.ConnectorConfig> = emptyMap(),
-    webProviders: List<WebProviderConfig> = emptyList(),
-    activeWebProviderId: String? = null,
-    selectedPair: Pair<ProviderConfig, ModelConfig>?,
-    streamingMessageId: String?,
-    statusBanner: String?,
-    scrollToUserMessageId: String?,
-    pendingJumpToLastUserTurn: Boolean = false,
-    pendingQuotedText: String? = null,
-    emptyStateDismissed: Boolean = false,
-    onDismissEmptyState: () -> Unit = {},
-    defaultSaveDirUri: String? = null,
-    defaultSaveDirName: String? = null,
-    savedScrollPosition: Pair<Int, Int>? = null,
-    onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit = { _, _, _ -> },
-    onAcknowledgeJumpToLastUserTurn: () -> Unit = {},
-    onAcknowledgePendingQuotedText: () -> Unit = {},
-    lookupCapabilities: (String) -> ModelCapabilities? = { null },
-    effectiveSupportsTools: (ProviderConfig, ModelConfig) -> Boolean = { _, m -> m.capabilities.effectiveSupportsTools },
-    onAcknowledgeUserScroll: (String) -> Unit,
-    onDismissBanner: () -> Unit,
-    onSelectModel: (ProviderConfig, ModelConfig) -> Unit,
-    onSelectReasoningEffort: (ReasoningEffort) -> Unit,
-    onToggleTool: (BuiltInToolId) -> Unit = {},
-    onToggleConnector: (app.rho.core.model.ConnectorId) -> Unit = {},
-    onSelectWebProvider: (String?) -> Unit = {},
-    onNewConversation: () -> Unit,
-    onOpenConversation: (String) -> Unit,
-    onRenameConversation: (String, String) -> Unit,
-    onDeleteConversation: (String) -> Unit,
-    onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,
-    onEditAndResendMessage: (String, List<ContentBlock>, List<Attachment>) -> Unit,
-    onRegenerateMessage: (String) -> Unit,
-    onSwitchBranch: (String) -> Unit = {},
-    onStopStreaming: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenProviders: () -> Unit,
-    onOpenWebToolsSettings: () -> Unit = {},
-    onOpenConnectorsSettings: () -> Unit = {},
-    onPreviewHtml: (html: String, title: String) -> Unit,
-    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
-    onResolveAttachment: suspend (Uri) -> Attachment?,
+    state: ChatUiState,
+    actions: ChatActions,
 ) {
+    val providers = state.providers
+    val conversations = state.conversations
+    val activeConversation = state.activeConversation
+    val draftReasoningEffort = state.draftReasoningEffort
+    val draftEnabledTools = state.draftEnabledTools
+    val draftEnabledConnectors = state.draftEnabledConnectors
+    val connectorConfigs = state.connectorConfigs
+    val webProviders = state.webProviders
+    val activeWebProviderId = state.activeWebProviderId
+    val selectedPair = state.selectedPair
+    val streamingMessageId = state.streamingMessageId
+    val statusBanner = state.statusBanner
+    val scrollToUserMessageId = state.scrollToUserMessageId
+    val pendingJumpToLastUserTurn = state.pendingJumpToLastUserTurn
+    val pendingQuotedText = state.pendingQuotedText
+    val emptyStateDismissed = state.emptyStateDismissed
+    val defaultSaveDirUri = state.defaultSaveDirUri
+    val defaultSaveDirName = state.defaultSaveDirName
+    val savedScrollPosition = state.savedScrollPosition
+
+    val onDismissEmptyState = actions.onDismissEmptyState
+    val onSaveScrollPosition = actions.onSaveScrollPosition
+    val onAcknowledgeJumpToLastUserTurn = actions.onAcknowledgeJumpToLastUserTurn
+    val onAcknowledgePendingQuotedText = actions.onAcknowledgePendingQuotedText
+    val lookupCapabilities = actions.lookupCapabilities
+    val effectiveSupportsTools = actions.effectiveSupportsTools
+    val onAcknowledgeUserScroll = actions.onAcknowledgeUserScroll
+    val onDismissBanner = actions.onDismissBanner
+    val onSelectModel = actions.onSelectModel
+    val onSelectReasoningEffort = actions.onSelectReasoningEffort
+    val onToggleTool = actions.onToggleTool
+    val onToggleConnector = actions.onToggleConnector
+    val onSelectWebProvider = actions.onSelectWebProvider
+    val onNewConversation = actions.onNewConversation
+    val onOpenConversation = actions.onOpenConversation
+    val onRenameConversation = actions.onRenameConversation
+    val onDeleteConversation = actions.onDeleteConversation
+    val onSendMessage = actions.onSendMessage
+    val onEditAndResendMessage = actions.onEditAndResendMessage
+    val onRegenerateMessage = actions.onRegenerateMessage
+    val onSwitchBranch = actions.onSwitchBranch
+    val onStopStreaming = actions.onStopStreaming
+    val onOpenSettings = actions.onOpenSettings
+    val onOpenProviders = actions.onOpenProviders
+    val onOpenWebToolsSettings = actions.onOpenWebToolsSettings
+    val onOpenConnectorsSettings = actions.onOpenConnectorsSettings
+    val onPreviewHtml = actions.onPreviewHtml
+    val onOpenCodeViewer = actions.onOpenCodeViewer
+    val onResolveAttachment = actions.onResolveAttachment
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val activeConvId = activeConversation?.id
+    val messages = remember(activeConversation) { activeConversation?.activeMessages().orEmpty() }
+    val branchInfoMap = remember(activeConversation, messages) {
+        activeConversation?.branchInfoMap(messages).orEmpty()
+    }
+    val lastAssistantIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.ASSISTANT } }
+    val chatItems = remember(messages, providers, branchInfoMap, streamingMessageId, lastAssistantIndex, lookupCapabilities) {
+        buildChatListItems(
+            messages = messages,
+            providers = providers,
+            branchInfoMap = branchInfoMap,
+            streamingMessageId = streamingMessageId,
+            lastAssistantIndex = lastAssistantIndex,
+            lookupCapabilities = lookupCapabilities,
+        )
+    }
+    val lastUserItemIndex = remember(chatItems) {
+        chatItems.indexOfLast { it is ChatListItem.UserMessage }
+    }
+    val lastTurnItemKeys = remember(chatItems, lastUserItemIndex) {
+        if (lastUserItemIndex >= 0) {
+            chatItems.subList(lastUserItemIndex, chatItems.size).map { it.key }.toSet()
+        } else {
+            emptySet()
+        }
+    }
     val listState = remember(activeConvId) {
+        val initialIndex = when {
+            pendingJumpToLastUserTurn && lastUserItemIndex >= 0 -> lastUserItemIndex
+            !pendingJumpToLastUserTurn -> savedScrollPosition?.first ?: 0
+            else -> 0
+        }
+        val initialOffset = if (!pendingJumpToLastUserTurn) savedScrollPosition?.second ?: 0 else 0
         LazyListState(
-            firstVisibleItemIndex = if (!pendingJumpToLastUserTurn) savedScrollPosition?.first ?: 0 else 0,
-            firstVisibleItemScrollOffset = if (!pendingJumpToLastUserTurn) savedScrollPosition?.second ?: 0 else 0,
+            firstVisibleItemIndex = initialIndex,
+            firstVisibleItemScrollOffset = initialOffset,
         )
     }
     val currentListState by rememberUpdatedState(listState)
@@ -204,34 +339,20 @@ fun ChatScreen(
     var stickyThinkingHeader by remember(activeConvId) { mutableStateOf<StickyThinkingHeader?>(null) }
     var expandedActivityGroupIds by remember(activeConvId) { mutableStateOf(emptySet<String>()) }
 
-    var inputValue by remember { mutableStateOf(TextFieldValue("")) }
-    var composerQuotes by remember { mutableStateOf<List<ComposerQuote>>(emptyList()) }
-    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var savedDraftBeforeEdit by remember {
-        mutableStateOf<Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>?>(null)
-    }
+    val composerState = remember { ChatComposerState() }
 
-    var showAttachmentPanel by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
-    val selectedAttachments = remember { mutableStateListOf<Attachment>() }
 
     // Clear composer draft & edit state whenever switching to a different conversation (skip initial mount).
     var lastObservedConvId by remember { mutableStateOf(activeConvId) }
     LaunchedEffect(activeConvId) {
         if (activeConvId != lastObservedConvId) {
-            val startedFromBlankDraft = lastObservedConvId == null && activeConvId != null &&
-                editingMessage == null && inputValue.text.isEmpty() && composerQuotes.isEmpty() && selectedAttachments.isEmpty()
+            val startedFromBlankDraft = lastObservedConvId == null && activeConvId != null && composerState.isBlankIdle
             lastObservedConvId = activeConvId
             if (!startedFromBlankDraft) {
-                editingMessage = null
-                savedDraftBeforeEdit = null
-                inputValue = TextFieldValue("")
-                composerQuotes = emptyList()
-                selectedAttachments.clear()
-                showAttachmentPanel = false
+                composerState.resetDraft()
             }
         }
     }
@@ -240,13 +361,7 @@ fun ChatScreen(
 
     LaunchedEffect(pendingQuotedText) {
         val quoted = pendingQuotedText ?: return@LaunchedEffect
-        val inserted = QuoteComposer.insertQuote(
-            currentValue = inputValue,
-            currentQuotes = composerQuotes,
-            quotedText = quoted,
-        )
-        inputValue = inserted.value
-        composerQuotes = inserted.quotes
+        composerState.insertQuote(quoted)
         onAcknowledgePendingQuotedText()
         pendingFocusAfterQuote = true
     }
@@ -267,9 +382,7 @@ fun ChatScreen(
     ) { uris ->
         scope.launch {
             uris.forEach { uri ->
-                onResolveAttachment(uri)?.let { att ->
-                    if (selectedAttachments.none { it.uri == att.uri }) selectedAttachments.add(att)
-                }
+                onResolveAttachment(uri)?.let { composerState.addAttachmentIfAbsent(it) }
             }
         }
     }
@@ -279,9 +392,7 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                onResolveAttachment(uri)?.let { att ->
-                    if (selectedAttachments.none { it.uri == att.uri }) selectedAttachments.add(att)
-                }
+                onResolveAttachment(uri)?.let { composerState.addAttachmentIfAbsent(it) }
             }
         }
     }
@@ -292,9 +403,7 @@ fun ChatScreen(
         val uri = pendingCameraUri
         if (success && uri != null) {
             scope.launch {
-                onResolveAttachment(uri)?.let { att ->
-                    if (selectedAttachments.none { it.uri == att.uri }) selectedAttachments.add(att)
-                }
+                onResolveAttachment(uri)?.let { composerState.addAttachmentIfAbsent(it) }
             }
         }
         pendingCameraUri = null
@@ -307,37 +416,32 @@ fun ChatScreen(
         }
     }
 
-    val messages = remember(activeConversation) { activeConversation?.activeMessages().orEmpty() }
-    val branchInfoMap = remember(activeConversation, messages) {
-        activeConversation?.branchInfoMap(messages).orEmpty()
-    }
-    val lastUserIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.USER } }
-    val lastAssistantIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.ASSISTANT } }
-    val lastUserMsgId = if (lastUserIndex >= 0) messages[lastUserIndex].id else null
     val turnItemHeightsPx = remember { mutableStateMapOf<String, Int>() }
 
-    LaunchedEffect(lastUserMsgId) {
-        val validIds = if (lastUserIndex >= 0) messages.subList(lastUserIndex, messages.size).map { it.id }.toSet() else emptySet()
-        turnItemHeightsPx.keys.retainAll(validIds)
+    LaunchedEffect(lastTurnItemKeys) {
+        turnItemHeightsPx.keys.retainAll(lastTurnItemKeys)
     }
 
-    LaunchedEffect(activeConvId, pendingJumpToLastUserTurn, messages.size) {
+    LaunchedEffect(activeConvId, pendingJumpToLastUserTurn, chatItems.size) {
         if (!pendingJumpToLastUserTurn) return@LaunchedEffect
-        if (lastUserIndex >= 0) {
-            withFrameNanos { }
-            listState.scrollToItem(index = lastUserIndex, scrollOffset = 0)
+        if (lastUserItemIndex >= 0) {
+            if (listState.firstVisibleItemIndex != lastUserItemIndex || listState.firstVisibleItemScrollOffset != 0) {
+                withFrameNanos { }
+                listState.scrollToItem(index = lastUserItemIndex, scrollOffset = 0)
+            }
             onAcknowledgeJumpToLastUserTurn()
         } else if (messages.isNotEmpty()) {
             onAcknowledgeJumpToLastUserTurn()
         }
     }
 
-    val currentMessages by rememberUpdatedState(messages)
+    val currentChatItems by rememberUpdatedState(chatItems)
     LaunchedEffect(scrollToUserMessageId) {
         val targetId = scrollToUserMessageId ?: return@LaunchedEffect
         try {
-            val idx = snapshotFlow { currentMessages.indexOfFirst { it.id == targetId } }
-                .first { it >= 0 }
+            val idx = snapshotFlow {
+                currentChatItems.indexOfFirst { it is ChatListItem.UserMessage && it.messageId == targetId }
+            }.first { it >= 0 }
             withFrameNanos { }
             listState.animateScrollToItem(index = idx, scrollOffset = 0)
             if (listState.firstVisibleItemIndex != idx || listState.firstVisibleItemScrollOffset != 0) {
@@ -346,6 +450,30 @@ fun ChatScreen(
         } finally {
             onAcknowledgeUserScroll(targetId)
         }
+    }
+
+    val realClipboard = LocalClipboardManager.current
+    val view = LocalView.current
+    val currentOnQuoteText by rememberUpdatedState<(String) -> Unit> { quoted ->
+        composerState.insertQuote(quoted)
+        scope.launch {
+            withFrameNanos { }
+            runCatching { inputFocusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
+    val interceptingClipboard = remember(realClipboard) {
+        QuoteInterceptingClipboardManager(realClipboard) { quoted ->
+            currentOnQuoteText(quoted)
+        }
+    }
+    val quoteToolbar = remember(view, interceptingClipboard) {
+        QuoteTextToolbar(view) { onCopyRequested ->
+            interceptingClipboard.captureVia(onCopyRequested)
+        }
+    }
+    DisposableEffect(quoteToolbar) {
+        onDispose { quoteToolbar.hide() }
     }
 
     val supportsVision = selectedPair?.second?.capabilities?.supportsVision == true
@@ -377,7 +505,6 @@ fun ChatScreen(
     val hasProviders = remember(providers) { providers.any { it.enabled && it.models.isNotEmpty() } }
     val currentHasProviders by rememberUpdatedState(hasProviders)
     val inputInteractionSource = remember { MutableInteractionSource() }
-    val currentShowAttachmentPanel by rememberUpdatedState(showAttachmentPanel)
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(inputInteractionSource) {
         inputInteractionSource.interactions.collect { interaction ->
@@ -385,19 +512,23 @@ fun ChatScreen(
                 if (currentMessagesEmpty && currentHasProviders) {
                     currentOnDismissEmptyState()
                 }
-                if (currentShowAttachmentPanel) {
-                    showAttachmentPanel = false
+                if (composerState.showAttachmentPanel) {
+                    composerState.showAttachmentPanel = false
                 }
             }
         }
     }
 
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val imeInsets = WindowInsets.ime
+    val isImeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = drawerState.isOpen || !isImeVisible,
         drawerContent = {
+            var searchQuery by remember { mutableStateOf("") }
             ChatDrawerSheetContent(
                 conversations = conversations,
                 activeConversationId = activeConvId,
@@ -495,31 +626,53 @@ fun ChatScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = bottomOverlayHeightDp + 16.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onGloballyPositioned { coords ->
-                                listViewportTopInWindow = coords.positionInWindow().y
-                            },
+                    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
+                    val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ProvideRhoMarkdownEnvironment(
+                        isStreaming = isStreaming,
+                        onPreviewHtml = onPreviewHtml,
+                        onOpenCodeViewer = onOpenCodeViewer,
+                        onDownloadCode = downloadCode,
                     ) {
-                        itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
-                            val isInLastTurn = lastUserIndex >= 0 && index >= lastUserIndex
+                        CompositionLocalProvider(
+                            LocalClipboardManager provides interceptingClipboard,
+                            LocalTextToolbar provides quoteToolbar,
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 12.dp,
+                                    bottom = bottomOverlayHeightDp + 16.dp,
+                                ),
+                                verticalArrangement = Arrangement.Top,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onGloballyPositioned { coords ->
+                                        listViewportTopInWindow = coords.positionInWindow().y
+                                    },
+                            ) {
+                        itemsIndexed(
+                            items = chatItems,
+                            key = { _, item -> item.key },
+                            contentType = { _, item -> item.contentType },
+                        ) { index, item ->
+                            val isInLastTurn = lastUserItemIndex >= 0 && index >= lastUserItemIndex
+                            val topSpacing = when {
+                                index == 0 -> 0.dp
+                                item.isMessageStart -> 18.dp
+                                else -> 8.dp
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(top = topSpacing)
                                     .then(
                                         if (isInLastTurn) {
                                             Modifier.onSizeChanged { size ->
-                                                if (turnItemHeightsPx[msg.id] != size.height) {
-                                                    turnItemHeightsPx[msg.id] = size.height
+                                                if (turnItemHeightsPx[item.key] != size.height) {
+                                                    turnItemHeightsPx[item.key] = size.height
                                                 }
                                             }
                                         } else {
@@ -527,31 +680,17 @@ fun ChatScreen(
                                         }
                                     ),
                             ) {
-                                when (msg.role) {
-                                    MessageRole.USER -> UserBubbleItem(
-                                        message = msg,
-                                        branchInfo = branchInfoMap[msg.id],
+                                when (item) {
+                                    is ChatListItem.UserMessage -> UserBubbleItem(
+                                        message = item.message,
+                                        branchInfo = item.branchInfo,
                                         branchSwitchEnabled = !isStreaming,
                                         onSwitchBranch = { targetId ->
-                                            editingMessage = null
-                                            savedDraftBeforeEdit = null
+                                            composerState.clearEditing()
                                             onSwitchBranch(targetId)
                                         },
                                         onClick = {
-                                            if (editingMessage == null) {
-                                                savedDraftBeforeEdit = Triple(
-                                                    inputValue,
-                                                    composerQuotes,
-                                                    selectedAttachments.toList(),
-                                                )
-                                            }
-                                            val restored = QuoteComposer.fromContentBlocks(msg.blocks)
-                                            inputValue = restored.value
-                                            composerQuotes = restored.quotes
-                                            selectedAttachments.clear()
-                                            selectedAttachments.addAll(msg.attachments)
-                                            editingMessage = msg
-                                            showAttachmentPanel = false
+                                            composerState.startEditing(item.message)
                                             scope.launch {
                                                 withFrameNanos { }
                                                 runCatching { inputFocusRequester.requestFocus() }
@@ -559,95 +698,130 @@ fun ChatScreen(
                                             }
                                         },
                                     )
-                                    MessageRole.ASSISTANT -> {
-                                        val matchedProvider = providers.firstOrNull { it.id == msg.providerId }
-                                        val matchedModel = matchedProvider?.models?.firstOrNull { it.id == msg.modelId }
-                                        val contextWindow = matchedModel?.capabilities?.contextWindow
-                                            ?: msg.modelId?.let { lookupCapabilities(it)?.contextWindow }
-                                        AssistantReplyItem(
-                                            message = msg,
-                                            providerName = matchedProvider?.name,
-                                            isStreaming = msg.id == streamingMessageId,
-                                            isLastAssistant = index == lastAssistantIndex,
-                                            contextWindow = contextWindow,
-                                            branchInfo = branchInfoMap[msg.id],
-                                            branchSwitchEnabled = !isStreaming,
-                                            onSwitchBranch = { targetId ->
-                                                editingMessage = null
-                                                savedDraftBeforeEdit = null
-                                                onSwitchBranch(targetId)
-                                            },
-                                            onQuoteText = { quoted ->
-                                                val inserted = QuoteComposer.insertQuote(
-                                                    currentValue = inputValue,
-                                                    currentQuotes = composerQuotes,
-                                                    quotedText = quoted,
-                                                )
-                                                inputValue = inserted.value
-                                                composerQuotes = inserted.quotes
-                                                scope.launch {
-                                                    withFrameNanos { }
-                                                    runCatching { inputFocusRequester.requestFocus() }
-                                                    keyboard?.show()
-                                                }
-                                            },
-                                            onRegenerate = { onRegenerateMessage(msg.id) },
-                                            expandedActivityGroupIds = expandedActivityGroupIds,
-                                            onActivityGroupExpandedChange = { groupId, nextExpanded ->
-                                                expandedActivityGroupIds = if (nextExpanded) {
-                                                    expandedActivityGroupIds + groupId
-                                                } else {
-                                                    expandedActivityGroupIds - groupId
-                                                }
-                                            },
-                                            stickyThresholdInWindowY = listViewportTopInWindow,
-                                            onStickyHeaderChange = { groupId, state ->
-                                                if (state != null) {
-                                                    stickyThinkingHeader = state
-                                                } else if (stickyThinkingHeader?.groupId == groupId) {
-                                                    stickyThinkingHeader = null
-                                                }
-                                            },
-                                            onCollapseScrollToHeader = { headerTopY ->
-                                                if (!listViewportTopInWindow.isNaN()) {
-                                                    val targetTopY = listViewportTopInWindow + listTopPaddingPx
-                                                    val delta = headerTopY - targetTopY
-                                                    if (delta < 0f) {
-                                                        scope.launch {
-                                                            listState.animateScrollBy(delta)
-                                                        }
+
+                                    is ChatListItem.AssistantHeader -> AssistantHeaderRow(
+                                        modelId = item.modelId,
+                                        providerName = item.providerName,
+                                    )
+
+                                    is ChatListItem.AssistantActivity -> ActivityGroupCard(
+                                        group = item.group,
+                                        expanded = item.group.id in expandedActivityGroupIds,
+                                        onExpandedChange = { nextExpanded ->
+                                            expandedActivityGroupIds = if (nextExpanded) {
+                                                expandedActivityGroupIds + item.group.id
+                                            } else {
+                                                expandedActivityGroupIds - item.group.id
+                                            }
+                                        },
+                                        isInterrupted = item.isInterrupted,
+                                        stickyThresholdInWindowY = listViewportTopInWindow,
+                                        onStickyHeaderChange = { groupId, state ->
+                                            if (state != null) {
+                                                stickyThinkingHeader = state
+                                            } else if (stickyThinkingHeader?.groupId == groupId) {
+                                                stickyThinkingHeader = null
+                                            }
+                                        },
+                                        onCollapseScrollToHeader = { headerTopY ->
+                                            quoteToolbar.hide()
+                                            if (!listViewportTopInWindow.isNaN()) {
+                                                val targetTopY = listViewportTopInWindow + listTopPaddingPx
+                                                val delta = headerTopY - targetTopY
+                                                if (delta < 0f) {
+                                                    scope.launch {
+                                                        listState.animateScrollBy(delta)
                                                     }
                                                 }
-                                            },
-                                            onPreviewHtml = onPreviewHtml,
-                                            onOpenCodeViewer = onOpenCodeViewer,
-                                            onDownloadCode = downloadCode,
+                                            }
+                                        },
+                                    )
+
+                                    is ChatListItem.AssistantProse -> SelectionContainer {
+                                        MarkdownProseChunk(
+                                            markdown = item.markdown,
+                                            isStreaming = item.isStreaming,
                                         )
                                     }
-                                    MessageRole.SYSTEM -> Unit
+
+                                    is ChatListItem.AssistantLatex -> LatexBlockCard(
+                                        code = item.code,
+                                        languageLabel = item.languageLabel,
+                                        isStreaming = item.isStreaming,
+                                        headerColor = codeHeaderBg,
+                                        bodyColor = codeBg,
+                                        onOpenCodeViewer = onOpenCodeViewer,
+                                        onDownloadCode = downloadCode,
+                                    )
+
+                                    is ChatListItem.AssistantSvg -> SvgCodeBlockCard(
+                                        code = item.code,
+                                        isStreaming = item.isStreaming,
+                                        headerColor = codeHeaderBg,
+                                        bodyColor = codeBg,
+                                        onOpenCodeViewer = onOpenCodeViewer,
+                                        onDownloadCode = downloadCode,
+                                    )
+
+                                    is ChatListItem.AssistantCode -> CodeBlockCard(
+                                        language = item.language,
+                                        code = item.code,
+                                        isStreaming = item.isStreaming,
+                                        headerColor = codeHeaderBg,
+                                        bodyColor = codeBg,
+                                        onPreviewHtml = onPreviewHtml,
+                                        onOpenCodeViewer = onOpenCodeViewer,
+                                        onDownloadCode = downloadCode,
+                                    )
+
+                                    is ChatListItem.AssistantStatus -> Text(
+                                        text = item.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+
+                                    is ChatListItem.AssistantError -> Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Text(
+                                            text = item.errorMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+
+                                    is ChatListItem.AssistantFooter -> AssistantFooterRow(
+                                        message = item.message,
+                                        isLastAssistant = item.isLastAssistant,
+                                        contextWindow = item.contextWindow,
+                                        branchInfo = item.branchInfo,
+                                        branchSwitchEnabled = !isStreaming,
+                                        onSwitchBranch = { targetId ->
+                                            composerState.clearEditing()
+                                            onSwitchBranch(targetId)
+                                        },
+                                        onRegenerate = { onRegenerateMessage(item.message.id) },
+                                    )
                                 }
                             }
                         }
                         item(key = "__bottom_spacer__") {
-                            val itemGapDp = 18.dp
                             val usableHeightDp = (viewportHeight - 12.dp - bottomOverlayHeightDp - 16.dp).coerceAtLeast(0.dp)
-                            val turnIds = if (lastUserIndex >= 0) {
-                                messages.subList(lastUserIndex, messages.size).map { it.id }
-                            } else {
-                                emptyList()
-                            }
-                            val turnHeightPx = turnIds.sumOf { turnItemHeightsPx[it] ?: 0 }
-                            val turnHeightDp = with(density) { turnHeightPx.toDp() } +
-                                itemGapDp * (turnIds.size - 1).coerceAtLeast(0)
-                            val spacerDp = if (turnIds.isEmpty()) {
+                            val turnHeightPx = lastTurnItemKeys.sumOf { turnItemHeightsPx[it] ?: 0 }
+                            val turnHeightDp = with(density) { turnHeightPx.toDp() }
+                            val spacerDp = if (lastTurnItemKeys.isEmpty()) {
                                 0.dp
                             } else if (turnHeightPx == 0) {
                                 usableHeightDp
                             } else {
-                                (usableHeightDp - turnHeightDp - itemGapDp).coerceAtLeast(0.dp)
+                                (usableHeightDp - turnHeightDp).coerceAtLeast(0.dp)
                             }
-                            Spacer(modifier = Modifier.height(spacerDp))
+                                Spacer(modifier = Modifier.height(spacerDp))
+                            }
                         }
+                    }
                     }
                 }
 
@@ -660,46 +834,9 @@ fun ChatScreen(
                     }
                 }
 
-                ChatInputOverlay(
+                ChatComposerOverlaySection(
+                    composerState = composerState,
                     selectedPair = selectedPair,
-                    inputValue = inputValue,
-                    onInputValueChange = { incoming ->
-                        val reconciled = QuoteComposer.applyChange(
-                            oldValue = inputValue,
-                            newValue = incoming,
-                            oldQuotes = composerQuotes,
-                        )
-                        inputValue = reconciled.value
-                        composerQuotes = reconciled.quotes
-                    },
-                    composerQuotes = composerQuotes,
-                    editingMessage = editingMessage,
-                    onCancelEdit = {
-                        val prev = savedDraftBeforeEdit
-                        editingMessage = null
-                        savedDraftBeforeEdit = null
-                        if (prev != null) {
-                            inputValue = prev.first
-                            composerQuotes = prev.second
-                            selectedAttachments.clear()
-                            selectedAttachments.addAll(prev.third)
-                        } else {
-                            inputValue = TextFieldValue("")
-                            composerQuotes = emptyList()
-                            selectedAttachments.clear()
-                        }
-                    },
-                    selectedAttachments = selectedAttachments,
-                    onRemoveAttachment = { id -> selectedAttachments.removeAll { it.id == id } },
-                    showAttachmentPanel = showAttachmentPanel,
-                    onToggleAttachmentPanel = {
-                        val next = !showAttachmentPanel
-                        if (next) {
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                        }
-                        showAttachmentPanel = next
-                    },
                     supportsVision = supportsVision,
                     supportsReasoning = supportsReasoning,
                     currentEffort = currentEffort,
@@ -711,33 +848,9 @@ fun ChatScreen(
                         showToolsSheet = true
                     },
                     isStreaming = isStreaming,
-                    onSendOrStop = {
-                        if (isStreaming && editingMessage == null) {
-                            onStopStreaming()
-                        } else {
-                            val blocks = QuoteComposer.toContentBlocks(inputValue.text, composerQuotes)
-                            val atts = selectedAttachments.toList()
-                            val editTarget = editingMessage
-                            inputValue = TextFieldValue("")
-                            composerQuotes = emptyList()
-                            selectedAttachments.clear()
-                            editingMessage = null
-                            savedDraftBeforeEdit = null
-                            showAttachmentPanel = false
-                            keyboard?.hide()
-                            if (editTarget != null) {
-                                onEditAndResendMessage(editTarget.id, blocks, atts)
-                            } else {
-                                onSendMessage(blocks, atts)
-                            }
-                        }
-                    },
-                    onToggleRecentPhoto = { photo ->
-                        val uriStr = photo.uri.toString()
-                        val existing = selectedAttachments.indexOfFirst { it.uri == uriStr }
-                        if (existing >= 0) selectedAttachments.removeAt(existing)
-                        else selectedAttachments.add(photo.toAttachment())
-                    },
+                    onStopStreaming = onStopStreaming,
+                    onSendMessage = onSendMessage,
+                    onEditAndResendMessage = onEditAndResendMessage,
                     onTakePhoto = {
                         val uri = createTempImageUri(context)
                         pendingCameraUri = uri
@@ -755,10 +868,15 @@ fun ChatScreen(
                         if (currentMessagesEmpty && currentHasProviders) {
                             currentOnDismissEmptyState()
                         }
-                        if (currentShowAttachmentPanel) {
-                            showAttachmentPanel = false
+                        if (composerState.showAttachmentPanel) {
+                            composerState.showAttachmentPanel = false
                         }
                     },
+                    onHideKeyboardAndClearFocus = {
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    },
+                    onHideKeyboard = { keyboard?.hide() },
                     onOverlayHeightChanged = { bottomOverlayHeightPx = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -837,4 +955,100 @@ private fun createTempImageUri(context: Context): Uri {
     val dir = File(context.cacheDir, "camera").apply { mkdirs() }
     val file = File(dir, "rho_${System.currentTimeMillis()}.jpg")
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
+
+/**
+ * Isolates composer state reads (`inputValue`, quotes, attachments, edit target) inside its own
+ * recomposition scope so typing or IME composition never recomposes `ChatScreen`, `LazyColumn`, or `ChatDrawer`.
+ */
+@Composable
+private fun ChatComposerOverlaySection(
+    composerState: ChatComposerState,
+    selectedPair: Pair<app.rho.core.model.ProviderConfig, app.rho.core.model.ModelConfig>?,
+    supportsVision: Boolean,
+    supportsReasoning: Boolean,
+    currentEffort: app.rho.core.model.ReasoningEffort,
+    onSelectReasoningEffort: (app.rho.core.model.ReasoningEffort) -> Unit,
+    supportsTools: Boolean,
+    activeToolCount: Int,
+    onOpenToolsSheet: () -> Unit,
+    isStreaming: Boolean,
+    onStopStreaming: () -> Unit,
+    onSendMessage: (List<app.rho.core.model.ContentBlock>, List<Attachment>) -> Unit,
+    onEditAndResendMessage: (String, List<app.rho.core.model.ContentBlock>, List<Attachment>) -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickFromGallery: () -> Unit,
+    onPickFile: () -> Unit,
+    inputFocusRequester: FocusRequester,
+    inputInteractionSource: MutableInteractionSource,
+    onInputFocused: () -> Unit,
+    onHideKeyboardAndClearFocus: () -> Unit,
+    onHideKeyboard: () -> Unit,
+    onOverlayHeightChanged: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ChatInputOverlay(
+        selectedPair = selectedPair,
+        inputValue = composerState.inputValue,
+        onInputValueChange = { incoming ->
+            val reconciled = QuoteComposer.applyChange(
+                oldValue = composerState.inputValue,
+                newValue = incoming,
+                oldQuotes = composerState.composerQuotes,
+            )
+            composerState.inputValue = reconciled.value
+            composerState.composerQuotes = reconciled.quotes
+        },
+        composerQuotes = composerState.composerQuotes,
+        editingMessage = composerState.editingMessage,
+        onCancelEdit = composerState::cancelEdit,
+        selectedAttachments = composerState.selectedAttachments,
+        onRemoveAttachment = { id -> composerState.selectedAttachments.removeAll { it.id == id } },
+        showAttachmentPanel = composerState.showAttachmentPanel,
+        onToggleAttachmentPanel = {
+            val next = !composerState.showAttachmentPanel
+            if (next) {
+                onHideKeyboardAndClearFocus()
+            }
+            composerState.showAttachmentPanel = next
+        },
+        supportsVision = supportsVision,
+        supportsReasoning = supportsReasoning,
+        currentEffort = currentEffort,
+        onSelectReasoningEffort = onSelectReasoningEffort,
+        supportsTools = supportsTools,
+        activeToolCount = activeToolCount,
+        onOpenToolsSheet = onOpenToolsSheet,
+        isStreaming = isStreaming,
+        onSendOrStop = {
+            if (isStreaming && composerState.editingMessage == null) {
+                onStopStreaming()
+            } else {
+                val blocks = QuoteComposer.toContentBlocks(
+                    composerState.inputValue.text,
+                    composerState.composerQuotes,
+                )
+                val atts = composerState.selectedAttachments.toList()
+                val editTarget = composerState.editingMessage
+                composerState.resetDraft()
+                onHideKeyboard()
+                if (editTarget != null) {
+                    onEditAndResendMessage(editTarget.id, blocks, atts)
+                } else {
+                    onSendMessage(blocks, atts)
+                }
+            }
+        },
+        onToggleRecentPhoto = { photo ->
+            composerState.toggleAttachment(photo.toAttachment())
+        },
+        onTakePhoto = onTakePhoto,
+        onPickFromGallery = onPickFromGallery,
+        onPickFile = onPickFile,
+        inputFocusRequester = inputFocusRequester,
+        inputInteractionSource = inputInteractionSource,
+        onInputFocused = onInputFocused,
+        onOverlayHeightChanged = onOverlayHeightChanged,
+        modifier = modifier,
+    )
 }

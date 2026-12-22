@@ -84,8 +84,11 @@ internal fun ThinkingDetailBottomSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = "$statusText · ${formatDuration(block.durationMs)}",
+                        LiveDurationText(
+                            key = "thinking:${block.id}",
+                            reportedDurationMs = block.durationMs,
+                            isRunning = block.isStreaming,
+                            prefix = "$statusText · ",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -201,8 +204,11 @@ internal fun ToolCallDetailBottomSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = "${tool.name} · $statusText · ${formatDuration(tool.durationMs)}",
+                        LiveDurationText(
+                            key = "tool:${tool.id}",
+                            reportedDurationMs = tool.durationMs,
+                            isRunning = tool.status == ToolCallStatus.RUNNING,
+                            prefix = "${tool.name} · $statusText · ",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (tool.status == ToolCallStatus.ERROR) {
                                 MaterialTheme.colorScheme.error

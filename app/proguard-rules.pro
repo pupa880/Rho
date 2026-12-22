@@ -1,1 +1,48 @@
-# Add project specific ProGuard rules here.
+# kotlinx.serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class app.rho.core.model.**$$serializer { *; }
+-keepclassmembers class app.rho.core.model.** {
+    *** Companion;
+}
+-keepclasseswithmembers class app.rho.core.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclasseswithmembers class <1>$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# JLaTeXMath uses reflection heavily for TeX macros, atoms, fonts, and XML definitions
+-keep class ru.noties.jlatexmath.** { *; }
+-keep class org.scilab.forge.jlatexmath.** { *; }
+-dontwarn ru.noties.jlatexmath.**
+-dontwarn org.scilab.forge.jlatexmath.**
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
+-dontwarn javax.imageio.**
+
+# AndroidSVG
+-keep class com.caverock.androidsvg.** { *; }
+-dontwarn com.caverock.androidsvg.**
+
+# OkHttp / Okio optional JVM/Conscrypt/BouncyCastle integrations
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Highlights & IntelliJ Markdown
+-dontwarn dev.snipme.highlights.**
+-dontwarn org.intellij.markdown.**

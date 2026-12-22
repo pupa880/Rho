@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +55,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -117,7 +117,7 @@ private fun countCodeLines(code: String): Int {
 }
 
 @Composable
-private fun CodeStreamingBadge(lineCount: Int) {
+internal fun CodeStreamingBadge(lineCount: Int) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -145,8 +145,22 @@ internal fun ScrollableCodeBody(
     isStreaming: Boolean = false,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
 ) {
-    val highlighted = remember(code, language, isDark) {
-        SyntaxHighlighter.highlight(code, language, isDark)
+    val cachedHighlight = remember(code, language, isDark) {
+        SyntaxHighlighter.getCached(code, language, isDark)
+    }
+    val highlighted by produceState(
+        initialValue = cachedHighlight ?: AnnotatedString(code),
+        key1 = code,
+        key2 = language,
+        key3 = isDark,
+    ) {
+        if (cachedHighlight != null) {
+            value = cachedHighlight
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            SyntaxHighlighter.highlight(code, language, isDark)
+        }
     }
     val density = LocalDensity.current
     val fallbackMaxViewportHeight = remember(density) {
@@ -290,7 +304,6 @@ internal fun CodeBlockCard(
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
-    var downloaded by remember { mutableStateOf(false) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
 
@@ -298,13 +311,6 @@ internal fun CodeBlockCard(
         if (copied) {
             delay(1500)
             copied = false
-        }
-    }
-
-    LaunchedEffect(downloaded) {
-        if (downloaded) {
-            delay(1500)
-            downloaded = false
         }
     }
 
@@ -366,23 +372,6 @@ internal fun CodeBlockCard(
                                 )
                             }
                         }
-                        if (onDownloadCode != null) {
-                            IconButton(
-                                onClick = {
-                                    onDownloadCode(code, language.ifBlank { if (isHtml) "html" else "txt" }) { ok ->
-                                        if (ok) downloaded = true
-                                    }
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (downloaded) Icons.Outlined.Check else Icons.Outlined.Download,
-                                    contentDescription = "下载代码",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
                         IconButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(code))
@@ -423,7 +412,6 @@ internal fun SvgCodeBlockCard(
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
-    var downloaded by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
 
@@ -433,7 +421,7 @@ internal fun SvgCodeBlockCard(
     }
 
     val cachedImmediately = remember(code, isCompleteSvg) {
-        if (isCompleteSvg) SVG_BITMAP_CACHE.get(code) else null
+        if (isCompleteSvg) SVG_IMAGE_CACHE.get(code) else null
     }
     val renderResult by produceState<SvgRenderState>(
         initialValue = when {
@@ -448,19 +436,19 @@ internal fun SvgCodeBlockCard(
             value = SvgRenderState.Streaming
             return@produceState
         }
-        SVG_BITMAP_CACHE.get(code)?.let {
+        SVG_IMAGE_CACHE.get(code)?.let {
             value = SvgRenderState.Ready(it)
             return@produceState
         }
-        val bmp = withContext(Dispatchers.Default) { renderSvgToBitmap(code) }
-        if (bmp != null) {
-            SVG_BITMAP_CACHE.put(code, bmp)
-            value = SvgRenderState.Ready(bmp)
+        val rendered = withContext(Dispatchers.Default) { renderSvgToCachedImage(code) }
+        if (rendered != null) {
+            SVG_IMAGE_CACHE.put(code, rendered)
+            value = SvgRenderState.Ready(rendered)
         } else {
             value = SvgRenderState.Failed
         }
     }
-    val renderedBitmap = (renderResult as? SvgRenderState.Ready)?.bitmap
+    val renderedImage = (renderResult as? SvgRenderState.Ready)?.image
     val renderFailed = renderResult is SvgRenderState.Failed
 
     LaunchedEffect(copied) {
@@ -470,16 +458,9 @@ internal fun SvgCodeBlockCard(
         }
     }
 
-    LaunchedEffect(downloaded) {
-        if (downloaded) {
-            delay(1500)
-            downloaded = false
-        }
-    }
-
     val modeState = when {
         showSource || renderFailed -> "source"
-        renderedBitmap != null -> "preview"
+        renderedImage != null -> "preview"
         else -> "rendering"
     }
 
@@ -541,23 +522,6 @@ internal fun SvgCodeBlockCard(
                                 )
                             }
                         }
-                        if (onDownloadCode != null) {
-                            IconButton(
-                                onClick = {
-                                    onDownloadCode(code, "svg") { ok ->
-                                        if (ok) downloaded = true
-                                    }
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (downloaded) Icons.Outlined.Check else Icons.Outlined.Download,
-                                    contentDescription = "下载 SVG",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
                         IconButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(code))
@@ -579,8 +543,8 @@ internal fun SvgCodeBlockCard(
             Crossfade(targetState = modeState, label = "svg_block_state") { state ->
                 when (state) {
                     "preview" -> {
-                        val bmp = renderedBitmap ?: return@Crossfade
-                        val aspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
+                        val img = renderedImage ?: return@Crossfade
+                        val aspect = (img.widthPx.toFloat() / img.heightPx.coerceAtLeast(1).toFloat())
                             .coerceIn(0.4f, 3.0f)
                         Box(
                             modifier = Modifier
@@ -590,7 +554,7 @@ internal fun SvgCodeBlockCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = img.imageBitmap,
                                 contentDescription = "SVG 渲染图",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
@@ -643,17 +607,24 @@ internal fun SvgCodeBlockCard(
     }
 }
 
+private data class CachedSvgImage(
+    val imageBitmap: ImageBitmap,
+    val widthPx: Int,
+    val heightPx: Int,
+    val byteCount: Int,
+)
+
 private sealed interface SvgRenderState {
     data object Streaming : SvgRenderState
-    data class Ready(val bitmap: Bitmap) : SvgRenderState
+    data class Ready(val image: CachedSvgImage) : SvgRenderState
     data object Failed : SvgRenderState
 }
 
-private val SVG_BITMAP_CACHE = object : LruCache<String, Bitmap>(SVG_CACHE_MAX_BYTES) {
-    override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+private val SVG_IMAGE_CACHE = object : LruCache<String, CachedSvgImage>(SVG_CACHE_MAX_BYTES) {
+    override fun sizeOf(key: String, value: CachedSvgImage): Int = value.byteCount.coerceAtLeast(1)
 }
 
-private fun renderSvgToBitmap(svgSource: String, maxSizePx: Int = 960): Bitmap? = runCatching {
+private fun renderSvgToCachedImage(svgSource: String, maxSizePx: Int = 960): CachedSvgImage? = runCatching {
     val svg = SVG.getFromString(svgSource)
     val vb = svg.documentViewBox
     val natW = when {
@@ -676,5 +647,10 @@ private fun renderSvgToBitmap(svgSource: String, maxSizePx: Int = 960): Bitmap? 
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     svg.renderToCanvas(canvas)
-    bitmap
+    CachedSvgImage(
+        imageBitmap = bitmap.asImageBitmap(),
+        widthPx = width,
+        heightPx = height,
+        byteCount = bitmap.allocationByteCount,
+    )
 }.getOrNull()

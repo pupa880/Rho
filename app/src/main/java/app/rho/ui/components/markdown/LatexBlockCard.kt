@@ -1,0 +1,408 @@
+package app.rho.ui.components.markdown
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.LruCache
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Functions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.rho.ui.theme.LocalRhoIsDark
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import ru.noties.jlatexmath.JLatexMathAndroid
+import ru.noties.jlatexmath.JLatexMathDrawable
+import kotlin.math.roundToInt
+
+private const val LATEX_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap
+private const val LATEX_MAX_BMP_WIDTH = 3072
+private const val LATEX_MAX_BMP_HEIGHT = 2048
+
+private data class CachedLatexImage(
+    val imageBitmap: ImageBitmap,
+    val widthPx: Int,
+    val heightPx: Int,
+    val byteCount: Int,
+)
+
+private val LATEX_IMAGE_CACHE = object : LruCache<String, CachedLatexImage>(LATEX_CACHE_MAX_BYTES) {
+    override fun sizeOf(key: String, value: CachedLatexImage): Int = value.byteCount.coerceAtLeast(1)
+}
+
+/**
+ * Serialized background dispatcher for JLaTeXMath rendering so its static font/symbol caches
+ * initialize cleanly without race conditions and formula bursts never starve Dispatchers.Default.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private val LATEX_RENDER_DISPATCHER = Dispatchers.Default.limitedParallelism(1)
+
+@Volatile
+private var jLatexInitialized = false
+private val jLatexInitLock = Any()
+
+private fun ensureJLatexMathInitialized(context: Context) {
+    if (jLatexInitialized) return
+    synchronized(jLatexInitLock) {
+        if (!jLatexInitialized) {
+            JLatexMathAndroid.init(context.applicationContext)
+            jLatexInitialized = true
+        }
+    }
+}
+
+private fun countLatexLines(code: String): Int {
+    if (code.isEmpty()) return 0
+    var count = 1
+    for (ch in code) {
+        if (ch == '\n') count++
+    }
+    return count
+}
+
+private fun stripOuterMathDelimiters(raw: String): String {
+    val t = raw.trim()
+    return when {
+        t.length >= 4 && t.startsWith("$$") && t.endsWith("$$") -> t.substring(2, t.length - 2).trim()
+        t.length >= 4 && t.startsWith("""\[""") && t.endsWith("""\]""") -> t.substring(2, t.length - 2).trim()
+        else -> t
+    }
+}
+
+private sealed interface LatexRenderState {
+    data object Rendering : LatexRenderState
+    data class Ready(val image: CachedLatexImage) : LatexRenderState
+    data object Failed : LatexRenderState
+}
+
+/**
+ * Unified SVG-style card for display LaTeX formulas (`$$...$$`, `\[...\]`, and `latex`/`tex`/`math` code fences).
+ * Renders publication-quality offline TeX via JLaTeXMath-Android onto an LRU-cached ImageBitmap on a serialized
+ * background dispatcher, defaulting to preview mode with an icon button in the header to toggle source code.
+ */
+@Composable
+internal fun LatexBlockCard(
+    code: String,
+    languageLabel: String = "latex",
+    isStreaming: Boolean = false,
+    headerColor: Color,
+    bodyColor: Color,
+    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
+    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val clipboard = LocalClipboardManager.current
+    val isDark = LocalRhoIsDark.current
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val textColorArgb = textColor.toArgb()
+    val textSizePx = with(density) { 17.sp.toPx() }
+    val paddingPx = with(density) { 4.dp.toPx().roundToInt() }
+
+    var copied by remember { mutableStateOf(false) }
+    var showSource by remember { mutableStateOf(false) }
+    val lineCount = remember(code, isStreaming) { if (isStreaming) countLatexLines(code) else 0 }
+
+    val cleanedLatex = remember(code) { stripOuterMathDelimiters(code) }
+    val cacheKey = remember(cleanedLatex, textColorArgb, textSizePx, paddingPx) {
+        "$textColorArgb|${textSizePx.roundToInt()}|$paddingPx|$cleanedLatex"
+    }
+    val cachedImmediately = remember(cacheKey, isStreaming) {
+        if (!isStreaming && cleanedLatex.isNotEmpty()) LATEX_IMAGE_CACHE.get(cacheKey) else null
+    }
+
+    val renderResult: LatexRenderState = if (cachedImmediately != null) {
+        LatexRenderState.Ready(cachedImmediately)
+    } else {
+        val asyncResult by produceState<LatexRenderState>(
+            initialValue = LatexRenderState.Rendering,
+            key1 = cacheKey,
+            key2 = isStreaming,
+        ) {
+            if (isStreaming || cleanedLatex.isEmpty()) {
+                value = LatexRenderState.Rendering
+                return@produceState
+            }
+            LATEX_IMAGE_CACHE.get(cacheKey)?.let {
+                value = LatexRenderState.Ready(it)
+                return@produceState
+            }
+            val rendered = withContext(LATEX_RENDER_DISPATCHER) {
+                LATEX_IMAGE_CACHE.get(cacheKey) ?: renderLatexToCachedImage(
+                    context = context,
+                    latex = cleanedLatex,
+                    textSizePx = textSizePx,
+                    colorArgb = textColorArgb,
+                    paddingPx = paddingPx,
+                )?.also { LATEX_IMAGE_CACHE.put(cacheKey, it) }
+            }
+            value = if (rendered != null) {
+                LatexRenderState.Ready(rendered)
+            } else {
+                LatexRenderState.Failed
+            }
+        }
+        asyncResult
+    }
+
+    val renderedImage = (renderResult as? LatexRenderState.Ready)?.image
+    val renderFailed = renderResult is LatexRenderState.Failed
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    val modeState = when {
+        isStreaming || showSource -> "source"
+        renderedImage != null -> "preview"
+        renderFailed -> "fallback"
+        else -> "rendering"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = bodyColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .background(headerColor)
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (isStreaming) {
+                        languageLabel
+                    } else {
+                        when (modeState) {
+                            "preview" -> languageLabel
+                            "rendering" -> "$languageLabel · 渲染中"
+                            "fallback" -> "$languageLabel · 简排"
+                            else -> "$languageLabel · 源码"
+                        }
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (isStreaming) {
+                    CodeStreamingBadge(lineCount = lineCount)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showSource = !showSource },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showSource) Icons.Outlined.Functions else Icons.Outlined.Code,
+                                contentDescription = if (showSource) "返回公式预览" else "查看源码",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (onOpenCodeViewer != null) {
+                            IconButton(
+                                onClick = { onOpenCodeViewer(code, "latex") },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = "在新页面打开",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(code))
+                                copied = true
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = "复制公式源码",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Crossfade(targetState = modeState, label = "latex_block_state") { state ->
+                when (state) {
+                    "preview" -> {
+                        val img = renderedImage ?: return@Crossfade
+                        val bmpWidthDp = with(density) { img.widthPx.toDp() }
+                        val bmpHeightDp = with(density) { img.heightPx.toDp() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                bitmap = img.imageBitmap,
+                                contentDescription = "LaTeX 公式渲染",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(width = bmpWidthDp, height = bmpHeightDp),
+                            )
+                        }
+                    }
+
+                    "rendering" -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(vertical = 18.dp, horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "正在排版公式…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    "fallback" -> {
+                        val pretty = remember(cleanedLatex) { renderLatexToUnicode(cleanedLatex) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = pretty,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontFamily = FontFamily.Serif,
+                                    fontStyle = FontStyle.Italic,
+                                    lineHeight = 26.sp,
+                                ),
+                                color = textColor,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        ScrollableCodeBody(
+                            code = code,
+                            language = "latex",
+                            isDark = isDark,
+                            isStreaming = isStreaming,
+                            onOpenCodeViewer = if (isStreaming) null else onOpenCodeViewer,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun renderLatexToCachedImage(
+    context: Context,
+    latex: String,
+    textSizePx: Float,
+    colorArgb: Int,
+    paddingPx: Int,
+): CachedLatexImage? = runCatching {
+    ensureJLatexMathInitialized(context)
+    val drawable = JLatexMathDrawable.builder(latex)
+        .textSize(textSizePx)
+        .color(colorArgb)
+        .padding(paddingPx)
+        .align(JLatexMathDrawable.ALIGN_CENTER)
+        .build()
+
+    val rawW = drawable.intrinsicWidth.coerceAtLeast(1)
+    val rawH = drawable.intrinsicHeight.coerceAtLeast(1)
+    val scale = minOf(
+        1f,
+        LATEX_MAX_BMP_WIDTH.toFloat() / rawW.toFloat(),
+        LATEX_MAX_BMP_HEIGHT.toFloat() / rawH.toFloat(),
+    )
+    val width = (rawW * scale).roundToInt().coerceAtLeast(1)
+    val height = (rawH * scale).roundToInt().coerceAtLeast(1)
+
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    if (scale < 1f) {
+        canvas.scale(scale, scale)
+    }
+    drawable.setBounds(0, 0, rawW, rawH)
+    drawable.draw(canvas)
+    CachedLatexImage(
+        imageBitmap = bitmap.asImageBitmap(),
+        widthPx = width,
+        heightPx = height,
+        byteCount = bitmap.allocationByteCount,
+    )
+}.getOrNull()

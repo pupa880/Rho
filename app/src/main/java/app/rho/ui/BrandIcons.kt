@@ -75,6 +75,8 @@ data class BrandIconSpec(
 )
 
 object BrandIconMatcher {
+    private val OPENAI_O_SERIES_RE = Regex("""(^|.*[/: ])o[134](-|$|:| ).*""")
+
     /** Matches [modelId] first so mixed relays show each model's true vendor icon; falls back to [providerName]. */
     fun match(modelId: String?, providerName: String? = null): BrandIconSpec {
         matchText(modelId.orEmpty().lowercase())?.let { return it }
@@ -95,7 +97,7 @@ object BrandIconMatcher {
             value.contains("mistral") || value.contains("mixtral") || value.contains("codestral") -> BrandIconSpec(R.drawable.ic_brand_mistral, monochrome = false, opticalScale = 0.92f)
             value.contains("llama") || value.contains("meta/") -> BrandIconSpec(R.drawable.ic_brand_meta, monochrome = false, opticalScale = 1.0f)
             value.contains("siliconflow") || value.contains("siliconcloud") -> BrandIconSpec(R.drawable.ic_brand_siliconflow, monochrome = false, opticalScale = 0.96f)
-            value.contains("gpt") || value.matches(Regex("""(^|.*[/: ])o[134](-|$|:| ).*""")) || value.contains("openai") -> BrandIconSpec(R.drawable.ic_brand_openai, monochrome = true, opticalScale = 0.96f)
+            value.contains("gpt") || OPENAI_O_SERIES_RE.matches(value) || value.contains("openai") -> BrandIconSpec(R.drawable.ic_brand_openai, monochrome = true, opticalScale = 0.96f)
             value.contains("openrouter") -> BrandIconSpec(R.drawable.ic_brand_openrouter, monochrome = true, opticalScale = 0.82f)
             else -> null
         }

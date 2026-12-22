@@ -55,10 +55,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ModelConfig
@@ -259,6 +262,19 @@ internal fun ChatInputOverlay(
                     pair to QuoteVisualTransformation(pair.first)
                 }
                 val quoteVisualSpans = transformedQuotePair.second
+                val baseBodyLarge = MaterialTheme.typography.bodyLarge
+                val inputTextColor = MaterialTheme.colorScheme.onSurface
+                val inputTextStyle = remember(baseBodyLarge, inputTextColor) {
+                    baseBodyLarge.copy(
+                        color = inputTextColor,
+                        lineHeight = 21.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Center,
+                            trim = LineHeightStyle.Trim.None,
+                        ),
+                    )
+                }
 
                 BasicTextField(
                     value = inputValue,
@@ -267,9 +283,7 @@ internal fun ChatInputOverlay(
                     maxLines = 4,
                     visualTransformation = quoteVisualTransformation,
                     onTextLayout = { inputLayoutResult = it },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
+                    textStyle = inputTextStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     interactionSource = inputInteractionSource,
                     modifier = Modifier
@@ -281,6 +295,7 @@ internal fun ChatInputOverlay(
                         },
                     decorationBox = { innerTextField ->
                         Box(
+                            contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -293,8 +308,9 @@ internal fun ChatInputOverlay(
                             if (inputValue.text.isEmpty()) {
                                 Text(
                                     text = if (selectedPair == null) "先配置提供商和模型…" else "输入消息…",
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = inputTextStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
                             innerTextField()

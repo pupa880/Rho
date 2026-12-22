@@ -45,6 +45,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     val repository = RhoRepository(
         dataDir = File(appContext.filesDir, "rho"),
         credentialStore = AndroidKeystoreCredentialStore(appContext),
+        persistDispatcher = Dispatchers.IO,
     )
 
     val providers: StateFlow<List<ProviderConfig>> = repository.providers

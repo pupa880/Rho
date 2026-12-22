@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.ChevronLeft
@@ -34,20 +33,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
@@ -56,21 +51,393 @@ import androidx.compose.ui.unit.dp
 import app.rho.core.model.BranchInfo
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
+import app.rho.core.model.MessageRole
+import app.rho.core.model.ModelCapabilities
+import app.rho.core.model.ProviderConfig
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
-import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.AttachmentThumbnailImage
-import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.QuoteComposer
-import app.rho.ui.components.QuoteInterceptingClipboardManager
-import app.rho.ui.components.QuoteTextToolbar
-import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.groupContentBlocks
 import app.rho.ui.components.isImageAttachment
+import app.rho.ui.components.markdown.MarkdownRenderChunk
+import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks
 import app.rho.ui.components.quoteHighlights
 import java.util.Locale
+
+@Immutable
+internal sealed interface ChatListItem {
+    val key: String
+    val messageId: String
+    val isMessageStart: Boolean
+    val contentType: String
+
+    data class UserMessage(
+        override val key: String,
+        override val messageId: String,
+        val message: ChatMessage,
+        val branchInfo: BranchInfo?,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = true
+        override val contentType: String = "user"
+    }
+
+    data class AssistantHeader(
+        override val key: String,
+        override val messageId: String,
+        val modelId: String?,
+        val providerName: String?,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = true
+        override val contentType: String = "asst_header"
+    }
+
+    data class AssistantActivity(
+        override val key: String,
+        override val messageId: String,
+        val group: MessageSegment.ActivityGroup,
+        val isInterrupted: Boolean,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_activity"
+    }
+
+    data class AssistantProse(
+        override val key: String,
+        override val messageId: String,
+        val markdown: String,
+        val isStreaming: Boolean,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_prose"
+    }
+
+    data class AssistantLatex(
+        override val key: String,
+        override val messageId: String,
+        val code: String,
+        val languageLabel: String,
+        val isStreaming: Boolean,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_latex"
+    }
+
+    data class AssistantSvg(
+        override val key: String,
+        override val messageId: String,
+        val code: String,
+        val isStreaming: Boolean,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_svg"
+    }
+
+    data class AssistantCode(
+        override val key: String,
+        override val messageId: String,
+        val language: String,
+        val code: String,
+        val isStreaming: Boolean,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_code"
+    }
+
+    data class AssistantStatus(
+        override val key: String,
+        override val messageId: String,
+        val text: String,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_status"
+    }
+
+    data class AssistantError(
+        override val key: String,
+        override val messageId: String,
+        val errorMessage: String,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_error"
+    }
+
+    data class AssistantFooter(
+        override val key: String,
+        override val messageId: String,
+        val message: ChatMessage,
+        val isLastAssistant: Boolean,
+        val contextWindow: Int?,
+        val branchInfo: BranchInfo?,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_footer"
+    }
+}
+
+internal fun buildChatListItems(
+    messages: List<ChatMessage>,
+    providers: List<ProviderConfig>,
+    branchInfoMap: Map<String, BranchInfo>,
+    streamingMessageId: String?,
+    lastAssistantIndex: Int,
+    lookupCapabilities: (String) -> ModelCapabilities?,
+): List<ChatListItem> {
+    val result = ArrayList<ChatListItem>(messages.size * 3)
+    val providersById = providers.associateBy { it.id }
+
+    messages.forEachIndexed { index, msg ->
+        when (msg.role) {
+            MessageRole.USER -> {
+                result.add(
+                    ChatListItem.UserMessage(
+                        key = "u:${msg.id}",
+                        messageId = msg.id,
+                        message = msg,
+                        branchInfo = branchInfoMap[msg.id],
+                    )
+                )
+            }
+
+            MessageRole.ASSISTANT -> {
+                val isMsgStreaming = msg.id == streamingMessageId
+                val matchedProvider = msg.providerId?.let { providersById[it] }
+                val matchedModel = matchedProvider?.models?.firstOrNull { it.id == msg.modelId }
+                val contextWindow = matchedModel?.capabilities?.contextWindow
+                    ?: msg.modelId?.let { lookupCapabilities(it)?.contextWindow }
+
+                result.add(
+                    ChatListItem.AssistantHeader(
+                        key = "a:${msg.id}:hdr",
+                        messageId = msg.id,
+                        modelId = msg.modelId,
+                        providerName = matchedProvider?.name,
+                    )
+                )
+
+                val segments = groupContentBlocks(msg.blocks, isMsgStreaming)
+                val lastActivityIndex = segments.indexOfLast { it is MessageSegment.ActivityGroup }
+
+                segments.forEachIndexed { segIndex, segment ->
+                    when (segment) {
+                        is MessageSegment.ActivityGroup -> {
+                            result.add(
+                                ChatListItem.AssistantActivity(
+                                    key = "a:${msg.id}:act:${segment.id}",
+                                    messageId = msg.id,
+                                    group = segment,
+                                    isInterrupted = msg.isInterrupted && !isMsgStreaming && segIndex == lastActivityIndex,
+                                )
+                            )
+                        }
+
+                        is MessageSegment.Text -> {
+                            val chunks = splitMarkdownIntoRenderChunks(
+                                raw = segment.block.text,
+                                useCache = !isMsgStreaming,
+                            )
+                            chunks.forEachIndexed { chunkIdx, chunk ->
+                                val baseKey = "a:${msg.id}:t:${segment.block.id}:$chunkIdx"
+                                when (chunk) {
+                                    is MarkdownRenderChunk.Prose -> result.add(
+                                        ChatListItem.AssistantProse(
+                                            key = "$baseKey:p",
+                                            messageId = msg.id,
+                                            markdown = chunk.markdown,
+                                            isStreaming = isMsgStreaming,
+                                        )
+                                    )
+
+                                    is MarkdownRenderChunk.LatexBlock -> result.add(
+                                        ChatListItem.AssistantLatex(
+                                            key = "$baseKey:l",
+                                            messageId = msg.id,
+                                            code = chunk.code,
+                                            languageLabel = chunk.languageLabel,
+                                            isStreaming = isMsgStreaming && !chunk.isClosed,
+                                        )
+                                    )
+
+                                    is MarkdownRenderChunk.SvgBlock -> result.add(
+                                        ChatListItem.AssistantSvg(
+                                            key = "$baseKey:s",
+                                            messageId = msg.id,
+                                            code = chunk.code,
+                                            isStreaming = isMsgStreaming && !chunk.isClosed,
+                                        )
+                                    )
+
+                                    is MarkdownRenderChunk.CodeBlock -> result.add(
+                                        ChatListItem.AssistantCode(
+                                            key = "$baseKey:c",
+                                            messageId = msg.id,
+                                            language = chunk.language,
+                                            code = chunk.code,
+                                            isStreaming = isMsgStreaming && !chunk.isClosed,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isMsgStreaming && msg.blocks.isEmpty()) {
+                    result.add(
+                        ChatListItem.AssistantStatus(
+                            key = "a:${msg.id}:status",
+                            messageId = msg.id,
+                            text = "正在等待响应…",
+                        )
+                    )
+                } else if (!isMsgStreaming && msg.isInterrupted && msg.blocks.isEmpty()) {
+                    result.add(
+                        ChatListItem.AssistantStatus(
+                            key = "a:${msg.id}:status",
+                            messageId = msg.id,
+                            text = "已停止生成",
+                        )
+                    )
+                }
+
+                msg.errorMessage?.let { err ->
+                    result.add(
+                        ChatListItem.AssistantError(
+                            key = "a:${msg.id}:err",
+                            messageId = msg.id,
+                            errorMessage = err,
+                        )
+                    )
+                }
+
+                if (!isMsgStreaming) {
+                    result.add(
+                        ChatListItem.AssistantFooter(
+                            key = "a:${msg.id}:ftr",
+                            messageId = msg.id,
+                            message = msg,
+                            isLastAssistant = index == lastAssistantIndex,
+                            contextWindow = contextWindow,
+                            branchInfo = branchInfoMap[msg.id],
+                        )
+                    )
+                }
+            }
+
+            MessageRole.SYSTEM -> Unit
+        }
+    }
+    return result
+}
+
+@Composable
+internal fun AssistantHeaderRow(
+    modelId: String?,
+    providerName: String?,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BrandIcon(modelId = modelId, providerName = providerName, size = 18.dp)
+        Text(
+            text = modelId ?: "模型",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun AssistantFooterRow(
+    message: ChatMessage,
+    isLastAssistant: Boolean,
+    contextWindow: Int?,
+    branchInfo: BranchInfo?,
+    branchSwitchEnabled: Boolean,
+    onSwitchBranch: (String) -> Unit,
+    onRegenerate: () -> Unit,
+) {
+    val realClipboard = LocalClipboardManager.current
+    var showUsagePopup by remember(message.id) { mutableStateOf(false) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        val usageText = remember(message.usage, message.durationMs, message.isInterrupted, isLastAssistant, contextWindow) {
+            UsageFormatter.buildFooterLabel(
+                message = message,
+                isLastAssistant = isLastAssistant,
+                contextWindow = contextWindow,
+            )
+        }
+        if (usageText.isNotEmpty()) {
+            val hasUsageDetails = message.usage != null || (message.durationMs ?: 0L) > 0L
+            Box {
+                Text(
+                    text = usageText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .then(
+                            if (hasUsageDetails) {
+                                Modifier.clickable { showUsagePopup = true }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+                DropdownMenu(
+                    expanded = showUsagePopup,
+                    onDismissRequest = { showUsagePopup = false },
+                ) {
+                    UsageDetailsContent(
+                        message = message,
+                        contextWindow = contextWindow,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(2.dp))
+        }
+        IconButton(
+            onClick = { realClipboard.setText(AnnotatedString(message.plainText)) },
+            modifier = Modifier.size(30.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentCopy,
+                contentDescription = "复制",
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(
+            onClick = onRegenerate,
+            modifier = Modifier.size(30.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = "重新生成",
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (branchInfo != null) {
+            Spacer(modifier = Modifier.width(2.dp))
+            BranchSwitcherRow(
+                info = branchInfo,
+                enabled = branchSwitchEnabled,
+                onSwitchBranch = onSwitchBranch,
+            )
+        }
+    }
+}
 
 @Composable
 internal fun EmptyChatPlaceholder(
@@ -313,208 +680,6 @@ internal fun UserBubbleItem(
                 enabled = branchSwitchEnabled,
                 onSwitchBranch = onSwitchBranch,
             )
-        }
-    }
-}
-
-@Composable
-internal fun AssistantReplyItem(
-    message: ChatMessage,
-    providerName: String?,
-    isStreaming: Boolean,
-    isLastAssistant: Boolean,
-    contextWindow: Int?,
-    branchInfo: BranchInfo? = null,
-    branchSwitchEnabled: Boolean = true,
-    onSwitchBranch: (String) -> Unit = {},
-    onQuoteText: (String) -> Unit,
-    onRegenerate: () -> Unit,
-    expandedActivityGroupIds: Set<String> = emptySet(),
-    onActivityGroupExpandedChange: ((groupId: String, expanded: Boolean) -> Unit)? = null,
-    stickyThresholdInWindowY: Float = Float.NaN,
-    onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
-    onCollapseScrollToHeader: (headerTopInWindowY: Float) -> Unit,
-    onPreviewHtml: (html: String, title: String) -> Unit,
-    onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
-    onDownloadCode: (code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit,
-) {
-    val realClipboard = LocalClipboardManager.current
-    val view = LocalView.current
-    // Always route through rememberUpdatedState so the remembered clipboard manager never invokes a stale closure.
-    val currentOnQuoteText by rememberUpdatedState(onQuoteText)
-    val interceptingClipboard = remember(realClipboard) {
-        QuoteInterceptingClipboardManager(realClipboard) { quoted ->
-            currentOnQuoteText(quoted)
-        }
-    }
-    val quoteToolbar = remember(view, interceptingClipboard) {
-        QuoteTextToolbar(view) { onCopyRequested ->
-            interceptingClipboard.captureVia(onCopyRequested)
-        }
-    }
-    DisposableEffect(quoteToolbar) {
-        onDispose { quoteToolbar.hide() }
-    }
-    var showUsagePopup by remember(message.id) { mutableStateOf(false) }
-    val segments = remember(message.blocks, isStreaming) {
-        groupContentBlocks(message.blocks, isStreaming)
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            BrandIcon(modelId = message.modelId, providerName = providerName, size = 18.dp)
-            Text(
-                text = message.modelId ?: "模型",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        val lastActivityIndex = remember(segments) {
-            segments.indexOfLast { it is MessageSegment.ActivityGroup }
-        }
-        segments.forEachIndexed { segIndex, segment ->
-            when (segment) {
-                is MessageSegment.ActivityGroup -> ActivityGroupCard(
-                    group = segment,
-                    expanded = segment.id in expandedActivityGroupIds,
-                    onExpandedChange = onActivityGroupExpandedChange?.let { cb ->
-                        { next -> cb(segment.id, next) }
-                    },
-                    isInterrupted = message.isInterrupted && !isStreaming && segIndex == lastActivityIndex,
-                    stickyThresholdInWindowY = stickyThresholdInWindowY,
-                    onStickyHeaderChange = onStickyHeaderChange,
-                    onCollapseScrollToHeader = { headerTopY ->
-                        quoteToolbar.hide()
-                        onCollapseScrollToHeader(headerTopY)
-                    },
-                )
-                is MessageSegment.Text -> CompositionLocalProvider(
-                    LocalClipboardManager provides interceptingClipboard,
-                    LocalTextToolbar provides quoteToolbar,
-                ) {
-                    SelectionContainer {
-                        MarkdownText(
-                            markdown = segment.block.text,
-                            isStreaming = isStreaming,
-                            onPreviewHtml = onPreviewHtml,
-                            onOpenCodeViewer = onOpenCodeViewer,
-                            onDownloadCode = onDownloadCode,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (isStreaming && message.blocks.isEmpty()) {
-            Text(
-                text = "正在等待响应…",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (!isStreaming && message.isInterrupted && message.blocks.isEmpty()) {
-            Text(
-                text = "已停止生成",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        message.errorMessage?.let { err ->
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(10.dp),
-                )
-            }
-        }
-
-        if (!isStreaming) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                val usageText = remember(message.usage, message.durationMs, message.isInterrupted, isLastAssistant, contextWindow) {
-                    UsageFormatter.buildFooterLabel(
-                        message = message,
-                        isLastAssistant = isLastAssistant,
-                        contextWindow = contextWindow,
-                    )
-                }
-                if (usageText.isNotEmpty()) {
-                    val hasUsageDetails = message.usage != null || (message.durationMs ?: 0L) > 0L
-                    Box {
-                        Text(
-                            text = usageText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .then(
-                                    if (hasUsageDetails) {
-                                        Modifier.clickable { showUsagePopup = true }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                        )
-                        DropdownMenu(
-                            expanded = showUsagePopup,
-                            onDismissRequest = { showUsagePopup = false },
-                        ) {
-                            UsageDetailsContent(
-                                message = message,
-                                contextWindow = contextWindow,
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(2.dp))
-                }
-                IconButton(
-                    onClick = { realClipboard.setText(AnnotatedString(message.plainText)) },
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "复制",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = onRegenerate,
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "重新生成",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (branchInfo != null) {
-                    Spacer(modifier = Modifier.width(2.dp))
-                    BranchSwitcherRow(
-                        info = branchInfo,
-                        enabled = branchSwitchEnabled,
-                        onSwitchBranch = onSwitchBranch,
-                    )
-                }
-            }
         }
     }
 }

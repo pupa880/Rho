@@ -34,13 +34,20 @@ import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.WebToolClient
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ModelTestResult(
     val modelId: String,
@@ -60,12 +67,21 @@ data class ExecutedToolResult(
  * Central application repository coordinating persistence, protocol adapters, metadata lookup,
  * built-in tool execution, and connectivity probes.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RhoRepository(
     dataDir: File,
     httpClient: OkHttpClient = LlmHttpClientFactory.create(),
     private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
+    persistDispatcher: CoroutineDispatcher? = null,
 ) {
     private val store = JsonStore(dataDir)
+    private val serializedPersistDispatcher: CoroutineDispatcher? = persistDispatcher?.limitedParallelism(1)
+    private val persistScope: CoroutineScope? = serializedPersistDispatcher?.let { CoroutineScope(SupervisorJob() + it) }
+    private val providersSavePending = AtomicBoolean(false)
+    private val webProvidersSavePending = AtomicBoolean(false)
+    private val connectorsSavePending = AtomicBoolean(false)
+    private val conversationsSavePending = AtomicBoolean(false)
+    private val settingsSavePending = AtomicBoolean(false)
     private val standardHttpClient: OkHttpClient = LlmHttpClientFactory.createStandard(httpClient)
 
     val modelRegistry = ModelRegistry(
@@ -106,38 +122,51 @@ class RhoRepository(
         LlmProtocolType.OPENAI_RESPONSES -> responsesAdapter
     }
 
+    private fun schedulePersist(pendingFlag: AtomicBoolean, writeAction: () -> Unit) {
+        val scope = persistScope
+        if (scope == null) {
+            writeAction()
+            return
+        }
+        if (pendingFlag.compareAndSet(false, true)) {
+            scope.launch {
+                pendingFlag.set(false)
+                writeAction()
+            }
+        }
+    }
+
+    /** Waits until all queued async persistence writes have completed (useful for tests/shutdown). */
+    suspend fun flushPersistence() {
+        val dispatcher = serializedPersistDispatcher ?: return
+        withContext(dispatcher) { }
+    }
+
     fun upsertProvider(provider: ProviderConfig) {
-        var snapshot = emptyList<ProviderConfig>()
         _providers.update { list ->
             val next = list.toMutableList()
             val idx = next.indexOfFirst { it.id == provider.id }
             if (idx >= 0) next[idx] = provider else next.add(provider)
-            snapshot = next
             next
         }
-        store.saveProviders(snapshot)
+        schedulePersist(providersSavePending) { store.saveProviders(_providers.value) }
     }
 
     fun deleteProvider(providerId: String) {
-        var snapshot = emptyList<ProviderConfig>()
         _providers.update { list ->
-            val next = list.filterNot { it.id == providerId }
-            snapshot = next
-            next
+            list.filterNot { it.id == providerId }
         }
-        store.saveProviders(snapshot)
+        schedulePersist(providersSavePending) { store.saveProviders(_providers.value) }
     }
 
     fun upsertWebProvider(config: WebProviderConfig, activate: Boolean? = null) {
-        var snapshot = emptyList<WebProviderConfig>()
         _webProviders.update { list ->
             val next = list.toMutableList()
             val idx = next.indexOfFirst { it.id == config.id }
             if (idx >= 0) next[idx] = config else next.add(config)
-            snapshot = next
             next
         }
-        store.saveWebProviders(snapshot)
+        schedulePersist(webProvidersSavePending) { store.saveWebProviders(_webProviders.value) }
 
         val currentActive = _settings.value.activeWebProviderId
         when {
@@ -157,13 +186,10 @@ class RhoRepository(
     }
 
     fun deleteWebProvider(id: String) {
-        var snapshot = emptyList<WebProviderConfig>()
         _webProviders.update { list ->
-            val next = list.filterNot { it.id == id }
-            snapshot = next
-            next
+            list.filterNot { it.id == id }
         }
-        store.saveWebProviders(snapshot)
+        schedulePersist(webProvidersSavePending) { store.saveWebProviders(_webProviders.value) }
         if (_settings.value.activeWebProviderId == id) {
             updateSettings { it.copy(activeWebProviderId = null) }
         }
@@ -299,15 +325,13 @@ class RhoRepository(
     }
 
     private fun updateConnectorConfig(id: ConnectorId, transform: (ConnectorConfig) -> ConnectorConfig) {
-        var snapshot: List<ConnectorConfig> = emptyList()
         _connectorConfigs.update { currentMap ->
             val base = currentMap[id] ?: ConnectorConfig(id = id)
             val nextMap = LinkedHashMap(currentMap)
             nextMap[id] = transform(base)
-            snapshot = nextMap.values.toList()
             nextMap
         }
-        store.saveConnectors(snapshot)
+        schedulePersist(connectorsSavePending) { store.saveConnectors(_connectorConfigs.value.values.toList()) }
     }
 
     private fun loadNormalizedConnectorConfigs(): Map<ConnectorId, ConnectorConfig> {
@@ -331,13 +355,8 @@ class RhoRepository(
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        var snapshot = _settings.value
-        _settings.update { current ->
-            val next = transform(current)
-            snapshot = next
-            next
-        }
-        store.saveSettings(snapshot)
+        _settings.update { current -> transform(current) }
+        schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
     }
 
     fun upsertConversation(conversation: Conversation, persist: Boolean = true) {
@@ -357,28 +376,29 @@ class RhoRepository(
         } else {
             conversation
         }
-        var snapshot = emptyList<Conversation>()
         _conversations.update { list ->
             val next = list.toMutableList()
             val idx = next.indexOfFirst { it.id == withTitle.id }
-            if (idx >= 0) next[idx] = withTitle else next.add(withTitle)
-            val sorted = next.sortedByDescending { it.updatedAt }
-            snapshot = sorted
-            sorted
+            if (idx >= 0) {
+                next[idx] = withTitle
+                val alreadyTopSorted = idx == 0 && (next.size <= 1 || withTitle.updatedAt >= next[1].updatedAt)
+                if (alreadyTopSorted) next else next.sortedByDescending { it.updatedAt }
+            } else {
+                next.add(0, withTitle)
+                val alreadyTopSorted = next.size <= 1 || withTitle.updatedAt >= next[1].updatedAt
+                if (alreadyTopSorted) next else next.sortedByDescending { it.updatedAt }
+            }
         }
         if (persist) {
-            store.saveConversations(snapshot)
+            schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
         }
     }
 
     fun deleteConversation(conversationId: String) {
-        var snapshot = emptyList<Conversation>()
         _conversations.update { list ->
-            val next = list.filterNot { it.id == conversationId }
-            snapshot = next
-            next
+            list.filterNot { it.id == conversationId }
         }
-        store.saveConversations(snapshot)
+        schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
     }
 
     fun lookupCapabilities(

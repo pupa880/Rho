@@ -11,7 +11,10 @@
   - 有状态能力（如 OpenAI Responses `previous_response_id`）失败时自动回退无状态全量模式；
   - 可选字段（如 `apiKey`）允许为空，自定义请求头覆盖默认头（默认注入 Firefox `User-Agent`）；
   - 自动匹配/元数据填充只作预填默认值，**不覆盖用户手动修改**。
-- **性能底线**：列表滑动和流式输出保持流畅——预编译正则、缓存解析结果、重渲染任务（如 SVG 位图绘制）放到后台线程并做缓存，避免无效的状态写入触发多余重组。
+- **性能底线**：列表滑动、会话切换和流式输出保持流畅（详细防卡顿守则见第三节）。
+- **主线程零同步磁盘 I/O**：文件与 JSON 持久化写入走后台串行 `Dispatchers.IO` 队列，不在 UI 点击回调里同步落盘。
+- **控制 Composable 签名体量**：单页面状态与回调较多（如超过 ~10 项）时归拢为不可变 `UiState` / `Actions` 对象，避免几十个参数层层透传。
+- **重构后及时收口**：替换底层库或拆分模块后，及时清理已废弃的旧 Composable 与重复解析逻辑，保持单一事实来源（SSOT）。
 - **防垃圾数据**：新建操作（如新建会话）采用**草稿复用**，产生实际内容前不写入持久化列表。
 - **交付验证**：编译通过后使用 `adb` 安装到真机验证实际效果与截图。
 
@@ -38,3 +41,14 @@
   - 默认不自动下滑打断阅读；发送新消息时滚动置顶当前用户内容；
   - 底部留白按「可见高度 − 最后一轮内容高度」动态计算（短内容保顶、长内容滑到底无多余空白）；
   - 过程信息默认收束（思考最多显示最新 3 行、工具单行显示名称与耗时），完成后折叠为 1 行摘要，按需展开。
+
+## 三、Compose 性能与防卡顿守则
+
+- **严防重组死循环与隐式不稳定默认值**：接入第三方 Composable（如 `mikepenz` 的 `rememberMarkdownState`、`markdownExtendedSpans`、`markdownAnimations` 等）前，务必确认其默认参数是否每次新建未重写 `equals()` 的对象并触发 `LaunchedEffect`/`StateFlow` 重跑；一律显式单例化或 `remember` 稳定引用，**禁止在组合阶段直接写 `mutableStateOf`**，列表内文本禁用默认 `animateContentSize()`。
+- **长内容按块虚拟化 + 外层提升环境**：长回复（公式、代码块、长列表、表格）必须按顶层块拆分为独立 `LazyColumn` item，并设置稳定 `key` 与 `contentType` 实现按需渲染与复用；共享的 `CompositionLocalProvider`（如 Markdown 主题、组件槽、划词工具栏）统一提升到列表外层，避免每个 item 重复套壳和分配对象。
+- **列表定位一步到位**：切换会话或冷启需定位到目标位置时，先算好目标索引再直接初始化 `LazyListState(firstVisibleItemIndex = ...)`，避免首帧先组合测量第 0 项、下一帧再 `scrollToItem` 抛弃重排。
+- **重主页面常驻 + 隔离高频状态读取**：带长列表/富文本的主页面在压入子页面时应常驻底层，仅在顶层对子页面做进退场并用 `graphicsLayer` 延迟读取动画值做过渡，不在 `AnimatedContent` 中销毁重建主页面；软键盘高度、输入框草稿等高频状态用 `derivedStateOf` 或独立子 Composable 隔离，避免牵连整页与列表重组。
+- **中英文输入框显式控行高并关字体内边距**：`BasicTextField` 与占位符统一使用紧凑行高、`PlatformTextStyle(includeFontPadding = false)` 和 `LineHeightStyle.Alignment.Center`，避免直接复用大行高正文样式导致光标过长或中英文输入时单行高度跳动。
+- **高频回调零 Snapshot 写入**：`onGloballyPositioned` 等随滚动逐像素触发的回调中，使用普通 `remember` 对象保存坐标/尺寸，**禁止写入 `mutableStateOf`**；正则一律预编译，图片/公式位图在后台转为 `ImageBitmap` 后直接缓存，不在组合期反复转换。
+- **重渲染隔离并发并限额缓存**：LaTeX（JLaTeXMath）、SVG、语法高亮等重渲染必须放后台线程并做字节上限 LRU 缓存；存在静态全局状态或冷启密集解析的库使用独立 `Dispatchers.Default.limitedParallelism(1)` 串行调度，避免并发竞态或饿死主线程池。
+- **性能问题先量化再动手**：排查卡顿优先用 `adb` 实测——`top -H` 与 `dumpsys gfxinfo app.rho` 检查静止态是否 **0% CPU / 0 帧空刷**，再用 `am profile start --sampling` 抓取卡顿帧调用栈精准定位，不靠猜；评估帧耗时时注意区分 Debug 包（含 Compose 调试插桩、未 R8 优化）与 Release 包的差异。

@@ -19,11 +19,15 @@ import app.rho.core.protocol.VirtualCliToolDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+private const val STREAM_UI_THROTTLE_MS = 50L
+private const val STREAM_PERSIST_THROTTLE_MS = 500L
 
 /**
  * Coordinates streaming LLM replies, multi-round built-in tool execution,
@@ -86,11 +90,14 @@ internal class ChatStreamController(
         _streamingMessageId.value = assistantMsgId
 
         streamJob = scope.launch {
+            val streamScope = this
             var currentBlocks = emptyList<ContentBlock>()
             var responseId: String? = null
             var usage = placeholder.usage
             var errorMsg: String? = null
+            var lastUiFlushAtMs = 0L
             var lastPersistAtMs = 0L
+            var pendingUiFlushJob: Job? = null
             var wasCancelled = false
 
             val activeWeb = repository.activeWebProvider()
@@ -118,8 +125,11 @@ internal class ChatStreamController(
             var roundPrevResponseId: String? = null
 
             fun flushMessage(done: Boolean = false, cancelled: Boolean = false) {
+                pendingUiFlushJob?.cancel()
+                pendingUiFlushJob = null
                 val conv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: return
                 val now = System.currentTimeMillis()
+                lastUiFlushAtMs = now
                 val finalizedBlocks = if (done) {
                     finalizeBlocks(currentBlocks, cancelled = cancelled)
                 } else {
@@ -135,11 +145,24 @@ internal class ChatStreamController(
                         isInterrupted = if (done) cancelled else msg.isInterrupted,
                     )
                 }.copy(updatedAt = now)
-                // Update in-memory StateFlow immediately for smooth token-by-token streaming;
-                // throttle JSON disk writes to at most every 500ms (plus always on completion).
-                val shouldPersist = done || (now - lastPersistAtMs >= 500L)
+                // Throttle JSON disk writes to at most every 500ms (plus always on completion).
+                val shouldPersist = done || (now - lastPersistAtMs >= STREAM_PERSIST_THROTTLE_MS)
                 if (shouldPersist) lastPersistAtMs = now
                 repository.upsertConversation(updatedConv, persist = shouldPersist)
+            }
+
+            fun flushMessageThrottled() {
+                val elapsed = System.currentTimeMillis() - lastUiFlushAtMs
+                if (elapsed >= STREAM_UI_THROTTLE_MS) {
+                    flushMessage(done = false)
+                } else if (pendingUiFlushJob == null) {
+                    val waitMs = (STREAM_UI_THROTTLE_MS - elapsed).coerceAtLeast(1L)
+                    pendingUiFlushJob = streamScope.launch {
+                        delay(waitMs)
+                        pendingUiFlushJob = null
+                        flushMessage(done = false)
+                    }
+                }
             }
 
             try {
@@ -189,7 +212,7 @@ internal class ChatStreamController(
                                     list.add(ContentBlock.ThinkingBlock(text = event.text, isStreaming = true))
                                 }
                                 currentBlocks = list
-                                flushMessage()
+                                flushMessageThrottled()
                             }
 
                             is LlmStreamEvent.ToolCallDelta -> {
@@ -269,7 +292,7 @@ internal class ChatStreamController(
                                     list.add(ContentBlock.TextBlock(text = event.text))
                                 }
                                 currentBlocks = list
-                                flushMessage()
+                                flushMessageThrottled()
                             }
 
                             is LlmStreamEvent.UsageReported -> {
