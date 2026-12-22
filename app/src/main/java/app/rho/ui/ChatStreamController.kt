@@ -15,6 +15,7 @@ import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
+import app.rho.core.protocol.VirtualCliToolDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -94,11 +95,25 @@ internal class ChatStreamController(
 
             val activeWeb = repository.activeWebProvider()
             val modelSupportsTools = repository.effectiveSupportsTools(provider, model)
+            val enabledConnectors = if (modelSupportsTools) requestConv.enabledConnectors else emptySet()
             val availableTools = if (modelSupportsTools) {
-                BuiltInToolDefinitions.forEnabledTools(requestConv.enabledTools, activeWeb)
+                buildList {
+                    addAll(BuiltInToolDefinitions.forEnabledTools(requestConv.enabledTools, activeWeb))
+                    if (enabledConnectors.isNotEmpty()) {
+                        add(VirtualCliToolDefinition.RUN_COMMAND)
+                    }
+                }
             } else {
                 emptyList()
             }
+            val connectorPrompt = if (enabledConnectors.isNotEmpty()) {
+                repository.buildConnectorSystemPrompt(enabledConnectors)
+            } else {
+                ""
+            }
+            val effectiveSystemPrompt = listOf(requestConv.systemPrompt.trim(), connectorPrompt.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString("\n\n")
             val toolExchanges = mutableListOf<ToolLoopExchange>()
             var roundPrevResponseId: String? = null
 
@@ -128,8 +143,6 @@ internal class ChatStreamController(
             }
 
             try {
-                var round = 0
-                val maxToolRounds = 5
                 val allowedToolNames = availableTools.map { it.name }.toSet()
 
                 while (true) {
@@ -150,6 +163,7 @@ internal class ChatStreamController(
                         attachmentDataUrlResolver = encodeAttachmentToDataUrl,
                         tools = availableTools,
                         toolExchanges = toolExchanges.toList(),
+                        systemPromptOverride = effectiveSystemPrompt,
                         previousResponseIdOverride = roundPrevResponseId,
                     ).collect { event ->
                         val now = System.currentTimeMillis()
@@ -302,7 +316,7 @@ internal class ChatStreamController(
                         )
                     }
 
-                    if (roundError != null || executableCalls.isEmpty() || round >= maxToolRounds) {
+                    if (roundError != null || executableCalls.isEmpty()) {
                         flushMessage(done = true, cancelled = false)
                         break
                     }
@@ -311,7 +325,10 @@ internal class ChatStreamController(
                     val execResults = mutableListOf<ToolCallExecutionResult>()
                     for (call in executableCalls) {
                         val callStart = toolStartMsMap.getOrPut(call.id) { System.currentTimeMillis() }
-                        val executed = repository.executeBuiltInTool(call)
+                        val executed = repository.executeBuiltInTool(
+                            invocation = call,
+                            enabledConnectors = enabledConnectors,
+                        )
                         val callEnd = System.currentTimeMillis()
                         execResults.add(executed.protocolResult)
 
@@ -338,7 +355,6 @@ internal class ChatStreamController(
                         )
                     )
                     roundPrevResponseId = roundResponseId
-                    round++
                 }
             } catch (ce: CancellationException) {
                 wasCancelled = true

@@ -118,6 +118,8 @@ fun ChatScreen(
     activeConversation: Conversation?,
     draftReasoningEffort: ReasoningEffort,
     draftEnabledTools: Set<BuiltInToolId> = emptySet(),
+    draftEnabledConnectors: Set<app.rho.core.model.ConnectorId> = emptySet(),
+    connectorConfigs: Map<app.rho.core.model.ConnectorId, app.rho.core.model.ConnectorConfig> = emptyMap(),
     webProviders: List<WebProviderConfig> = emptyList(),
     activeWebProviderId: String? = null,
     selectedPair: Pair<ProviderConfig, ModelConfig>?,
@@ -141,6 +143,7 @@ fun ChatScreen(
     onSelectModel: (ProviderConfig, ModelConfig) -> Unit,
     onSelectReasoningEffort: (ReasoningEffort) -> Unit,
     onToggleTool: (BuiltInToolId) -> Unit = {},
+    onToggleConnector: (app.rho.core.model.ConnectorId) -> Unit = {},
     onSelectWebProvider: (String?) -> Unit = {},
     onNewConversation: () -> Unit,
     onOpenConversation: (String) -> Unit,
@@ -154,6 +157,7 @@ fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenWebToolsSettings: () -> Unit = {},
+    onOpenConnectorsSettings: () -> Unit = {},
     onPreviewHtml: (html: String, title: String) -> Unit,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onResolveAttachment: suspend (Uri) -> Attachment?,
@@ -352,18 +356,20 @@ fun ChatScreen(
     val isStreaming = streamingMessageId != null
     val currentEffort = activeConversation?.reasoningEffort ?: draftReasoningEffort
     val currentEnabledTools = activeConversation?.enabledTools ?: draftEnabledTools
+    val currentEnabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
     val configuredWebProviders = remember(webProviders) { webProviders.filter { it.isConfigured } }
     val activeWebProvider = remember(configuredWebProviders, activeWebProviderId) {
         configuredWebProviders.firstOrNull { it.id == activeWebProviderId }
     }
-    val activeToolCount = remember(currentEnabledTools, activeWebProvider) {
-        if (activeWebProvider == null) 0
+    val activeToolCount = remember(currentEnabledTools, activeWebProvider, currentEnabledConnectors) {
+        val webCount = if (activeWebProvider == null) 0
         else currentEnabledTools.count { tool ->
             when (tool) {
                 BuiltInToolId.WEB_SEARCH -> activeWebProvider.supportsSearch
                 BuiltInToolId.WEB_FETCH -> activeWebProvider.supportsFetch
             }
         }
+        webCount + currentEnabledConnectors.size
     }
 
     val currentOnDismissEmptyState by rememberUpdatedState(onDismissEmptyState)
@@ -371,13 +377,17 @@ fun ChatScreen(
     val hasProviders = remember(providers) { providers.any { it.enabled && it.models.isNotEmpty() } }
     val currentHasProviders by rememberUpdatedState(hasProviders)
     val inputInteractionSource = remember { MutableInteractionSource() }
+    val currentShowAttachmentPanel by rememberUpdatedState(showAttachmentPanel)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(inputInteractionSource) {
         inputInteractionSource.interactions.collect { interaction ->
-            if ((interaction is FocusInteraction.Focus || interaction is PressInteraction.Press) &&
-                currentMessagesEmpty &&
-                currentHasProviders
-            ) {
-                currentOnDismissEmptyState()
+            if (interaction is FocusInteraction.Focus || interaction is PressInteraction.Press) {
+                if (currentMessagesEmpty && currentHasProviders) {
+                    currentOnDismissEmptyState()
+                }
+                if (currentShowAttachmentPanel) {
+                    showAttachmentPanel = false
+                }
             }
         }
     }
@@ -684,7 +694,10 @@ fun ChatScreen(
                     showAttachmentPanel = showAttachmentPanel,
                     onToggleAttachmentPanel = {
                         val next = !showAttachmentPanel
-                        if (next) keyboard?.hide()
+                        if (next) {
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                        }
                         showAttachmentPanel = next
                     },
                     supportsVision = supportsVision,
@@ -742,6 +755,9 @@ fun ChatScreen(
                         if (currentMessagesEmpty && currentHasProviders) {
                             currentOnDismissEmptyState()
                         }
+                        if (currentShowAttachmentPanel) {
+                            showAttachmentPanel = false
+                        }
                     },
                     onOverlayHeightChanged = { bottomOverlayHeightPx = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -772,11 +788,18 @@ fun ChatScreen(
             enabledTools = currentEnabledTools,
             configuredProviders = configuredWebProviders,
             activeProvider = activeWebProvider,
+            enabledConnectors = currentEnabledConnectors,
+            connectorConfigs = connectorConfigs,
             onToggleTool = onToggleTool,
             onSelectProvider = onSelectWebProvider,
             onManageProviders = {
                 showToolsSheet = false
                 onOpenWebToolsSettings()
+            },
+            onToggleConnector = onToggleConnector,
+            onManageConnectors = {
+                showToolsSheet = false
+                onOpenConnectorsSettings()
             },
             onDismiss = { showToolsSheet = false },
         )

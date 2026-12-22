@@ -11,6 +11,9 @@ import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
+import app.rho.core.model.ConnectorConfig
+import app.rho.core.model.ConnectorId
+import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
@@ -23,7 +26,9 @@ import app.rho.core.model.ThemeMode
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebSearchResponse
+import app.rho.core.protocol.BiliNavInfo
 import app.rho.core.protocol.DiscoveredModel
+import app.rho.ui.data.AndroidKeystoreCredentialStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,10 +42,14 @@ import java.io.File
 
 class RhoViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
-    val repository = RhoRepository(File(appContext.filesDir, "rho"))
+    val repository = RhoRepository(
+        dataDir = File(appContext.filesDir, "rho"),
+        credentialStore = AndroidKeystoreCredentialStore(appContext),
+    )
 
     val providers: StateFlow<List<ProviderConfig>> = repository.providers
     val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
+    val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
 
@@ -70,6 +79,10 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     /** Inherited from [AppSettings.defaultEnabledTools] for new conversations. */
     private val _draftEnabledTools = MutableStateFlow(repository.settings.value.defaultEnabledTools)
     val draftEnabledTools: StateFlow<Set<BuiltInToolId>> = _draftEnabledTools.asStateFlow()
+
+    /** Inherited from [AppSettings.defaultEnabledConnectors] for new conversations. */
+    private val _draftEnabledConnectors = MutableStateFlow(repository.settings.value.defaultEnabledConnectors)
+    val draftEnabledConnectors: StateFlow<Set<ConnectorId>> = _draftEnabledConnectors.asStateFlow()
 
     private val _registryRefreshing = MutableStateFlow(false)
     val registryRefreshing: StateFlow<Boolean> = _registryRefreshing.asStateFlow()
@@ -216,6 +229,41 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleConnector(connectorId: ConnectorId) {
+        val conv = activeConversation.value
+        val current = conv?.enabledConnectors ?: _draftEnabledConnectors.value
+        val next = if (connectorId in current) current - connectorId else current + connectorId
+        repository.updateSettings { it.copy(defaultEnabledConnectors = next) }
+        if (conv != null) {
+            repository.upsertConversation(
+                conv.copy(enabledConnectors = next, updatedAt = System.currentTimeMillis())
+            )
+        } else {
+            _draftEnabledConnectors.value = next
+        }
+    }
+
+    fun permissionsForConnector(connectorId: ConnectorId): List<ConnectorPermission> =
+        repository.permissionsForConnector(connectorId)
+
+    fun connectorHowItWorksText(connectorId: ConnectorId): String =
+        repository.connectorHowItWorksText(connectorId)
+
+    fun toggleConnectorPermission(connectorId: ConnectorId, permissionId: String) {
+        repository.toggleConnectorPermission(connectorId, permissionId)
+    }
+
+    fun setConnectorPermissions(connectorId: ConnectorId, permissionIds: Collection<String>, enabled: Boolean) {
+        repository.setConnectorPermissions(connectorId, permissionIds, enabled)
+    }
+
+    suspend fun saveBiliCookie(cookie: String): Result<BiliNavInfo> =
+        repository.saveBiliCookie(cookie)
+
+    fun logoutConnector(connectorId: ConnectorId) {
+        repository.logoutConnector(connectorId)
+    }
+
     fun activeWebProvider(): WebProviderConfig? = repository.activeWebProvider()
 
     fun selectWebProvider(providerId: String?) {
@@ -244,6 +292,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _activeConversationId.value = null
         _draftReasoningEffort.value = ReasoningEffort.AUTO
         _draftEnabledTools.value = settings.value.defaultEnabledTools
+        _draftEnabledConnectors.value = settings.value.defaultEnabledConnectors
         _pendingJumpToLastUserTurn.value = false
         _emptyStateDismissed.value = false
     }
@@ -338,6 +387,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         val baseConv = (existing ?: Conversation(
             reasoningEffort = _draftReasoningEffort.value,
             enabledTools = _draftEnabledTools.value,
+            enabledConnectors = _draftEnabledConnectors.value,
         )).copy(
             selectedProviderId = provider.id,
             selectedModelId = model.id,

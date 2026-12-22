@@ -21,12 +21,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.rho.core.model.BuiltInWebProviderPresets
+import app.rho.core.model.ConnectorConfig
+import app.rho.core.model.ConnectorId
 import app.rho.core.model.ToolCategory
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.screens.AboutScreen
+import app.rho.ui.screens.BiliLoginWebViewScreen
 import app.rho.ui.screens.ChatScreen
 import app.rho.ui.screens.CodeViewerScreen
+import app.rho.ui.screens.ConnectorDetailScreen
+import app.rho.ui.screens.ConnectorsSettingsScreen
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.OnboardingScreen
 import app.rho.ui.screens.ProviderEditorScreen
@@ -105,6 +110,8 @@ class MainActivity : ComponentActivity() {
                             val activeConversation by viewModel.activeConversation.collectAsState()
                             val draftReasoningEffort by viewModel.draftReasoningEffort.collectAsState()
                             val draftEnabledTools by viewModel.draftEnabledTools.collectAsState()
+                            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
+                            val connectorConfigs by viewModel.connectorConfigs.collectAsState()
                             val streamingMessageId by viewModel.streamingMessageId.collectAsState()
                             val statusBanner by viewModel.statusBanner.collectAsState()
                             val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
@@ -117,6 +124,8 @@ class MainActivity : ComponentActivity() {
                                 activeConversation = activeConversation,
                                 draftReasoningEffort = draftReasoningEffort,
                                 draftEnabledTools = draftEnabledTools,
+                                draftEnabledConnectors = draftEnabledConnectors,
+                                connectorConfigs = connectorConfigs,
                                 webProviders = webProviders,
                                 activeWebProviderId = settings.activeWebProviderId,
                                 selectedPair = viewModel.selectedProviderAndModel(),
@@ -140,6 +149,7 @@ class MainActivity : ComponentActivity() {
                                 onSelectModel = viewModel::selectModel,
                                 onSelectReasoningEffort = viewModel::selectReasoningEffort,
                                 onToggleTool = viewModel::toggleTool,
+                                onToggleConnector = viewModel::toggleConnector,
                                 onSelectWebProvider = viewModel::selectWebProvider,
                                 onNewConversation = viewModel::startNewConversation,
                                 onOpenConversation = viewModel::openConversation,
@@ -153,6 +163,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
                                 onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
                                 onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
+                                onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
                                 onPreviewHtml = { html, title ->
                                     viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title))
                                 },
@@ -166,13 +177,8 @@ class MainActivity : ComponentActivity() {
                         RhoScreen.Settings -> {
                             val settings by viewModel.settings.collectAsState()
                             val providers by viewModel.providers.collectAsState()
-                            val webProviders by viewModel.webProviders.collectAsState()
-                            val activeWebName = webProviders
-                                .firstOrNull { it.id == settings.activeWebProviderId && it.isConfigured }
-                                ?.name
                             SettingsScreen(
                                 providerCount = providers.size,
-                                activeWebProviderName = activeWebName,
                                 themeMode = settings.themeMode,
                                 defaultSaveDirUri = settings.defaultSaveDirUri,
                                 defaultSaveDirName = settings.defaultSaveDirName,
@@ -192,16 +198,60 @@ class MainActivity : ComponentActivity() {
                             val activeWebName = webProviders
                                 .firstOrNull { it.id == settings.activeWebProviderId && it.isConfigured }
                                 ?.name
+                            val enabledConnectors = settings.defaultEnabledConnectors.size
                             ToolsSettingsScreen(
                                 activeWebProviderName = activeWebName,
                                 configuredWebProviderCount = configuredCount,
+                                enabledConnectorCount = enabledConnectors,
+                                totalConnectorCount = ConnectorId.entries.size,
                                 onOpenCategory = { category ->
                                     when (category) {
                                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
+                                        ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)
                                     }
                                 },
                                 onBack = { viewModel.navigateBack() },
                             )
+                        }
+
+                        RhoScreen.ConnectorsSettings -> {
+                            val connectorConfigs by viewModel.connectorConfigs.collectAsState()
+                            ConnectorsSettingsScreen(
+                                connectorConfigs = connectorConfigs,
+                                permissionsFor = viewModel::permissionsForConnector,
+                                onOpenConnector = { id -> viewModel.navigateTo(RhoScreen.ConnectorDetail(id)) },
+                                onBack = { viewModel.navigateBack() },
+                            )
+                        }
+
+                        is RhoScreen.ConnectorDetail -> {
+                            val connectorConfigs by viewModel.connectorConfigs.collectAsState()
+                            val cfg = connectorConfigs[screen.connectorId] ?: ConnectorConfig(id = screen.connectorId)
+                            ConnectorDetailScreen(
+                                connectorId = screen.connectorId,
+                                config = cfg,
+                                permissions = viewModel.permissionsForConnector(screen.connectorId),
+                                howItWorksText = viewModel.connectorHowItWorksText(screen.connectorId),
+                                onTogglePermission = { permId ->
+                                    viewModel.toggleConnectorPermission(screen.connectorId, permId)
+                                },
+                                onSetPermissions = { permIds, enabled ->
+                                    viewModel.setConnectorPermissions(screen.connectorId, permIds, enabled)
+                                },
+                                onLogin = { viewModel.navigateTo(RhoScreen.ConnectorLogin(screen.connectorId)) },
+                                onLogout = { viewModel.logoutConnector(screen.connectorId) },
+                                onBack = { viewModel.navigateBack() },
+                            )
+                        }
+
+                        is RhoScreen.ConnectorLogin -> {
+                            when (screen.connectorId) {
+                                ConnectorId.BILIBILI -> BiliLoginWebViewScreen(
+                                    onSaveCookie = viewModel::saveBiliCookie,
+                                    onLoginSuccess = { viewModel.navigateBack() },
+                                    onBack = { viewModel.navigateBack() },
+                                )
+                            }
                         }
 
                         RhoScreen.WebToolsSettings -> {

@@ -2,7 +2,9 @@ package app.rho.ui.components.markdown
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -30,6 +32,37 @@ private val MD_TABLE_SEP_CELL_RE = Regex("""^:?-{1,}:?$""")
 private val MD_BULLET_RE = Regex("""^(\s*)[-*+]\s+(.*)$""")
 private val MD_NUM_LIST_RE = Regex("""^(\s*)(\d+\.)\s+(.*)$""")
 private val MD_FENCE_OPEN_RE = Regex("""^(`{3,})(.*)$""")
+private val MD_AUTO_URL_RE = Regex("""https?://[^\s<>]+""", RegexOption.IGNORE_CASE)
+
+internal fun sanitizeHttpUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+    val hasScheme = trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true)
+    if (!hasScheme) return null
+    val schemeEnd = trimmed.indexOf("://") + 3
+    return if (trimmed.length > schemeEnd) trimmed else null
+}
+
+private fun trimTrailingUrlPunctuation(raw: String): String {
+    var end = raw.length
+    while (end > 0) {
+        val ch = raw[end - 1]
+        when {
+            ch in ".,;:!?'\"<>，。；：！？、》」』】" -> end--
+            ch == ')' -> {
+                val slice = raw.substring(0, end)
+                if (slice.count { it == ')' } > slice.count { it == '(' }) end-- else break
+            }
+            ch == ']' -> {
+                val slice = raw.substring(0, end)
+                if (slice.count { it == ']' } > slice.count { it == '[' }) end-- else break
+            }
+            else -> break
+        }
+    }
+    return raw.substring(0, end)
+}
 
 internal fun splitTableRow(line: String): List<String> {
     var trimmed = line.trim()
@@ -288,6 +321,7 @@ internal fun parseInlineMarkdown(
     codeBg: Color,
     linkColor: Color,
     mutedColor: Color,
+    onLinkClick: ((String) -> Unit)? = null,
 ): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
@@ -328,7 +362,7 @@ internal fun parseInlineMarkdown(
                 val end = text.indexOf("**", i + 2)
                 if (end > i) {
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                    append(parseInlineMarkdown(text.substring(i + 2, end), codeBg, linkColor, mutedColor))
+                    append(parseInlineMarkdown(text.substring(i + 2, end), codeBg, linkColor, mutedColor, onLinkClick))
                     pop()
                     i = end + 2
                 } else {
@@ -368,9 +402,8 @@ internal fun parseInlineMarkdown(
                     val closeParen = text.indexOf(')', closeBracket + 2)
                     if (closeParen > closeBracket) {
                         val label = text.substring(i + 1, closeBracket)
-                        pushStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
-                        append(label)
-                        pop()
+                        val rawUrl = text.substring(closeBracket + 2, closeParen)
+                        appendLink(label, rawUrl, linkColor, onLinkClick)
                         i = closeParen + 1
                         continue
                     }
@@ -378,8 +411,48 @@ internal fun parseInlineMarkdown(
                 append(text[i++])
             }
 
+            (text[i] == 'h' || text[i] == 'H') &&
+                (i == 0 || !text[i - 1].isLetterOrDigit()) &&
+                (text.startsWith("https://", i, ignoreCase = true) || text.startsWith("http://", i, ignoreCase = true)) -> {
+                val match = MD_AUTO_URL_RE.matchAt(text, i)
+                val url = match?.value?.let(::trimTrailingUrlPunctuation)
+                if (url != null && sanitizeHttpUrl(url) != null) {
+                    appendLink(url, url, linkColor, onLinkClick)
+                    i += url.length
+                } else {
+                    append(text[i++])
+                }
+            }
+
             else -> append(text[i++])
         }
+    }
+}
+
+private fun AnnotatedString.Builder.appendLink(
+    label: String,
+    rawUrl: String,
+    linkColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+) {
+    val safeUrl = sanitizeHttpUrl(rawUrl)
+    if (safeUrl != null) {
+        val linkStyle = TextLinkStyles(
+            style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+        )
+        pushLink(
+            LinkAnnotation.Url(
+                url = safeUrl,
+                styles = linkStyle,
+                linkInteractionListener = onLinkClick?.let { handler -> { _ -> handler(safeUrl) } },
+            ),
+        )
+        append(label)
+        pop()
+    } else {
+        pushStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+        append(label)
+        pop()
     }
 }
 

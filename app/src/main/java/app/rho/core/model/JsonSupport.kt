@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 
 /**
@@ -45,8 +46,17 @@ fun JsonObject.str(key: String): String? =
 fun JsonObject.int(key: String): Int? =
     (this[key] as? JsonPrimitive)?.intOrNull
 
+fun JsonObject.long(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.longOrNull
+
 fun JsonObject.bool(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.booleanOrNull
+
+fun JsonObject.asObjectOrNull(key: String): JsonObject? =
+    this[key] as? JsonObject
+
+fun JsonObject.asArrayOrNull(key: String): JsonArray? =
+    this[key] as? JsonArray
 
 fun parseModalitiesFromStrings(elements: JsonArray?, includePdfAlias: Boolean = false): Set<Modality> {
     val modalities = linkedSetOf(Modality.TEXT)

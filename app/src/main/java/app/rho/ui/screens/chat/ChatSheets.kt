@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -54,12 +55,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ConnectorConfig
+import app.rho.core.model.ConnectorId
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ToolCategory
 import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.formatConnectorCategorySummary
 import app.rho.core.model.formatToolCategorySummary
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.WebProviderIcon
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -165,9 +170,13 @@ internal fun ToolsQuickSheet(
     enabledTools: Set<BuiltInToolId>,
     configuredProviders: List<WebProviderConfig>,
     activeProvider: WebProviderConfig?,
+    enabledConnectors: Set<ConnectorId> = emptySet(),
+    connectorConfigs: Map<ConnectorId, ConnectorConfig> = emptyMap(),
     onToggleTool: (BuiltInToolId) -> Unit,
     onSelectProvider: (String?) -> Unit,
     onManageProviders: () -> Unit,
+    onToggleConnector: (ConnectorId) -> Unit = {},
+    onManageConnectors: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
@@ -191,6 +200,8 @@ internal fun ToolsQuickSheet(
                     enabledTools = enabledTools,
                     configuredProviders = configuredProviders,
                     activeProvider = activeProvider,
+                    enabledConnectors = enabledConnectors,
+                    connectorConfigs = connectorConfigs,
                     onSelectCategory = { selectedCategory = it },
                 )
 
@@ -203,6 +214,14 @@ internal fun ToolsQuickSheet(
                     onSelectProvider = onSelectProvider,
                     onManageProviders = onManageProviders,
                 )
+
+                ToolCategory.CONNECTORS -> ConnectorsToolsDetailContent(
+                    enabledConnectors = enabledConnectors,
+                    connectorConfigs = connectorConfigs,
+                    onBack = { selectedCategory = null },
+                    onToggleConnector = onToggleConnector,
+                    onManageConnectors = onManageConnectors,
+                )
             }
         }
     }
@@ -213,6 +232,8 @@ private fun ToolsCategoryListContent(
     enabledTools: Set<BuiltInToolId>,
     configuredProviders: List<WebProviderConfig>,
     activeProvider: WebProviderConfig?,
+    enabledConnectors: Set<ConnectorId>,
+    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
     onSelectCategory: (ToolCategory) -> Unit,
 ) {
     Column(
@@ -225,12 +246,18 @@ private fun ToolsCategoryListContent(
         Text("工具", style = MaterialTheme.typography.titleMedium)
 
         for (category in ToolCategory.entries) {
-            val summary = formatToolCategorySummary(
-                category = category,
-                enabledTools = enabledTools,
-                activeProvider = activeProvider,
-                hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
-            )
+            val summary = when (category) {
+                ToolCategory.INTERNET -> formatToolCategorySummary(
+                    category = category,
+                    enabledTools = enabledTools,
+                    activeProvider = activeProvider,
+                    hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                )
+                ToolCategory.CONNECTORS -> formatConnectorCategorySummary(
+                    enabledConnectors = enabledConnectors,
+                    connectorConfigs = connectorConfigs,
+                )
+            }
             val isHighlighted = summary.startsWith("已启用")
             Surface(
                 onClick = { onSelectCategory(category) },
@@ -246,6 +273,7 @@ private fun ToolsCategoryListContent(
                     Icon(
                         imageVector = when (category) {
                             ToolCategory.INTERNET -> Icons.Outlined.Language
+                            ToolCategory.CONNECTORS -> Icons.Outlined.Extension
                         },
                         contentDescription = null,
                         modifier = Modifier.size(22.dp),
@@ -462,6 +490,90 @@ private fun InternetToolsDetailContent(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("管理互联网工具提供商")
             }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun ConnectorsToolsDetailContent(
+    enabledConnectors: Set<ConnectorId>,
+    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    onBack: () -> Unit,
+    onToggleConnector: (ConnectorId) -> Unit,
+    onManageConnectors: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回工具列表")
+            }
+            Text(ToolCategory.CONNECTORS.label, style = MaterialTheme.typography.titleMedium)
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                ConnectorId.entries.forEachIndexed { idx, id ->
+                    val cfg = connectorConfigs[id]
+                    val isEnabled = id in enabledConnectors
+                    val statusNote = when {
+                        cfg?.isLoggedIn == true -> "已登录${cfg.accountLabel?.let { "（$it）" }.orEmpty()} · 命令：${id.commandName}"
+                        else -> "未登录 · 命令：${id.commandName}"
+                    }
+                    if (idx > 0) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleConnector(id) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ConnectorIcon(connectorId = id, size = 22.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(id.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = statusNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(
+                            checked = isEnabled,
+                            onCheckedChange = { onToggleConnector(id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        TextButton(
+            onClick = onManageConnectors,
+            modifier = Modifier.align(Alignment.End),
+        ) {
+            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("管理连接器与权限")
         }
         Spacer(modifier = Modifier.height(12.dp))
     }

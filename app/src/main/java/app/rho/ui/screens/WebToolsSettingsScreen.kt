@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Key
@@ -85,6 +86,8 @@ import kotlinx.coroutines.launch
 fun ToolsSettingsScreen(
     activeWebProviderName: String?,
     configuredWebProviderCount: Int,
+    enabledConnectorCount: Int = 0,
+    totalConnectorCount: Int = 0,
     onOpenCategory: (ToolCategory) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -112,12 +115,18 @@ fun ToolsSettingsScreen(
                         configuredWebProviderCount > 0 -> "已配置 $configuredWebProviderCount 个提供商（未启用）"
                         else -> "未配置提供商"
                     }
+                    ToolCategory.CONNECTORS -> when {
+                        enabledConnectorCount > 0 -> "已启用 $enabledConnectorCount 个连接器"
+                        totalConnectorCount > 0 -> "内置 $totalConnectorCount 个连接器"
+                        else -> "暂无可用连接器"
+                    }
                 }
                 ListItem(
                     leadingContent = {
                         Icon(
                             imageVector = when (category) {
                                 ToolCategory.INTERNET -> Icons.Outlined.Language
+                                ToolCategory.CONNECTORS -> Icons.Outlined.Extension
                             },
                             contentDescription = null,
                         )

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -46,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -63,11 +65,13 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
+import app.rho.ui.components.AttachmentThumbnailImage
 import app.rho.ui.components.ComposerQuote
 import app.rho.ui.components.QuoteComposer
 import app.rho.ui.components.QuoteVisualTransformation
 import app.rho.ui.components.RecentPhoto
 import app.rho.ui.components.badgeLabel
+import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
 import app.rho.ui.components.quoteHighlights
 
@@ -170,37 +174,69 @@ internal fun ChatInputOverlay(
                 if (selectedAttachments.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(bottom = 8.dp),
                     ) {
                         items(selectedAttachments, key = { it.id }) { att ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            if (att.isImageAttachment()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
                                 ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Outlined.InsertDriveFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
+                                    AttachmentThumbnailImage(
+                                        attachment = att,
+                                        maxSizePx = 220,
+                                        modifier = Modifier.size(60.dp),
                                     )
-                                    Text(
-                                        att.displayName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 110.dp),
-                                    )
-                                    Icon(
-                                        Icons.Outlined.Close,
-                                        contentDescription = "移除",
+                                    Box(
                                         modifier = Modifier
-                                            .size(16.dp)
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f))
                                             .clickable { onRemoveAttachment(att.id) },
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "移除图片",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.InsertDriveFile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            att.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 110.dp),
+                                        )
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = "移除",
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { onRemoveAttachment(att.id) },
+                                        )
+                                    }
                                 }
                             }
                         }

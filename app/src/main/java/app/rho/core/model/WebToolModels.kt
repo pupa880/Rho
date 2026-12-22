@@ -8,8 +8,12 @@ enum class ToolCategory(
     val description: String,
 ) {
     INTERNET(
-        label = "互联网工具",
+        label = "联网搜索与网页抓取",
         description = "网络搜索、网页抓取与服务提供商",
+    ),
+    CONNECTORS(
+        label = "连接器",
+        description = "通过统一虚拟 CLI 按需访问外部服务（如 B 站）",
     ),
 }
 
@@ -81,6 +85,7 @@ fun formatToolCategorySummary(
             }
         }
     }
+    ToolCategory.CONNECTORS -> "按会话显式启用"
 }
 
 @Serializable

@@ -4,6 +4,7 @@ import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.CoreJson
 import app.rho.core.model.str
+import app.rho.core.protocol.VirtualCliToolDefinition
 import kotlinx.serialization.json.JsonElement
 
 internal val ACTIVITY_WHITESPACE_RE = Regex("""\s+""")
@@ -18,8 +19,12 @@ internal fun formatPrettyJson(raw: String): String {
 }
 
 internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
-    val toolId = BuiltInToolId.fromApiName(tool.name) ?: return "调用 ${tool.name}"
     val argsObj = CoreJson.parseObjectOrNull(tool.arguments.ifBlank { "{}" })
+    if (tool.name.equals(VirtualCliToolDefinition.RUN_COMMAND_NAME, ignoreCase = true)) {
+        val cmd = argsObj?.str("command")?.trim()
+        return if (!cmd.isNullOrEmpty()) "运行命令 ${cmd.take(48)}" else "运行命令"
+    }
+    val toolId = BuiltInToolId.fromApiName(tool.name) ?: return "调用 ${tool.name}"
     return when (toolId) {
         BuiltInToolId.WEB_SEARCH -> {
             val query = argsObj?.str("query")?.trim()

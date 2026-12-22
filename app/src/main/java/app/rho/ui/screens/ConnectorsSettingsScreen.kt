@@ -1,0 +1,429 @@
+package app.rho.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.rho.core.model.ConnectorConfig
+import app.rho.core.model.ConnectorId
+import app.rho.core.model.ConnectorPermission
+import app.rho.core.model.groupConnectorPermissions
+import app.rho.ui.components.ConnectorIcon
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConnectorsSettingsScreen(
+    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    permissionsFor: (ConnectorId) -> List<ConnectorPermission>,
+    onOpenConnector: (ConnectorId) -> Unit,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("连接器") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            items(ConnectorId.entries, key = { it.name }) { id ->
+                val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
+                val perms = permissionsFor(id)
+                val grantedCount = config.effectivePermissions(perms).size
+                val statusText = buildString {
+                    if (config.isLoggedIn) {
+                        append("已登录")
+                        config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
+                    } else {
+                        append("未登录")
+                    }
+                    append(" · 已开启 $grantedCount/${perms.size} 项权限")
+                }
+                ListItem(
+                    leadingContent = {
+                        ConnectorIcon(connectorId = id, size = 24.dp)
+                    },
+                    headlineContent = { Text(id.label) },
+                    supportingContent = { Text(statusText) },
+                    trailingContent = {
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                    },
+                    modifier = Modifier.clickable { onOpenConnector(id) },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConnectorDetailScreen(
+    connectorId: ConnectorId,
+    config: ConnectorConfig,
+    permissions: List<ConnectorPermission>,
+    howItWorksText: String,
+    onTogglePermission: (String) -> Unit,
+    onSetPermissions: (Collection<String>, Boolean) -> Unit,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val effectivePermissions = remember(config, permissions) { config.effectivePermissions(permissions) }
+    val groups = remember(permissions) { groupConnectorPermissions(permissions) }
+    var expandedGroupIds by remember(connectorId) { mutableStateOf(emptySet<String>()) }
+    var showHelpDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ConnectorIcon(connectorId = connectorId, size = 22.dp)
+                        Text(connectorId.label)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showHelpDialog = true }) {
+                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "运行原理")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Spacer(modifier = Modifier.height(2.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (config.isLoggedIn) Icons.Outlined.CheckCircle else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (config.isLoggedIn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = if (config.isLoggedIn) {
+                                    "已登录${config.accountLabel?.let { "：$it" }.orEmpty()}"
+                                } else {
+                                    "尚未登录"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        if (!config.isLoggedIn) {
+                            Text(
+                                text = "登录后可获取完整字幕、观看历史与收藏夹等内容。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onLogin) {
+                                Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (config.isLoggedIn) "重新登录" else "登录${connectorId.label}")
+                            }
+                            if (config.isLoggedIn) {
+                                OutlinedButton(onClick = onLogout) {
+                                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("退出登录")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "权限设置",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                )
+            }
+
+            items(groups, key = { it.id }) { group ->
+                val groupPermIds = group.permissions.map { it.id }
+                val enabledCount = groupPermIds.count { it in effectivePermissions }
+                val anyEnabled = enabledCount > 0
+                val isExpanded = group.id in expandedGroupIds
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (isExpanded) 180f else 0f,
+                    animationSpec = tween(200),
+                    label = "group_chevron_${group.id}",
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp)),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Parent category header: tap row to expand/collapse, use Switch for group toggle.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    expandedGroupIds = if (isExpanded) {
+                                        expandedGroupIds - group.id
+                                    } else {
+                                        expandedGroupIds + group.id
+                                    }
+                                }
+                                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = group.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Text(
+                                text = "$enabledCount/${groupPermIds.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (anyEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.ExpandMore,
+                                contentDescription = if (isExpanded) "收起" else "展开",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(chevronRotation),
+                            )
+                            Switch(
+                                checked = anyEnabled,
+                                onCheckedChange = { checked -> onSetPermissions(groupPermIds, checked) },
+                            )
+                        }
+
+                        // Expandable child permissions area with subtle indent, vertical guide bar, and Checkboxes.
+                        AnimatedVisibility(
+                            visible = isExpanded,
+                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f)),
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                                ) {
+                                    // Vertical guide line visually tying child permissions to their parent category.
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.dp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 8.dp)
+                                            .background(
+                                                color = if (anyEnabled) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                                },
+                                                shape = RoundedCornerShape(1.dp),
+                                            ),
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(start = 12.dp),
+                                    ) {
+                                        group.permissions.forEachIndexed { idx, perm ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                                )
+                                            }
+                                            val checked = perm.id in effectivePermissions
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onTogglePermission(perm.id) }
+                                                    .padding(vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = perm.label,
+                                                            style = MaterialTheme.typography.bodyLarge,
+                                                        )
+                                                        if (perm.requiresAuth) {
+                                                            Surface(
+                                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                                shape = RoundedCornerShape(6.dp),
+                                                            ) {
+                                                                Text(
+                                                                    text = "需登录",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = perm.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                Checkbox(
+                                                    checked = checked,
+                                                    onCheckedChange = { onTogglePermission(perm.id) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showHelpDialog = false },
+            title = { Text("${connectorId.label} · 运行原理") },
+            text = {
+                Text(
+                    text = howItWorksText,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showHelpDialog = false }) {
+                    Text("知道了")
+                }
+            },
+        )
+    }
+}

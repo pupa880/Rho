@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ThemeMode
+import app.rho.core.model.ToolCategory
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.extractTreeDirDisplayName
@@ -72,7 +73,6 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     providerCount: Int,
-    activeWebProviderName: String?,
     themeMode: ThemeMode,
     defaultSaveDirUri: String?,
     defaultSaveDirName: String?,
@@ -91,7 +91,7 @@ fun SettingsScreen(
         ThemeMode.LIGHT -> "浅色模式"
         ThemeMode.DARK -> "深色模式"
     }
-    val saveDirLabel = "${formatSaveDirLabel(defaultSaveDirName)}文件夹"
+    val saveDirLabel = formatSaveDirLabel(defaultSaveDirName)
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -133,13 +133,7 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text("工具") },
                 supportingContent = {
-                    Text(
-                        if (!activeWebProviderName.isNullOrBlank()) {
-                            "互联网工具：$activeWebProviderName"
-                        } else {
-                            "互联网工具：未配置"
-                        }
-                    )
+                    Text(ToolCategory.entries.joinToString("、") { it.label })
                 },
                 leadingContent = { Icon(Icons.Outlined.Build, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },

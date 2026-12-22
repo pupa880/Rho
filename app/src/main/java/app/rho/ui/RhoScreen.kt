@@ -1,5 +1,6 @@
 package app.rho.ui
 
+import app.rho.core.model.ConnectorId
 import app.rho.core.model.WebProviderKind
 
 sealed interface RhoScreen {
@@ -11,6 +12,9 @@ sealed interface RhoScreen {
     data object ToolsSettings : RhoScreen
     data object WebToolsSettings : RhoScreen
     data class WebProviderEditor(val kind: WebProviderKind) : RhoScreen
+    data object ConnectorsSettings : RhoScreen
+    data class ConnectorDetail(val connectorId: ConnectorId) : RhoScreen
+    data class ConnectorLogin(val connectorId: ConnectorId) : RhoScreen
     data class HtmlPreview(val html: String, val title: String = "HTML 预览") : RhoScreen
     data class CodeViewer(val code: String, val language: String = "") : RhoScreen
     data object About : RhoScreen

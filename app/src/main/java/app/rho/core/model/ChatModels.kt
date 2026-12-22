@@ -163,6 +163,8 @@ data class Conversation(
     val selectedModelId: String? = null,
     val reasoningEffort: ReasoningEffort = ReasoningEffort.AUTO,
     val enabledTools: Set<BuiltInToolId> = emptySet(),
+    /** Explicitly enabled virtual CLI connectors for this conversation (default empty). */
+    val enabledConnectors: Set<ConnectorId> = emptySet(),
     val systemPrompt: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -352,6 +354,8 @@ data class AppSettings(
     val activeWebProviderId: String? = null,
     /** Default enabled tools inherited by new conversations. */
     val defaultEnabledTools: Set<BuiltInToolId> = emptySet(),
+    /** Default enabled virtual CLI connectors inherited by new conversations. */
+    val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

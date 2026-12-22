@@ -2,6 +2,9 @@ package app.rho.core.data
 
 import app.rho.core.model.AppSettings
 import app.rho.core.model.ChatMessage
+import app.rho.core.model.ConnectorConfig
+import app.rho.core.model.ConnectorId
+import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.Conversation
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.MessageRole
@@ -14,6 +17,10 @@ import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.AttachmentDataUrlResolver
+import app.rho.core.protocol.BiliApiClient
+import app.rho.core.protocol.BiliConnector
+import app.rho.core.protocol.BiliNavInfo
+import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmHttpClientFactory
@@ -25,6 +32,7 @@ import app.rho.core.protocol.OpenAiResponsesAdapter
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
+import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.WebToolClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +63,7 @@ data class ExecutedToolResult(
 class RhoRepository(
     dataDir: File,
     httpClient: OkHttpClient = LlmHttpClientFactory.create(),
+    private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
 ) {
     private val store = JsonStore(dataDir)
     private val standardHttpClient: OkHttpClient = LlmHttpClientFactory.createStandard(httpClient)
@@ -67,7 +76,10 @@ class RhoRepository(
     private val chatAdapter = OpenAiChatAdapter(httpClient)
     private val responsesAdapter = OpenAiResponsesAdapter(httpClient)
     private val webToolClient = WebToolClient(standardHttpClient)
-    private val toolExecutor = BuiltInToolExecutor(webToolClient)
+    private val biliApiClient = BiliApiClient(standardHttpClient)
+    private val biliConnector = BiliConnector(biliApiClient)
+    val cliRouter = VirtualCliRouter(listOf(biliConnector))
+    private val toolExecutor = BuiltInToolExecutor(webToolClient, cliRouter)
     private val connectivityTester = ModelConnectivityTester()
 
     private val _providers = MutableStateFlow(store.loadProviders())
@@ -75,6 +87,9 @@ class RhoRepository(
 
     private val _webProviders = MutableStateFlow(store.loadWebProviders())
     val webProviders: StateFlow<List<WebProviderConfig>> = _webProviders.asStateFlow()
+
+    private val _connectorConfigs = MutableStateFlow(loadNormalizedConnectorConfigs())
+    val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = _connectorConfigs.asStateFlow()
 
     private val _conversations = MutableStateFlow(
         store.loadConversations()
@@ -187,12 +202,128 @@ class RhoRepository(
         defaultUserAgent = _settings.value.defaultUserAgent,
     )
 
-    suspend fun executeBuiltInTool(invocation: ToolCallInvocation): ExecutedToolResult =
+    suspend fun executeBuiltInTool(
+        invocation: ToolCallInvocation,
+        enabledConnectors: Set<ConnectorId> = emptySet(),
+    ): ExecutedToolResult =
         toolExecutor.execute(
             invocation = invocation,
             activeWebProvider = activeWebProvider(),
             defaultUserAgent = _settings.value.defaultUserAgent,
+            enabledConnectors = enabledConnectors,
+            connectorContextFor = ::connectorContextFor,
         )
+
+    fun permissionsForConnector(id: ConnectorId): List<ConnectorPermission> =
+        cliRouter.connectorFor(id)?.permissions.orEmpty()
+
+    fun connectorHowItWorksText(id: ConnectorId): String =
+        cliRouter.connectorFor(id)?.howItWorksText().orEmpty()
+
+    fun connectorContextFor(id: ConnectorId): ConnectorExecutionContext {
+        val cfg = _connectorConfigs.value[id] ?: ConnectorConfig(id = id)
+        val perms = permissionsForConnector(id)
+        val hasSecret = !credentialStore.getSecret(id).isNullOrBlank()
+        return ConnectorExecutionContext(
+            isLoggedIn = cfg.isLoggedIn && hasSecret,
+            grantedPermissions = cfg.effectivePermissions(perms),
+            defaultUserAgent = _settings.value.defaultUserAgent,
+            cookieProvider = { credentialStore.getSecret(id) },
+        )
+    }
+
+    fun buildConnectorSystemPrompt(enabledConnectors: Set<ConnectorId>): String =
+        cliRouter.buildSystemPromptSection(
+            enabledConnectors = enabledConnectors,
+            contextFor = ::connectorContextFor,
+        )
+
+    fun toggleConnectorPermission(id: ConnectorId, permissionId: String) {
+        val available = permissionsForConnector(id)
+        updateConnectorConfig(id) { current ->
+            val effective = current.effectivePermissions(available)
+            val next = if (permissionId in effective) effective - permissionId else effective + permissionId
+            current.copy(
+                enabledPermissions = next,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun setConnectorPermissions(id: ConnectorId, permissionIds: Collection<String>, enabled: Boolean) {
+        val available = permissionsForConnector(id)
+        val allowedIds = available.map { it.id }.toSet()
+        val targets = permissionIds.filter { it in allowedIds }.toSet()
+        if (targets.isEmpty()) return
+        updateConnectorConfig(id) { current ->
+            val effective = current.effectivePermissions(available)
+            val next = if (enabled) effective + targets else effective - targets
+            current.copy(
+                enabledPermissions = next,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    suspend fun saveBiliCookie(rawCookie: String): Result<BiliNavInfo> {
+        val cleaned = rawCookie.trim()
+        if (cleaned.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cookie 为空，请完成登录后再试"))
+        }
+        val navResult = biliApiClient.fetchNavInfo(cleaned, _settings.value.defaultUserAgent)
+        return navResult.map { nav ->
+            if (!nav.isLogin) {
+                throw IllegalStateException("未检测到有效的 B 站登录态，请确认已完成登录")
+            }
+            credentialStore.saveSecret(ConnectorId.BILIBILI, cleaned)
+            updateConnectorConfig(ConnectorId.BILIBILI) { current ->
+                current.copy(
+                    isLoggedIn = true,
+                    accountLabel = nav.uname ?: nav.mid?.let { "UID $it" },
+                    updatedAt = System.currentTimeMillis(),
+                )
+            }
+            nav
+        }
+    }
+
+    fun logoutConnector(id: ConnectorId) {
+        credentialStore.clearSecret(id)
+        updateConnectorConfig(id) { current ->
+            current.copy(
+                isLoggedIn = false,
+                accountLabel = null,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    private fun updateConnectorConfig(id: ConnectorId, transform: (ConnectorConfig) -> ConnectorConfig) {
+        var snapshot: List<ConnectorConfig> = emptyList()
+        _connectorConfigs.update { currentMap ->
+            val base = currentMap[id] ?: ConnectorConfig(id = id)
+            val nextMap = LinkedHashMap(currentMap)
+            nextMap[id] = transform(base)
+            snapshot = nextMap.values.toList()
+            nextMap
+        }
+        store.saveConnectors(snapshot)
+    }
+
+    private fun loadNormalizedConnectorConfigs(): Map<ConnectorId, ConnectorConfig> {
+        val loaded = store.loadConnectors().associateBy { it.id }
+        val result = LinkedHashMap<ConnectorId, ConnectorConfig>()
+        for (id in ConnectorId.entries) {
+            val existing = loaded[id] ?: ConnectorConfig(id = id)
+            val hasSecret = !credentialStore.getSecret(id).isNullOrBlank()
+            result[id] = if (existing.isLoggedIn && !hasSecret) {
+                existing.copy(isLoggedIn = false, accountLabel = null)
+            } else {
+                existing
+            }
+        }
+        return result
+    }
 
     fun effectiveSupportsTools(provider: ProviderConfig, model: ModelConfig): Boolean {
         model.capabilities.supportsTools?.let { return it }
@@ -294,6 +425,7 @@ class RhoRepository(
         attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
         tools: List<ToolDefinition> = emptyList(),
         toolExchanges: List<ToolLoopExchange> = emptyList(),
+        systemPromptOverride: String? = null,
         previousResponseIdOverride: String? = null,
     ): Flow<LlmStreamEvent> {
         val adapter = adapterFor(provider.protocol)
@@ -306,7 +438,7 @@ class RhoRepository(
             provider = provider,
             model = model,
             messages = messages,
-            systemPrompt = conversation.systemPrompt,
+            systemPrompt = systemPromptOverride ?: conversation.systemPrompt,
             reasoningEffort = conversation.reasoningEffort,
             previousResponseId = previousResponseId,
             defaultUserAgent = _settings.value.defaultUserAgent,

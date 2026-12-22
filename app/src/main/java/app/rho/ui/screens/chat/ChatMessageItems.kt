@@ -5,11 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +59,7 @@ import app.rho.core.model.ContentBlock
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.ActivityGroupCard
+import app.rho.ui.components.AttachmentThumbnailImage
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.QuoteComposer
@@ -64,6 +68,7 @@ import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.groupContentBlocks
+import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.quoteHighlights
 import java.util.Locale
 
@@ -156,6 +161,7 @@ internal fun BranchSwitcherRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UserBubbleItem(
     message: ChatMessage,
@@ -164,15 +170,73 @@ internal fun UserBubbleItem(
     onSwitchBranch: (String) -> Unit = {},
     onClick: () -> Unit,
 ) {
+    val imageAttachments = remember(message.attachments) {
+        message.attachments.filter { it.isImageAttachment() }
+    }
+    val fileAttachments = remember(message.attachments) {
+        message.attachments.filterNot { it.isImageAttachment() }
+    }
+    val hasTextContent = remember(message.blocks) {
+        message.blocks.any { block ->
+            (block is ContentBlock.TextBlock && block.text.isNotBlank()) ||
+                (block is ContentBlock.QuoteBlock && block.text.isNotBlank())
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (message.attachments.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                message.attachments.forEach { att ->
+        if (imageAttachments.isNotEmpty()) {
+            if (imageAttachments.size == 1) {
+                val img = imageAttachments.first()
+                Surface(
+                    onClick = onClick,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .widthIn(min = 100.dp, max = 220.dp)
+                        .heightIn(min = 80.dp, max = 280.dp),
+                ) {
+                    AttachmentThumbnailImage(
+                        attachment = img,
+                        maxSizePx = 720,
+                        preserveAspectRatio = true,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    )
+                }
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.widthIn(max = 310.dp),
+                ) {
+                    imageAttachments.forEach { img ->
+                        Surface(
+                            onClick = onClick,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            AttachmentThumbnailImage(
+                                attachment = img,
+                                maxSizePx = 420,
+                                modifier = Modifier.size(96.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (fileAttachments.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.widthIn(max = 310.dp),
+            ) {
+                fileAttachments.forEach { att ->
                     Surface(
+                        onClick = onClick,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(10.dp),
                     ) {
@@ -198,47 +262,49 @@ internal fun UserBubbleItem(
                 }
             }
         }
-        Surface(
-            onClick = onClick,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-            modifier = Modifier.widthIn(max = 310.dp),
-        ) {
-            val hasQuotes = message.blocks.any { it is ContentBlock.QuoteBlock }
-            if (!hasQuotes) {
-                Text(
-                    text = message.plainText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            } else {
-                val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
-                val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
-                val (transformed, quoteVisualSpans) = remember(message.blocks, quoteTextColor) {
-                    val restored = QuoteComposer.fromContentBlocks(message.blocks)
-                    QuoteComposer.buildTransformed(
-                        original = AnnotatedString(restored.value.text),
-                        quotes = restored.quotes,
-                        quoteTextColor = quoteTextColor,
-                        quoteBackgroundColor = Color.Transparent,
+        if (hasTextContent) {
+            Surface(
+                onClick = onClick,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                modifier = Modifier.widthIn(max = 310.dp),
+            ) {
+                val hasQuotes = message.blocks.any { it is ContentBlock.QuoteBlock }
+                if (!hasQuotes) {
+                    Text(
+                        text = message.plainText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                } else {
+                    val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+                    val (transformed, quoteVisualSpans) = remember(message.blocks, quoteTextColor) {
+                        val restored = QuoteComposer.fromContentBlocks(message.blocks)
+                        QuoteComposer.buildTransformed(
+                            original = AnnotatedString(restored.value.text),
+                            quotes = restored.quotes,
+                            quoteTextColor = quoteTextColor,
+                            quoteBackgroundColor = Color.Transparent,
+                        )
+                    }
+                    var bubbleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                    Text(
+                        text = transformed.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        onTextLayout = { bubbleLayoutResult = it },
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .quoteHighlights(
+                                layoutResultProvider = { bubbleLayoutResult },
+                                spans = quoteVisualSpans,
+                                backgroundColor = quoteBgColor,
+                            ),
                     )
                 }
-                var bubbleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-                Text(
-                    text = transformed.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    onTextLayout = { bubbleLayoutResult = it },
-                    modifier = Modifier
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .quoteHighlights(
-                            layoutResultProvider = { bubbleLayoutResult },
-                            spans = quoteVisualSpans,
-                            backgroundColor = quoteBgColor,
-                        ),
-                )
             }
         }
         if (branchInfo != null) {

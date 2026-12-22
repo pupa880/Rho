@@ -35,6 +35,7 @@ internal fun MarkdownTableCard(
     headerBg: Color,
     bodyBg: Color,
     borderColor: Color,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val colCount = remember(rows, alignments) {
         maxOf(rows.maxOfOrNull { it.size } ?: 0, alignments.size)
@@ -42,11 +43,11 @@ internal fun MarkdownTableCard(
     if (rows.isEmpty() || colCount == 0) return
 
     val rowCount = rows.size
-    val parsedRows = remember(rows, colCount, codeBg, primaryColor, mutedColor) {
+    val parsedRows = remember(rows, colCount, codeBg, primaryColor, mutedColor, onLinkClick) {
         rows.map { row ->
             List(colCount) { c ->
                 val raw = row.getOrElse(c) { "" }
-                parseInlineMarkdown(raw, codeBg, primaryColor, mutedColor)
+                parseInlineMarkdown(raw, codeBg, primaryColor, mutedColor, onLinkClick)
             }
         }
     }

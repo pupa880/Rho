@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +62,10 @@ fun MarkdownText(
     val quoteBarColor = MaterialTheme.colorScheme.outlineVariant
     val primaryColor = MaterialTheme.colorScheme.primary
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val uriHandler = LocalUriHandler.current
+    val openLink: (String) -> Unit = remember(uriHandler) {
+        { url -> runCatching { uriHandler.openUri(url) } }
+    }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (block in blocks) {
@@ -72,8 +77,8 @@ fun MarkdownText(
                         3 -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                         else -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
                     }
-                    val inline = remember(block.text, codeBg, primaryColor, mutedColor) {
-                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor)
+                    val inline = remember(block.text, codeBg, primaryColor, mutedColor, openLink) {
+                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor, openLink)
                     }
                     Text(
                         text = inline,
@@ -84,8 +89,8 @@ fun MarkdownText(
                 }
 
                 is MdBlock.Paragraph -> {
-                    val inline = remember(block.text, codeBg, primaryColor, mutedColor) {
-                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor)
+                    val inline = remember(block.text, codeBg, primaryColor, mutedColor, openLink) {
+                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor, openLink)
                     }
                     Text(
                         text = inline,
@@ -150,8 +155,8 @@ fun MarkdownText(
                 }
 
                 is MdBlock.BlockQuote -> {
-                    val inline = remember(block.text, codeBg, primaryColor, mutedColor) {
-                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor)
+                    val inline = remember(block.text, codeBg, primaryColor, mutedColor, openLink) {
+                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor, openLink)
                     }
                     Text(
                         text = inline,
@@ -172,8 +177,8 @@ fun MarkdownText(
                 }
 
                 is MdBlock.ListItem -> {
-                    val inline = remember(block.text, codeBg, primaryColor, mutedColor) {
-                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor)
+                    val inline = remember(block.text, codeBg, primaryColor, mutedColor, openLink) {
+                        parseInlineMarkdown(block.text, codeBg, primaryColor, mutedColor, openLink)
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -204,6 +209,7 @@ fun MarkdownText(
                         headerBg = codeHeaderBg,
                         bodyBg = mathBg,
                         borderColor = quoteBarColor,
+                        onLinkClick = openLink,
                     )
                 }
 

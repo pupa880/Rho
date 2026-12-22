@@ -1,29 +1,48 @@
 package app.rho.core.data
 
 import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.int
 import app.rho.core.model.str
+import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
+import app.rho.core.protocol.VirtualCliRouter
+import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.WebToolClient
 import kotlinx.serialization.json.JsonObject
 
 private val WHITESPACE_RE = Regex("""\s+""")
 
 /**
- * Executes built-in tool invocations (`web_search`, `web_fetch`) and formats both
+ * Executes built-in tool invocations (`web_search`, `web_fetch`, `run_command`) and formats both
  * protocol outputs (for the LLM) and concise display summaries (for the UI).
  */
 internal class BuiltInToolExecutor(
     private val webToolClient: WebToolClient,
+    private val cliRouter: VirtualCliRouter? = null,
 ) {
     suspend fun execute(
         invocation: ToolCallInvocation,
         activeWebProvider: WebProviderConfig?,
         defaultUserAgent: String,
+        enabledConnectors: Set<ConnectorId> = emptySet(),
+        connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
     ): ExecutedToolResult {
+        val argsObj = CoreJson.parseObjectOrNull(invocation.arguments.ifBlank { "{}" })
+            ?: JsonObject(emptyMap())
+
+        if (invocation.name.equals(VirtualCliToolDefinition.RUN_COMMAND_NAME, ignoreCase = true)) {
+            return executeRunCommand(
+                invocation = invocation,
+                argsObj = argsObj,
+                enabledConnectors = enabledConnectors,
+                connectorContextFor = connectorContextFor,
+            )
+        }
+
         val active = activeWebProvider
             ?: return ExecutedToolResult(
                 protocolResult = ToolCallExecutionResult(
@@ -44,13 +63,52 @@ internal class BuiltInToolExecutor(
                 isError = true,
                 displayResult = "不支持的工具：${invocation.name}",
             )
-        val argsObj = CoreJson.parseObjectOrNull(invocation.arguments.ifBlank { "{}" })
-            ?: JsonObject(emptyMap())
 
         return when (toolId) {
             BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent)
             BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent)
         }
+    }
+
+    private suspend fun executeRunCommand(
+        invocation: ToolCallInvocation,
+        argsObj: JsonObject,
+        enabledConnectors: Set<ConnectorId>,
+        connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
+    ): ExecutedToolResult {
+        val router = cliRouter
+        val ctxProvider = connectorContextFor
+        if (router == null || ctxProvider == null) {
+            return ExecutedToolResult(
+                protocolResult = ToolCallExecutionResult(
+                    callId = invocation.id,
+                    name = invocation.name,
+                    output = "ERR [PERMISSION_DENIED]: 连接器运行时未初始化。",
+                ),
+                isError = true,
+                displayResult = "连接器运行时未初始化",
+            )
+        }
+        val command = argsObj.str("command")?.trim().orEmpty()
+        val result = router.execute(
+            rawCommand = command,
+            enabledConnectors = enabledConnectors,
+            contextFor = ctxProvider,
+        )
+        val display = if (result.output.length > 1600) {
+            result.output.take(1600) + "\n…"
+        } else {
+            result.output
+        }
+        return ExecutedToolResult(
+            protocolResult = ToolCallExecutionResult(
+                callId = invocation.id,
+                name = invocation.name,
+                output = result.output,
+            ),
+            isError = result.isError,
+            displayResult = display,
+        )
     }
 
     private suspend fun executeSearch(
