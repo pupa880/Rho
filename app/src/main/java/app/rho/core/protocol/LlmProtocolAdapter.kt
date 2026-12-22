@@ -6,6 +6,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
+import app.rho.core.model.ToolDefinition
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -13,6 +14,29 @@ import kotlinx.coroutines.flow.Flow
  * Kept as a function type so core/protocol remains free of Android framework dependencies.
  */
 typealias AttachmentDataUrlResolver = (Attachment) -> String?
+
+data class ToolCallInvocation(
+    val id: String,
+    val name: String,
+    val arguments: String,
+)
+
+data class ToolCallExecutionResult(
+    val callId: String,
+    val name: String,
+    val output: String,
+)
+
+/**
+ * Represents one completed assistant -> tool execution round inside an active multi-step tool loop.
+ * Kept out of persisted [ChatMessage] history so the chat tree remains clean.
+ */
+data class ToolLoopExchange(
+    val assistantText: String = "",
+    val reasoningContent: String? = null,
+    val calls: List<ToolCallInvocation>,
+    val results: List<ToolCallExecutionResult>,
+)
 
 data class LlmChatRequest(
     val provider: ProviderConfig,
@@ -23,6 +47,8 @@ data class LlmChatRequest(
     val previousResponseId: String? = null,
     val defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
     val attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
+    val tools: List<ToolDefinition> = emptyList(),
+    val toolExchanges: List<ToolLoopExchange> = emptyList(),
 )
 
 interface LlmProtocolAdapter {

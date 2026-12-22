@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -71,12 +72,14 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     providerCount: Int,
+    activeWebProviderName: String?,
     themeMode: ThemeMode,
     defaultSaveDirUri: String?,
     defaultSaveDirName: String?,
     onThemeModeChange: (ThemeMode) -> Unit,
     onDefaultSaveDirChange: (uri: String?, displayName: String?) -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenWebTools: () -> Unit,
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -125,6 +128,22 @@ fun SettingsScreen(
                 leadingContent = { Icon(Icons.Outlined.Hub, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenProviders),
+            )
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text("工具") },
+                supportingContent = {
+                    Text(
+                        if (!activeWebProviderName.isNullOrBlank()) {
+                            "互联网工具：$activeWebProviderName"
+                        } else {
+                            "互联网工具：未配置"
+                        }
+                    )
+                },
+                leadingContent = { Icon(Icons.Outlined.Build, contentDescription = null) },
+                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onOpenWebTools),
             )
             HorizontalDivider()
             ListItem(

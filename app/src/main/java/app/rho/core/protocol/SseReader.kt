@@ -43,11 +43,11 @@ object SseReader {
                 }
 
                 line.startsWith("event:") -> {
-                    currentEvent = line.substring(6).trimStart()
+                    currentEvent = line.substring(6).removePrefix(" ")
                 }
 
                 line.startsWith("data:") -> {
-                    dataLines.add(line.substring(5).trimStart())
+                    dataLines.add(line.substring(5).removePrefix(" "))
                 }
             }
         }

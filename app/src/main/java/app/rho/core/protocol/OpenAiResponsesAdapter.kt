@@ -1,25 +1,24 @@
 package app.rho.core.protocol
 
 import app.rho.core.model.ChatMessage
+import app.rho.core.model.CoreJson
 import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolCallStatus
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.int
+import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.extractMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,7 +34,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 class OpenAiResponsesAdapter(
     private val httpClient: OkHttpClient,
-    private val json: Json = OpenAiChatAdapter.DefaultJson,
+    private val json: Json = CoreJson.Default,
 ) : LlmProtocolAdapter {
 
     override fun streamChat(request: LlmChatRequest): Flow<LlmStreamEvent> = flow {
@@ -76,17 +75,17 @@ class OpenAiResponsesAdapter(
         val httpRequest = Request.Builder()
             .url(url)
             .headers(headers)
-            .post(bodyJson.toRequestBody(OpenAiChatAdapter.JSON_MEDIA_TYPE))
+            .post(bodyJson.toRequestBody(ProtocolJson.JSON_MEDIA_TYPE))
             .build()
 
         val call = httpClient.newCall(httpRequest)
         try {
-            call.execute().use { response ->
+            return ProtocolJson.executeCancellable(call) { response ->
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string().orEmpty()
-                    val message = extractErrorMessage(errorBody, response.code)
+                    val message = ProtocolJson.extractErrorMessage(errorBody, response.code, json)
                     if (allowFallback) {
-                        return StreamOutcome.ShouldFallback("HTTP ${response.code}: $message")
+                        return@executeCancellable StreamOutcome.ShouldFallback("HTTP ${response.code}: $message")
                     }
                     emitEvent(
                         LlmStreamEvent.Error(
@@ -95,20 +94,29 @@ class OpenAiResponsesAdapter(
                             rawBody = errorBody.take(2000),
                         )
                     )
-                    return StreamOutcome.Finished
+                    return@executeCancellable StreamOutcome.Finished
                 }
 
                 val body = response.body ?: run {
-                    if (allowFallback) return StreamOutcome.ShouldFallback("响应体为空")
+                    if (allowFallback) return@executeCancellable StreamOutcome.ShouldFallback("响应体为空")
                     emitEvent(LlmStreamEvent.Error("响应体为空", response.code))
-                    return StreamOutcome.Finished
+                    return@executeCancellable StreamOutcome.Finished
                 }
 
                 val itemIdToCallId = mutableMapOf<String, String>()
                 var emittedVisibleContent = false
+                // Defer emitting ResponseStarted while fallback is still possible so a failed attempt never leaks its id.
+                var pendingResponseStarted: LlmStreamEvent.ResponseStarted? = null
                 var completedEvent: LlmStreamEvent.Completed? = null
                 var errorEvent: LlmStreamEvent.Error? = null
                 var shouldFallback = false
+
+                suspend fun flushPendingStart() {
+                    pendingResponseStarted?.let {
+                        pendingResponseStarted = null
+                        emitEvent(it)
+                    }
+                }
 
                 SseReader.readEvents(body.source()) { sse ->
                     val data = sse.data.trim()
@@ -118,11 +126,20 @@ class OpenAiResponsesAdapter(
                     val parsed = parseSseEvent(sse.event, data, itemIdToCallId)
                     for (ev in parsed) {
                         when (ev) {
+                            is LlmStreamEvent.ResponseStarted -> {
+                                if (allowFallback && !emittedVisibleContent) {
+                                    pendingResponseStarted = ev
+                                } else {
+                                    emitEvent(ev)
+                                }
+                            }
+
                             is LlmStreamEvent.TextDelta,
                             is LlmStreamEvent.ReasoningDelta,
                             is LlmStreamEvent.ToolCallDelta,
                             -> {
                                 emittedVisibleContent = true
+                                flushPendingStart()
                                 emitEvent(ev)
                             }
 
@@ -134,23 +151,27 @@ class OpenAiResponsesAdapter(
                                 }
                             }
 
-                            else -> emitEvent(ev)
+                            else -> {
+                                flushPendingStart()
+                                emitEvent(ev)
+                            }
                         }
                     }
                     errorEvent == null
                 }
 
                 if (shouldFallback) {
-                    return StreamOutcome.ShouldFallback(errorEvent?.message ?: "有状态请求返回错误")
+                    return@executeCancellable StreamOutcome.ShouldFallback(errorEvent?.message ?: "有状态请求返回错误")
                 }
 
                 val err = errorEvent
                 if (err != null) {
                     emitEvent(err)
                 } else if (completedEvent != null || emittedVisibleContent) {
+                    flushPendingStart()
                     emitEvent(completedEvent ?: LlmStreamEvent.Completed())
                 }
-                return StreamOutcome.Finished
+                StreamOutcome.Finished
             }
         } catch (e: Exception) {
             if (!call.isCanceled()) {
@@ -162,9 +183,14 @@ class OpenAiResponsesAdapter(
     }
 
     internal fun buildRequestBody(request: LlmChatRequest, stateful: Boolean): String {
-        val inputMessages = if (stateful) {
-            val lastAssistantIdx = request.messages.indexOfLast { it.role == MessageRole.ASSISTANT }
-            if (lastAssistantIdx >= 0) request.messages.drop(lastAssistantIdx + 1) else request.messages
+        val isStatefulContinuation = stateful && !request.previousResponseId.isNullOrBlank()
+        val inputMessages = if (isStatefulContinuation) {
+            if (request.toolExchanges.isNotEmpty()) {
+                emptyList()
+            } else {
+                val lastAssistantIdx = request.messages.indexOfLast { it.role == MessageRole.ASSISTANT }
+                if (lastAssistantIdx >= 0) request.messages.drop(lastAssistantIdx + 1) else request.messages
+            }
         } else {
             request.messages
         }
@@ -172,7 +198,7 @@ class OpenAiResponsesAdapter(
         val payload = buildJsonObject {
             put("model", request.model.id)
             put("stream", true)
-            if (stateful && !request.previousResponseId.isNullOrBlank()) {
+            if (isStatefulContinuation) {
                 put("previous_response_id", request.previousResponseId)
                 put("store", true)
             } else {
@@ -181,15 +207,37 @@ class OpenAiResponsesAdapter(
             if (request.systemPrompt.isNotBlank()) {
                 put("instructions", request.systemPrompt)
             }
-            OpenAiChatAdapter.resolveEffortValue(request.reasoningEffort, request.model.capabilities)?.let { effort ->
+            ProtocolJson.resolveEffortValue(request.reasoningEffort, request.model.capabilities)?.let { effort ->
                 put("reasoning", buildJsonObject { put("effort", effort) })
             }
-            put("input", buildInputJson(inputMessages, request))
+            if (request.tools.isNotEmpty()) {
+                put(
+                    "tools",
+                    buildJsonArray {
+                        for (tool in request.tools) {
+                            val paramsObj = ProtocolJson.parseToolParametersJson(tool.parametersJson, json)
+                            add(
+                                buildJsonObject {
+                                    put("type", "function")
+                                    put("name", tool.name)
+                                    put("description", tool.description)
+                                    put("parameters", paramsObj)
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+            put("input", buildInputJson(inputMessages, request, isStatefulContinuation))
         }
         return json.encodeToString(JsonObject.serializer(), payload)
     }
 
-    private fun buildInputJson(messages: List<ChatMessage>, request: LlmChatRequest): JsonArray = buildJsonArray {
+    private fun buildInputJson(
+        messages: List<ChatMessage>,
+        request: LlmChatRequest,
+        statefulContinuation: Boolean,
+    ): JsonArray = buildJsonArray {
         for (message in messages) {
             val role = when (message.role) {
                 MessageRole.SYSTEM -> "developer"
@@ -197,8 +245,10 @@ class OpenAiResponsesAdapter(
                 MessageRole.ASSISTANT -> "assistant"
             }
             val text = message.plainText
-            val images = if (request.model.capabilities.supportsVision && message.role == MessageRole.USER) {
-                message.attachments.filter { it.modality == Modality.IMAGE }
+            val resolvedImageUrls = if (request.model.capabilities.supportsVision && message.role == MessageRole.USER) {
+                message.attachments
+                    .filter { it.modality == Modality.IMAGE }
+                    .mapNotNull { att -> request.attachmentDataUrlResolver(att) }
             } else {
                 emptyList()
             }
@@ -222,7 +272,7 @@ class OpenAiResponsesAdapter(
                         }
                     )
                 }
-            } else if (text.isNotEmpty() || images.isNotEmpty()) {
+            } else if (text.isNotEmpty() || resolvedImageUrls.isNotEmpty()) {
                 add(
                     buildJsonObject {
                         put("role", role)
@@ -237,8 +287,7 @@ class OpenAiResponsesAdapter(
                                         }
                                     )
                                 }
-                                for (att in images) {
-                                    val dataUrl = request.attachmentDataUrlResolver(att) ?: continue
+                                for (dataUrl in resolvedImageUrls) {
                                     add(
                                         buildJsonObject {
                                             put("type", "input_image")
@@ -252,6 +301,52 @@ class OpenAiResponsesAdapter(
                 )
             }
         }
+        val exchangesToSend = if (statefulContinuation && request.toolExchanges.isNotEmpty()) {
+            listOf(request.toolExchanges.last())
+        } else {
+            request.toolExchanges
+        }
+        for (exchange in exchangesToSend) {
+            if (!statefulContinuation) {
+                if (exchange.assistantText.isNotEmpty()) {
+                    add(
+                        buildJsonObject {
+                            put("role", "assistant")
+                            put(
+                                "content",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "output_text")
+                                            put("text", exchange.assistantText)
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    )
+                }
+                for (call in exchange.calls) {
+                    add(
+                        buildJsonObject {
+                            put("type", "function_call")
+                            put("call_id", call.id)
+                            put("name", call.name)
+                            put("arguments", call.arguments.ifBlank { "{}" })
+                        }
+                    )
+                }
+            }
+            for (result in exchange.results) {
+                add(
+                    buildJsonObject {
+                        put("type", "function_call_output")
+                        put("call_id", result.callId)
+                        put("output", result.output)
+                    }
+                )
+            }
+        }
     }
 
     internal fun parseSseEvent(
@@ -259,38 +354,37 @@ class OpenAiResponsesAdapter(
         data: String,
         itemIdToCallId: MutableMap<String, String> = mutableMapOf(),
     ): List<LlmStreamEvent> {
-        val root = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
-            ?: return emptyList()
+        val root = CoreJson.parseObjectOrNull(data, json) ?: return emptyList()
         val type = eventName?.takeIf { it.isNotBlank() }
-            ?: root["type"]?.jsonPrimitive?.contentOrNull
+            ?: root.str("type")
             ?: return emptyList()
 
         return when (type) {
             "response.created" -> {
-                val id = root["response"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+                val id = root["response"].asObjectOrNull()?.str("id")
                 if (!id.isNullOrBlank()) listOf(LlmStreamEvent.ResponseStarted(id)) else emptyList()
             }
 
             "response.output_text.delta" -> {
-                val delta = root["delta"]?.jsonPrimitive?.contentOrNull
+                val delta = root.str("delta")
                 if (!delta.isNullOrEmpty()) listOf(LlmStreamEvent.TextDelta(delta)) else emptyList()
             }
 
             "response.reasoning_summary_text.delta",
             "response.reasoning_text.delta",
             -> {
-                val delta = root["delta"]?.jsonPrimitive?.contentOrNull
+                val delta = root.str("delta")
                 if (!delta.isNullOrEmpty()) listOf(LlmStreamEvent.ReasoningDelta(delta)) else emptyList()
             }
 
             "response.output_item.added" -> {
-                val item = root["item"]?.jsonObject ?: return emptyList()
-                val itemType = item["type"]?.jsonPrimitive?.contentOrNull
-                val itemId = item["id"]?.jsonPrimitive?.contentOrNull
+                val item = root["item"].asObjectOrNull() ?: return emptyList()
+                val itemType = item.str("type")
+                val itemId = item.str("id")
                 if (itemType == "function_call" || itemType == "web_search_call") {
-                    val callId = item["call_id"]?.jsonPrimitive?.contentOrNull ?: itemId ?: return emptyList()
+                    val callId = item.str("call_id") ?: itemId ?: return emptyList()
                     if (itemId != null) itemIdToCallId[itemId] = callId
-                    val name = item["name"]?.jsonPrimitive?.contentOrNull ?: itemType
+                    val name = item.str("name") ?: itemType
                     listOf(LlmStreamEvent.ToolCallDelta(id = callId, name = name, status = ToolCallStatus.RUNNING))
                 } else {
                     emptyList()
@@ -298,22 +392,22 @@ class OpenAiResponsesAdapter(
             }
 
             "response.function_call_arguments.delta" -> {
-                val itemId = root["item_id"]?.jsonPrimitive?.contentOrNull ?: return emptyList()
+                val itemId = root.str("item_id") ?: return emptyList()
                 val callId = itemIdToCallId[itemId] ?: itemId
-                val delta = root["delta"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val delta = root.str("delta").orEmpty()
                 listOf(LlmStreamEvent.ToolCallDelta(id = callId, argumentsDelta = delta, status = ToolCallStatus.RUNNING))
             }
 
             "response.output_item.done" -> {
-                val item = root["item"]?.jsonObject ?: return emptyList()
-                val itemType = item["type"]?.jsonPrimitive?.contentOrNull
-                val itemId = item["id"]?.jsonPrimitive?.contentOrNull
+                val item = root["item"].asObjectOrNull() ?: return emptyList()
+                val itemType = item.str("type")
+                val itemId = item.str("id")
                 if (itemType == "function_call" || itemType == "web_search_call") {
-                    val callId = item["call_id"]?.jsonPrimitive?.contentOrNull
+                    val callId = item.str("call_id")
                         ?: (itemId?.let { itemIdToCallId[it] })
                         ?: itemId
                         ?: return emptyList()
-                    val name = item["name"]?.jsonPrimitive?.contentOrNull ?: itemType
+                    val name = item.str("name") ?: itemType
                     listOf(LlmStreamEvent.ToolCallDelta(id = callId, name = name, status = ToolCallStatus.DONE))
                 } else {
                     emptyList()
@@ -321,21 +415,21 @@ class OpenAiResponsesAdapter(
             }
 
             "response.completed" -> {
-                val resp = root["response"]?.jsonObject
-                val id = resp?.get("id")?.jsonPrimitive?.contentOrNull
-                val status = resp?.get("status")?.jsonPrimitive?.contentOrNull
+                val resp = root["response"].asObjectOrNull()
+                val id = resp?.str("id")
+                val status = resp?.str("status")
                 val out = ArrayList<LlmStreamEvent>()
-                resp?.get("usage")?.takeIf { it is JsonObject }?.jsonObject?.let { usageObj ->
-                    val input = usageObj["input_tokens"]?.jsonPrimitive?.intOrNull
-                    val output = usageObj["output_tokens"]?.jsonPrimitive?.intOrNull
-                    val total = usageObj["total_tokens"]?.jsonPrimitive?.intOrNull
-                    val inputDetails = usageObj["input_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
-                    val outputDetails = usageObj["output_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
-                    val reasoning = outputDetails?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
-                    val cachedInput = inputDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+                resp?.get("usage").asObjectOrNull()?.let { usageObj ->
+                    val input = usageObj.int("input_tokens")
+                    val output = usageObj.int("output_tokens")
+                    val total = usageObj.int("total_tokens")
+                    val inputDetails = usageObj["input_tokens_details"].asObjectOrNull()
+                    val outputDetails = usageObj["output_tokens_details"].asObjectOrNull()
+                    val reasoning = outputDetails?.int("reasoning_tokens")
+                    val cachedInput = inputDetails?.int("cached_tokens")
                     val extras = linkedMapOf<String, Int>()
-                    OpenAiChatAdapter.collectIntDetails(inputDetails, setOf("cached_tokens"), extras)
-                    OpenAiChatAdapter.collectIntDetails(outputDetails, setOf("reasoning_tokens"), extras)
+                    ProtocolJson.collectIntDetails(inputDetails, setOf("cached_tokens"), extras)
+                    ProtocolJson.collectIntDetails(outputDetails, setOf("reasoning_tokens"), extras)
                     val usage = TokenUsage(
                         inputTokens = input,
                         outputTokens = output,
@@ -351,32 +445,19 @@ class OpenAiResponsesAdapter(
             }
 
             "response.failed" -> {
-                val err = root["response"]?.jsonObject?.get("error")
+                val err = root["response"].asObjectOrNull()?.get("error")
                 val msg = err?.extractMessage() ?: "Responses 请求失败"
                 listOf(LlmStreamEvent.Error(message = msg, rawBody = data.take(1000)))
             }
 
             "error" -> {
                 val msg = root["error"]?.extractMessage()
-                    ?: root["message"]?.jsonPrimitive?.contentOrNull
+                    ?: root.str("message")
                     ?: "Responses 返回错误"
                 listOf(LlmStreamEvent.Error(message = msg, rawBody = data.take(1000)))
             }
 
             else -> emptyList()
         }
-    }
-
-    private fun extractErrorMessage(body: String, statusCode: Int): String {
-        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-        val msg = parsed?.get("error")?.extractMessage()
-            ?: parsed?.get("message")?.jsonPrimitive?.contentOrNull
-        return msg?.takeIf { it.isNotBlank() } ?: "HTTP $statusCode 请求失败"
-    }
-
-    private fun JsonElement.extractMessage(): String? = when (this) {
-        is JsonObject -> this["message"]?.jsonPrimitive?.contentOrNull
-        is JsonPrimitive -> this.contentOrNull
-        else -> null
     }
 }

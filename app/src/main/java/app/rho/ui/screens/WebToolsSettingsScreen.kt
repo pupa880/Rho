@@ -1,0 +1,645 @@
+package app.rho.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.rho.core.model.BuiltInWebProviderPresets
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ToolCategory
+import app.rho.core.model.WebFetchResponse
+import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.WebProviderKind
+import app.rho.core.model.WebProviderPreset
+import app.rho.core.model.WebSearchResponse
+import app.rho.core.model.findMatchingLlmProviderForWebPreset
+import app.rho.ui.components.WebProviderIcon
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolsSettingsScreen(
+    activeWebProviderName: String?,
+    configuredWebProviderCount: Int,
+    onOpenCategory: (ToolCategory) -> Unit,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("工具") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            items(ToolCategory.entries, key = { it.name }) { category ->
+                val supporting = when (category) {
+                    ToolCategory.INTERNET -> when {
+                        !activeWebProviderName.isNullOrBlank() -> "当前启用：$activeWebProviderName"
+                        configuredWebProviderCount > 0 -> "已配置 $configuredWebProviderCount 个提供商（未启用）"
+                        else -> "未配置提供商"
+                    }
+                }
+                ListItem(
+                    leadingContent = {
+                        Icon(
+                            imageVector = when (category) {
+                                ToolCategory.INTERNET -> Icons.Outlined.Language
+                            },
+                            contentDescription = null,
+                        )
+                    },
+                    headlineContent = { Text(category.label) },
+                    supportingContent = { Text(supporting) },
+                    trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.clickable { onOpenCategory(category) },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WebToolsSettingsScreen(
+    webProviders: List<WebProviderConfig>,
+    activeWebProviderId: String?,
+    onSelectActive: (String?) -> Unit,
+    onEditPreset: (WebProviderKind) -> Unit,
+    onBack: () -> Unit,
+) {
+    val configByKind = remember(webProviders) { webProviders.associateBy { it.kind } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("互联网工具") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            item {
+                Text(
+                    text = "网络搜索与网页抓取共用同一个提供商，同一时刻仅启用一个。点击条目配置 API Key。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+                HorizontalDivider()
+            }
+            items(BuiltInWebProviderPresets.ALL, key = { it.kind.name }) { preset ->
+                val cfg = configByKind[preset.kind]
+                val isConfigured = cfg?.isConfigured == true
+                val isActive = isConfigured && cfg?.id == activeWebProviderId
+                val capsLabel = if (preset.supportsFetch) "搜索 · 抓取" else "仅搜索"
+                val statusLabel = when {
+                    isActive -> "使用中"
+                    isConfigured -> "已配置"
+                    else -> "未配置"
+                }
+                ListItem(
+                    leadingContent = {
+                        WebProviderIcon(kind = preset.kind, size = 24.dp)
+                    },
+                    headlineContent = {
+                        Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    supportingContent = {
+                        Text(
+                            text = "$statusLabel · $capsLabel",
+                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isConfigured) {
+                                RadioButton(
+                                    selected = isActive,
+                                    onClick = {
+                                        onSelectActive(if (isActive) null else cfg.id)
+                                    },
+                                )
+                            }
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                        }
+                    },
+                    modifier = Modifier.clickable { onEditPreset(preset.kind) },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun WebProviderEditorScreen(
+    preset: WebProviderPreset,
+    existing: WebProviderConfig?,
+    isCurrentlyActive: Boolean,
+    llmProviders: List<ProviderConfig>,
+    onTestSearch: suspend (WebProviderConfig) -> Result<WebSearchResponse>,
+    onTestFetch: suspend (WebProviderConfig) -> Result<WebFetchResponse>,
+    onSave: (WebProviderConfig, setActive: Boolean) -> Unit,
+    onDelete: (() -> Unit)? = null,
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val matchingLlm = remember(preset, llmProviders) {
+        findMatchingLlmProviderForWebPreset(preset, llmProviders)
+    }
+
+    var apiKey by remember(existing?.id) { mutableStateOf(existing?.apiKey.orEmpty()) }
+    var showApiKey by remember { mutableStateOf(false) }
+    var baseUrl by remember(existing?.id) { mutableStateOf(existing?.baseUrl ?: preset.baseUrl) }
+    var setActive by remember(existing?.id, isCurrentlyActive) {
+        mutableStateOf(if (existing == null) true else isCurrentlyActive)
+    }
+    var searchCount by remember(existing?.id) { mutableIntStateOf(existing?.searchCount ?: 5) }
+    var includeContent by remember(existing?.id) { mutableStateOf(existing?.includeContent ?: false) }
+    var zhipuEngine by remember(existing?.id) { mutableStateOf(existing?.zhipuSearchEngine ?: "search_std") }
+    var useDefaultUa by remember(existing?.id) { mutableStateOf(existing?.useDefaultUserAgent ?: true) }
+    var showAdvanced by remember { mutableStateOf(false) }
+
+    val headers = remember(existing?.id) {
+        mutableStateListOf<Pair<String, String>>().apply {
+            existing?.customHeaders?.forEach { (k, v) -> add(k to v) }
+        }
+    }
+
+    var testingSearch by remember { mutableStateOf(false) }
+    var testingFetch by remember { mutableStateOf(false) }
+    var testResultText by remember { mutableStateOf<String?>(null) }
+    var testIsError by remember { mutableStateOf(false) }
+
+    fun buildDraft(): WebProviderConfig = WebProviderConfig(
+        id = existing?.id ?: preset.defaultId,
+        kind = preset.kind,
+        name = preset.name,
+        baseUrl = baseUrl.trim().ifEmpty { preset.baseUrl },
+        apiKey = apiKey.trim(),
+        customHeaders = headers.filter { it.first.isNotBlank() }.associate { it.first.trim() to it.second.trim() },
+        useDefaultUserAgent = useDefaultUa,
+        searchCount = searchCount.coerceIn(1, 20),
+        includeContent = includeContent,
+        zhipuSearchEngine = zhipuEngine,
+    )
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(preset.name) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (onDelete != null) {
+                        IconButton(onClick = onDelete) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "清除配置")
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Surface(tonalElevation = 2.dp) {
+                Button(
+                    onClick = {
+                        val draft = buildDraft()
+                        onSave(draft, setActive && draft.isConfigured)
+                    },
+                    enabled = baseUrl.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(16.dp),
+                ) {
+                    Text("保存")
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    WebProviderIcon(kind = preset.kind, size = 28.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (preset.supportsFetch) "支持：网络搜索 + 网页抓取" else "支持：仅网络搜索",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (preset.hint.isNotBlank()) {
+                            Text(
+                                text = preset.hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text("API Key") },
+                placeholder = { Text("请输入 ${preset.name} API Key") },
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                        Icon(
+                            if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (showApiKey) "隐藏 API Key" else "显示 API Key",
+                        )
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (matchingLlm != null) {
+                AssistChip(
+                    onClick = { apiKey = matchingLlm.apiKey },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    label = { Text("从模型提供商「${matchingLlm.name}」一键填入 Key") },
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = apiKey.isNotBlank()) { setActive = !setActive }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("设为当前使用的提供商", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = if (apiKey.isBlank()) "填写 API Key 后可启用" else "启用后网络搜索与抓取将使用此提供商",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = setActive && apiKey.isNotBlank(),
+                    enabled = apiKey.isNotBlank(),
+                    onCheckedChange = { setActive = it },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val draft = buildDraft()
+                        testingSearch = true
+                        testResultText = null
+                        val start = System.currentTimeMillis()
+                        scope.launch {
+                            val res = onTestSearch(draft)
+                            val elapsed = ((System.currentTimeMillis() - start) / 100L) / 10.0
+                            testingSearch = false
+                            res.fold(
+                                onSuccess = { resp ->
+                                    testIsError = false
+                                    val preview = resp.results.firstOrNull()?.title?.let { "，首条：「$it」" }.orEmpty()
+                                    testResultText = "搜索成功（${resp.results.size} 条，${elapsed}s）$preview"
+                                },
+                                onFailure = { err ->
+                                    testIsError = true
+                                    testResultText = "搜索失败（${elapsed}s）：${err.message}"
+                                },
+                            )
+                        }
+                    },
+                    enabled = apiKey.isNotBlank() && !testingSearch && !testingFetch,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (testingSearch) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("测试搜索")
+                }
+                if (preset.supportsFetch) {
+                    OutlinedButton(
+                        onClick = {
+                            val draft = buildDraft()
+                            testingFetch = true
+                            testResultText = null
+                            val start = System.currentTimeMillis()
+                            scope.launch {
+                                val res = onTestFetch(draft)
+                                val elapsed = ((System.currentTimeMillis() - start) / 100L) / 10.0
+                                testingFetch = false
+                                res.fold(
+                                    onSuccess = { resp ->
+                                        testIsError = false
+                                        val title = resp.title.ifBlank { resp.url }
+                                        testResultText = "抓取成功（${resp.content.length} 字符，${elapsed}s）：$title"
+                                    },
+                                    onFailure = { err ->
+                                        testIsError = true
+                                        testResultText = "抓取失败（${elapsed}s）：${err.message}"
+                                    },
+                                )
+                            }
+                        },
+                        enabled = apiKey.isNotBlank() && !testingSearch && !testingFetch,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (testingFetch) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("测试抓取")
+                    }
+                }
+            }
+
+            if (testResultText != null) {
+                Surface(
+                    color = if (testIsError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (testIsError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = if (testIsError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = testResultText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (testIsError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvanced = !showAdvanced }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("高级选项", style = MaterialTheme.typography.titleSmall)
+                Icon(
+                    imageVector = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                )
+            }
+
+            AnimatedVisibility(visible = showAdvanced) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("Base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Text(
+                        text = "默认返回结果数",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(3, 5, 8, 10).forEach { count ->
+                            FilterChip(
+                                selected = searchCount == count,
+                                onClick = { searchCount = count },
+                                label = { Text("$count 条") },
+                            )
+                        }
+                    }
+
+                    if (preset.kind == WebProviderKind.ZHIPU) {
+                        Text(
+                            text = "智谱搜索引擎",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            BuiltInWebProviderPresets.ZHIPU_ENGINES.forEach { (value, label) ->
+                                FilterChip(
+                                    selected = zhipuEngine == value,
+                                    onClick = { zhipuEngine = value },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { includeContent = !includeContent },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("搜索时同时返回正文", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "结果更完整但会消耗更多 Token / 额度",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = includeContent, onCheckedChange = { includeContent = it })
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { useDefaultUa = !useDefaultUa },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("使用默认 Firefox User-Agent", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = useDefaultUa, onCheckedChange = { useDefaultUa = it })
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("自定义请求头", style = MaterialTheme.typography.labelMedium)
+                            TextButton(onClick = { headers.add("" to "") }) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("添加")
+                            }
+                        }
+                        headers.forEachIndexed { idx, (k, v) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = k,
+                                    onValueChange = { headers[idx] = it to v },
+                                    label = { Text("Header") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = v,
+                                    onValueChange = { headers[idx] = k to it },
+                                    label = { Text("Value") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = { headers.removeAt(idx) }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}

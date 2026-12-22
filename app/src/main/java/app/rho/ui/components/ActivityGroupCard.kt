@@ -3,14 +3,12 @@ package app.rho.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
@@ -19,28 +17,38 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
+import app.rho.ui.components.activity.ACTIVITY_WHITESPACE_RE
+import app.rho.ui.components.activity.ThinkingDetailBottomSheet
+import app.rho.ui.components.activity.ToolCallDetailBottomSheet
+import app.rho.ui.components.activity.buildActiveSummaryText as buildActiveSummaryInternal
+import app.rho.ui.components.activity.buildSummaryText as buildSummaryInternal
+import app.rho.ui.components.activity.formatDuration
+import app.rho.ui.components.activity.formatToolCompactLabel
 
 sealed interface MessageSegment {
     data class ActivityGroup(
@@ -50,6 +58,73 @@ sealed interface MessageSegment {
     ) : MessageSegment
 
     data class Text(val block: ContentBlock.TextBlock) : MessageSegment
+}
+
+data class StickyThinkingHeader(
+    val groupId: String,
+    val summaryText: String,
+    val isThinking: Boolean,
+    val onCollapse: () -> Unit,
+)
+
+@Composable
+fun StickyThinkingHeaderBar(
+    state: StickyThinkingHeader,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = state.onCollapse)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                if (state.isThinking) {
+                    Box(
+                        modifier = Modifier.size(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Psychology,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = state.summaryText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = "收起",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+        }
+    }
 }
 
 /**
@@ -85,25 +160,158 @@ fun groupContentBlocks(blocks: List<ContentBlock>, isMessageStreaming: Boolean):
     return result
 }
 
+internal fun buildActiveSummaryText(
+    isCurrentlyThinking: Boolean,
+    activeThinkingMs: Long,
+    runningToolCount: Int,
+): String = buildActiveSummaryInternal(isCurrentlyThinking, activeThinkingMs, runningToolCount)
+
+internal fun buildSummaryText(
+    hasThinking: Boolean,
+    thinkingMs: Long,
+    toolCount: Int,
+    isCurrentlyThinking: Boolean = false,
+    errorToolCount: Int = 0,
+    cancelledToolCount: Int = 0,
+    isInterrupted: Boolean = false,
+): String = buildSummaryInternal(
+    hasThinking,
+    thinkingMs,
+    toolCount,
+    isCurrentlyThinking,
+    errorToolCount,
+    cancelledToolCount,
+    isInterrupted,
+)
+
 @Composable
 fun ActivityGroupCard(
     group: MessageSegment.ActivityGroup,
     modifier: Modifier = Modifier,
+    expanded: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
+    isInterrupted: Boolean = false,
+    stickyThresholdInWindowY: Float = Float.NaN,
+    onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
     onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
 ) {
-    var expanded by remember(group.id) { mutableStateOf(false) }
+    var localExpanded by remember(group.id) { mutableStateOf(false) }
+    val isExpanded = expanded ?: localExpanded
+    val setExpanded: (Boolean) -> Unit = { next ->
+        if (onExpandedChange != null) onExpandedChange(next) else localExpanded = next
+    }
+    var detailTool by remember { mutableStateOf<ContentBlock.ToolCallBlock?>(null) }
+    var detailThinking by remember { mutableStateOf<ContentBlock.ThinkingBlock?>(null) }
     var headerTopInWindowY by remember(group.id) { mutableFloatStateOf(Float.NaN) }
+    var cardHeightPx by remember(group.id) { mutableFloatStateOf(0f) }
+    var headerHeightPx by remember(group.id) { mutableFloatStateOf(0f) }
+    var wasPinned by remember(group.id) { mutableStateOf(false) }
+    var lastPinnedSummary by remember(group.id) { mutableStateOf("") }
+    var lastPinnedThinking by remember(group.id) { mutableStateOf(false) }
 
     val thinkingBlocks = group.items.filterIsInstance<ContentBlock.ThinkingBlock>()
     val toolBlocks = group.items.filterIsInstance<ContentBlock.ToolCallBlock>()
+    val hasTools = toolBlocks.isNotEmpty()
     val totalThinkingMs = thinkingBlocks.sumOf { it.durationMs }
-    val summaryText = remember(thinkingBlocks.size, toolBlocks.size, totalThinkingMs, group.isActive) {
-        buildSummaryText(
-            hasThinking = thinkingBlocks.isNotEmpty(),
-            thinkingMs = totalThinkingMs,
-            toolCount = toolBlocks.size,
-            isActive = group.isActive,
-        )
+    val activeThinking = if (group.isActive) {
+        (group.items.lastOrNull() as? ContentBlock.ThinkingBlock)?.takeIf { it.isStreaming }
+    } else {
+        null
+    }
+    val runningTools = if (group.isActive) {
+        toolBlocks.filter { it.status == ToolCallStatus.RUNNING }
+    } else {
+        emptyList()
+    }
+    val errorToolCount = toolBlocks.count { it.status == ToolCallStatus.ERROR }
+    val cancelledToolCount = toolBlocks.count { it.status == ToolCallStatus.CANCELLED }
+    val isActiveNow = group.isActive
+    val isCurrentlyThinkingIcon = activeThinking != null || isActiveNow
+    val currentThinkingMs = activeThinking?.durationMs ?: 0L
+    val summaryText = remember(
+        isActiveNow,
+        thinkingBlocks.size,
+        toolBlocks.size,
+        totalThinkingMs,
+        currentThinkingMs,
+        activeThinking != null,
+        runningTools.size,
+        errorToolCount,
+        cancelledToolCount,
+        isInterrupted,
+    ) {
+        if (isActiveNow) {
+            buildActiveSummaryText(
+                isCurrentlyThinking = activeThinking != null,
+                activeThinkingMs = currentThinkingMs,
+                runningToolCount = runningTools.size,
+            )
+        } else {
+            buildSummaryText(
+                hasThinking = thinkingBlocks.isNotEmpty(),
+                thinkingMs = totalThinkingMs,
+                toolCount = toolBlocks.size,
+                isCurrentlyThinking = false,
+                errorToolCount = errorToolCount,
+                cancelledToolCount = cancelledToolCount,
+                isInterrupted = isInterrupted,
+            )
+        }
+    }
+
+    val isThinkingOnlyExpanded = !hasTools && isExpanded
+    val currentOnStickyChange by rememberUpdatedState(onStickyHeaderChange)
+    val currentOnCollapseScroll by rememberUpdatedState(onCollapseScrollToHeader)
+
+    val evaluateSticky = {
+        val cb = currentOnStickyChange
+        if (cb != null && isThinkingOnlyExpanded && !stickyThresholdInWindowY.isNaN() && !headerTopInWindowY.isNaN() && headerHeightPx > 0f) {
+            val shouldPin = headerTopInWindowY < stickyThresholdInWindowY &&
+                (headerTopInWindowY + cardHeightPx) > (stickyThresholdInWindowY + headerHeightPx)
+            if (shouldPin) {
+                if (!wasPinned || lastPinnedSummary != summaryText || lastPinnedThinking != isCurrentlyThinkingIcon) {
+                    wasPinned = true
+                    lastPinnedSummary = summaryText
+                    lastPinnedThinking = isCurrentlyThinkingIcon
+                    cb(
+                        group.id,
+                        StickyThinkingHeader(
+                            groupId = group.id,
+                            summaryText = summaryText,
+                            isThinking = isCurrentlyThinkingIcon,
+                            onCollapse = {
+                                val topY = headerTopInWindowY
+                                setExpanded(false)
+                                wasPinned = false
+                                cb(group.id, null)
+                                if (!topY.isNaN()) {
+                                    currentOnCollapseScroll?.invoke(topY)
+                                }
+                            },
+                        ),
+                    )
+                }
+            } else if (wasPinned) {
+                wasPinned = false
+                cb(group.id, null)
+            }
+        } else if (wasPinned) {
+            wasPinned = false
+            cb?.invoke(group.id, null)
+        }
+    }
+
+    LaunchedEffect(isThinkingOnlyExpanded, summaryText, isCurrentlyThinkingIcon, stickyThresholdInWindowY) {
+        evaluateSticky()
+    }
+
+    DisposableEffect(group.id) {
+        onDispose {
+            if (wasPinned) {
+                wasPinned = false
+                currentOnStickyChange?.invoke(group.id, null)
+            }
+        }
     }
 
     Column(
@@ -111,103 +319,124 @@ fun ActivityGroupCard(
             .fillMaxWidth()
             .onGloballyPositioned { coords ->
                 headerTopInWindowY = coords.positionInWindow().y
-            }
-            .clip(RoundedCornerShape(10.dp))
-            .clickable {
-                val nextExpanded = !expanded
-                expanded = nextExpanded
-                if (!nextExpanded && !headerTopInWindowY.isNaN()) {
-                    onCollapseScrollToHeader?.invoke(headerTopInWindowY)
-                }
-            }
-            .padding(vertical = 4.dp),
+                cardHeightPx = coords.size.height.toFloat()
+                evaluateSticky()
+            },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // When finished (or expanded), show the crisp 1-line summary header.
-        if (!group.isActive || expanded) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    headerHeightPx = coords.size.height.toFloat()
+                }
+                .clip(RoundedCornerShape(10.dp))
+                .clickable {
+                    val nextExpanded = !isExpanded
+                    setExpanded(nextExpanded)
+                    if (!nextExpanded && !headerTopInWindowY.isNaN()) {
+                        onCollapseScrollToHeader?.invoke(headerTopInWindowY)
+                    }
+                }
+                .padding(vertical = 4.dp),
+        ) {
+            if (!isActiveNow && errorToolCount > 0) {
                 Icon(
-                    imageVector = if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = "存在工具调用失败",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            } else if (isCurrentlyThinkingIcon) {
+                Box(
+                    modifier = Modifier.size(18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 1.8.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = if (thinkingBlocks.isNotEmpty()) Icons.Outlined.Psychology else Icons.Outlined.Build,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = summaryText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (!isActiveNow && errorToolCount > 0) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = if (isExpanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                contentDescription = if (isExpanded) "收起" else "展开",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
         }
 
-        // Active & collapsed state:
-        // - Active thinking shows up to the latest 3 lines (adapting naturally when < 3 lines).
-        // - Tool calls stack 1 line each (Scheme B: tool name + duration).
-        if (group.isActive && !expanded) {
-            val activeThinking = thinkingBlocks.lastOrNull()
-            if (activeThinking != null && activeThinking.isStreaming) {
-                ThinkingPreviewRow(
-                    text = activeThinking.text,
-                    durationMs = totalThinkingMs,
-                )
-            }
-            for (tool in toolBlocks) {
-                ToolCallCompactRow(tool)
-            }
-            // Fallback row if thinking finished and no tool calls started yet before text arrives.
-            if ((activeThinking == null || !activeThinking.isStreaming) && toolBlocks.isEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Psychology,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = summaryText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (group.isActive && !isExpanded) {
+            if (activeThinking != null) {
+                ThinkingPreviewLines(text = activeThinking.text)
+            } else if (runningTools.isNotEmpty()) {
+                for (tool in runningTools) {
+                    ToolCallCompactRow(
+                        tool = tool,
+                        onClick = { detailTool = tool },
                     )
                 }
             }
         }
 
-        // Expanded state: chronological full details for every thinking block & tool call.
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(visible = isExpanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (item in group.items) {
                     when (item) {
                         is ContentBlock.ThinkingBlock -> {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = item.text.trim().ifEmpty { "（无思考内容）" },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(12.dp),
+                            if (!hasTools) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = item.text.trim().ifEmpty { "（无思考内容）" },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            } else {
+                                ThinkingCompactRow(
+                                    block = item,
+                                    onClick = { detailThinking = item },
                                 )
                             }
                         }
 
                         is ContentBlock.ToolCallBlock -> {
-                            ToolCallExpandedRow(item)
+                            ToolCallCompactRow(
+                                tool = item,
+                                onClick = { detailTool = item },
+                            )
                         }
 
                         is ContentBlock.TextBlock,
@@ -218,53 +447,109 @@ fun ActivityGroupCard(
             }
         }
     }
+
+    detailTool?.let { current ->
+        val live = toolBlocks.firstOrNull { it.id == current.id } ?: current
+        ToolCallDetailBottomSheet(
+            tool = live,
+            onDismiss = { detailTool = null },
+        )
+    }
+
+    detailThinking?.let { current ->
+        val live = thinkingBlocks.firstOrNull { it.id == current.id } ?: current
+        ThinkingDetailBottomSheet(
+            block = live,
+            onDismiss = { detailThinking = null },
+        )
+    }
 }
 
 @Composable
-private fun ThinkingPreviewRow(
-    text: String,
-    durationMs: Long,
-) {
+private fun ThinkingPreviewLines(text: String) {
     val tailLines = remember(text) {
         val rawLines = text.replace("\r\n", "\n").split("\n").filter { it.isNotBlank() }
         if (rawLines.size <= 3) rawLines.joinToString("\n") else rawLines.takeLast(3).joinToString("\n")
     }
-    val secs = (durationMs / 1000L).coerceAtLeast(0L)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = if (secs > 0) "思考中 · ${secs}s" else "思考中…",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (tailLines.isNotBlank()) {
-            Text(
-                text = tailLines,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 22.dp),
-            )
-        }
+    if (tailLines.isNotBlank()) {
+        Text(
+            text = tailLines,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 24.dp),
+        )
     }
 }
 
 @Composable
-private fun ToolCallCompactRow(tool: ContentBlock.ToolCallBlock) {
+private fun ThinkingCompactRow(
+    block: ContentBlock.ThinkingBlock,
+    onClick: () -> Unit,
+) {
+    val preview = remember(block.text) {
+        block.text.replace(ACTIVITY_WHITESPACE_RE, " ").trim().ifEmpty { "思考内容" }
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+    ) {
+        if (block.isStreaming) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 1.8.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Psychology,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = preview,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = formatDuration(block.durationMs),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = "查看思考详情",
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+    }
+}
+
+@Composable
+private fun ToolCallCompactRow(
+    tool: ContentBlock.ToolCallBlock,
+    onClick: () -> Unit,
+) {
+    val label = remember(tool.name, tool.arguments) { formatToolCompactLabel(tool) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
     ) {
         when (tool.status) {
             ToolCallStatus.RUNNING -> CircularProgressIndicator(
@@ -286,90 +571,36 @@ private fun ToolCallCompactRow(tool: ContentBlock.ToolCallBlock) {
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.error,
             )
+
+            ToolCallStatus.CANCELLED -> Icon(
+                imageVector = Icons.Outlined.StopCircle,
+                contentDescription = "已停止",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
         }
         Text(
-            text = "调用 ${tool.name}",
+            text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (tool.status == ToolCallStatus.ERROR) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f),
         )
         Text(
             text = formatDuration(tool.durationMs),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = "查看调用详情",
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
     }
-}
-
-@Composable
-private fun ToolCallExpandedRow(tool: ContentBlock.ToolCallBlock) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Build,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "${tool.name} · ${formatDuration(tool.durationMs)}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            if (tool.arguments.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = tool.arguments,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (!tool.result.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = tool.result,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-private fun buildSummaryText(
-    hasThinking: Boolean,
-    thinkingMs: Long,
-    toolCount: Int,
-    isActive: Boolean,
-): String {
-    val parts = ArrayList<String>()
-    if (hasThinking) {
-        val label = if (isActive) "思考中" else "思考了 ${formatDuration(thinkingMs)}"
-        parts.add(label)
-    }
-    if (toolCount > 0) {
-        parts.add("调用了 $toolCount 个工具")
-    }
-    return parts.joinToString("，").ifEmpty { "处理完成" }
-}
-
-private fun formatDuration(ms: Long): String {
-    if (ms < 1000L) return "${(ms / 100L) / 10.0} 秒"
-    val secs = ms / 1000.0
-    return if (secs < 10.0) "${"%.1f".format(secs)} 秒" else "${secs.toInt()} 秒"
 }

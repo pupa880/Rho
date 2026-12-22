@@ -9,22 +9,28 @@ import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.TokenUsage
+import app.rho.core.model.ToolDefinition
+import app.rho.core.model.WebFetchResponse
+import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.AttachmentDataUrlResolver
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmHttpClientFactory
+import app.rho.core.protocol.LlmProtocolAdapter
 import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import app.rho.core.protocol.ToolCallExecutionResult
+import app.rho.core.protocol.ToolCallInvocation
+import app.rho.core.protocol.ToolLoopExchange
+import app.rho.core.protocol.WebToolClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import java.io.File
 
@@ -36,24 +42,39 @@ data class ModelTestResult(
     val fellBackToStateless: Boolean = false,
 )
 
+data class ExecutedToolResult(
+    val protocolResult: ToolCallExecutionResult,
+    val isError: Boolean,
+    val displayResult: String,
+)
+
 /**
- * Central application repository decoupling data persistence, protocol adapters, and metadata lookup from UI.
+ * Central application repository coordinating persistence, protocol adapters, metadata lookup,
+ * built-in tool execution, and connectivity probes.
  */
 class RhoRepository(
     dataDir: File,
-    private val httpClient: OkHttpClient = LlmHttpClientFactory.create(),
+    httpClient: OkHttpClient = LlmHttpClientFactory.create(),
 ) {
     private val store = JsonStore(dataDir)
+    private val standardHttpClient: OkHttpClient = LlmHttpClientFactory.createStandard(httpClient)
+
     val modelRegistry = ModelRegistry(
         cacheFile = File(dataDir, "models_dev_cache.json"),
-        httpClient = httpClient,
+        httpClient = standardHttpClient,
     )
-    private val modelsFetcher = ModelsFetcher(httpClient)
+    private val modelsFetcher = ModelsFetcher(standardHttpClient)
     private val chatAdapter = OpenAiChatAdapter(httpClient)
     private val responsesAdapter = OpenAiResponsesAdapter(httpClient)
+    private val webToolClient = WebToolClient(standardHttpClient)
+    private val toolExecutor = BuiltInToolExecutor(webToolClient)
+    private val connectivityTester = ModelConnectivityTester()
 
     private val _providers = MutableStateFlow(store.loadProviders())
     val providers: StateFlow<List<ProviderConfig>> = _providers.asStateFlow()
+
+    private val _webProviders = MutableStateFlow(store.loadWebProviders())
+    val webProviders: StateFlow<List<WebProviderConfig>> = _webProviders.asStateFlow()
 
     private val _conversations = MutableStateFlow(
         store.loadConversations()
@@ -65,24 +86,127 @@ class RhoRepository(
     private val _settings = MutableStateFlow(store.loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
+    private fun adapterFor(protocol: LlmProtocolType): LlmProtocolAdapter = when (protocol) {
+        LlmProtocolType.OPENAI_CHAT -> chatAdapter
+        LlmProtocolType.OPENAI_RESPONSES -> responsesAdapter
+    }
+
     fun upsertProvider(provider: ProviderConfig) {
-        val current = _providers.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == provider.id }
-        if (idx >= 0) current[idx] = provider else current.add(provider)
-        _providers.value = current
-        store.saveProviders(current)
+        var snapshot = emptyList<ProviderConfig>()
+        _providers.update { list ->
+            val next = list.toMutableList()
+            val idx = next.indexOfFirst { it.id == provider.id }
+            if (idx >= 0) next[idx] = provider else next.add(provider)
+            snapshot = next
+            next
+        }
+        store.saveProviders(snapshot)
     }
 
     fun deleteProvider(providerId: String) {
-        val updated = _providers.value.filterNot { it.id == providerId }
-        _providers.value = updated
-        store.saveProviders(updated)
+        var snapshot = emptyList<ProviderConfig>()
+        _providers.update { list ->
+            val next = list.filterNot { it.id == providerId }
+            snapshot = next
+            next
+        }
+        store.saveProviders(snapshot)
+    }
+
+    fun upsertWebProvider(config: WebProviderConfig, activate: Boolean? = null) {
+        var snapshot = emptyList<WebProviderConfig>()
+        _webProviders.update { list ->
+            val next = list.toMutableList()
+            val idx = next.indexOfFirst { it.id == config.id }
+            if (idx >= 0) next[idx] = config else next.add(config)
+            snapshot = next
+            next
+        }
+        store.saveWebProviders(snapshot)
+
+        val currentActive = _settings.value.activeWebProviderId
+        when {
+            activate == true && config.isConfigured -> {
+                updateSettings { it.copy(activeWebProviderId = config.id) }
+            }
+            activate == false && currentActive == config.id -> {
+                updateSettings { it.copy(activeWebProviderId = null) }
+            }
+            activate == null && currentActive == null && config.isConfigured -> {
+                updateSettings { it.copy(activeWebProviderId = config.id) }
+            }
+            currentActive == config.id && !config.isConfigured -> {
+                updateSettings { it.copy(activeWebProviderId = null) }
+            }
+        }
+    }
+
+    fun deleteWebProvider(id: String) {
+        var snapshot = emptyList<WebProviderConfig>()
+        _webProviders.update { list ->
+            val next = list.filterNot { it.id == id }
+            snapshot = next
+            next
+        }
+        store.saveWebProviders(snapshot)
+        if (_settings.value.activeWebProviderId == id) {
+            updateSettings { it.copy(activeWebProviderId = null) }
+        }
+    }
+
+    fun setActiveWebProvider(id: String?) {
+        if (id == null) {
+            updateSettings { it.copy(activeWebProviderId = null) }
+            return
+        }
+        val target = _webProviders.value.firstOrNull { it.id == id && it.isConfigured } ?: return
+        updateSettings { it.copy(activeWebProviderId = target.id) }
+    }
+
+    fun activeWebProvider(): WebProviderConfig? {
+        val id = _settings.value.activeWebProviderId ?: return null
+        return _webProviders.value.firstOrNull { it.id == id && it.isConfigured }
+    }
+
+    suspend fun testWebSearch(
+        config: WebProviderConfig,
+        query: String = "DeepSeek API",
+    ): Result<WebSearchResponse> = webToolClient.search(
+        config = config,
+        query = query,
+        count = 3,
+        defaultUserAgent = _settings.value.defaultUserAgent,
+    )
+
+    suspend fun testWebFetch(
+        config: WebProviderConfig,
+        url: String = "https://example.com",
+    ): Result<WebFetchResponse> = webToolClient.fetch(
+        config = config,
+        targetUrl = url,
+        defaultUserAgent = _settings.value.defaultUserAgent,
+    )
+
+    suspend fun executeBuiltInTool(invocation: ToolCallInvocation): ExecutedToolResult =
+        toolExecutor.execute(
+            invocation = invocation,
+            activeWebProvider = activeWebProvider(),
+            defaultUserAgent = _settings.value.defaultUserAgent,
+        )
+
+    fun effectiveSupportsTools(provider: ProviderConfig, model: ModelConfig): Boolean {
+        model.capabilities.supportsTools?.let { return it }
+        return lookupCapabilities(model.id, provider.baseUrl, provider.name)?.supportsTools == true
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_settings.value)
-        _settings.value = updated
-        store.saveSettings(updated)
+        var snapshot = _settings.value
+        _settings.update { current ->
+            val next = transform(current)
+            snapshot = next
+            next
+        }
+        store.saveSettings(snapshot)
     }
 
     fun upsertConversation(conversation: Conversation, persist: Boolean = true) {
@@ -102,20 +226,28 @@ class RhoRepository(
         } else {
             conversation
         }
-        val current = _conversations.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == withTitle.id }
-        if (idx >= 0) current[idx] = withTitle else current.add(withTitle)
-        val sorted = current.sortedByDescending { it.updatedAt }
-        _conversations.value = sorted
+        var snapshot = emptyList<Conversation>()
+        _conversations.update { list ->
+            val next = list.toMutableList()
+            val idx = next.indexOfFirst { it.id == withTitle.id }
+            if (idx >= 0) next[idx] = withTitle else next.add(withTitle)
+            val sorted = next.sortedByDescending { it.updatedAt }
+            snapshot = sorted
+            sorted
+        }
         if (persist) {
-            store.saveConversations(sorted)
+            store.saveConversations(snapshot)
         }
     }
 
     fun deleteConversation(conversationId: String) {
-        val updated = _conversations.value.filterNot { it.id == conversationId }
-        _conversations.value = updated
-        store.saveConversations(updated)
+        var snapshot = emptyList<Conversation>()
+        _conversations.update { list ->
+            val next = list.filterNot { it.id == conversationId }
+            snapshot = next
+            next
+        }
+        store.saveConversations(snapshot)
     }
 
     fun lookupCapabilities(
@@ -131,87 +263,13 @@ class RhoRepository(
         provider: ProviderConfig,
         model: ModelConfig,
         timeoutMs: Long = 30_000L,
-    ): Result<ModelTestResult> {
-        val adapter = when (provider.protocol) {
-            LlmProtocolType.OPENAI_CHAT -> chatAdapter
-            LlmProtocolType.OPENAI_RESPONSES -> responsesAdapter
-        }
-        val request = LlmChatRequest(
-            provider = provider,
-            model = model,
-            messages = listOf(ChatMessage.user("请只回复 OK")),
-            defaultUserAgent = _settings.value.defaultUserAgent,
-        )
-        val startMs = System.currentTimeMillis()
-        val textBuilder = StringBuilder()
-        val reasoningBuilder = StringBuilder()
-        var usage: TokenUsage? = null
-        var fellBack = false
-        var completed = false
-        var errorMessage: String? = null
-
-        return try {
-            val finishedInTime = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(timeoutMs) {
-                    adapter.streamChat(request).collect { event ->
-                        when (event) {
-                            is LlmStreamEvent.TextDelta -> {
-                                if (textBuilder.length < 400) textBuilder.append(event.text)
-                            }
-                            is LlmStreamEvent.ReasoningDelta -> {
-                                if (reasoningBuilder.length < 400) reasoningBuilder.append(event.text)
-                            }
-                            is LlmStreamEvent.UsageReported -> usage = event.usage
-                            is LlmStreamEvent.FallbackToStateless -> fellBack = true
-                            is LlmStreamEvent.Completed -> completed = true
-                            is LlmStreamEvent.Error -> errorMessage = event.message
-                            is LlmStreamEvent.ResponseStarted,
-                            is LlmStreamEvent.ToolCallDelta,
-                            -> Unit
-                        }
-                    }
-                    true
-                } ?: false
-            }
-
-            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-            errorMessage?.let { return Result.failure(IllegalStateException(it)) }
-
-            val replyText = textBuilder.toString().trim()
-            val reasoningText = reasoningBuilder.toString().trim()
-            if (!finishedInTime && replyText.isEmpty() && reasoningText.isEmpty()) {
-                return Result.failure(IllegalStateException("请求超时（${timeoutMs / 1000}s），未收到回复"))
-            }
-            if (!completed && replyText.isEmpty() && reasoningText.isEmpty()) {
-                return Result.failure(IllegalStateException("未收到模型回复"))
-            }
-
-            val preview = when {
-                replyText.isNotEmpty() -> {
-                    val clipped = replyText.replace(Regex("""\s+"""), " ").take(120)
-                    if (!finishedInTime) "$clipped…（已超时截断）" else clipped
-                }
-                reasoningText.isNotEmpty() -> {
-                    "（仅收到思考内容）${reasoningText.replace(Regex("""\s+"""), " ").take(100)}"
-                }
-                else -> "（收到空回复）"
-            }
-
-            Result.success(
-                ModelTestResult(
-                    modelId = model.id,
-                    replyPreview = preview,
-                    durationMs = elapsed,
-                    usage = usage,
-                    fellBackToStateless = fellBack,
-                )
-            )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    ): Result<ModelTestResult> = connectivityTester.testModel(
+        adapter = adapterFor(provider.protocol),
+        provider = provider,
+        model = model,
+        defaultUserAgent = _settings.value.defaultUserAgent,
+        timeoutMs = timeoutMs,
+    )
 
     suspend fun refreshModelRegistry(): Result<Int> {
         val res = modelRegistry.refreshFromModelsDev(userAgent = _settings.value.defaultUserAgent)
@@ -234,13 +292,13 @@ class RhoRepository(
         model: ModelConfig,
         messages: List<ChatMessage> = conversation.activeMessages(),
         attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
+        tools: List<ToolDefinition> = emptyList(),
+        toolExchanges: List<ToolLoopExchange> = emptyList(),
+        previousResponseIdOverride: String? = null,
     ): Flow<LlmStreamEvent> {
-        val adapter = when (provider.protocol) {
-            LlmProtocolType.OPENAI_CHAT -> chatAdapter
-            LlmProtocolType.OPENAI_RESPONSES -> responsesAdapter
-        }
+        val adapter = adapterFor(provider.protocol)
         val previousResponseId = if (provider.protocol == LlmProtocolType.OPENAI_RESPONSES) {
-            Conversation.lastResponseIdIn(messages, provider.id, model.id)
+            previousResponseIdOverride ?: Conversation.lastResponseIdIn(messages, provider.id, model.id)
         } else {
             null
         }
@@ -253,6 +311,8 @@ class RhoRepository(
             previousResponseId = previousResponseId,
             defaultUserAgent = _settings.value.defaultUserAgent,
             attachmentDataUrlResolver = attachmentDataUrlResolver,
+            tools = tools,
+            toolExchanges = toolExchanges,
         )
         return adapter.streamChat(request)
     }

@@ -1,0 +1,468 @@
+package app.rho.ui.screens.chat
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ToolCategory
+import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.formatToolCategorySummary
+import app.rho.ui.BrandIcon
+import app.rho.ui.components.WebProviderIcon
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ModelSwitchBottomSheet(
+    providers: List<ProviderConfig>,
+    selectedPair: Pair<ProviderConfig, ModelConfig>?,
+    effectiveSupportsTools: (ProviderConfig, ModelConfig) -> Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (ProviderConfig, ModelConfig) -> Unit,
+    onOpenProviders: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("切换模型", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = onOpenProviders) { Text("管理提供商") }
+            }
+            if (providers.isEmpty()) {
+                Text(
+                    "暂无可用模型，请先添加提供商并勾选模型。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 20.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    providers.forEach { provider ->
+                        item(key = "hdr_${provider.id}") {
+                            Text(
+                                text = provider.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(provider.models, key = { "${provider.id}_${it.id}" }) { model ->
+                            val isSelected = selectedPair?.first?.id == provider.id && selectedPair.second.id == model.id
+                            Surface(
+                                onClick = { onSelect(provider, model) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    BrandIcon(modelId = model.id, providerName = provider.name, size = 20.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(model.effectiveName, style = MaterialTheme.typography.bodyMedium)
+                                        val tags = buildList {
+                                            if (model.capabilities.supportsVision) add("视觉")
+                                            if (model.capabilities.supportsReasoning) add("思考")
+                                            if (effectiveSupportsTools(provider, model)) add("工具")
+                                            model.capabilities.contextWindow?.let { add("${it / 1000}K") }
+                                        }
+                                        if (tags.isNotEmpty()) {
+                                            Text(
+                                                tags.joinToString(" · "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ToolsQuickSheet(
+    enabledTools: Set<BuiltInToolId>,
+    configuredProviders: List<WebProviderConfig>,
+    activeProvider: WebProviderConfig?,
+    onToggleTool: (BuiltInToolId) -> Unit,
+    onSelectProvider: (String?) -> Unit,
+    onManageProviders: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        AnimatedContent(
+            targetState = selectedCategory,
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(220)) { -it / 4 } + fadeOut(tween(150)))
+                } else {
+                    (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(150)))
+                }
+            },
+            label = "tools_sheet_level",
+        ) { category ->
+            when (category) {
+                null -> ToolsCategoryListContent(
+                    enabledTools = enabledTools,
+                    configuredProviders = configuredProviders,
+                    activeProvider = activeProvider,
+                    onSelectCategory = { selectedCategory = it },
+                )
+
+                ToolCategory.INTERNET -> InternetToolsDetailContent(
+                    enabledTools = enabledTools,
+                    configuredProviders = configuredProviders,
+                    activeProvider = activeProvider,
+                    onBack = { selectedCategory = null },
+                    onToggleTool = onToggleTool,
+                    onSelectProvider = onSelectProvider,
+                    onManageProviders = onManageProviders,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolsCategoryListContent(
+    enabledTools: Set<BuiltInToolId>,
+    configuredProviders: List<WebProviderConfig>,
+    activeProvider: WebProviderConfig?,
+    onSelectCategory: (ToolCategory) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("工具", style = MaterialTheme.typography.titleMedium)
+
+        for (category in ToolCategory.entries) {
+            val summary = formatToolCategorySummary(
+                category = category,
+                enabledTools = enabledTools,
+                activeProvider = activeProvider,
+                hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+            )
+            val isHighlighted = summary.startsWith("已启用")
+            Surface(
+                onClick = { onSelectCategory(category) },
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = when (category) {
+                            ToolCategory.INTERNET -> Icons.Outlined.Language
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = if (isHighlighted) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(category.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isHighlighted) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+    }
+}
+
+@Composable
+private fun InternetToolsDetailContent(
+    enabledTools: Set<BuiltInToolId>,
+    configuredProviders: List<WebProviderConfig>,
+    activeProvider: WebProviderConfig?,
+    onBack: () -> Unit,
+    onToggleTool: (BuiltInToolId) -> Unit,
+    onSelectProvider: (String?) -> Unit,
+    onManageProviders: () -> Unit,
+) {
+    val fetchSupported = activeProvider?.supportsFetch != false
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回工具列表")
+            }
+            Text(ToolCategory.INTERNET.label, style = MaterialTheme.typography.titleMedium)
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleTool(BuiltInToolId.WEB_SEARCH) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text(BuiltInToolId.WEB_SEARCH.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                BuiltInToolId.WEB_SEARCH.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = BuiltInToolId.WEB_SEARCH in enabledTools,
+                        onCheckedChange = { onToggleTool(BuiltInToolId.WEB_SEARCH) },
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                if (fetchSupported) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleTool(BuiltInToolId.WEB_FETCH) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text(BuiltInToolId.WEB_FETCH.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    BuiltInToolId.WEB_FETCH.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = BuiltInToolId.WEB_FETCH in enabledTools,
+                            onCheckedChange = { onToggleTool(BuiltInToolId.WEB_FETCH) },
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "当前提供商（${activeProvider?.name}）不支持网页抓取",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "共用提供商（单选）",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (configuredProviders.isEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "尚未配置任何互联网工具提供商 API Key",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(onClick = onManageProviders) {
+                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("去配置提供商")
+                    }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (provider in configuredProviders) {
+                    val isSelected = provider.id == activeProvider?.id
+                    Surface(
+                        onClick = { onSelectProvider(provider.id) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            WebProviderIcon(kind = provider.kind, size = 22.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(provider.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = if (provider.supportsFetch) "搜索 · 抓取" else "仅搜索",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { onSelectProvider(provider.id) },
+                            )
+                        }
+                    }
+                }
+            }
+            TextButton(
+                onClick = onManageProviders,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("管理互联网工具提供商")
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}

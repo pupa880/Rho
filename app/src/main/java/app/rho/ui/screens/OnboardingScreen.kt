@@ -55,6 +55,10 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
+import app.rho.ui.screens.provider.EditModelCapabilitiesDialog
+import app.rho.ui.screens.provider.ModelCapabilityListItem
+import app.rho.ui.screens.provider.ModelPickerSheet
+import app.rho.ui.screens.provider.ProviderTestSection
 import kotlinx.coroutines.launch
 
 @Composable

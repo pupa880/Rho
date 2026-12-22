@@ -16,6 +16,7 @@ enum class ToolCallStatus {
     RUNNING,
     DONE,
     ERROR,
+    CANCELLED,
 }
 
 @Serializable
@@ -26,7 +27,7 @@ data class Attachment(
     val mimeType: String,
     /** Local file path or content URI string. */
     val uri: String,
-    /** Optional base64 payload used when building outbound API requests (not persisted in history JSON). */
+    /** Optional size of the referenced attachment in bytes. */
     val sizeBytes: Long? = null,
 )
 
@@ -114,6 +115,7 @@ data class ChatMessage(
     val usage: TokenUsage? = null,
     val durationMs: Long? = null,
     val errorMessage: String? = null,
+    val isInterrupted: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     val plainText: String
@@ -160,6 +162,7 @@ data class Conversation(
     val selectedProviderId: String? = null,
     val selectedModelId: String? = null,
     val reasoningEffort: ReasoningEffort = ReasoningEffort.AUTO,
+    val enabledTools: Set<BuiltInToolId> = emptySet(),
     val systemPrompt: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -287,6 +290,7 @@ data class Conversation(
             modelId: String,
         ): String? {
             val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
+            if (lastAssistant.isInterrupted) return null
             return if (lastAssistant.providerId == providerId && lastAssistant.modelId == modelId) {
                 lastAssistant.responseId?.takeIf { it.isNotBlank() }
             } else {
@@ -344,6 +348,10 @@ data class AppSettings(
     val defaultSaveDirUri: String? = null,
     /** Human-readable label for [defaultSaveDirUri] shown in dialogs and settings. */
     val defaultSaveDirName: String? = null,
+    /** Globally single-selected web search/fetch provider ID. */
+    val activeWebProviderId: String? = null,
+    /** Default enabled tools inherited by new conversations. */
+    val defaultEnabledTools: Set<BuiltInToolId> = emptySet(),
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

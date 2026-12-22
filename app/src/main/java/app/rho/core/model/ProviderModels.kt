@@ -63,12 +63,17 @@ data class ModelCapabilities(
     val supportsReasoningToggle: Boolean = false,
     val contextWindow: Int? = null,
     val maxOutputTokens: Int? = null,
+    /** null means unknown (legacy saved config before tool metadata was introduced). */
+    val supportsTools: Boolean? = null,
 ) {
     val supportsVision: Boolean
         get() = Modality.IMAGE in inputModalities
 
     val supportsEffortControl: Boolean
         get() = reasoningEfforts.isNotEmpty() || supportsReasoningToggle
+
+    val effectiveSupportsTools: Boolean
+        get() = supportsTools == true
 
     /**
      * Returns selectable reasoning effort options for this model, always starting with [ReasoningEffort.AUTO] (默认).

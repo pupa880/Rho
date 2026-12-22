@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.AlertDialogDefaults
@@ -41,8 +40,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -257,10 +258,30 @@ fun rememberCodeDownloader(
     confirmTarget?.let { target ->
         val targetLabel = formatSaveDirLabel(currentDefaultName)
         val hasCustomDir = !currentDefaultUri.isNullOrBlank()
-        val folderSummary = if (hasCustomDir || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "默认保存到「$targetLabel」文件夹"
-        } else {
-            "请选择保存位置"
+        val messageText = buildAnnotatedString {
+            if (hasCustomDir || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                append("将 ")
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    append(target.fileName)
+                }
+                append(" 保存到「$targetLabel」文件夹")
+            } else {
+                append("请选择 ")
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    append(target.fileName)
+                }
+                append(" 的保存位置")
+            }
         }
         BasicAlertDialog(
             onDismissRequest = { confirmTarget = null },
@@ -280,29 +301,11 @@ fun rememberCodeDownloader(
                         color = AlertDialogDefaults.titleContentColor,
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = target.fileName,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = folderSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    Text(
+                        text = messageText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(modifier = Modifier.height(20.dp))
                     OutlinedButton(
                         onClick = {

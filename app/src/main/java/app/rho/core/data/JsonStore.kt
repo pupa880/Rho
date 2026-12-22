@@ -3,6 +3,8 @@ package app.rho.core.data
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Conversation
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.writeTextAtomically
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -16,10 +18,12 @@ class JsonStore(
     private val json: Json = PrettyJson,
 ) {
     private val providersFile = File(baseDir, "providers.json")
+    private val webProvidersFile = File(baseDir, "web_providers.json")
     private val conversationsFile = File(baseDir, "conversations.json")
     private val settingsFile = File(baseDir, "settings.json")
 
     private val providersLock = Any()
+    private val webProvidersLock = Any()
     private val conversationsLock = Any()
     private val settingsLock = Any()
 
@@ -29,6 +33,14 @@ class JsonStore(
 
     fun saveProviders(providers: List<ProviderConfig>) = synchronized(providersLock) {
         writeAtomic(providersFile, ListSerializer(ProviderConfig.serializer()), providers)
+    }
+
+    fun loadWebProviders(): List<WebProviderConfig> = synchronized(webProvidersLock) {
+        readJson(webProvidersFile, ListSerializer(WebProviderConfig.serializer()), emptyList())
+    }
+
+    fun saveWebProviders(providers: List<WebProviderConfig>) = synchronized(webProvidersLock) {
+        writeAtomic(webProvidersFile, ListSerializer(WebProviderConfig.serializer()), providers)
     }
 
     fun loadConversations(): List<Conversation> = synchronized(conversationsLock) {
@@ -55,14 +67,8 @@ class JsonStore(
     }
 
     private fun <T> writeAtomic(file: File, serializer: KSerializer<T>, value: T) {
-        baseDir.mkdirs()
-        val tmp = File(baseDir, "${file.name}.tmp")
         val content = json.encodeToString(serializer, value)
-        tmp.writeText(content)
-        if (!tmp.renameTo(file)) {
-            file.writeText(content)
-            tmp.delete()
-        }
+        writeTextAtomically(file, content)
     }
 
     companion object {

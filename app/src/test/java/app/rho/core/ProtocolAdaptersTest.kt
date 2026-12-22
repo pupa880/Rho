@@ -1,16 +1,11 @@
 package app.rho.core
 
-import app.rho.core.data.JsonStore
-import app.rho.core.data.ModelRegistry
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.AppSettings
-import app.rho.core.model.CapabilitySource
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
-import app.rho.core.model.Conversation
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.MessageRole
-import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
@@ -18,28 +13,30 @@ import app.rho.core.model.ReasoningEffort
 import app.rho.core.protocol.HeaderBuilder
 import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmStreamEvent
-import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
+import app.rho.core.protocol.SseEvent
+import app.rho.core.protocol.SseReader
 import app.rho.core.protocol.UrlNormalizer
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
-class CoreBackendTest {
+class ProtocolAdaptersTest {
 
     @Test
-    fun urlNormalizer_handlesCommonRelayFormats() {
+    fun urlNormalizer_handlesCommonRelayFormats_andPreservesQuery() {
         assertEquals(
             "https://api.deepseek.com/v1/chat/completions",
             UrlNormalizer.buildEndpointUrl("https://api.deepseek.com", "chat/completions"),
@@ -60,6 +57,27 @@ class CoreBackendTest {
             "https://custom.relay.example/chat/completions",
             UrlNormalizer.buildEndpointUrl("https://custom.relay.example/chat/completions#", "chat/completions"),
         )
+        assertEquals(
+            "https://proxy.example/v1/chat/completions?api-version=2025-01-01",
+            UrlNormalizer.buildEndpointUrl("https://proxy.example/v1?api-version=2025-01-01", "chat/completions"),
+        )
+        assertEquals(
+            "https://example.com/v2ray/v1/models",
+            UrlNormalizer.buildEndpointUrl("https://example.com/v2ray", "models"),
+        )
+    }
+
+    @Test
+    fun sseReader_stripsAtMostOneLeadingSpacePerSpec() = runTest {
+        val raw = "event:  message\ndata:  two spaces\ndata: one space\n\n"
+        val events = mutableListOf<SseEvent>()
+        SseReader.readEvents(Buffer().writeUtf8(raw)) {
+            events.add(it)
+            true
+        }
+        assertEquals(1, events.size)
+        assertEquals(" message", events[0].event)
+        assertEquals(" two spaces\none space", events[0].data)
     }
 
     @Test
@@ -159,6 +177,40 @@ class CoreBackendTest {
     }
 
     @Test
+    fun openAiChatAdapter_stopsOnInStreamErrorWithoutCompleted() = runTest {
+        withLocalServer(handler = { exchange ->
+            exchange.requestBody.bufferedReader().readText()
+            val sse = buildString {
+                appendLine("""data: {"choices":[{"delta":{"content":"partial"}}]}""")
+                appendLine()
+                appendLine("""data: {"error":{"message":"rate limit hit"}}""")
+                appendLine()
+                appendLine("""data: {"choices":[{"delta":{"content":"should_not_appear"}}]}""")
+                appendLine()
+                appendLine("data: [DONE]")
+                appendLine()
+            }.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(200, sse.size.toLong())
+            exchange.responseBody.use { it.write(sse) }
+        }) { baseUrl ->
+            val provider = ProviderConfig(
+                name = "ErrStream",
+                protocol = LlmProtocolType.OPENAI_CHAT,
+                baseUrl = baseUrl,
+            )
+            val events = OpenAiChatAdapter(OkHttpClient()).streamChat(
+                LlmChatRequest(provider, ModelConfig(id = "gpt-4o"), listOf(ChatMessage.user("hi")))
+            ).toList()
+
+            assertEquals(2, events.size)
+            assertEquals(LlmStreamEvent.TextDelta("partial"), events[0])
+            assertTrue(events[1] is LlmStreamEvent.Error)
+            assertTrue(events.none { it is LlmStreamEvent.Completed })
+        }
+    }
+
+    @Test
     fun openAiResponsesAdapter_usesStatefulFirst_andFallsBackToStatelessOnFailure() = runTest {
         val seenBodies = CopyOnWriteArrayList<String>()
 
@@ -224,11 +276,9 @@ class CoreBackendTest {
             ).toList()
 
             assertEquals(2, seenBodies.size)
-            // First request should be stateful and only carry the newest user turn.
             assertTrue(seenBodies[0].contains("\"previous_response_id\":\"resp_prev\""))
             assertFalse(seenBodies[0].contains("第一问"))
             assertTrue(seenBodies[0].contains("第二问"))
-            // Fallback request should drop previous_response_id and include full history.
             assertFalse(seenBodies[1].contains("previous_response_id"))
             assertTrue(seenBodies[1].contains("第一问"))
             assertTrue(seenBodies[1].contains("第一答"))
@@ -241,246 +291,6 @@ class CoreBackendTest {
             assertTrue(events.any { it is LlmStreamEvent.UsageReported && it.usage.outputTokens == 8 })
             assertEquals("resp_new", (events.last() as LlmStreamEvent.Completed).responseId)
         }
-    }
-
-    @Test
-    fun modelsFetcher_andModelRegistry_parseUpstreamAndModelsDevMetadata() {
-        val fetcher = ModelsFetcher(OkHttpClient())
-        val raw = """
-            {
-              "data": [
-                {
-                  "id": "openai/gpt-4o:free",
-                  "name": "GPT-4o Free",
-                  "context_length": 128000,
-                  "architecture": {"input_modalities": ["text", "image"]},
-                  "top_provider": {"max_completion_tokens": 16384}
-                },
-                {
-                  "id": "deepseek-ai/DeepSeek-R1"
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val registry = ModelRegistry()
-        val parsed = fetcher.parseModelsResponse(raw).map { it.toModelConfig(registry::lookup) }
-        val r1 = parsed.first { it.id == "deepseek-ai/DeepSeek-R1" }
-        val gpt4o = parsed.first { it.id == "openai/gpt-4o:free" }
-
-        assertEquals(CapabilitySource.UPSTREAM, gpt4o.capabilitySource)
-        assertTrue(gpt4o.capabilities.supportsVision)
-        assertEquals(128_000, gpt4o.capabilities.contextWindow)
-        assertEquals(16_384, gpt4o.capabilities.maxOutputTokens)
-
-        assertEquals(CapabilitySource.REGISTRY, r1.capabilitySource)
-        assertTrue(r1.capabilities.supportsReasoning)
-        assertFalse(r1.capabilities.supportsVision)
-
-        val devJson = """
-            {
-              "cortecs": {
-                "api": "https://api.cortecs.ai/v1",
-                "models": {
-                  "deepseek-v4.1-flash": {
-                    "id": "deepseek-v4.1-flash",
-                    "reasoning": true,
-                    "reasoning_options": [
-                      {"type": "effort", "values": ["low", "medium", "high"]}
-                    ],
-                    "modalities": {"input": ["text"]},
-                    "limit": {"context": 128000, "output": 32000}
-                  }
-                }
-              },
-              "deepseek": {
-                "api": "https://api.deepseek.com",
-                "models": {
-                  "deepseek-v4.1-flash": {
-                    "id": "deepseek-v4.1-flash",
-                    "reasoning": true,
-                    "reasoning_options": [
-                      {"type": "toggle"},
-                      {"type": "effort", "values": ["default", "low", "high", "max"]}
-                    ],
-                    "modalities": {"input": ["text", "image"]},
-                    "limit": {"context": 1000000, "output": 384000}
-                  }
-                }
-              },
-              "custom": {
-                "models": {
-                  "acme/vision-thinker": {
-                    "id": "acme/vision-thinker",
-                    "reasoning": true,
-                    "reasoning_options": [
-                      {"type": "effort", "values": ["minimal", "low", "high", "xhigh", "max"]}
-                    ],
-                    "modalities": {"input": ["text", "image"]},
-                    "limit": {"context": 256000, "output": 32000}
-                  }
-                }
-              }
-            }
-        """.trimIndent()
-        val parsedDev = registry.parseModelsDevData(devJson)
-        val caps = parsedDev.entries["vision-thinker"]
-        assertNotNull(caps)
-        assertTrue(caps!!.supportsVision)
-        assertTrue(caps.supportsReasoning)
-        assertFalse(caps.supportsReasoningToggle)
-        assertEquals(listOf("minimal", "low", "high", "xhigh", "max"), caps.reasoningEfforts)
-        assertEquals(256_000, caps.contextWindow)
-        assertEquals(32_000, caps.maxOutputTokens)
-
-        // End-to-end refresh & provider-specific lookup
-        val dsHostCaps = parsedDev.providerEntries["deepseek"]?.get("deepseek-v4.1-flash")
-        val cortecsCaps = parsedDev.providerEntries["cortecs"]?.get("deepseek-v4.1-flash")
-        assertNotNull(dsHostCaps)
-        assertNotNull(cortecsCaps)
-        assertTrue(dsHostCaps!!.supportsReasoningToggle)
-        assertEquals(listOf("low", "high", "max"), dsHostCaps.reasoningEfforts)
-        assertEquals(
-            listOf(
-                ReasoningEffort.AUTO,
-                ReasoningEffort.NONE,
-                ReasoningEffort.LOW,
-                ReasoningEffort.HIGH,
-                ReasoningEffort.MAX,
-            ),
-            dsHostCaps.effectiveEffortOptions(),
-        )
-        assertEquals(ReasoningEffort.AUTO, dsHostCaps.effectiveDisplayEffort(ReasoningEffort.MEDIUM))
-        assertFalse(cortecsCaps!!.supportsReasoningToggle)
-        assertEquals(listOf("low", "medium", "high"), cortecsCaps.reasoningEfforts)
-        assertEquals("deepseek", parsedDev.providerHosts["api.deepseek.com"])
-        assertEquals("cortecs", parsedDev.providerHosts["api.cortecs.ai"])
-        // Global fallback prefers canonical official deepseek even though cortecs appeared earlier in JSON.
-        assertEquals(dsHostCaps, parsedDev.entries["deepseek-v4.1-flash"])
-    }
-
-    @Test
-    fun modelRegistry_refreshAndLookup_prefersMatchingProviderHostAndPersistsCache() = runTest {
-        val devJson = """
-            {
-              "cortecs": {
-                "api": "https://api.cortecs.ai/v1",
-                "models": {
-                  "deepseek-v4.1-flash": {
-                    "id": "deepseek-v4.1-flash",
-                    "reasoning": true,
-                    "reasoning_options": [
-                      {"type": "effort", "values": ["low", "medium", "high"]}
-                    ],
-                    "limit": {"context": 128000, "output": 32000}
-                  }
-                }
-              },
-              "deepseek": {
-                "api": "https://api.deepseek.com",
-                "models": {
-                  "deepseek-v4.1-flash": {
-                    "id": "deepseek-v4.1-flash",
-                    "reasoning": true,
-                    "reasoning_options": [
-                      {"type": "toggle"},
-                      {"type": "effort", "values": ["low", "high", "max"]}
-                    ],
-                    "limit": {"context": 1000000, "output": 384000}
-                  }
-                }
-              }
-            }
-        """.trimIndent()
-        val tempFile = Files.createTempFile("rho-registry-", ".json").toFile()
-        try {
-            withLocalServer(handler = { exchange ->
-                val bytes = devJson.toByteArray()
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
-            }) { baseUrl ->
-                val reg = ModelRegistry(cacheFile = tempFile, httpClient = OkHttpClient())
-                val res = reg.refreshFromModelsDev("$baseUrl/api.json")
-                assertTrue(res.isSuccess)
-
-                // Reload from persisted cache to verify serialization round-trip.
-                val reloaded = ModelRegistry(cacheFile = tempFile)
-                val official = reloaded.lookup("deepseek-v4.1-flash", "https://api.deepseek.com", "DeepSeek")
-                assertEquals(listOf("low", "high", "max"), official?.reasoningEfforts)
-                assertTrue(official?.supportsReasoningToggle == true)
-
-                val cortecs = reloaded.lookup("deepseek-v4.1-flash", "https://api.cortecs.ai/v1", "Cortecs")
-                assertEquals(listOf("low", "medium", "high"), cortecs?.reasoningEfforts)
-                assertFalse(cortecs?.supportsReasoningToggle == true)
-
-                val fallback = reloaded.lookup("deepseek-v4.1-flash", "https://unknown-relay.example/v1", "Relay")
-                assertEquals(listOf("low", "high", "max"), fallback?.reasoningEfforts)
-            }
-        } finally {
-            tempFile.delete()
-        }
-    }
-
-    @Test
-    fun modelsFetcher_parsesOpenRouterReasoningMetadata() {
-        val fetcher = ModelsFetcher(OkHttpClient())
-        val raw = """
-            {
-              "data": [
-                {
-                  "id": "anthropic/claude-test",
-                  "supported_parameters": ["temperature", "reasoning", "tools"],
-                  "reasoning": {
-                    "default_effort": "medium",
-                    "mandatory": false,
-                    "supported_efforts": ["high", "medium", "low", "xhigh", "default"]
-                  },
-                  "context_length": 200000
-                },
-                {
-                  "id": "openai/forced-thinker",
-                  "reasoning": {
-                    "mandatory": true,
-                    "supported_efforts": ["low", "high", "max"]
-                  }
-                }
-              ]
-            }
-        """.trimIndent()
-        val parsed = fetcher.parseModelsResponse(raw)
-        val claude = parsed.first { it.id == "anthropic/claude-test" }.toModelConfig {
-            // Even if registry had a different toggle flag, upstream explicit efforts must win.
-            ModelCapabilities(supportsReasoning = true, reasoningEfforts = listOf("low"), supportsReasoningToggle = false)
-        }
-        assertTrue(claude.capabilities.supportsReasoning)
-        assertTrue(claude.capabilities.supportsReasoningToggle)
-        assertEquals(listOf("high", "medium", "low", "xhigh"), claude.capabilities.reasoningEfforts)
-        assertEquals(
-            listOf(
-                ReasoningEffort.AUTO,
-                ReasoningEffort.NONE,
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
-                ReasoningEffort.XHIGH,
-            ),
-            claude.capabilities.effectiveEffortOptions(),
-        )
-
-        val forced = parsed.first { it.id == "openai/forced-thinker" }.toModelConfig {
-            ModelCapabilities(supportsReasoning = true, reasoningEfforts = listOf("low", "high"), supportsReasoningToggle = true)
-        }
-        assertFalse(forced.capabilities.supportsReasoningToggle)
-        assertEquals(
-            listOf(
-                ReasoningEffort.AUTO,
-                ReasoningEffort.LOW,
-                ReasoningEffort.HIGH,
-                ReasoningEffort.MAX,
-            ),
-            forced.capabilities.effectiveEffortOptions(),
-        )
     }
 
     @Test
@@ -509,18 +319,18 @@ class CoreBackendTest {
 
     @Test
     fun openAiChatAdapter_emitsChunksIncrementallyBeforeStreamEnds() = runTest {
-        val gate = java.util.concurrent.CountDownLatch(1)
-        val firstEventReceivedAt = java.util.concurrent.atomic.AtomicLong(0)
-        val secondChunkSentAt = java.util.concurrent.atomic.AtomicLong(0)
+        val gate = CountDownLatch(1)
+        val firstEventReceivedAt = AtomicLong(0)
+        val secondChunkSentAt = AtomicLong(0)
 
         withLocalServer(handler = { exchange ->
             exchange.requestBody.bufferedReader().readText()
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
-            exchange.sendResponseHeaders(200, 0) // chunked transfer
+            exchange.sendResponseHeaders(200, 0)
             exchange.responseBody.bufferedWriter().use { writer ->
                 writer.write("""data: {"choices":[{"delta":{"content":"第一段"}}]}""" + "\n\n")
                 writer.flush()
-                gate.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                gate.await(3, TimeUnit.SECONDS)
                 secondChunkSentAt.set(System.nanoTime())
                 writer.write("""data: {"choices":[{"delta":{"content":"第二段"}}]}""" + "\n\n")
                 writer.write("data: [DONE]\n\n")
@@ -548,125 +358,6 @@ class CoreBackendTest {
             assertEquals(listOf("第一段", "第二段"), collected)
             assertTrue(firstEventReceivedAt.get() > 0L)
             assertTrue(secondChunkSentAt.get() >= firstEventReceivedAt.get())
-        }
-    }
-
-    @Test
-    fun jsonStore_andConversationResponseIdInvalidation() {
-        val dir = Files.createTempDirectory("rho-store-test").toFile()
-        try {
-            val store = JsonStore(dir)
-            val provider = ProviderConfig(
-                name = "OpenAI",
-                protocol = LlmProtocolType.OPENAI_RESPONSES,
-                baseUrl = "https://api.openai.com/v1",
-                apiKey = "",
-                models = listOf(ModelConfig(id = "gpt-5")),
-            )
-            store.saveProviders(listOf(provider))
-            assertEquals(provider.name, store.loadProviders().single().name)
-
-            val conv = Conversation.fromLinear(
-                messages = listOf(
-                    ChatMessage.user("hi"),
-                    ChatMessage(
-                        role = MessageRole.ASSISTANT,
-                        blocks = listOf(ContentBlock.TextBlock(text = "hello")),
-                        providerId = provider.id,
-                        modelId = "gpt-5",
-                        responseId = "resp_123",
-                    ),
-                )
-            )
-            store.saveConversations(listOf(conv))
-            val loaded = store.loadConversations().single()
-            assertEquals("resp_123", loaded.lastResponseIdFor(provider.id, "gpt-5"))
-            assertNull(loaded.lastResponseIdFor(provider.id, "other-model"))
-            assertNull(loaded.lastResponseIdFor("other-provider", "gpt-5"))
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun conversationTree_branchesSwitchAndRememberSubBranch() {
-        val dir = Files.createTempDirectory("rho-tree-test").toFile()
-        try {
-            val store = JsonStore(dir)
-            val u1 = ChatMessage.user("问题1", parentId = null)
-            val a1v1 = ChatMessage(
-                parentId = u1.id,
-                role = MessageRole.ASSISTANT,
-                blocks = listOf(ContentBlock.TextBlock(text = "回答1-v1")),
-                providerId = "p1",
-                modelId = "m1",
-                responseId = "resp_a1_v1",
-            )
-            val u2 = ChatMessage.user("追问1", parentId = a1v1.id)
-            val a2 = ChatMessage(
-                parentId = u2.id,
-                role = MessageRole.ASSISTANT,
-                blocks = listOf(ContentBlock.TextBlock(text = "追答1")),
-                providerId = "p1",
-                modelId = "m1",
-                responseId = "resp_a2",
-            )
-
-            var conv = Conversation()
-                .appendMessage(u1)
-                .appendMessage(a1v1)
-                .appendMessage(u2)
-                .appendMessage(a2)
-
-            // Single branch initially: no branch info.
-            assertTrue(conv.branchInfoMap().isEmpty())
-            assertEquals(listOf(u1.id, a1v1.id, u2.id, a2.id), conv.activeMessages().map { it.id })
-
-            // Regenerate first assistant message -> forks under u1.
-            val a1v2 = ChatMessage(
-                parentId = u1.id,
-                role = MessageRole.ASSISTANT,
-                blocks = listOf(ContentBlock.TextBlock(text = "回答1-v2")),
-                providerId = "p1",
-                modelId = "m1",
-                responseId = "resp_a1_v2",
-            )
-            conv = conv.appendMessage(a1v2)
-            assertEquals(listOf(u1.id, a1v2.id), conv.activeMessages().map { it.id })
-            assertEquals("resp_a1_v2", conv.lastResponseIdFor("p1", "m1"))
-            val a1v2Info = conv.branchInfoFor(a1v2.id)
-            assertNotNull(a1v2Info)
-            assertEquals(1, a1v2Info!!.index)
-            assertEquals(2, a1v2Info.count)
-            assertEquals(a1v1.id, a1v2Info.prevId)
-            assertNull(a1v2Info.nextId)
-
-            // Edit root user message -> forks at root.
-            val u1v2 = ChatMessage.user("问题1-改", parentId = null)
-            conv = conv.appendMessage(u1v2)
-            assertEquals(listOf(u1v2.id), conv.activeMessages().map { it.id })
-            assertNull(conv.lastResponseIdFor("p1", "m1"))
-            assertEquals(1, conv.branchInfoFor(u1v2.id)!!.index)
-            assertEquals(2, conv.branchInfoFor(u1v2.id)!!.count)
-
-            // Switch back to u1 -> remembers we last viewed a1v2 (not a1v1).
-            conv = conv.switchBranch(u1.id)
-            assertEquals(listOf(u1.id, a1v2.id), conv.activeMessages().map { it.id })
-
-            // Switch assistant back to a1v1 -> restores full sub-branch u2 -> a2.
-            conv = conv.switchBranch(a1v1.id)
-            assertEquals(listOf(u1.id, a1v1.id, u2.id, a2.id), conv.activeMessages().map { it.id })
-            assertEquals("resp_a2", conv.lastResponseIdFor("p1", "m1"))
-
-            // Persistence round-trip keeps nodes and selectedChildByParent intact.
-            store.saveConversations(listOf(conv))
-            val loaded = store.loadConversations().single()
-            assertEquals(conv.activeMessages().map { it.id }, loaded.activeMessages().map { it.id })
-            assertEquals(2, loaded.branchInfoFor(u1.id)!!.count)
-            assertEquals(2, loaded.branchInfoFor(a1v1.id)!!.count)
-            assertEquals(listOf(u1.id, a1v2.id), loaded.switchBranch(a1v2.id).activeMessages().map { it.id })
-        } finally {
-            dir.deleteRecursively()
         }
     }
 
@@ -733,17 +424,6 @@ class CoreBackendTest {
     }
 
     @Test
-    fun modelRegistry_stripsFourDigitSnapshotSuffix() {
-        val registry = ModelRegistry()
-        val caps = registry.lookup("deepseek-v4.1-flash-1214", "https://api.deepseek.com", "DeepSeek")
-        assertNotNull(caps)
-        assertEquals(1_000_000, caps!!.contextWindow)
-        assertTrue(caps.supportsReasoning)
-        assertTrue(caps.supportsReasoningToggle)
-        assertEquals(listOf("low", "high", "max"), caps.reasoningEfforts)
-    }
-
-    @Test
     fun repository_testModel_returnsReplyPreviewAndFailureOnHttpError() = runTest {
         withLocalServer(handler = { exchange ->
             exchange.requestBody.bufferedReader().readText()
@@ -787,21 +467,6 @@ class CoreBackendTest {
             } finally {
                 dir.deleteRecursively()
             }
-        }
-    }
-
-    private suspend fun withLocalServer(
-        handler: (com.sun.net.httpserver.HttpExchange) -> Unit,
-        block: suspend (String) -> Unit,
-    ) {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange -> handler(exchange) }
-        server.start()
-        try {
-            val port = server.address.port
-            block("http://127.0.0.1:$port")
-        } finally {
-            server.stop(0)
         }
     }
 }

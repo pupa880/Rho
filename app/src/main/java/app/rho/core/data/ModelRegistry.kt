@@ -1,19 +1,25 @@
 package app.rho.core.data
 
+import app.rho.core.model.CoreJson
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
-import app.rho.core.protocol.OpenAiChatAdapter
+import app.rho.core.model.asArrayOrNull
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.asPrimitiveOrNull
+import app.rho.core.model.bool
+import app.rho.core.model.int
+import app.rho.core.model.parseModalitiesFromStrings
+import app.rho.core.model.str
+import app.rho.core.model.writeTextAtomically
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -43,8 +49,10 @@ internal data class ParsedModelsDev(
 class ModelRegistry(
     private val cacheFile: File? = null,
     private val httpClient: OkHttpClient? = null,
-    private val json: Json = OpenAiChatAdapter.DefaultJson,
+    private val json: Json = CoreJson.Default,
 ) {
+    private val cacheLock = Any()
+
     @Volatile
     private var cache: RegistryCacheFile = loadCache()
 
@@ -75,28 +83,42 @@ class ModelRegistry(
         userAgent: String? = null,
     ): Result<Int> = withContext(Dispatchers.IO) {
         val client = httpClient ?: return@withContext Result.failure(IllegalStateException("HttpClient 未初始化"))
-        runCatching {
+        try {
             val reqBuilder = Request.Builder().url(url).get()
             if (!userAgent.isNullOrBlank()) {
                 reqBuilder.header("User-Agent", userAgent)
             }
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error("拉取 models.dev 失败（HTTP ${resp.code}）")
-                }
-                val raw = resp.body?.string().orEmpty()
-                val parsed = parseModelsDevData(raw)
-                if (parsed.entries.isEmpty()) error("models.dev 返回内容为空或格式无法解析")
-                val updated = RegistryCacheFile(
-                    updatedAt = System.currentTimeMillis(),
-                    entries = parsed.entries,
-                    providerEntries = parsed.providerEntries,
-                    providerHosts = parsed.providerHosts,
-                )
-                cache = updated
-                saveCache(updated)
-                parsed.entries.size
+            val call = client.newCall(reqBuilder.build())
+            val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { call.cancel() }
             }
+            try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        error("拉取 models.dev 失败（HTTP ${resp.code}）")
+                    }
+                    val raw = resp.body?.string().orEmpty()
+                    val parsed = parseModelsDevData(raw)
+                    if (parsed.entries.isEmpty()) error("models.dev 返回内容为空或格式无法解析")
+                    val updated = RegistryCacheFile(
+                        updatedAt = System.currentTimeMillis(),
+                        entries = parsed.entries,
+                        providerEntries = parsed.providerEntries,
+                        providerHosts = parsed.providerHosts,
+                    )
+                    synchronized(cacheLock) {
+                        cache = updated
+                        saveCache(updated)
+                    }
+                    Result.success(parsed.entries.size)
+                }
+            } finally {
+                handle.dispose()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -104,7 +126,8 @@ class ModelRegistry(
         parseModelsDevData(raw).entries
 
     internal fun parseModelsDevData(raw: String): ParsedModelsDev {
-        val root = json.parseToJsonElement(raw).jsonObject
+        val root = CoreJson.parseObjectOrNull(raw, json)
+            ?: return ParsedModelsDev(emptyMap(), emptyMap(), emptyMap())
         val globalEntries = LinkedHashMap<String, ModelCapabilities>()
         val providerEntries = LinkedHashMap<String, Map<String, ModelCapabilities>>()
         val providerHosts = LinkedHashMap<String, String>()
@@ -117,20 +140,20 @@ class ModelRegistry(
         }
 
         for ((rawProviderKey, providerValue) in sortedProviders) {
-            val providerObj = providerValue as? JsonObject ?: continue
+            val providerObj = providerValue.asObjectOrNull() ?: continue
             val providerKey = rawProviderKey.lowercase().trim()
             if (providerKey.isEmpty()) continue
 
-            providerObj["api"]?.jsonPrimitive?.contentOrNull?.let { apiUrl ->
+            providerObj.str("api")?.let { apiUrl ->
                 extractHost(apiUrl)?.let { host ->
                     providerHosts.putIfAbsent(host, providerKey)
                 }
             }
 
-            val modelsObj = providerObj["models"] as? JsonObject ?: continue
+            val modelsObj = providerObj["models"].asObjectOrNull() ?: continue
             val scoped = LinkedHashMap<String, ModelCapabilities>()
             for ((modelKey, modelValue) in modelsObj) {
-                val modelObj = modelValue as? JsonObject ?: continue
+                val modelObj = modelValue.asObjectOrNull() ?: continue
                 val caps = parseSingleModel(modelObj) ?: continue
 
                 val normalized = modelKey.lowercase().trim()
@@ -143,7 +166,7 @@ class ModelRegistry(
                     globalEntries.putIfAbsent(shortId, caps)
                 }
 
-                modelObj["id"]?.jsonPrimitive?.contentOrNull?.lowercase()?.trim()?.let { explicitId ->
+                modelObj.str("id")?.lowercase()?.trim()?.let { explicitId ->
                     scoped.putIfAbsent(explicitId, caps)
                     globalEntries.putIfAbsent(explicitId, caps)
                     val explicitShort = explicitId.substringAfterLast('/')
@@ -170,16 +193,18 @@ class ModelRegistry(
             cache.providerHosts[host]?.let { return it }
             BUILT_IN_HOST_ALIASES[host]?.let { alias ->
                 if (alias in cache.providerEntries) return alias
-                // Even if cache has provider under another key or isn't loaded yet, return alias only if present.
-                return alias
             }
         }
         val name = providerName?.trim()?.lowercase().orEmpty()
         if (name.isNotEmpty()) {
             if (name in cache.providerEntries) return name
             for ((hint, targetKey) in BUILT_IN_NAME_ALIASES) {
-                if (name.contains(hint)) return targetKey
+                if (name.contains(hint) && targetKey in cache.providerEntries) return targetKey
             }
+        }
+        // When cache isn't loaded yet, still expose the built-in host alias as a hint.
+        if (host != null) {
+            BUILT_IN_HOST_ALIASES[host]?.let { return it }
         }
         return null
     }
@@ -193,37 +218,29 @@ class ModelRegistry(
     }
 
     private fun parseSingleModel(obj: JsonObject): ModelCapabilities? {
-        val modalities = linkedSetOf(Modality.TEXT)
-        val modalitiesObj = obj["modalities"] as? JsonObject
-        val inputArray = modalitiesObj?.get("input") as? JsonArray
-        if (inputArray != null) {
-            inputArray.forEach { elem ->
-                when (elem.jsonPrimitive.contentOrNull?.lowercase()) {
-                    "image" -> modalities.add(Modality.IMAGE)
-                    "audio" -> modalities.add(Modality.AUDIO)
-                    "pdf", "file" -> modalities.add(Modality.FILE)
-                }
-            }
-        } else if (obj["attachment"]?.jsonPrimitive?.booleanOrNull == true) {
-            modalities.add(Modality.IMAGE)
+        val modalitiesObj = obj["modalities"].asObjectOrNull()
+        val inputArray = modalitiesObj?.get("input").asArrayOrNull()
+        val modalities = when {
+            inputArray != null -> parseModalitiesFromStrings(inputArray, includePdfAlias = true)
+            obj.bool("attachment") == true -> setOf(Modality.TEXT, Modality.IMAGE)
+            else -> setOf(Modality.TEXT)
         }
 
-        val reasoning = obj["reasoning"]?.jsonPrimitive?.booleanOrNull ?: false
-        val limitObj = obj["limit"] as? JsonObject
-        val contextWindow = limitObj?.get("context")?.jsonPrimitive?.intOrNull
-        val maxOutput = limitObj?.get("output")?.jsonPrimitive?.intOrNull
+        val reasoning = obj.bool("reasoning") ?: false
+        val toolCall = obj.bool("tool_call")
+        val limitObj = obj["limit"].asObjectOrNull()
+        val contextWindow = limitObj?.int("context")
+        val maxOutput = limitObj?.int("output")
 
         val efforts = LinkedHashSet<String>()
         var supportsToggle = false
-        val reasoningOptions = obj["reasoning_options"] as? JsonArray
-        reasoningOptions?.forEach { elem ->
-            val optObj = elem as? JsonObject ?: return@forEach
-            when (optObj["type"]?.jsonPrimitive?.contentOrNull?.lowercase()) {
+        obj["reasoning_options"].asArrayOrNull()?.forEach { elem ->
+            val optObj = elem.asObjectOrNull() ?: return@forEach
+            when (optObj.str("type")?.lowercase()) {
                 "toggle" -> supportsToggle = true
                 "effort" -> {
-                    val values = optObj["values"] as? JsonArray
-                    values?.forEach { v ->
-                        val normalized = v.jsonPrimitive.contentOrNull?.trim()?.lowercase()
+                    optObj["values"].asArrayOrNull()?.forEach { v ->
+                        val normalized = v.asPrimitiveOrNull()?.contentOrNull?.trim()?.lowercase()
                         if (!normalized.isNullOrEmpty() && normalized != "default") {
                             efforts.add(normalized)
                         }
@@ -239,6 +256,7 @@ class ModelRegistry(
             supportsReasoningToggle = supportsToggle,
             contextWindow = contextWindow,
             maxOutputTokens = maxOutput,
+            supportsTools = toolCall,
         )
     }
 
@@ -255,7 +273,7 @@ class ModelRegistry(
         set.add(withoutPrefix)
 
         // Strip trailing date suffixes like -20250514, -2025-04-14, or -1214
-        val withoutDate = withoutPrefix.replace(Regex("""-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$"""), "")
+        val withoutDate = withoutPrefix.replace(DATE_SUFFIX_RE, "")
         set.add(withoutDate)
 
         // Strip trailing -latest alias
@@ -274,17 +292,14 @@ class ModelRegistry(
 
     private fun saveCache(payload: RegistryCacheFile) {
         val file = cacheFile ?: return
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(json.encodeToString(RegistryCacheFile.serializer(), payload))
-        if (!tmp.renameTo(file)) {
-            file.writeText(tmp.readText())
-            tmp.delete()
-        }
+        val content = json.encodeToString(RegistryCacheFile.serializer(), payload)
+        writeTextAtomically(file, content)
     }
 
     companion object {
         const val MODELS_DEV_API_URL = "https://models.dev/api.json"
+
+        private val DATE_SUFFIX_RE = Regex("""-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$""")
 
         private val TEXT_ONLY = setOf(Modality.TEXT)
         private val TEXT_IMAGE = setOf(Modality.TEXT, Modality.IMAGE)
@@ -336,40 +351,40 @@ class ModelRegistry(
         /** Compact offline defaults for common models until models.dev cache is refreshed. */
         private val BUILT_IN_SNAPSHOT: Map<String, ModelCapabilities> = mapOf(
             // OpenAI
-            "gpt-4o" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 128_000, 16_384),
-            "gpt-4o-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 128_000, 16_384),
-            "gpt-4.1" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_047_576, 32_768),
-            "gpt-4.1-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_047_576, 32_768),
-            "gpt-5" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 400_000, 128_000),
-            "gpt-5-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 400_000, 128_000),
-            "o3" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 200_000, 100_000),
-            "o3-mini" to ModelCapabilities(TEXT_ONLY, true, STANDARD_EFFORTS, false, 200_000, 100_000),
-            "o4-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 200_000, 100_000),
+            "gpt-4o" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 128_000, 16_384, true),
+            "gpt-4o-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 128_000, 16_384, true),
+            "gpt-4.1" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_047_576, 32_768, true),
+            "gpt-4.1-mini" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_047_576, 32_768, true),
+            "gpt-5" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 400_000, 128_000, true),
+            "gpt-5-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 400_000, 128_000, true),
+            "o3" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 200_000, 100_000, true),
+            "o3-mini" to ModelCapabilities(TEXT_ONLY, true, STANDARD_EFFORTS, false, 200_000, 100_000, true),
+            "o4-mini" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 200_000, 100_000, true),
             // DeepSeek (official models.dev: toggle + [low, high, max])
-            "deepseek-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
-            "deepseek-v4.1-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
-            "deepseek-v4-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
-            "deepseek-v4-pro" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
-            "deepseek-v4-flash-vision-exp" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000),
-            "deepseek-chat" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 128_000, 8_192),
-            "deepseek-reasoner" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 128_000, 64_000),
-            "deepseek-r1" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 128_000, 32_768),
-            "deepseek-v3" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 128_000, 8_192),
+            "deepseek-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000, true),
+            "deepseek-v4.1-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000, true),
+            "deepseek-v4-flash" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000, true),
+            "deepseek-v4-pro" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000, true),
+            "deepseek-v4-flash-vision-exp" to ModelCapabilities(TEXT_IMAGE, true, DEEPSEEK_EFFORTS, true, 1_000_000, 384_000, true),
+            "deepseek-chat" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 128_000, 8_192, true),
+            "deepseek-reasoner" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 128_000, 64_000, false),
+            "deepseek-r1" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 128_000, 32_768, false),
+            "deepseek-v3" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 128_000, 8_192, true),
             // Anthropic
-            "claude-sonnet-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000),
-            "claude-sonnet-4-5" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000),
-            "claude-opus-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 32_000),
-            "claude-3-7-sonnet" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000),
-            "claude-3-5-sonnet" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 200_000, 8_192),
+            "claude-sonnet-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000, true),
+            "claude-sonnet-4-5" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000, true),
+            "claude-opus-4" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 32_000, true),
+            "claude-3-7-sonnet" to ModelCapabilities(TEXT_IMAGE, true, emptyList(), false, 200_000, 64_000, true),
+            "claude-3-5-sonnet" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 200_000, 8_192, true),
             // Google Gemini
-            "gemini-2.5-pro" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 1_048_576, 65_536),
-            "gemini-2.5-flash" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 1_048_576, 65_536),
-            "gemini-2.0-flash" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_048_576, 8_192),
+            "gemini-2.5-pro" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 1_048_576, 65_536, true),
+            "gemini-2.5-flash" to ModelCapabilities(TEXT_IMAGE, true, STANDARD_EFFORTS, false, 1_048_576, 65_536, true),
+            "gemini-2.0-flash" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 1_048_576, 8_192, true),
             // Chinese official providers
-            "kimi-k2" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 131_072, 16_384),
-            "glm-4.5" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 131_072, 98_304),
-            "glm-4v" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 8_192, 4_096),
-            "qwen3-235b-a22b" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 131_072, 16_384),
+            "kimi-k2" to ModelCapabilities(TEXT_ONLY, false, emptyList(), false, 131_072, 16_384, true),
+            "glm-4.5" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 131_072, 98_304, true),
+            "glm-4v" to ModelCapabilities(TEXT_IMAGE, false, emptyList(), false, 8_192, 4_096, false),
+            "qwen3-235b-a22b" to ModelCapabilities(TEXT_ONLY, true, emptyList(), false, 131_072, 16_384, true),
         )
     }
 }

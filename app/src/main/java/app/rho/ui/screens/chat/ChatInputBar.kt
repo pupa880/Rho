@@ -1,0 +1,425 @@
+package app.rho.ui.screens.chat
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.rho.core.model.Attachment
+import app.rho.core.model.ChatMessage
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ReasoningEffort
+import app.rho.ui.components.AttachmentPanel
+import app.rho.ui.components.ComposerQuote
+import app.rho.ui.components.QuoteComposer
+import app.rho.ui.components.QuoteVisualTransformation
+import app.rho.ui.components.RecentPhoto
+import app.rho.ui.components.badgeLabel
+import app.rho.ui.components.menuLabel
+import app.rho.ui.components.quoteHighlights
+
+@Composable
+internal fun ChatInputOverlay(
+    selectedPair: Pair<ProviderConfig, ModelConfig>?,
+    inputValue: TextFieldValue,
+    onInputValueChange: (TextFieldValue) -> Unit,
+    composerQuotes: List<ComposerQuote>,
+    editingMessage: ChatMessage?,
+    onCancelEdit: () -> Unit,
+    selectedAttachments: List<Attachment>,
+    onRemoveAttachment: (String) -> Unit,
+    showAttachmentPanel: Boolean,
+    onToggleAttachmentPanel: () -> Unit,
+    supportsVision: Boolean,
+    supportsReasoning: Boolean,
+    currentEffort: ReasoningEffort,
+    onSelectReasoningEffort: (ReasoningEffort) -> Unit,
+    supportsTools: Boolean,
+    activeToolCount: Int,
+    onOpenToolsSheet: () -> Unit,
+    isStreaming: Boolean,
+    onSendOrStop: () -> Unit,
+    onToggleRecentPhoto: (RecentPhoto) -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickFromGallery: () -> Unit,
+    onPickFile: () -> Unit,
+    inputFocusRequester: FocusRequester,
+    inputInteractionSource: MutableInteractionSource,
+    onInputFocused: () -> Unit,
+    onOverlayHeightChanged: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var inputLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var showEffortMenu by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Transparent)
+            .imePadding()
+            .navigationBarsPadding()
+            .onSizeChanged { onOverlayHeightChanged(it.height) },
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
+                editingMessage?.let { target ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "编辑消息",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = QuoteComposer.formatPreviewLine(
+                                    target.plainText.ifBlank { "（附件消息）" },
+                                    maxChars = 48,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = onCancelEdit,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "取消编辑",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectedAttachments.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        items(selectedAttachments, key = { it.id }) { att ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.InsertDriveFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        att.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 110.dp),
+                                    )
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "移除",
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onRemoveAttachment(att.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+                val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+                val (transformedQuotePair, quoteVisualTransformation) = remember(
+                    inputValue.text,
+                    composerQuotes,
+                    quoteTextColor,
+                ) {
+                    val pair = QuoteComposer.buildTransformed(
+                        original = AnnotatedString(inputValue.text),
+                        quotes = composerQuotes,
+                        quoteTextColor = quoteTextColor,
+                        quoteBackgroundColor = Color.Transparent,
+                    )
+                    pair to QuoteVisualTransformation(pair.first)
+                }
+                val quoteVisualSpans = transformedQuotePair.second
+
+                BasicTextField(
+                    value = inputValue,
+                    onValueChange = onInputValueChange,
+                    minLines = 1,
+                    maxLines = 4,
+                    visualTransformation = quoteVisualTransformation,
+                    onTextLayout = { inputLayoutResult = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    interactionSource = inputInteractionSource,
+                    modifier = Modifier
+                        .focusRequester(inputFocusRequester)
+                        .onFocusChanged { state ->
+                            if (state.isFocused || state.hasFocus) {
+                                onInputFocused()
+                            }
+                        },
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .quoteHighlights(
+                                    layoutResultProvider = { inputLayoutResult },
+                                    spans = quoteVisualSpans,
+                                    backgroundColor = quoteBgColor,
+                                ),
+                        ) {
+                            if (inputValue.text.isEmpty()) {
+                                Text(
+                                    text = if (selectedPair == null) "先配置提供商和模型…" else "输入消息…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onToggleAttachmentPanel,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showAttachmentPanel) Icons.Outlined.Close else Icons.Outlined.Add,
+                                contentDescription = "附件",
+                            )
+                        }
+
+                        if (supportsReasoning) {
+                            val activeCaps = selectedPair?.second?.capabilities
+                            val effortOptions = remember(activeCaps) {
+                                activeCaps?.effectiveEffortOptions() ?: listOf(ReasoningEffort.AUTO)
+                            }
+                            val displayEffort = remember(activeCaps, currentEffort) {
+                                activeCaps?.effectiveDisplayEffort(currentEffort) ?: ReasoningEffort.AUTO
+                            }
+                            val badgeLabel = displayEffort.badgeLabel()
+                            val isEffortOff = displayEffort == ReasoningEffort.NONE
+                            val isEffortHighlighted = badgeLabel != null && !isEffortOff
+                            Box {
+                                Surface(
+                                    onClick = { showEffortMenu = true },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (isEffortHighlighted) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Psychology,
+                                            contentDescription = if (isEffortOff) "思考已关闭" else "思考深度",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = when {
+                                                isEffortHighlighted -> MaterialTheme.colorScheme.onSecondaryContainer
+                                                isEffortOff -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                        if (isEffortHighlighted) {
+                                            Text(
+                                                text = badgeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showEffortMenu,
+                                    onDismissRequest = { showEffortMenu = false },
+                                ) {
+                                    effortOptions.forEach { effort ->
+                                        val label = effort.menuLabel()
+                                        val isSelected = effort == displayEffort
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (isSelected) "✓ $label" else label,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            },
+                                            onClick = {
+                                                onSelectReasoningEffort(effort)
+                                                showEffortMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (supportsTools) {
+                            val isToolsActive = activeToolCount > 0
+                            Surface(
+                                onClick = onOpenToolsSheet,
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isToolsActive) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Build,
+                                        contentDescription = "工具",
+                                        modifier = Modifier.size(19.dp),
+                                        tint = if (isToolsActive) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                    if (isToolsActive) {
+                                        Text(
+                                            text = activeToolCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val canSend = inputValue.text.isNotBlank() || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
+                    val showStop = isStreaming && editingMessage == null
+                    FilledIconButton(
+                        onClick = onSendOrStop,
+                        enabled = showStop || canSend,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (showStop) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                            contentDescription = if (showStop) "停止" else "发送",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showAttachmentPanel) {
+            AttachmentPanel(
+                supportsVision = supportsVision,
+                selectedAttachments = selectedAttachments,
+                onToggleRecentPhoto = onToggleRecentPhoto,
+                onTakePhoto = onTakePhoto,
+                onPickFromGallery = onPickFromGallery,
+                onPickFile = onPickFile,
+            )
+        }
+    }
+}

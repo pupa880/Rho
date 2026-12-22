@@ -1,37 +1,35 @@
 package app.rho.core.protocol
 
-import app.rho.core.model.ChatMessage
+import app.rho.core.model.CoreJson
 import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolCallStatus
+import app.rho.core.model.asArrayOrNull
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.int
+import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.extractMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class OpenAiChatAdapter(
     private val httpClient: OkHttpClient,
-    private val json: Json = DefaultJson,
+    private val json: Json = CoreJson.Default,
 ) : LlmProtocolAdapter {
 
     override fun streamChat(request: LlmChatRequest): Flow<LlmStreamEvent> = flow {
@@ -66,35 +64,36 @@ class OpenAiChatAdapter(
         val httpRequest = Request.Builder()
             .url(url)
             .headers(headers)
-            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            .post(bodyJson.toRequestBody(ProtocolJson.JSON_MEDIA_TYPE))
             .build()
 
         val call = httpClient.newCall(httpRequest)
         try {
-            call.execute().use { response ->
+            return ProtocolJson.executeCancellable(call) { response ->
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string().orEmpty()
                     if (response.code == 400 && errorBody.contains("stream_options", ignoreCase = true)) {
-                        return AttemptResult.RetryWithoutStreamOptions
+                        return@executeCancellable AttemptResult.RetryWithoutStreamOptions
                     }
                     emitEvent(
                         LlmStreamEvent.Error(
-                            message = extractErrorMessage(errorBody, response.code),
+                            message = ProtocolJson.extractErrorMessage(errorBody, response.code, json),
                             statusCode = response.code,
                             rawBody = errorBody.take(2000),
                         )
                     )
-                    return AttemptResult.Done
+                    return@executeCancellable AttemptResult.Done
                 }
 
                 val body = response.body ?: run {
                     emitEvent(LlmStreamEvent.Error("响应体为空", response.code))
-                    return AttemptResult.Done
+                    return@executeCancellable AttemptResult.Done
                 }
 
                 val toolIndexToId = mutableMapOf<Int, String>()
                 var finished = false
                 var emittedAny = false
+                var encounteredError = false
                 var finishReason: String? = null
 
                 SseReader.readEvents(body.source()) { sse ->
@@ -106,20 +105,26 @@ class OpenAiChatAdapter(
                     if (data.isEmpty()) return@readEvents true
                     val events = parseChunk(data, toolIndexToId)
                     for (ev in events) {
-                        if (ev is LlmStreamEvent.Completed) {
-                            finishReason = ev.finishReason
-                        } else {
-                            emittedAny = true
-                            emitEvent(ev)
+                        when (ev) {
+                            is LlmStreamEvent.Completed -> finishReason = ev.finishReason
+                            is LlmStreamEvent.Error -> {
+                                encounteredError = true
+                                emitEvent(ev)
+                                return@readEvents false
+                            }
+                            else -> {
+                                emittedAny = true
+                                emitEvent(ev)
+                            }
                         }
                     }
                     true
                 }
 
-                if (finished || emittedAny) {
+                if (!encounteredError && (finished || emittedAny)) {
                     emitEvent(LlmStreamEvent.Completed(finishReason = finishReason))
                 }
-                return AttemptResult.Done
+                AttemptResult.Done
             }
         } catch (e: Exception) {
             if (!call.isCanceled()) {
@@ -139,8 +144,31 @@ class OpenAiChatAdapter(
                     buildJsonObject { put("include_usage", true) },
                 )
             }
-            resolveEffortValue(request.reasoningEffort, request.model.capabilities)?.let { effort ->
+            ProtocolJson.resolveEffortValue(request.reasoningEffort, request.model.capabilities)?.let { effort ->
                 put("reasoning_effort", effort)
+            }
+            if (request.tools.isNotEmpty()) {
+                put(
+                    "tools",
+                    buildJsonArray {
+                        for (tool in request.tools) {
+                            val paramsObj = ProtocolJson.parseToolParametersJson(tool.parametersJson, json)
+                            add(
+                                buildJsonObject {
+                                    put("type", "function")
+                                    put(
+                                        "function",
+                                        buildJsonObject {
+                                            put("name", tool.name)
+                                            put("description", tool.description)
+                                            put("parameters", paramsObj)
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                )
             }
             put("messages", buildMessagesJson(request))
         }
@@ -163,13 +191,15 @@ class OpenAiChatAdapter(
                 MessageRole.ASSISTANT -> "assistant"
             }
             val text = message.plainText
-            val imageAttachments = if (request.model.capabilities.supportsVision) {
-                message.attachments.filter { it.modality == Modality.IMAGE }
+            val resolvedImageUrls = if (request.model.capabilities.supportsVision && message.role == MessageRole.USER) {
+                message.attachments
+                    .filter { it.modality == Modality.IMAGE }
+                    .mapNotNull { att -> request.attachmentDataUrlResolver(att) }
             } else {
                 emptyList()
             }
 
-            if (imageAttachments.isNotEmpty() && message.role == MessageRole.USER) {
+            if (resolvedImageUrls.isNotEmpty()) {
                 add(
                     buildJsonObject {
                         put("role", role)
@@ -184,8 +214,7 @@ class OpenAiChatAdapter(
                                         }
                                     )
                                 }
-                                for (att in imageAttachments) {
-                                    val dataUrl = request.attachmentDataUrlResolver(att) ?: continue
+                                for (dataUrl in resolvedImageUrls) {
                                     add(
                                         buildJsonObject {
                                             put("type", "image_url")
@@ -197,15 +226,57 @@ class OpenAiChatAdapter(
                         )
                     }
                 )
-            } else if (text.isNotEmpty() || message.role == MessageRole.ASSISTANT) {
-                if (text.isNotEmpty()) {
-                    add(
-                        buildJsonObject {
-                            put("role", role)
-                            put("content", text)
+            } else if (text.isNotEmpty()) {
+                add(
+                    buildJsonObject {
+                        put("role", role)
+                        put("content", text)
+                    }
+                )
+            }
+        }
+        for (exchange in request.toolExchanges) {
+            add(
+                buildJsonObject {
+                    put("role", "assistant")
+                    if (exchange.assistantText.isNotEmpty()) {
+                        put("content", exchange.assistantText)
+                    } else {
+                        put("content", JsonNull)
+                    }
+                    if (!exchange.reasoningContent.isNullOrEmpty()) {
+                        put("reasoning_content", exchange.reasoningContent)
+                    }
+                    put(
+                        "tool_calls",
+                        buildJsonArray {
+                            for (call in exchange.calls) {
+                                add(
+                                    buildJsonObject {
+                                        put("id", call.id)
+                                        put("type", "function")
+                                        put(
+                                            "function",
+                                            buildJsonObject {
+                                                put("name", call.name)
+                                                put("arguments", call.arguments.ifBlank { "{}" })
+                                            }
+                                        )
+                                    }
+                                )
+                            }
                         }
                     )
                 }
+            )
+            for (result in exchange.results) {
+                add(
+                    buildJsonObject {
+                        put("role", "tool")
+                        put("tool_call_id", result.callId)
+                        put("content", result.output)
+                    }
+                )
             }
         }
     }
@@ -214,8 +285,7 @@ class OpenAiChatAdapter(
         data: String,
         toolIndexToId: MutableMap<Int, String> = mutableMapOf(),
     ): List<LlmStreamEvent> {
-        val root = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
-            ?: return emptyList()
+        val root = CoreJson.parseObjectOrNull(data, json) ?: return emptyList()
         val out = ArrayList<LlmStreamEvent>()
 
         root["error"]?.let { errElem ->
@@ -224,30 +294,29 @@ class OpenAiChatAdapter(
             return out
         }
 
-        root["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.let { choice ->
-            val delta = choice["delta"]?.jsonObject
+        root["choices"].asArrayOrNull()?.firstOrNull().asObjectOrNull()?.let { choice ->
+            val delta = choice["delta"].asObjectOrNull()
             if (delta != null) {
-                val reasoning = delta["reasoning_content"]?.jsonPrimitive?.contentOrNull
-                    ?: delta["reasoning"]?.jsonPrimitive?.contentOrNull
+                val reasoning = delta.str("reasoning_content") ?: delta.str("reasoning")
                 if (!reasoning.isNullOrEmpty()) {
                     out.add(LlmStreamEvent.ReasoningDelta(reasoning))
                 }
 
-                val content = delta["content"]?.jsonPrimitive?.contentOrNull
+                val content = delta.str("content")
                 if (!content.isNullOrEmpty()) {
                     out.add(LlmStreamEvent.TextDelta(content))
                 }
 
-                delta["tool_calls"]?.jsonArray?.forEach { tcElem ->
-                    val tc = tcElem.jsonObject
-                    val index = tc["index"]?.jsonPrimitive?.intOrNull ?: 0
-                    val explicitId = tc["id"]?.jsonPrimitive?.contentOrNull
+                delta["tool_calls"].asArrayOrNull()?.forEach { tcElem ->
+                    val tc = tcElem.asObjectOrNull() ?: return@forEach
+                    val index = tc.int("index") ?: 0
+                    val explicitId = tc.str("id")
                     val id = explicitId ?: toolIndexToId[index] ?: "tool_$index"
                     toolIndexToId[index] = id
 
-                    val fn = tc["function"]?.jsonObject
-                    val name = fn?.get("name")?.jsonPrimitive?.contentOrNull
-                    val args = fn?.get("arguments")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val fn = tc["function"].asObjectOrNull()
+                    val name = fn?.str("name")
+                    val args = fn?.str("arguments").orEmpty()
                     out.add(
                         LlmStreamEvent.ToolCallDelta(
                             id = id,
@@ -259,27 +328,25 @@ class OpenAiChatAdapter(
                 }
             }
 
-            choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let { reason ->
+            choice.str("finish_reason")?.let { reason ->
                 if (reason != "null" && reason.isNotBlank()) {
                     out.add(LlmStreamEvent.Completed(finishReason = reason))
                 }
             }
         }
 
-        root["usage"]?.takeIf { it is JsonObject }?.jsonObject?.let { usageObj ->
-            val input = usageObj["prompt_tokens"]?.jsonPrimitive?.intOrNull
-            val output = usageObj["completion_tokens"]?.jsonPrimitive?.intOrNull
-            val total = usageObj["total_tokens"]?.jsonPrimitive?.intOrNull
-            val promptDetails = usageObj["prompt_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
-            val completionDetails = usageObj["completion_tokens_details"]?.takeIf { it is JsonObject }?.jsonObject
-            val reasoning = completionDetails?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
-                ?: usageObj["reasoning_tokens"]?.jsonPrimitive?.intOrNull
-            val cachedInput = promptDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: usageObj["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-            val cacheMiss = usageObj["prompt_cache_miss_tokens"]?.jsonPrimitive?.intOrNull
+        root["usage"].asObjectOrNull()?.let { usageObj ->
+            val input = usageObj.int("prompt_tokens")
+            val output = usageObj.int("completion_tokens")
+            val total = usageObj.int("total_tokens")
+            val promptDetails = usageObj["prompt_tokens_details"].asObjectOrNull()
+            val completionDetails = usageObj["completion_tokens_details"].asObjectOrNull()
+            val reasoning = completionDetails?.int("reasoning_tokens") ?: usageObj.int("reasoning_tokens")
+            val cachedInput = promptDetails?.int("cached_tokens") ?: usageObj.int("prompt_cache_hit_tokens")
+            val cacheMiss = usageObj.int("prompt_cache_miss_tokens")
             val extras = linkedMapOf<String, Int>()
-            collectIntDetails(promptDetails, setOf("cached_tokens"), extras)
-            collectIntDetails(completionDetails, setOf("reasoning_tokens"), extras)
+            ProtocolJson.collectIntDetails(promptDetails, setOf("cached_tokens"), extras)
+            ProtocolJson.collectIntDetails(completionDetails, setOf("reasoning_tokens"), extras)
             val usage = TokenUsage(
                 inputTokens = input,
                 outputTokens = output,
@@ -295,43 +362,8 @@ class OpenAiChatAdapter(
         return out
     }
 
-    private fun extractErrorMessage(body: String, statusCode: Int): String {
-        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-        val msg = parsed?.get("error")?.extractMessage()
-            ?: parsed?.get("message")?.jsonPrimitive?.contentOrNull
-        return msg?.takeIf { it.isNotBlank() } ?: "HTTP $statusCode 请求失败"
-    }
-
-    private fun JsonElement.extractMessage(): String? = when (this) {
-        is JsonObject -> this["message"]?.jsonPrimitive?.contentOrNull
-        is JsonPrimitive -> this.contentOrNull
-        else -> null
-    }
-
     companion object {
-        internal val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        internal val DefaultJson = Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-            encodeDefaults = false
-        }
-
-        internal fun collectIntDetails(
-            obj: JsonObject?,
-            skipKeys: Set<String>,
-            target: MutableMap<String, Int>,
-        ) {
-            obj?.forEach { (key, value) ->
-                if (key in skipKeys) return@forEach
-                val intVal = (value as? JsonPrimitive)?.intOrNull ?: return@forEach
-                if (intVal > 0) target[key] = intVal
-            }
-        }
-
-        internal fun resolveEffortValue(effort: ReasoningEffort, capabilities: ModelCapabilities): String? {
-            if (effort == ReasoningEffort.AUTO) return null
-            val effective = capabilities.effectiveDisplayEffort(effort)
-            return effective.apiValue
-        }
+        internal fun resolveEffortValue(effort: ReasoningEffort, capabilities: ModelCapabilities): String? =
+            ProtocolJson.resolveEffortValue(effort, capabilities)
     }
 }

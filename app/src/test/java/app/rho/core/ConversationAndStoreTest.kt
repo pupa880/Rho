@@ -1,0 +1,155 @@
+package app.rho.core
+
+import app.rho.core.data.JsonStore
+import app.rho.core.model.ChatMessage
+import app.rho.core.model.ContentBlock
+import app.rho.core.model.Conversation
+import app.rho.core.model.LlmProtocolType
+import app.rho.core.model.MessageRole
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ToolCallStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+
+class ConversationAndStoreTest {
+
+    @Test
+    fun jsonStore_andConversationResponseIdInvalidation() {
+        val dir = Files.createTempDirectory("rho-store-test").toFile()
+        try {
+            val store = JsonStore(dir)
+            val provider = ProviderConfig(
+                name = "OpenAI",
+                protocol = LlmProtocolType.OPENAI_RESPONSES,
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "",
+                models = listOf(ModelConfig(id = "gpt-5")),
+            )
+            store.saveProviders(listOf(provider))
+            assertEquals(provider.name, store.loadProviders().single().name)
+
+            val conv = Conversation.fromLinear(
+                messages = listOf(
+                    ChatMessage.user("hi"),
+                    ChatMessage(
+                        role = MessageRole.ASSISTANT,
+                        blocks = listOf(ContentBlock.TextBlock(text = "hello")),
+                        providerId = provider.id,
+                        modelId = "gpt-5",
+                        responseId = "resp_123",
+                    ),
+                )
+            )
+            store.saveConversations(listOf(conv))
+            val loaded = store.loadConversations().single()
+            assertEquals("resp_123", loaded.lastResponseIdFor(provider.id, "gpt-5"))
+            assertNull(loaded.lastResponseIdFor(provider.id, "other-model"))
+            assertNull(loaded.lastResponseIdFor("other-provider", "gpt-5"))
+
+            val interruptedConv = Conversation.fromLinear(
+                messages = listOf(
+                    ChatMessage.user("hi"),
+                    ChatMessage(
+                        role = MessageRole.ASSISTANT,
+                        blocks = listOf(
+                            ContentBlock.ToolCallBlock(id = "t1", name = "web_search", status = ToolCallStatus.CANCELLED, result = "已停止"),
+                        ),
+                        providerId = provider.id,
+                        modelId = "gpt-5",
+                        responseId = "resp_incomplete",
+                        isInterrupted = true,
+                    ),
+                )
+            )
+            store.saveConversations(listOf(interruptedConv))
+            val loadedInterrupted = store.loadConversations().single()
+            assertNull(loadedInterrupted.lastResponseIdFor(provider.id, "gpt-5"))
+            val lastMsg = loadedInterrupted.activeMessages().last()
+            assertTrue(lastMsg.isInterrupted)
+            assertEquals(ToolCallStatus.CANCELLED, (lastMsg.blocks.single() as ContentBlock.ToolCallBlock).status)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun conversationTree_branchesSwitchAndRememberSubBranch() {
+        val dir = Files.createTempDirectory("rho-tree-test").toFile()
+        try {
+            val store = JsonStore(dir)
+            val u1 = ChatMessage.user("问题1", parentId = null)
+            val a1v1 = ChatMessage(
+                parentId = u1.id,
+                role = MessageRole.ASSISTANT,
+                blocks = listOf(ContentBlock.TextBlock(text = "回答1-v1")),
+                providerId = "p1",
+                modelId = "m1",
+                responseId = "resp_a1_v1",
+            )
+            val u2 = ChatMessage.user("追问1", parentId = a1v1.id)
+            val a2 = ChatMessage(
+                parentId = u2.id,
+                role = MessageRole.ASSISTANT,
+                blocks = listOf(ContentBlock.TextBlock(text = "追答1")),
+                providerId = "p1",
+                modelId = "m1",
+                responseId = "resp_a2",
+            )
+
+            var conv = Conversation()
+                .appendMessage(u1)
+                .appendMessage(a1v1)
+                .appendMessage(u2)
+                .appendMessage(a2)
+
+            assertTrue(conv.branchInfoMap().isEmpty())
+            assertEquals(listOf(u1.id, a1v1.id, u2.id, a2.id), conv.activeMessages().map { it.id })
+
+            val a1v2 = ChatMessage(
+                parentId = u1.id,
+                role = MessageRole.ASSISTANT,
+                blocks = listOf(ContentBlock.TextBlock(text = "回答1-v2")),
+                providerId = "p1",
+                modelId = "m1",
+                responseId = "resp_a1_v2",
+            )
+            conv = conv.appendMessage(a1v2)
+            assertEquals(listOf(u1.id, a1v2.id), conv.activeMessages().map { it.id })
+            assertEquals("resp_a1_v2", conv.lastResponseIdFor("p1", "m1"))
+            val a1v2Info = conv.branchInfoFor(a1v2.id)
+            assertNotNull(a1v2Info)
+            assertEquals(1, a1v2Info!!.index)
+            assertEquals(2, a1v2Info.count)
+            assertEquals(a1v1.id, a1v2Info.prevId)
+            assertNull(a1v2Info.nextId)
+
+            val u1v2 = ChatMessage.user("问题1-改", parentId = null)
+            conv = conv.appendMessage(u1v2)
+            assertEquals(listOf(u1v2.id), conv.activeMessages().map { it.id })
+            assertNull(conv.lastResponseIdFor("p1", "m1"))
+            assertEquals(1, conv.branchInfoFor(u1v2.id)!!.index)
+            assertEquals(2, conv.branchInfoFor(u1v2.id)!!.count)
+
+            conv = conv.switchBranch(u1.id)
+            assertEquals(listOf(u1.id, a1v2.id), conv.activeMessages().map { it.id })
+
+            conv = conv.switchBranch(a1v1.id)
+            assertEquals(listOf(u1.id, a1v1.id, u2.id, a2.id), conv.activeMessages().map { it.id })
+            assertEquals("resp_a2", conv.lastResponseIdFor("p1", "m1"))
+
+            store.saveConversations(listOf(conv))
+            val loaded = store.loadConversations().single()
+            assertEquals(conv.activeMessages().map { it.id }, loaded.activeMessages().map { it.id })
+            assertEquals(2, loaded.branchInfoFor(u1.id)!!.count)
+            assertEquals(2, loaded.branchInfoFor(a1v1.id)!!.count)
+            assertEquals(listOf(u1.id, a1v2.id), loaded.switchBranch(a1v2.id).activeMessages().map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

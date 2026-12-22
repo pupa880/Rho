@@ -7,13 +7,15 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 object UrlNormalizer {
+    private val VERSION_SEGMENT_RE = Regex("""/v\d+(?:beta\d*|alpha\d*|rc\d*)?(?:/|$)""", RegexOption.IGNORE_CASE)
+
     /**
      * Normalizes a provider base URL and appends [endpointPath] (e.g. "chat/completions", "responses", "models").
      *
      * Rules:
      * - If [baseUrl] ends with `#`, strip `#` and treat the URL as exact (only append path if not already complete).
-     * - Otherwise strip trailing slashes; if the URL has no path (just scheme + host) or doesn't contain a version
-     *   segment like `/v1`, `/v1beta`, `/v4`, etc., automatically append `/v1`.
+     * - Otherwise strip trailing slashes; preserve any `?query` suffix; if the URL path has no version segment
+     *   like `/v1`, `/v1beta`, `/v4`, automatically append `/v1`.
      */
     fun buildEndpointUrl(baseUrl: String, endpointPath: String): String {
         val raw = baseUrl.trim()
@@ -25,20 +27,24 @@ object UrlNormalizer {
             return if (exact.endsWith("/$cleanEndpoint")) exact else "$exact/$cleanEndpoint"
         }
 
-        val normalized = raw.trimEnd('/')
+        val queryIdx = raw.indexOf('?')
+        val baseWithoutQuery = if (queryIdx >= 0) raw.substring(0, queryIdx) else raw
+        val querySuffix = if (queryIdx >= 0) raw.substring(queryIdx) else ""
+
+        val normalized = baseWithoutQuery.trimEnd('/')
         val pathStart = normalized.indexOf('/', startIndex = normalized.indexOf("://").let { if (it >= 0) it + 3 else 0 })
         val path = if (pathStart >= 0) normalized.substring(pathStart) else ""
 
-        val hasVersionSegment = Regex("""/v\d+([a-z0-9]*)?(/|$)""", RegexOption.IGNORE_CASE).containsMatchIn(path)
+        val hasVersionSegment = VERSION_SEGMENT_RE.containsMatchIn(path)
         val hasKnownEndpoint = path.endsWith("/$cleanEndpoint")
-        if (hasKnownEndpoint) return normalized
+        if (hasKnownEndpoint) return "$normalized$querySuffix"
 
         val rootWithVersion = when {
             path.isEmpty() || path == "/" -> "$normalized/v1"
             hasVersionSegment -> normalized
             else -> "$normalized/v1"
         }
-        return "$rootWithVersion/$cleanEndpoint"
+        return "$rootWithVersion/$cleanEndpoint$querySuffix"
     }
 }
 
@@ -93,5 +99,13 @@ object LlmHttpClientFactory {
         // SSE streaming responses may pause while reasoning models think.
         .readTimeout(0, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .build()
+
+    /**
+     * Derives a non-streaming client with bounded read/call timeouts so metadata fetches and tool calls never hang forever.
+     */
+    fun createStandard(base: OkHttpClient = create()): OkHttpClient = base.newBuilder()
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
         .build()
 }

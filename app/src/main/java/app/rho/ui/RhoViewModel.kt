@@ -9,6 +9,7 @@ import app.rho.core.data.ModelTestResult
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
+import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
@@ -18,11 +19,12 @@ import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
-import app.rho.core.model.ToolCallStatus
+import app.rho.core.model.ThemeMode
+import app.rho.core.model.WebFetchResponse
+import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.DiscoveredModel
-import app.rho.core.protocol.LlmStreamEvent
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,24 +34,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
-
-sealed interface RhoScreen {
-    data object Onboarding : RhoScreen
-    data object Chat : RhoScreen
-    data object Settings : RhoScreen
-    data object Providers : RhoScreen
-    data class ProviderEditor(val editingProviderId: String?) : RhoScreen
-    data class HtmlPreview(val html: String, val title: String = "HTML 预览") : RhoScreen
-    data class CodeViewer(val code: String, val language: String = "") : RhoScreen
-    data object About : RhoScreen
-}
 
 class RhoViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     val repository = RhoRepository(File(appContext.filesDir, "rho"))
 
     val providers: StateFlow<List<ProviderConfig>> = repository.providers
+    val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
 
@@ -76,11 +67,12 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     private val _draftReasoningEffort = MutableStateFlow(ReasoningEffort.AUTO)
     val draftReasoningEffort: StateFlow<ReasoningEffort> = _draftReasoningEffort.asStateFlow()
 
+    /** Inherited from [AppSettings.defaultEnabledTools] for new conversations. */
+    private val _draftEnabledTools = MutableStateFlow(repository.settings.value.defaultEnabledTools)
+    val draftEnabledTools: StateFlow<Set<BuiltInToolId>> = _draftEnabledTools.asStateFlow()
+
     private val _registryRefreshing = MutableStateFlow(false)
     val registryRefreshing: StateFlow<Boolean> = _registryRefreshing.asStateFlow()
-
-    private val _streamingMessageId = MutableStateFlow<String?>(null)
-    val streamingMessageId: StateFlow<String?> = _streamingMessageId.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -96,10 +88,20 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingQuotedText = MutableStateFlow<String?>(null)
     val pendingQuotedText: StateFlow<String?> = _pendingQuotedText.asStateFlow()
 
+    /** Hides the empty-chat logo/hint after the user taps the input box; resets only on New Conversation. */
+    private val _emptyStateDismissed = MutableStateFlow(false)
+    val emptyStateDismissed: StateFlow<Boolean> = _emptyStateDismissed.asStateFlow()
+
     /** In-memory scroll positions preserved across screen navigation (e.g. HTML preview -> back). */
     private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
-    private var streamJob: Job? = null
+    private val streamController = ChatStreamController(
+        repository = repository,
+        scope = viewModelScope,
+        encodeAttachmentToDataUrl = ::encodeAttachmentToDataUrl,
+        onStatusBanner = { _statusBanner.value = it },
+    )
+    val streamingMessageId: StateFlow<String?> = streamController.streamingMessageId
 
     fun currentScreen(): RhoScreen = _screenStack.value.lastOrNull() ?: RhoScreen.Chat
 
@@ -119,7 +121,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _screenStack.value = listOf(RhoScreen.Chat)
     }
 
-    fun setThemeMode(mode: app.rho.core.model.ThemeMode) {
+    fun setThemeMode(mode: ThemeMode) {
         repository.updateSettings { it.copy(themeMode = mode) }
     }
 
@@ -145,12 +147,18 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _statusBanner.value = null
     }
 
-    fun acknowledgeUserScroll() {
-        _scrollToUserMessageId.value = null
+    fun acknowledgeUserScroll(expectedId: String) {
+        if (_scrollToUserMessageId.value == expectedId) {
+            _scrollToUserMessageId.value = null
+        }
     }
 
     fun acknowledgeJumpToLastUserTurn() {
         _pendingJumpToLastUserTurn.value = false
+    }
+
+    fun dismissEmptyState() {
+        _emptyStateDismissed.value = true
     }
 
     fun saveScrollPosition(conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) {
@@ -196,12 +204,48 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleTool(toolId: BuiltInToolId) {
+        val conv = activeConversation.value
+        val current = conv?.enabledTools ?: _draftEnabledTools.value
+        val next = if (toolId in current) current - toolId else current + toolId
+        repository.updateSettings { it.copy(defaultEnabledTools = next) }
+        if (conv != null) {
+            repository.upsertConversation(conv.copy(enabledTools = next, updatedAt = System.currentTimeMillis()))
+        } else {
+            _draftEnabledTools.value = next
+        }
+    }
+
+    fun activeWebProvider(): WebProviderConfig? = repository.activeWebProvider()
+
+    fun selectWebProvider(providerId: String?) {
+        repository.setActiveWebProvider(providerId)
+    }
+
+    fun saveWebProvider(config: WebProviderConfig, setActive: Boolean? = null) {
+        repository.upsertWebProvider(config, activate = setActive)
+    }
+
+    fun deleteWebProvider(id: String) {
+        repository.deleteWebProvider(id)
+    }
+
+    suspend fun testWebSearch(config: WebProviderConfig): Result<WebSearchResponse> =
+        repository.testWebSearch(config)
+
+    suspend fun testWebFetch(config: WebProviderConfig): Result<WebFetchResponse> =
+        repository.testWebFetch(config)
+
+    fun effectiveSupportsTools(provider: ProviderConfig, model: ModelConfig): Boolean =
+        repository.effectiveSupportsTools(provider, model)
+
     fun startNewConversation() {
         stopStreaming()
-        // Reuse the single blank draft screen instead of inserting empty conversations into history.
         _activeConversationId.value = null
         _draftReasoningEffort.value = ReasoningEffort.AUTO
+        _draftEnabledTools.value = settings.value.defaultEnabledTools
         _pendingJumpToLastUserTurn.value = false
+        _emptyStateDismissed.value = false
     }
 
     fun openConversation(conversationId: String) {
@@ -293,6 +337,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         val existing = activeConversation.value
         val baseConv = (existing ?: Conversation(
             reasoningEffort = _draftReasoningEffort.value,
+            enabledTools = _draftEnabledTools.value,
         )).copy(
             selectedProviderId = provider.id,
             selectedModelId = model.id,
@@ -311,7 +356,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _pendingJumpToLastUserTurn.value = false
         repository.upsertConversation(updatedConv)
         _scrollToUserMessageId.value = userMsg.id
-        launchStreamForConversation(
+        streamController.launchStream(
             requestConv = updatedConv,
             requestMessages = updatedConv.pathTo(userMsg.id),
             replyParentId = userMsg.id,
@@ -354,7 +399,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _pendingJumpToLastUserTurn.value = false
         repository.upsertConversation(updatedConv)
         _scrollToUserMessageId.value = updatedUserMsg.id
-        launchStreamForConversation(
+        streamController.launchStream(
             requestConv = updatedConv,
             requestMessages = updatedConv.pathTo(updatedUserMsg.id),
             replyParentId = updatedUserMsg.id,
@@ -384,7 +429,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         )
         savedScrollPositions.remove(preparedConv.id)
         _pendingJumpToLastUserTurn.value = false
-        launchStreamForConversation(
+        streamController.launchStream(
             requestConv = preparedConv,
             requestMessages = requestMessages,
             replyParentId = replyParentId,
@@ -394,7 +439,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun switchBranch(targetMessageId: String) {
-        if (_streamingMessageId.value != null) return
+        if (streamingMessageId.value != null) return
         val conv = activeConversation.value ?: return
         if (!conv.nodes.containsKey(targetMessageId)) return
         savedScrollPositions.remove(conv.id)
@@ -403,214 +448,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopStreaming() {
-        streamJob?.cancel()
-        streamJob = null
-        val streamingId = _streamingMessageId.value ?: return
-        _streamingMessageId.value = null
-        val conv = activeConversation.value ?: return
-        val updated = conv.updateMessage(streamingId) { msg ->
-            msg.copy(
-                blocks = msg.blocks.map { blk ->
-                    if (blk is ContentBlock.ThinkingBlock && blk.isStreaming) blk.copy(isStreaming = false) else blk
-                }
-            )
-        }
-        repository.upsertConversation(updated)
-    }
-
-    private fun launchStreamForConversation(
-        requestConv: Conversation,
-        requestMessages: List<ChatMessage>,
-        replyParentId: String?,
-        provider: ProviderConfig,
-        model: ModelConfig,
-    ) {
-        stopStreaming()
-        val assistantMsgId = UUID.randomUUID().toString()
-        val startMs = System.currentTimeMillis()
-        var currentThinkingStartMs: Long? = null
-        val toolStartMsMap = mutableMapOf<String, Long>()
-
-        val placeholder = ChatMessage(
-            id = assistantMsgId,
-            parentId = replyParentId,
-            role = MessageRole.ASSISTANT,
-            blocks = emptyList(),
-            providerId = provider.id,
-            modelId = model.id,
-            createdAt = startMs,
-        )
-
-        repository.upsertConversation(
-            requestConv.appendMessage(placeholder).copy(updatedAt = startMs)
-        )
-        _streamingMessageId.value = assistantMsgId
-
-        streamJob = viewModelScope.launch {
-            var currentBlocks = emptyList<ContentBlock>()
-            var responseId: String? = null
-            var usage = placeholder.usage
-            var errorMsg: String? = null
-
-            var lastPersistAtMs = 0L
-
-            fun flushMessage(done: Boolean = false) {
-                val conv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: return
-                val now = System.currentTimeMillis()
-                val finalizedBlocks = if (done) {
-                    currentBlocks.map { blk ->
-                        when (blk) {
-                            is ContentBlock.ThinkingBlock -> if (blk.isStreaming) blk.copy(isStreaming = false) else blk
-                            is ContentBlock.ToolCallBlock -> if (blk.status == ToolCallStatus.RUNNING) blk.copy(status = ToolCallStatus.DONE) else blk
-                            is ContentBlock.TextBlock,
-                            is ContentBlock.QuoteBlock,
-                            -> blk
-                        }
-                    }
-                } else {
-                    currentBlocks
-                }
-                val updatedConv = conv.updateMessage(assistantMsgId) { msg ->
-                    msg.copy(
-                        blocks = finalizedBlocks,
-                        responseId = responseId,
-                        usage = usage,
-                        durationMs = now - startMs,
-                        errorMessage = errorMsg,
-                    )
-                }.copy(updatedAt = now)
-                // Update in-memory StateFlow immediately for smooth token-by-token streaming;
-                // throttle JSON disk writes to at most every 500ms (plus always on completion).
-                val shouldPersist = done || (now - lastPersistAtMs >= 500L)
-                if (shouldPersist) lastPersistAtMs = now
-                repository.upsertConversation(updatedConv, persist = shouldPersist)
-            }
-
-            try {
-                repository.streamReply(
-                    conversation = requestConv,
-                    provider = provider,
-                    model = model,
-                    messages = requestMessages,
-                    attachmentDataUrlResolver = { att -> encodeAttachmentToDataUrl(att) },
-                ).collect { event ->
-                    val now = System.currentTimeMillis()
-                    when (event) {
-                        is LlmStreamEvent.ResponseStarted -> {
-                            responseId = event.responseId
-                        }
-
-                        is LlmStreamEvent.FallbackToStateless -> {
-                            _statusBanner.value = "有状态会话不可用，已自动回退无状态重发"
-                        }
-
-                        is LlmStreamEvent.ReasoningDelta -> {
-                            val list = currentBlocks.toMutableList()
-                            val last = list.lastOrNull()
-                            if (last is ContentBlock.ThinkingBlock && last.isStreaming) {
-                                val elapsed = currentThinkingStartMs?.let { now - it } ?: last.durationMs
-                                list[list.lastIndex] = last.copy(text = last.text + event.text, durationMs = elapsed)
-                            } else {
-                                currentThinkingStartMs = now
-                                list.add(ContentBlock.ThinkingBlock(text = event.text, isStreaming = true))
-                            }
-                            currentBlocks = list
-                            flushMessage()
-                        }
-
-                        is LlmStreamEvent.ToolCallDelta -> {
-                            val list = currentBlocks.toMutableList()
-                            // Close any open streaming thinking block when switching to tool call.
-                            val lastIdx = list.lastIndex
-                            if (lastIdx >= 0 && list[lastIdx] is ContentBlock.ThinkingBlock) {
-                                val tb = list[lastIdx] as ContentBlock.ThinkingBlock
-                                if (tb.isStreaming) {
-                                    list[lastIdx] = tb.copy(
-                                        isStreaming = false,
-                                        durationMs = currentThinkingStartMs?.let { now - it } ?: tb.durationMs,
-                                    )
-                                    currentThinkingStartMs = null
-                                }
-                            }
-                            val existingIdx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == event.id }
-                            if (existingIdx >= 0) {
-                                val existing = list[existingIdx] as ContentBlock.ToolCallBlock
-                                val startedAt = toolStartMsMap.getOrPut(event.id) { now }
-                                list[existingIdx] = existing.copy(
-                                    name = event.name ?: existing.name,
-                                    arguments = existing.arguments + event.argumentsDelta,
-                                    status = event.status,
-                                    durationMs = now - startedAt,
-                                )
-                            } else {
-                                toolStartMsMap[event.id] = now
-                                list.add(
-                                    ContentBlock.ToolCallBlock(
-                                        id = event.id,
-                                        name = event.name ?: "tool",
-                                        arguments = event.argumentsDelta,
-                                        status = event.status,
-                                    )
-                                )
-                            }
-                            currentBlocks = list
-                            flushMessage()
-                        }
-
-                        is LlmStreamEvent.TextDelta -> {
-                            val list = currentBlocks.toMutableList()
-                            val lastIdx = list.lastIndex
-                            if (lastIdx >= 0 && list[lastIdx] is ContentBlock.ThinkingBlock) {
-                                val tb = list[lastIdx] as ContentBlock.ThinkingBlock
-                                if (tb.isStreaming) {
-                                    list[lastIdx] = tb.copy(
-                                        isStreaming = false,
-                                        durationMs = currentThinkingStartMs?.let { now - it } ?: tb.durationMs,
-                                    )
-                                    currentThinkingStartMs = null
-                                }
-                            }
-                            // Mark preceding running tool calls done when text resumes.
-                            for (idx in list.indices) {
-                                val blk = list[idx]
-                                if (blk is ContentBlock.ToolCallBlock && blk.status == ToolCallStatus.RUNNING) {
-                                    val started = toolStartMsMap[blk.id] ?: now
-                                    list[idx] = blk.copy(status = ToolCallStatus.DONE, durationMs = now - started)
-                                }
-                            }
-                            val tail = list.lastOrNull()
-                            if (tail is ContentBlock.TextBlock) {
-                                list[list.lastIndex] = tail.copy(text = tail.text + event.text)
-                            } else {
-                                list.add(ContentBlock.TextBlock(text = event.text))
-                            }
-                            currentBlocks = list
-                            flushMessage()
-                        }
-
-                        is LlmStreamEvent.UsageReported -> {
-                            usage = event.usage
-                            flushMessage()
-                        }
-
-                        is LlmStreamEvent.Completed -> {
-                            if (event.responseId != null) responseId = event.responseId
-                            flushMessage(done = true)
-                        }
-
-                        is LlmStreamEvent.Error -> {
-                            errorMsg = event.message
-                            flushMessage(done = true)
-                        }
-                    }
-                }
-            } finally {
-                if (_streamingMessageId.value == assistantMsgId) {
-                    _streamingMessageId.value = null
-                }
-                flushMessage(done = true)
-            }
-        }
+        streamController.stopStreaming(activeConversation.value)
     }
 
     private fun encodeAttachmentToDataUrl(attachment: Attachment): String? {

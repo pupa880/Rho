@@ -1,14 +1,20 @@
 package app.rho.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -21,6 +27,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,9 +44,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -63,8 +72,15 @@ import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
 import app.rho.ui.components.rememberCodeDownloader
 import app.rho.ui.theme.LocalRhoIsDark
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class PreparedCode(
+    val highlighted: AnnotatedString,
+    val logicalLineStarts: IntArray,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,9 +103,26 @@ fun CodeViewerScreen(
     var copied by remember { mutableStateOf(false) }
     var downloaded by remember { mutableStateOf(false) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
+    var mountCode by remember { mutableStateOf(false) }
+    var contentReady by remember(code, language) { mutableStateOf(false) }
 
-    val highlighted = remember(code, language, isDark) {
-        SyntaxHighlighter.highlight(code, language, isDark)
+    val prepared by produceState<PreparedCode?>(initialValue = null, key1 = code, key2 = language, key3 = isDark) {
+        value = withContext(Dispatchers.Default) {
+            val highlighted = SyntaxHighlighter.highlight(code, language, isDark)
+            val starts = ArrayList<Int>()
+            starts.add(0)
+            for (i in code.indices) {
+                if (code[i] == '\n') starts.add(i + 1)
+            }
+            PreparedCode(highlighted = highlighted, logicalLineStarts = starts.toIntArray())
+        }
+    }
+
+    // Defer heavy syntax highlighting and text layout until after the page slide-in animation completes
+    // so navigation feels instant with a smooth loading indicator.
+    LaunchedEffect(Unit) {
+        delay(280L)
+        mountCode = true
     }
 
     val interceptingClipboard = remember(realClipboard, onQuoteText) {
@@ -216,92 +249,120 @@ fun CodeViewerScreen(
                 color = lineNumberColor,
             )
         }
-        val logicalLineStarts = remember(code) {
-            val starts = ArrayList<Int>()
-            starts.add(0)
-            for (i in code.indices) {
-                if (code[i] == '\n') starts.add(i + 1)
-            }
-            starts.toIntArray()
-        }
-        val lineCount = logicalLineStarts.size
-        val gutterWidthDp = remember(lineCount, lineNumberStyle, density) {
-            val widest = textMeasurer.measure(lineCount.toString(), style = lineNumberStyle).size.width
-            with(density) { widest.toDp() } + 10.dp
-        }
         var codeLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .verticalScroll(vScroll)
-                .padding(vertical = 14.dp),
+                .background(MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
-            // Non-selectable line number gutter pinned on the left even during horizontal scroll.
-            DisableSelection {
-                val gutterHeightDp = with(density) { (codeLayoutResult?.size?.height ?: 0).toDp() }
-                Spacer(
-                    modifier = Modifier
-                        .padding(start = 10.dp)
-                        .width(gutterWidthDp)
-                        .height(gutterHeightDp)
-                        .drawBehind {
-                            val layout = codeLayoutResult ?: return@drawBehind
-                            val textLen = layout.layoutInput.text.length
-                            val dividerX = size.width
-                            drawLine(
-                                color = dividerColor,
-                                start = Offset(dividerX, 0f),
-                                end = Offset(dividerX, layout.size.height.toFloat()),
-                                strokeWidth = 0.75.dp.toPx(),
-                            )
-                            val rightPad = 8.dp.toPx()
-                            for (idx in logicalLineStarts.indices) {
-                                val startOffset = logicalLineStarts[idx].coerceIn(0, textLen)
-                                val visualLine = layout.getLineForOffset(startOffset)
-                                val top = layout.getLineTop(visualLine)
-                                val bottom = layout.getLineBottom(visualLine)
-                                val measured = textMeasurer.measure(
-                                    text = (idx + 1).toString(),
-                                    style = lineNumberStyle,
-                                )
-                                val x = (dividerX - rightPad - measured.size.width).coerceAtLeast(0f)
-                                val y = top + (bottom - top - measured.size.height) / 2f
-                                drawText(
-                                    textLayoutResult = measured,
-                                    topLeft = Offset(x, y),
-                                )
-                            }
-                        },
-                )
-            }
+            val currentPrepared = prepared
+            if (mountCode && currentPrepared != null) {
+                val logicalLineStarts = currentPrepared.logicalLineStarts
+                val lineCount = logicalLineStarts.size
+                val gutterWidthDp = remember(lineCount, lineNumberStyle, density) {
+                    val widest = textMeasurer.measure(lineCount.toString(), style = lineNumberStyle).size.width
+                    with(density) { widest.toDp() } + 10.dp
+                }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (softWrap) Modifier else Modifier.horizontalScroll(hScroll))
-                    .padding(start = 12.dp, end = 16.dp),
-            ) {
-                CompositionLocalProvider(
-                    LocalClipboardManager provides interceptingClipboard,
-                    LocalTextToolbar provides quoteToolbar,
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(vScroll)
+                        .padding(vertical = 14.dp),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = highlighted,
-                            style = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                lineHeight = 20.sp,
-                            ),
-                            softWrap = softWrap,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            onTextLayout = { codeLayoutResult = it },
-                            modifier = if (softWrap) Modifier.fillMaxWidth() else Modifier,
+                    // Non-selectable line number gutter pinned on the left even during horizontal scroll.
+                    DisableSelection {
+                        val gutterHeightDp = with(density) { (codeLayoutResult?.size?.height ?: 0).toDp() }
+                        Spacer(
+                            modifier = Modifier
+                                .padding(start = 10.dp)
+                                .width(gutterWidthDp)
+                                .height(gutterHeightDp)
+                                .drawBehind {
+                                    val layout = codeLayoutResult ?: return@drawBehind
+                                    val textLen = layout.layoutInput.text.length
+                                    val dividerX = size.width
+                                    drawLine(
+                                        color = dividerColor,
+                                        start = Offset(dividerX, 0f),
+                                        end = Offset(dividerX, layout.size.height.toFloat()),
+                                        strokeWidth = 0.75.dp.toPx(),
+                                    )
+                                    val rightPad = 8.dp.toPx()
+                                    for (idx in logicalLineStarts.indices) {
+                                        val startOffset = logicalLineStarts[idx].coerceIn(0, textLen)
+                                        val visualLine = layout.getLineForOffset(startOffset)
+                                        val top = layout.getLineTop(visualLine)
+                                        val bottom = layout.getLineBottom(visualLine)
+                                        val measured = textMeasurer.measure(
+                                            text = (idx + 1).toString(),
+                                            style = lineNumberStyle,
+                                        )
+                                        val x = (dividerX - rightPad - measured.size.width).coerceAtLeast(0f)
+                                        val y = top + (bottom - top - measured.size.height) / 2f
+                                        drawText(
+                                            textLayoutResult = measured,
+                                            topLeft = Offset(x, y),
+                                        )
+                                    }
+                                },
                         )
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (softWrap) Modifier else Modifier.horizontalScroll(hScroll))
+                            .padding(start = 12.dp, end = 16.dp),
+                    ) {
+                        CompositionLocalProvider(
+                            LocalClipboardManager provides interceptingClipboard,
+                            LocalTextToolbar provides quoteToolbar,
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = currentPrepared.highlighted,
+                                    style = TextStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 13.sp,
+                                        lineHeight = 20.sp,
+                                    ),
+                                    softWrap = softWrap,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    onTextLayout = {
+                                        codeLayoutResult = it
+                                        contentReady = true
+                                    },
+                                    modifier = if (softWrap) Modifier.fillMaxWidth() else Modifier,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !contentReady,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                    Text(
+                        text = "正在加载代码…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

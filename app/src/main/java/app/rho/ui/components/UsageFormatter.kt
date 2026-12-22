@@ -70,6 +70,9 @@ object UsageFormatter {
         contextWindow: Int?,
     ): String {
         val parts = ArrayList<String>()
+        if (message.isInterrupted) {
+            parts.add("已停止")
+        }
         val usage = message.usage
         if (isLastAssistant && contextWindow != null && contextWindow > 0) {
             val occupied = usage?.effectiveTotalTokens

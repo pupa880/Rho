@@ -4,6 +4,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.MessageRole
 import app.rho.core.model.TokenUsage
 import app.rho.ui.components.UsageFormatter
+import app.rho.ui.components.buildSummaryText
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -57,6 +58,42 @@ class UsageFormatterTest {
         assertEquals(
             "12%/1M · ↑120k ↓2.4k tokens · 3.2s",
             UsageFormatter.buildFooterLabel(largeMsg, isLastAssistant = true, contextWindow = 1_000_000),
+        )
+    }
+
+    @Test
+    fun buildFooterLabel_andActivitySummary_showStoppedWhenInterrupted() {
+        val interruptedWithUsage = ChatMessage(
+            role = MessageRole.ASSISTANT,
+            usage = TokenUsage(inputTokens = 100, outputTokens = 20, totalTokens = 120),
+            durationMs = 2400L,
+            isInterrupted = true,
+        )
+        assertEquals(
+            "已停止 · ↑100 ↓20 tokens · 2.4s",
+            UsageFormatter.buildFooterLabel(interruptedWithUsage, isLastAssistant = false, contextWindow = 128_000),
+        )
+
+        val interruptedEmpty = ChatMessage(
+            role = MessageRole.ASSISTANT,
+            isInterrupted = true,
+        )
+        assertEquals(
+            "已停止",
+            UsageFormatter.buildFooterLabel(interruptedEmpty, isLastAssistant = false, contextWindow = 128_000),
+        )
+
+        assertEquals(
+            "思考了 2.4 秒（已停止）",
+            buildSummaryText(hasThinking = true, thinkingMs = 2400L, toolCount = 0, isInterrupted = true),
+        )
+        assertEquals(
+            "调用了 1 个工具（已停止）",
+            buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 1, cancelledToolCount = 1),
+        )
+        assertEquals(
+            "调用了 2 个工具（1 个失败）",
+            buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 2, errorToolCount = 1, cancelledToolCount = 1),
         )
     }
 }
