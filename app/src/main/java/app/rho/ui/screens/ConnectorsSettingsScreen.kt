@@ -109,13 +109,12 @@ fun ConnectorsSettingsScreen(
                     leadingContent = {
                         ConnectorIcon(connectorId = id, size = 24.dp)
                     },
-                    headlineContent = { Text(id.label) },
                     supportingContent = { Text(statusText) },
                     trailingContent = {
                         Icon(Icons.Outlined.ChevronRight, contentDescription = null)
                     },
                     modifier = Modifier.clickable { onOpenConnector(id) },
-                )
+                ) { Text(id.label) }
                 HorizontalDivider()
             }
         }

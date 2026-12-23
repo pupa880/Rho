@@ -178,7 +178,12 @@ fun ProvideRhoMarkdownEnvironment(
     val mutedColor = colorScheme.onSurfaceVariant
     val uriHandler = LocalUriHandler.current
     val openLink: (String) -> Unit = remember(uriHandler) {
-        { url -> runCatching { uriHandler.openUri(url) } }
+        { url ->
+            try {
+                uriHandler.openUri(url)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     val rawColors = markdownColor(
@@ -201,8 +206,11 @@ fun ProvideRhoMarkdownEnvironment(
         ordered = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
         bullet = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
         list = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
+        // mikepenz 0.46.0 turns every blockquote EOL token into Spacer(quote.lineHeight);
+        // a blank `>` line emits two EOLs, so 5.sp gives a balanced ~18dp paragraph gap
+        // while keeping inner paragraph text at `paragraph.lineHeight` (25.sp).
         quote = appTypography.bodyLarge.copy(
-            lineHeight = 24.sp,
+            lineHeight = 5.sp,
             color = mutedColor,
         ),
         code = appTypography.bodyMedium.copy(
@@ -451,7 +459,7 @@ fun MarkdownProseChunk(
 }
 
 private fun parseMarkdownToCachedAst(content: String): CachedMarkdownAst {
-    val tree = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(content)
+    val tree = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(content as CharSequence)
     val refHandler = ReferenceLinkHandlerImpl()
     val hasRefLinks = collectReferenceLinks(tree, content, refHandler)
     return CachedMarkdownAst(
@@ -565,7 +573,12 @@ fun MarkdownText(
     val mutedColor = colorScheme.onSurfaceVariant
     val uriHandler = LocalUriHandler.current
     val openLink: (String) -> Unit = remember(uriHandler) {
-        { url -> runCatching { uriHandler.openUri(url) } }
+        { url ->
+            try {
+                uriHandler.openUri(url)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     val colors = markdownColor(
@@ -588,8 +601,11 @@ fun MarkdownText(
         ordered = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
         bullet = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
         list = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
+        // mikepenz 0.46.0 turns every blockquote EOL token into Spacer(quote.lineHeight);
+        // a blank `>` line emits two EOLs, so 5.sp gives a balanced ~18dp paragraph gap
+        // while keeping inner paragraph text at `paragraph.lineHeight` (25.sp).
         quote = appTypography.bodyLarge.copy(
-            lineHeight = 24.sp,
+            lineHeight = 5.sp,
             color = mutedColor,
         ),
         code = appTypography.bodyMedium.copy(

@@ -44,7 +44,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -138,7 +139,7 @@ internal fun LatexBlockCard(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val isDark = LocalRhoIsDark.current
     val textColor = MaterialTheme.colorScheme.onSurface
     val textColorArgb = textColor.toArgb()
@@ -267,7 +268,7 @@ internal fun LatexBlockCard(
                         }
                         IconButton(
                             onClick = {
-                                clipboard.setText(AnnotatedString(code))
+                                clipboard.copyPlainText(code)
                                 copied = true
                             },
                             modifier = Modifier.size(32.dp),

@@ -270,6 +270,8 @@ data class WebProviderConfig(
     val includeContent: Boolean = false,
     /** Only used by Zhipu web_search. */
     val zhipuSearchEngine: String = "search_std",
+    /** Optional user-configured or preset pricing override (per 1k requests). */
+    val pricing: WebProviderPricing? = null,
 ) {
     val preset: WebProviderPreset
         get() = BuiltInWebProviderPresets.byKind(kind)

@@ -55,7 +55,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -67,7 +67,8 @@ import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
 import app.rho.ui.components.ProvideRhoMarkdownEnvironment
-import app.rho.ui.components.QuoteInterceptingClipboardManager
+import app.rho.ui.components.ProvideQuoteTextContextMenu
+import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
@@ -221,7 +222,10 @@ fun ChatScreen(
         if (!pendingFocusAfterQuote) return@LaunchedEffect
         delay(280L)
         withFrameNanos { }
-        runCatching { inputFocusRequester.requestFocus() }
+        try {
+            inputFocusRequester.requestFocus()
+        } catch (_: Throwable) {
+        }
         keyboard?.show()
         pendingFocusAfterQuote = false
     }
@@ -315,18 +319,21 @@ fun ChatScreen(
         }
     }
 
-    val realClipboard = LocalClipboardManager.current
+    val realClipboard = LocalClipboard.current
     val view = LocalView.current
     val currentOnQuoteText by rememberUpdatedState<(String) -> Unit> { quoted ->
         composerState.insertQuote(quoted)
         scope.launch {
             withFrameNanos { }
-            runCatching { inputFocusRequester.requestFocus() }
+            try {
+                inputFocusRequester.requestFocus()
+            } catch (_: Throwable) {
+            }
             keyboard?.show()
         }
     }
     val interceptingClipboard = remember(realClipboard) {
-        QuoteInterceptingClipboardManager(realClipboard) { currentOnQuoteText(it) }
+        QuoteInterceptingClipboard(realClipboard) { currentOnQuoteText(it) }
     }
     val quoteToolbar = remember(view, interceptingClipboard) {
         QuoteTextToolbar(view) { onCopyRequested ->
@@ -383,6 +390,10 @@ fun ChatScreen(
             },
             onRenameRequest = { renameTarget = it },
             onDeleteConversation = actions.onDeleteConversation,
+            onOpenUsageStats = {
+                scope.launch { drawerState.close() }
+                actions.onOpenUsageStats()
+            },
             onOpenSettings = {
                 scope.launch { drawerState.close() }
                 actions.onOpenSettings()
@@ -398,6 +409,7 @@ fun ChatScreen(
                 conversations = state.conversations,
                 activeConversationId = activeConvId,
                 streamingConversationIds = state.streamingConversationIds,
+                isDrawerOpen = drawerState.isOpen,
                 actions = drawerActions,
             )
         },
@@ -470,7 +482,10 @@ fun ChatScreen(
                             composerState.startEditing(msg)
                             scope.launch {
                                 withFrameNanos { }
-                                runCatching { inputFocusRequester.requestFocus() }
+                                try {
+                                    inputFocusRequester.requestFocus()
+                                } catch (_: Throwable) {
+                                }
                                 keyboard?.show()
                             }
                         },
@@ -491,10 +506,10 @@ fun ChatScreen(
                         onOpenCodeViewer = actions.onOpenCodeViewer,
                         onDownloadCode = downloadCode,
                     ) {
-                        CompositionLocalProvider(
-                            LocalClipboardManager provides interceptingClipboard,
-                            LocalTextToolbar provides quoteToolbar,
+                        ProvideQuoteTextContextMenu(
+                            interceptingClipboard = interceptingClipboard,
                         ) {
+                            CompositionLocalProvider(LocalTextToolbar provides quoteToolbar) {
                             LazyColumn(
                                 state = listState,
                                 contentPadding = PaddingValues(
@@ -554,6 +569,7 @@ fun ChatScreen(
                                     Spacer(modifier = Modifier.height(spacerDp))
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -577,6 +593,7 @@ fun ChatScreen(
                     supportsTools = selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true,
                     activeToolCount = activeToolCount,
                     isStreaming = isStreaming,
+                    applyImePadding = drawerState.isClosed,
                 )
                 val inputActions = ChatInputActions(
                     onSelectReasoningEffort = actions.onSelectReasoningEffort,

@@ -1,9 +1,14 @@
 package app.rho.ui.components.markdown
 
+import org.intellij.markdown.IElementType
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.flavours.gfm.StrikeThroughDelimiterParser
+import org.intellij.markdown.flavours.gfm.lexer._GFMLexer
+import org.intellij.markdown.lexer.GeneratedLexer
+import org.intellij.markdown.lexer.MarkdownLexer
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import org.intellij.markdown.parser.sequentialparsers.DelimiterParser
 import org.intellij.markdown.parser.sequentialparsers.EmphasisLikeParser
@@ -24,10 +29,12 @@ import org.intellij.markdown.parser.sequentialparsers.impl.ReferenceLinkParser
  * and `**12.1℃**左右` parse cleanly without mutating text or inserting zero-width spaces).
  */
 internal object RhoGfmFlavour : GFMFlavourDescriptor() {
+    override fun createInlinesLexer(): MarkdownLexer = MarkdownLexer(BacktickSafeGfmGeneratedLexer())
+
     override val sequentialParserManager: SequentialParserManager = object : SequentialParserManager() {
         override fun getParserSequence(): List<SequentialParser> = listOf(
-            AutolinkParser(listOf(MarkdownTokenTypes.AUTOLINK, GFMTokenTypes.GFM_AUTOLINK)),
             BacktickParser(),
+            AutolinkParser(listOf(MarkdownTokenTypes.AUTOLINK, GFMTokenTypes.GFM_AUTOLINK)),
             MathParser(),
             ImageParser(),
             InlineLinkParser(),
@@ -37,7 +44,67 @@ internal object RhoGfmFlavour : GFMFlavourDescriptor() {
     }
 }
 
-internal val RHO_MARKDOWN_PARSER = MarkdownParser(RhoGfmFlavour)
+/**
+ * Prevents `_GFMLexer` from greedily absorbing backticks or CJK/fullwidth punctuation into
+ * `GFM_AUTOLINK` tokens (e.g. `` `https://www.bilibili.com/video/BV号`： ``), restoring the
+ * real closing `` ` `` token so `BacktickParser` renders an inline code span cleanly.
+ */
+private class BacktickSafeGfmGeneratedLexer : GeneratedLexer {
+    private val delegate = _GFMLexer()
+    private var buffer: CharSequence = ""
+    private var bufferEnd: Int = 0
+    private var curStart: Int = 0
+    private var curEnd: Int = 0
+
+    override val tokenStart: Int
+        get() = curStart
+
+    override val tokenEnd: Int
+        get() = curEnd
+
+    override val state: Int
+        get() = delegate.state
+
+    override fun reset(buffer: CharSequence, start: Int, end: Int, initialState: Int) {
+        this.buffer = buffer
+        this.bufferEnd = end
+        curStart = start
+        curEnd = start
+        delegate.reset(buffer, start, end, initialState)
+    }
+
+    override fun advance(): IElementType? {
+        val type = delegate.advance() ?: return null
+        val start = delegate.tokenStart
+        val end = delegate.tokenEnd
+        if (type == GFMTokenTypes.GFM_AUTOLINK) {
+            var split = start
+            while (split < end && !isAutolinkStopChar(buffer[split])) {
+                split++
+            }
+            if (split in (start + 1) until end) {
+                // Trim the token at the first stop char and re-lex the remainder cleanly.
+                curStart = start
+                curEnd = split
+                delegate.reset(buffer, split, bufferEnd, 0)
+                return type
+            }
+        }
+        curStart = start
+        curEnd = end
+        return type
+    }
+
+    private fun isAutolinkStopChar(ch: Char): Boolean {
+        if (ch == '`') return true
+        val code = ch.code
+        return code in 0x3000..0x303F || // CJK symbols & punctuation (、。〈〉《》「」『』【】)
+            code in 0xFF01..0xFF65 || // Fullwidth/halfwidth CJK punctuation (！（），：；？)
+            code in 0x2010..0x2027 // Dashes, curly quotes (‘’“”), ellipsis (…)
+    }
+}
+
+internal val RHO_MARKDOWN_PARSER = MarkdownParser(RhoGfmFlavour, true, CancellationToken.NonCancellable)
 
 /**
  * CommonMark `*`/`_` delimiter parser extended with CJK flanking rules for `*` runs:

@@ -140,9 +140,10 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
+        try {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (_: Throwable) {
         }
         val displayName = extractTreeDirDisplayName(uri)
         onDefaultSaveDirChange(uri.toString(), displayName)
@@ -176,12 +177,10 @@ fun SettingsScreen(
             backupBusy = true
             try {
                 val res = onParseBackup(uri)
-                res.fold(
-                    onSuccess = { parsed -> pendingImportBackup = parsed },
-                    onFailure = { err ->
+                res.onSuccess { parsed -> pendingImportBackup = parsed }
+                    .onFailure { err ->
                         snackbarHostState.showSnackbar("解析备份失败：${err.message ?: "文件格式无效"}")
-                    },
-                )
+                    }
             } finally {
                 backupBusy = false
             }
@@ -207,41 +206,36 @@ fun SettingsScreen(
                 .padding(innerPadding),
         ) {
             ListItem(
-                headlineContent = { Text("配置提供商") },
                 supportingContent = { Text("已配置 $providerCount 个提供商") },
                 leadingContent = { Icon(Icons.Outlined.Hub, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenProviders),
-            )
+            ) { Text("配置提供商") }
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("工具") },
                 supportingContent = {
                     Text(ToolCategory.entries.joinToString("、") { it.label })
                 },
                 leadingContent = { Icon(Icons.Outlined.Build, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenWebTools),
-            )
+            ) { Text("工具") }
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("外观") },
                 supportingContent = { Text(themeLabel) },
                 leadingContent = { Icon(Icons.Outlined.Contrast, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable { showThemeDialog = true },
-            )
+            ) { Text("外观") }
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("代码保存位置") },
                 supportingContent = { Text("默认：$saveDirLabel") },
                 leadingContent = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable { showSaveDirDialog = true },
-            )
+            ) { Text("代码保存位置") }
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("数据备份与恢复") },
                 supportingContent = {
                     Text(
                         if (backupBusy) "正在处理备份文件…"
@@ -257,15 +251,14 @@ fun SettingsScreen(
                     }
                 },
                 modifier = Modifier.clickable(enabled = !backupBusy) { showBackupDialog = true },
-            )
+            ) { Text("数据备份与恢复") }
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("关于") },
                 supportingContent = { Text("Rho v0.1.0") },
                 leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenAbout),
-            )
+            ) { Text("关于") }
         }
     }
 

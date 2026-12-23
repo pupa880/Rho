@@ -1,5 +1,7 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
@@ -24,7 +27,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -37,12 +39,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.Conversation
@@ -54,6 +61,7 @@ internal data class ChatDrawerActions(
     val onOpenConversation: (String) -> Unit,
     val onRenameRequest: (Conversation) -> Unit,
     val onDeleteConversation: (String) -> Unit,
+    val onOpenUsageStats: () -> Unit,
     val onOpenSettings: () -> Unit,
 )
 
@@ -62,9 +70,29 @@ internal fun ChatDrawerSheetContent(
     conversations: List<Conversation>,
     activeConversationId: String?,
     streamingConversationIds: Set<String> = emptySet(),
+    isDrawerOpen: Boolean = false,
     actions: ChatDrawerActions,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    // Prevent ModalNavigationDrawer from auto-focusing the search field and popping the IME on open.
+    var allowSearchFocus by remember { mutableStateOf(false) }
+    var pendingSearchFocus by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isDrawerOpen) {
+        if (!isDrawerOpen) {
+            allowSearchFocus = false
+            pendingSearchFocus = false
+        }
+    }
+    LaunchedEffect(pendingSearchFocus) {
+        if (!pendingSearchFocus) return@LaunchedEffect
+        withFrameNanos { }
+        try {
+            searchFocusRequester.requestFocus()
+        } catch (_: Throwable) {
+        }
+        pendingSearchFocus = false
+    }
     ModalDrawerSheet(modifier = Modifier.widthIn(max = 310.dp)) {
         Column(
             modifier = Modifier
@@ -83,15 +111,34 @@ internal fun ChatDrawerSheetContent(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索会话…") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("搜索会话…") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(searchFocusRequester)
+                        .focusProperties { canFocus = allowSearchFocus },
+                )
+                if (!allowSearchFocus) {
+                    val tapInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clickable(
+                                interactionSource = tapInteraction,
+                                indication = null,
+                            ) {
+                                allowSearchFocus = true
+                                pendingSearchFocus = true
+                            },
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             FilledTonalButton(
                 onClick = actions.onNewConversation,
@@ -187,6 +234,20 @@ internal fun ChatDrawerSheetContent(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            Surface(
+                onClick = actions.onOpenUsageStats,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Outlined.BarChart, contentDescription = null)
+                    Text("用量与费用", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
             Surface(
                 onClick = actions.onOpenSettings,
                 shape = RoundedCornerShape(12.dp),

@@ -22,13 +22,16 @@ import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
+import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.RhoBackupData
 import app.rho.core.model.ThemeMode
+import app.rho.core.model.UsageEvent
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.BiliNavInfo
 import app.rho.core.protocol.DiscoveredModel
@@ -57,6 +60,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
+    val usageEvents: StateFlow<List<UsageEvent>> = repository.usageEvents
 
     private val _screenStack = MutableStateFlow<List<RhoScreen>>(
         listOf(
@@ -593,6 +597,28 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _draftEnabledTools.value = repository.settings.value.defaultEnabledTools
         _draftEnabledConnectors.value = repository.settings.value.defaultEnabledConnectors
         return summary
+    }
+
+    fun resolveModelPricing(provider: ProviderConfig, model: ModelConfig): ModelPricing? =
+        repository.resolveModelPricing(provider, model)
+
+    fun resolveWebProviderPricing(provider: WebProviderConfig): WebProviderPricing? =
+        repository.resolveWebProviderPricing(provider)
+
+    fun updateModelPricing(providerId: String, modelId: String, pricing: ModelPricing?) {
+        repository.updateModelPricing(providerId, modelId, pricing)
+    }
+
+    fun updateWebProviderPricing(webProviderId: String, pricing: WebProviderPricing?) {
+        repository.updateWebProviderPricing(webProviderId, pricing)
+    }
+
+    fun updateUsageDisplaySettings(convertToCny: Boolean, usdToCnyRate: Double) {
+        repository.updateUsageDisplaySettings(convertToCny, usdToCnyRate)
+    }
+
+    fun clearUsageLedger() {
+        repository.clearUsageLedger()
     }
 
     private fun encodeAttachmentToDataUrl(attachment: Attachment): String? {

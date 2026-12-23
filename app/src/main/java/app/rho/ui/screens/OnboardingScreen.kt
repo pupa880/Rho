@@ -25,7 +25,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -42,8 +45,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.rho.core.data.ModelTestResult
 import app.rho.core.model.BuiltInProviderPresets
@@ -73,7 +74,7 @@ fun OnboardingScreen(
     var name by remember { mutableStateOf("DeepSeek") }
     var protocol by remember { mutableStateOf(LlmProtocolType.OPENAI_CHAT) }
     var baseUrl by remember { mutableStateOf("https://api.deepseek.com") }
-    var apiKey by remember { mutableStateOf("") }
+    val apiKeyState = rememberTextFieldState("")
     var showApiKey by remember { mutableStateOf(false) }
     var manualModelId by remember { mutableStateOf("") }
     val pickedModels = remember { mutableStateListOf<ModelConfig>() }
@@ -87,7 +88,7 @@ fun OnboardingScreen(
         name = name.trim().ifEmpty { "自定义提供商" },
         protocol = protocol,
         baseUrl = baseUrl.trim(),
-        apiKey = apiKey.trim(),
+        apiKey = apiKeyState.text.toString().trim(),
         statefulResponses = protocol == LlmProtocolType.OPENAI_RESPONSES,
         models = pickedModels.toList(),
     )
@@ -166,11 +167,10 @@ fun OnboardingScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
+            OutlinedSecureTextField(
+                state = apiKeyState,
                 label = { Text("API Key（可留空）") },
-                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                textObfuscationMode = if (showApiKey) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
                 trailingIcon = {
                     IconButton(onClick = { showApiKey = !showApiKey }) {
                         Icon(
@@ -179,7 +179,6 @@ fun OnboardingScreen(
                         )
                     }
                 },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 

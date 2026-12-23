@@ -741,7 +741,7 @@ class BiliApiClient(
             builder.header("Cookie", cookie)
         }
         return httpClient.newCall(builder.build()).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body.string()
             if (!resp.isSuccessful) {
                 throw BiliApiException(resp.code, message = "B 站接口 HTTP ${resp.code}")
             }

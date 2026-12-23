@@ -436,7 +436,16 @@ internal class ChatStreamController(
                         }
                     }
 
-                    roundUsage?.let { usage = mergeUsage(usage, it) }
+                    roundUsage?.let {
+                        usage = mergeUsage(usage, it)
+                        repository.recordLlmUsage(
+                            conversationId = convId,
+                            conversationTitle = requestConv.title,
+                            provider = provider,
+                            model = model,
+                            usage = it,
+                        )
+                    }
 
                     val closedNow = System.currentTimeMillis()
                     if (currentBlocks.lastOrNull() is ContentBlock.ThinkingBlock) {
@@ -476,6 +485,8 @@ internal class ChatStreamController(
                             invocation = call,
                             enabledTools = enabledTools,
                             enabledConnectors = enabledConnectors,
+                            conversationId = convId,
+                            conversationTitle = requestConv.title,
                             onProgress = { progressText ->
                                 val now = System.currentTimeMillis()
                                 if (now - lastProgressFlushAtMs >= 200L) {

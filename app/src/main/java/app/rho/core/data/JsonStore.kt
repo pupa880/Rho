@@ -4,6 +4,7 @@ import app.rho.core.model.AppSettings
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.Conversation
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.UsageEvent
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.writeTextAtomically
 import kotlinx.serialization.KSerializer
@@ -23,12 +24,14 @@ class JsonStore(
     private val connectorsFile = File(baseDir, "connectors.json")
     private val conversationsFile = File(baseDir, "conversations.json")
     private val settingsFile = File(baseDir, "settings.json")
+    private val usageLedgerFile = File(baseDir, "usage_ledger.json")
 
     private val providersLock = Any()
     private val webProvidersLock = Any()
     private val connectorsLock = Any()
     private val conversationsLock = Any()
     private val settingsLock = Any()
+    private val usageLedgerLock = Any()
 
     fun loadProviders(): List<ProviderConfig> = synchronized(providersLock) {
         readJson(providersFile, ListSerializer(ProviderConfig.serializer()), emptyList())
@@ -68,6 +71,14 @@ class JsonStore(
 
     fun saveSettings(settings: AppSettings) = synchronized(settingsLock) {
         writeAtomic(settingsFile, AppSettings.serializer(), settings)
+    }
+
+    fun loadUsageLedger(): List<UsageEvent> = synchronized(usageLedgerLock) {
+        readJson(usageLedgerFile, ListSerializer(UsageEvent.serializer()), emptyList())
+    }
+
+    fun saveUsageLedger(events: List<UsageEvent>) = synchronized(usageLedgerLock) {
+        writeAtomic(usageLedgerFile, ListSerializer(UsageEvent.serializer()), events)
     }
 
     private fun <T> readJson(file: File, serializer: KSerializer<T>, default: T): T {

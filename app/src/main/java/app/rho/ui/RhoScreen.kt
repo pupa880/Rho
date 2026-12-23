@@ -7,6 +7,7 @@ sealed interface RhoScreen {
     data object Onboarding : RhoScreen
     data object Chat : RhoScreen
     data object Settings : RhoScreen
+    data object UsageStats : RhoScreen
     data object Providers : RhoScreen
     data class ProviderEditor(val editingProviderId: String?) : RhoScreen
     data object ToolsSettings : RhoScreen

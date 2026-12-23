@@ -4,6 +4,8 @@ import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.QuickJsConfig
+import app.rho.core.model.UsageEvent
+import app.rho.core.model.UsageEventKind
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.int
 import app.rho.core.model.str
@@ -37,6 +39,7 @@ internal class BuiltInToolExecutor(
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
         onProgress: ((String) -> Unit)? = null,
+        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
     ): ExecutedToolResult {
         val argsObj = CoreJson.parseObjectOrNull(invocation.arguments.ifBlank { "{}" })
             ?: JsonObject(emptyMap())
@@ -72,6 +75,7 @@ internal class BuiltInToolExecutor(
                 connectorContextFor = connectorContextFor,
                 quickJsConfig = quickJsConfig,
                 onProgress = onProgress,
+                onWebUsageRecorded = onWebUsageRecorded,
             )
         }
 
@@ -87,8 +91,8 @@ internal class BuiltInToolExecutor(
             )
 
         return when (toolId) {
-            BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent)
-            BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent)
+            BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
+            BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
             BuiltInToolId.RUN_JS -> error("Handled above")
         }
     }
@@ -103,6 +107,7 @@ internal class BuiltInToolExecutor(
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
         quickJsConfig: QuickJsConfig,
         onProgress: ((String) -> Unit)?,
+        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
         val code = argsObj.str("code").orEmpty()
         val timeoutSeconds = argsObj.int("timeout_seconds")
@@ -130,7 +135,9 @@ internal class BuiltInToolExecutor(
                         query = query,
                         count = count,
                         defaultUserAgent = defaultUserAgent,
-                    )
+                    ).onSuccess {
+                        onWebUsageRecorded?.invoke(UsageEventKind.WEB_SEARCH, provider, UsageEvent.SOURCE_RUN_JS)
+                    }
                 }
             },
             webFetchExecutor = activeWebProvider?.takeIf { webFetchEnabled }?.let { provider ->
@@ -139,7 +146,9 @@ internal class BuiltInToolExecutor(
                         config = provider,
                         targetUrl = url,
                         defaultUserAgent = defaultUserAgent,
-                    )
+                    ).onSuccess {
+                        onWebUsageRecorded?.invoke(UsageEventKind.WEB_FETCH, provider, UsageEvent.SOURCE_RUN_JS)
+                    }
                 }
             },
             enabledConnectors = enabledConnectors,
@@ -221,6 +230,7 @@ internal class BuiltInToolExecutor(
         active: WebProviderConfig,
         argsObj: JsonObject,
         defaultUserAgent: String,
+        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
         val query = argsObj.str("query")?.trim().orEmpty()
         val count = argsObj.int("count")
@@ -232,6 +242,7 @@ internal class BuiltInToolExecutor(
         )
         return res.fold(
             onSuccess = { resp ->
+                onWebUsageRecorded?.invoke(UsageEventKind.WEB_SEARCH, active, UsageEvent.SOURCE_CHAT)
                 val modelText = WebToolClient.formatSearchForModel(resp)
                 val uiText = if (resp.results.isEmpty()) {
                     "未找到相关结果"
@@ -262,6 +273,7 @@ internal class BuiltInToolExecutor(
         active: WebProviderConfig,
         argsObj: JsonObject,
         defaultUserAgent: String,
+        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
         val url = argsObj.str("url")?.trim().orEmpty()
         val res = webToolClient.fetch(
@@ -271,6 +283,7 @@ internal class BuiltInToolExecutor(
         )
         return res.fold(
             onSuccess = { resp ->
+                onWebUsageRecorded?.invoke(UsageEventKind.WEB_FETCH, active, UsageEvent.SOURCE_CHAT)
                 val modelText = WebToolClient.formatFetchForModel(resp)
                 val titleLine = resp.title.takeIf { it.isNotBlank() }?.let { "$it\n" }.orEmpty()
                 val preview = resp.content.trim().take(240).replace(WHITESPACE_RE, " ")

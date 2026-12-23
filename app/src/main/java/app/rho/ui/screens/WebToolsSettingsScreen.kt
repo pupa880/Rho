@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -48,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -66,8 +70,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BuiltInWebProviderPresets
@@ -137,11 +139,10 @@ fun ToolsSettingsScreen(
                             contentDescription = null,
                         )
                     },
-                    headlineContent = { Text(category.label) },
                     supportingContent = { Text(supporting) },
                     trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                     modifier = Modifier.clickable { onOpenCategory(category) },
-                )
+                ) { Text(category.label) }
                 HorizontalDivider()
             }
         }
@@ -188,7 +189,7 @@ fun WebToolsSettingsScreen(
             items(BuiltInWebProviderPresets.ALL, key = { it.kind.name }) { preset ->
                 val cfg = configByKind[preset.kind]
                 val isConfigured = cfg?.isConfigured == true
-                val isActive = isConfigured && cfg?.id == activeWebProviderId
+                val isActive = isConfigured && cfg.id == activeWebProviderId
                 val capsLabel = if (preset.supportsFetch) "搜索 · 抓取" else "仅搜索"
                 val statusLabel = when {
                     isActive -> "使用中"
@@ -198,9 +199,6 @@ fun WebToolsSettingsScreen(
                 ListItem(
                     leadingContent = {
                         WebProviderIcon(kind = preset.kind, size = 24.dp)
-                    },
-                    headlineContent = {
-                        Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     supportingContent = {
                         Text(
@@ -222,7 +220,9 @@ fun WebToolsSettingsScreen(
                         }
                     },
                     modifier = Modifier.clickable { onEditPreset(preset.kind) },
-                )
+                ) {
+                    Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 HorizontalDivider()
             }
         }
@@ -247,7 +247,8 @@ fun WebProviderEditorScreen(
         findMatchingLlmProviderForWebPreset(preset, llmProviders)
     }
 
-    var apiKey by remember(existing?.id) { mutableStateOf(existing?.apiKey.orEmpty()) }
+    val apiKeyState = rememberTextFieldState(existing?.apiKey.orEmpty())
+    val apiKeyText = apiKeyState.text.toString()
     var showApiKey by remember { mutableStateOf(false) }
     var baseUrl by remember(existing?.id) { mutableStateOf(existing?.baseUrl ?: preset.baseUrl) }
     var setActive by remember(existing?.id, isCurrentlyActive) {
@@ -275,7 +276,7 @@ fun WebProviderEditorScreen(
         kind = preset.kind,
         name = preset.name,
         baseUrl = baseUrl.trim().ifEmpty { preset.baseUrl },
-        apiKey = apiKey.trim(),
+        apiKey = apiKeyText.trim(),
         customHeaders = headers.filter { it.first.isNotBlank() }.associate { it.first.trim() to it.second.trim() },
         useDefaultUserAgent = useDefaultUa,
         searchCount = searchCount.coerceIn(1, 20),
@@ -355,12 +356,11 @@ fun WebProviderEditorScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
+            OutlinedSecureTextField(
+                state = apiKeyState,
                 label = { Text("API Key") },
                 placeholder = { Text("请输入 ${preset.name} API Key") },
-                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                textObfuscationMode = if (showApiKey) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
                 trailingIcon = {
                     IconButton(onClick = { showApiKey = !showApiKey }) {
                         Icon(
@@ -369,13 +369,12 @@ fun WebProviderEditorScreen(
                         )
                     }
                 },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             if (matchingLlm != null) {
                 AssistChip(
-                    onClick = { apiKey = matchingLlm.apiKey },
+                    onClick = { apiKeyState.setTextAndPlaceCursorAtEnd(matchingLlm.apiKey) },
                     leadingIcon = {
                         Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
@@ -386,7 +385,7 @@ fun WebProviderEditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = apiKey.isNotBlank()) { setActive = !setActive }
+                    .clickable(enabled = apiKeyText.isNotBlank()) { setActive = !setActive }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -394,14 +393,14 @@ fun WebProviderEditorScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("设为当前使用的提供商", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        text = if (apiKey.isBlank()) "填写 API Key 后可启用" else "启用后网络搜索与抓取将使用此提供商",
+                        text = if (apiKeyText.isBlank()) "填写 API Key 后可启用" else "启用后网络搜索与抓取将使用此提供商",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
-                    checked = setActive && apiKey.isNotBlank(),
-                    enabled = apiKey.isNotBlank(),
+                    checked = setActive && apiKeyText.isNotBlank(),
+                    enabled = apiKeyText.isNotBlank(),
                     onCheckedChange = { setActive = it },
                 )
             }
@@ -433,7 +432,7 @@ fun WebProviderEditorScreen(
                             )
                         }
                     },
-                    enabled = apiKey.isNotBlank() && !testingSearch && !testingFetch,
+                    enabled = apiKeyText.isNotBlank() && !testingSearch && !testingFetch,
                     modifier = Modifier.weight(1f),
                 ) {
                     if (testingSearch) {
@@ -468,7 +467,7 @@ fun WebProviderEditorScreen(
                                 )
                             }
                         },
-                        enabled = apiKey.isNotBlank() && !testingSearch && !testingFetch,
+                        enabled = apiKeyText.isNotBlank() && !testingSearch && !testingFetch,
                         modifier = Modifier.weight(1f),
                     ) {
                         if (testingFetch) {

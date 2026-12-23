@@ -444,7 +444,7 @@ class WebToolClient(
     private suspend fun executePost(request: Request): String {
         val call = httpClient.newCall(request)
         return ProtocolJson.executeCancellable(call) { response ->
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (!response.isSuccessful) {
                 val msg = ProtocolJson.extractErrorMessage(body, response.code, json)
                 error(msg)

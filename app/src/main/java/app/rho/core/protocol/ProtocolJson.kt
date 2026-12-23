@@ -66,7 +66,10 @@ internal object ProtocolJson {
     suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
         val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) {
-                runCatching { call.cancel() }
+                try {
+                    call.cancel()
+                } catch (_: Throwable) {
+                }
             }
         }
         return try {

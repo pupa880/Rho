@@ -362,7 +362,10 @@ class QuickJsRunner {
                 durationMs = durationMs,
             )
         } finally {
-            runCatching { quickJs.close() }
+            try {
+                quickJs.close()
+            } catch (_: Throwable) {
+            }
         }
     }
 

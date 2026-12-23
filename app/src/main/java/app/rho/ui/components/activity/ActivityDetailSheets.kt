@@ -33,9 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,7 +53,7 @@ internal fun ThinkingDetailBottomSheet(
     block: ContentBlock.ThinkingBlock,
     onDismiss: () -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val statusText = if (block.isStreaming) "思考中" else "已完成"
     val fullText = block.text.trim()
 
@@ -99,7 +99,7 @@ internal fun ThinkingDetailBottomSheet(
                     }
                 }
                 IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(fullText)) },
+                    onClick = { clipboard.copyPlainText(fullText) },
                     enabled = fullText.isNotEmpty(),
                 ) {
                     Icon(
@@ -145,7 +145,7 @@ internal fun ToolCallDetailBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val toolId = BuiltInToolId.fromApiName(tool.name)
     val icon = when (toolId) {
         BuiltInToolId.WEB_SEARCH -> Icons.Outlined.Search
@@ -234,7 +234,7 @@ internal fun ToolCallDetailBottomSheet(
                     }
                 }
                 IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(copyPayload)) },
+                    onClick = { clipboard.copyPlainText(copyPayload) },
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
@@ -337,7 +337,10 @@ internal fun ToolCallDetailBottomSheet(
                                                 ),
                                                 color = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.clickable {
-                                                    runCatching { uriHandler.openUri(trimmed) }
+                                                    try {
+                                                        uriHandler.openUri(trimmed)
+                                                    } catch (_: Throwable) {
+                                                    }
                                                 },
                                             )
                                         } else if (trimmed.isNotEmpty()) {

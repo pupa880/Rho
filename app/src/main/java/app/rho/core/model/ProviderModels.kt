@@ -121,6 +121,7 @@ data class ModelConfig(
     val displayName: String? = null,
     val capabilities: ModelCapabilities = ModelCapabilities(),
     val capabilitySource: CapabilitySource = CapabilitySource.MANUAL,
+    val pricing: ModelPricing? = null,
 ) {
     val effectiveName: String
         get() = displayName?.takeIf { it.isNotBlank() } ?: id

@@ -42,6 +42,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +59,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,8 +68,9 @@ import androidx.compose.ui.unit.sp
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.AttachmentThumbnailImage
+import app.rho.ui.components.QUOTE_PLACEHOLDER_CHAR
 import app.rho.ui.components.QuoteComposer
-import app.rho.ui.components.QuoteVisualTransformation
+import app.rho.ui.components.QuoteOutputTransformation
 import app.rho.ui.components.badgeLabel
 import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
@@ -90,20 +94,34 @@ internal fun ChatInputOverlay(
     val activeToolCount = capabilities.activeToolCount
     val isStreaming = capabilities.isStreaming
 
-    val inputValue = composerState.inputValue
+    val inputState = composerState.inputState
+    val inputText = inputState.text.toString()
     val composerQuotes = composerState.composerQuotes
     val editingMessage = composerState.editingMessage
     val selectedAttachments = composerState.selectedAttachments
     val showAttachmentPanel = composerState.showAttachmentPanel
 
-    val onInputValueChange: (TextFieldValue) -> Unit = { incoming ->
-        val reconciled = QuoteComposer.applyChange(
-            oldValue = composerState.inputValue,
-            newValue = incoming,
-            oldQuotes = composerState.composerQuotes,
-        )
-        composerState.inputValue = reconciled.value
-        composerState.composerQuotes = reconciled.quotes
+    val quoteInputTransformation = remember(composerState) {
+        InputTransformation {
+            val oldText = originalText.toString()
+            val newText = asCharSequence().toString()
+            if (oldText != newText) {
+                val reconciled = QuoteComposer.applyChange(
+                    oldValue = TextFieldValue(oldText),
+                    newValue = TextFieldValue(newText, selection),
+                    oldQuotes = composerState.composerQuotes,
+                )
+                if (reconciled.quotes != composerState.composerQuotes) {
+                    composerState.composerQuotes = reconciled.quotes
+                }
+                if (reconciled.value.text != newText) {
+                    replace(0, length, reconciled.value.text)
+                    val safeStart = reconciled.value.selection.start.coerceIn(0, length)
+                    val safeEnd = reconciled.value.selection.end.coerceIn(0, length)
+                    selection = TextRange(safeStart, safeEnd)
+                }
+            }
+        }
     }
     val onCancelEdit = composerState::cancelEdit
     val onRemoveAttachment: (String) -> Unit = { id ->
@@ -121,7 +139,7 @@ internal fun ChatInputOverlay(
             actions.onStopStreaming()
         } else {
             val blocks = QuoteComposer.toContentBlocks(
-                composerState.inputValue.text,
+                composerState.inputState.text.toString(),
                 composerState.composerQuotes,
             )
             val atts = composerState.selectedAttachments.toList()
@@ -136,14 +154,14 @@ internal fun ChatInputOverlay(
         }
     }
 
-    var inputLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val inputLayoutHolder = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
     var showEffortMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Transparent)
-            .imePadding()
+            .then(if (capabilities.applyImePadding) Modifier.imePadding() else Modifier)
             .navigationBarsPadding()
             .onSizeChanged { actions.onOverlayHeightChanged(it.height) },
     ) {
@@ -275,20 +293,24 @@ internal fun ChatInputOverlay(
 
                 val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
                 val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
-                val (transformedQuotePair, quoteVisualTransformation) = remember(
-                    inputValue.text,
-                    composerQuotes,
-                    quoteTextColor,
-                ) {
-                    val pair = QuoteComposer.buildTransformed(
-                        original = AnnotatedString(inputValue.text),
+                val quoteVisualSpans = remember(inputText, composerQuotes, quoteTextColor) {
+                    if (composerQuotes.isEmpty() || !inputText.contains(QUOTE_PLACEHOLDER_CHAR)) {
+                        emptyList()
+                    } else {
+                        QuoteComposer.buildTransformed(
+                            original = AnnotatedString(inputText),
+                            quotes = composerQuotes,
+                            quoteTextColor = quoteTextColor,
+                            quoteBackgroundColor = Color.Transparent,
+                        ).spans
+                    }
+                }
+                val quoteOutputTransformation = remember(composerQuotes, quoteTextColor) {
+                    QuoteOutputTransformation(
                         quotes = composerQuotes,
                         quoteTextColor = quoteTextColor,
-                        quoteBackgroundColor = Color.Transparent,
                     )
-                    pair to QuoteVisualTransformation(pair.first)
                 }
-                val quoteVisualSpans = transformedQuotePair.second
                 val baseBodyLarge = MaterialTheme.typography.bodyLarge
                 val inputTextColor = MaterialTheme.colorScheme.onSurface
                 val inputTextStyle = remember(baseBodyLarge, inputTextColor) {
@@ -304,12 +326,11 @@ internal fun ChatInputOverlay(
                 }
 
                 BasicTextField(
-                    value = inputValue,
-                    onValueChange = onInputValueChange,
-                    minLines = 1,
-                    maxLines = 4,
-                    visualTransformation = quoteVisualTransformation,
-                    onTextLayout = { inputLayoutResult = it },
+                    state = inputState,
+                    inputTransformation = quoteInputTransformation,
+                    outputTransformation = quoteOutputTransformation,
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
+                    onTextLayout = { getResult -> inputLayoutHolder[0] = getResult },
                     textStyle = inputTextStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     interactionSource = inputInteractionSource,
@@ -322,18 +343,18 @@ internal fun ChatInputOverlay(
                                 actions.onInputFocused()
                             }
                         },
-                    decorationBox = { innerTextField ->
+                    decorator = { innerTextField ->
                         Box(
                             contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .quoteHighlights(
-                                    layoutResultProvider = { inputLayoutResult },
+                                    layoutResultProvider = { inputLayoutHolder[0]?.invoke() },
                                     spans = quoteVisualSpans,
                                     backgroundColor = quoteBgColor,
                                 ),
                         ) {
-                            if (inputValue.text.isEmpty()) {
+                            if (inputText.isEmpty()) {
                                 Text(
                                     text = if (selectedPair == null) "先配置提供商和模型…" else "输入消息…",
                                     style = inputTextStyle,
@@ -470,7 +491,7 @@ internal fun ChatInputOverlay(
                         }
                     }
 
-                    val canSend = inputValue.text.isNotBlank() || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
+                    val canSend = inputText.isNotBlank() || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
                     val showStop = isStreaming && editingMessage == null
                     FilledIconButton(
                         onClick = onSendOrStop,

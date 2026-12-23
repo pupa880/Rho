@@ -49,7 +49,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -70,8 +73,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.data.ModelTestResult
@@ -108,7 +109,7 @@ fun ProviderEditorScreen(
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var protocol by remember(existing?.id) { mutableStateOf(existing?.protocol ?: LlmProtocolType.OPENAI_CHAT) }
     var baseUrl by remember(existing?.id) { mutableStateOf(existing?.baseUrl.orEmpty()) }
-    var apiKey by remember(existing?.id) { mutableStateOf(existing?.apiKey.orEmpty()) }
+    val apiKeyState = rememberTextFieldState(existing?.apiKey.orEmpty())
     var showApiKey by remember { mutableStateOf(false) }
     var useDefaultUa by remember(existing?.id) { mutableStateOf(existing?.useDefaultUserAgent ?: true) }
     var statefulResponses by remember(existing?.id) { mutableStateOf(existing?.statefulResponses ?: true) }
@@ -148,7 +149,7 @@ fun ProviderEditorScreen(
     val hasUnsavedChanges = name.trim() != initialName ||
         protocol != initialProtocol ||
         baseUrl.trim() != initialBaseUrl ||
-        apiKey.trim() != initialApiKey ||
+        apiKeyState.text.toString().trim() != initialApiKey ||
         useDefaultUa != initialUseDefaultUa ||
         statefulResponses != initialStatefulResponses ||
         enabled != initialEnabled ||
@@ -167,7 +168,7 @@ fun ProviderEditorScreen(
         name = name.trim().ifEmpty { "自定义提供商" },
         protocol = protocol,
         baseUrl = baseUrl.trim(),
-        apiKey = apiKey.trim(),
+        apiKey = apiKeyState.text.toString().trim(),
         customHeaders = currentHeadersMap,
         useDefaultUserAgent = useDefaultUa,
         enabled = enabled,
@@ -290,12 +291,10 @@ fun ProviderEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
+            OutlinedSecureTextField(
+                state = apiKeyState,
                 label = { Text("API Key（可留空）") },
-                singleLine = true,
-                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                textObfuscationMode = if (showApiKey) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
                 trailingIcon = {
                     IconButton(onClick = { showApiKey = !showApiKey }) {
                         Icon(

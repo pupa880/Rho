@@ -71,7 +71,7 @@ class OpenAiChatAdapter(
         try {
             return ProtocolJson.executeCancellable(call) { response ->
                 if (!response.isSuccessful) {
-                    val errorBody = response.body?.string().orEmpty()
+                    val errorBody = response.body.string()
                     if (response.code == 400 && errorBody.contains("stream_options", ignoreCase = true)) {
                         return@executeCancellable AttemptResult.RetryWithoutStreamOptions
                     }
@@ -85,10 +85,7 @@ class OpenAiChatAdapter(
                     return@executeCancellable AttemptResult.Done
                 }
 
-                val body = response.body ?: run {
-                    emitEvent(LlmStreamEvent.Error("响应体为空", response.code))
-                    return@executeCancellable AttemptResult.Done
-                }
+                val body = response.body
 
                 val toolIndexToId = mutableMapOf<Int, String>()
                 var finished = false

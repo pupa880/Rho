@@ -96,7 +96,7 @@ class ModelsFetcher(
             val request = Request.Builder().url(url).headers(headers).get().build()
             val call = httpClient.newCall(request)
             ProtocolJson.executeCancellable(call) { response ->
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 if (!response.isSuccessful) {
                     error("拉取模型失败（HTTP ${response.code}）：${body.take(200)}")
                 }

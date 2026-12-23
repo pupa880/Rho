@@ -98,12 +98,14 @@ class RhoStreamService : Service() {
                 putExtra(EXTRA_ACTIVE_COUNT, activeCount)
             }
             if (activeCount > 0) {
-                runCatching {
+                try {
                     ContextCompat.startForegroundService(appCtx, intent)
+                } catch (_: Throwable) {
                 }
             } else {
-                runCatching {
+                try {
                     appCtx.stopService(intent)
+                } catch (_: Throwable) {
                 }
             }
         }

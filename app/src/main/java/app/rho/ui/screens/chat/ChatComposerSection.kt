@@ -3,6 +3,7 @@ package app.rho.ui.screens.chat
 import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.content.FileProvider
 import app.rho.core.model.Attachment
@@ -26,7 +28,7 @@ import java.io.File
 
 @Stable
 internal class ChatComposerState {
-    var inputValue by mutableStateOf(TextFieldValue(""))
+    val inputState = TextFieldState("")
     var composerQuotes by mutableStateOf<List<ComposerQuote>>(emptyList())
     var editingMessage by mutableStateOf<ChatMessage?>(null)
     var savedDraftBeforeEdit: Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>? = null
@@ -35,9 +37,21 @@ internal class ChatComposerState {
 
     val isBlankIdle: Boolean
         get() = editingMessage == null &&
-            inputValue.text.isEmpty() &&
+            inputState.text.isEmpty() &&
             composerQuotes.isEmpty() &&
             selectedAttachments.isEmpty()
+
+    private fun currentValue(): TextFieldValue =
+        TextFieldValue(text = inputState.text.toString(), selection = inputState.selection)
+
+    private fun setValue(value: TextFieldValue) {
+        inputState.edit {
+            replace(0, length, value.text)
+            val safeStart = value.selection.start.coerceIn(0, length)
+            val safeEnd = value.selection.end.coerceIn(0, length)
+            selection = TextRange(safeStart, safeEnd)
+        }
+    }
 
     fun addAttachmentIfAbsent(att: Attachment) {
         if (selectedAttachments.none { it.uri == att.uri }) {
@@ -53,24 +67,24 @@ internal class ChatComposerState {
 
     fun insertQuote(quoted: String) {
         val inserted = QuoteComposer.insertQuote(
-            currentValue = inputValue,
+            currentValue = currentValue(),
             currentQuotes = composerQuotes,
             quotedText = quoted,
         )
-        inputValue = inserted.value
+        setValue(inserted.value)
         composerQuotes = inserted.quotes
     }
 
     fun startEditing(msg: ChatMessage) {
         if (editingMessage == null) {
             savedDraftBeforeEdit = Triple(
-                inputValue,
+                currentValue(),
                 composerQuotes,
                 selectedAttachments.toList(),
             )
         }
         val restored = QuoteComposer.fromContentBlocks(msg.blocks)
-        inputValue = restored.value
+        setValue(restored.value)
         composerQuotes = restored.quotes
         selectedAttachments.clear()
         selectedAttachments.addAll(msg.attachments)
@@ -88,12 +102,12 @@ internal class ChatComposerState {
         editingMessage = null
         savedDraftBeforeEdit = null
         if (prev != null) {
-            inputValue = prev.first
+            setValue(prev.first)
             composerQuotes = prev.second
             selectedAttachments.clear()
             selectedAttachments.addAll(prev.third)
         } else {
-            inputValue = TextFieldValue("")
+            setValue(TextFieldValue(""))
             composerQuotes = emptyList()
             selectedAttachments.clear()
         }
@@ -102,7 +116,7 @@ internal class ChatComposerState {
     fun resetDraft() {
         editingMessage = null
         savedDraftBeforeEdit = null
-        inputValue = TextFieldValue("")
+        setValue(TextFieldValue(""))
         composerQuotes = emptyList()
         selectedAttachments.clear()
         showAttachmentPanel = false
@@ -118,6 +132,7 @@ internal data class ChatInputCapabilities(
     val supportsTools: Boolean,
     val activeToolCount: Int,
     val isStreaming: Boolean,
+    val applyImePadding: Boolean = true,
 )
 
 @Immutable

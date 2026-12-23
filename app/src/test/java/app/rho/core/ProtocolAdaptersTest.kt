@@ -179,7 +179,7 @@ class ProtocolAdaptersTest {
     @Test
     fun openAiChatAdapter_stopsOnInStreamErrorWithoutCompleted() = runTest {
         withLocalServer(handler = { exchange ->
-            exchange.requestBody.bufferedReader().readText()
+            exchange.requestBody.close()
             val sse = buildString {
                 appendLine("""data: {"choices":[{"delta":{"content":"partial"}}]}""")
                 appendLine()
@@ -324,7 +324,7 @@ class ProtocolAdaptersTest {
         val secondChunkSentAt = AtomicLong(0)
 
         withLocalServer(handler = { exchange ->
-            exchange.requestBody.bufferedReader().readText()
+            exchange.requestBody.close()
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
             exchange.sendResponseHeaders(200, 0)
             exchange.responseBody.bufferedWriter().use { writer ->
@@ -426,7 +426,7 @@ class ProtocolAdaptersTest {
     @Test
     fun repository_testModel_returnsReplyPreviewAndFailureOnHttpError() = runTest {
         withLocalServer(handler = { exchange ->
-            exchange.requestBody.bufferedReader().readText()
+            exchange.requestBody.close()
             val auth = exchange.requestHeaders.getFirst("Authorization")
             if (auth == "Bearer bad-key") {
                 val err = """{"error":{"message":"Invalid API key"}}""".toByteArray()

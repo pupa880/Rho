@@ -360,6 +360,12 @@ data class AppSettings(
     val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
     /** Configurable sandbox limits for the QuickJS scripting tool (`run_js`). */
     val quickJsConfig: QuickJsConfig = QuickJsConfig(),
+    /** Whether existing conversations have been backfilled into the usage ledger once. */
+    val usageBackfilled: Boolean = false,
+    /** When true, displays a combined CNY estimate using [usageUsdToCnyRate]. */
+    val usageConvertToCny: Boolean = false,
+    /** Editable manual reference exchange rate used only when [usageConvertToCny] is enabled. */
+    val usageUsdToCnyRate: Double = 7.2,
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

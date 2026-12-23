@@ -42,7 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
@@ -385,7 +386,7 @@ internal fun AssistantFooterRow(
     onSwitchBranch: (String) -> Unit,
     onRegenerate: () -> Unit,
 ) {
-    val realClipboard = LocalClipboardManager.current
+    val realClipboard = LocalClipboard.current
     var showUsagePopup by remember(message.id) { mutableStateOf(false) }
 
     FlowRow(
@@ -437,7 +438,7 @@ internal fun AssistantFooterRow(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             IconButton(
-                onClick = { realClipboard.setText(AnnotatedString(message.plainText)) },
+                onClick = { realClipboard.copyPlainText(message.plainText) },
                 modifier = Modifier.size(30.dp),
             ) {
                 Icon(
@@ -681,7 +682,7 @@ internal fun UserBubbleItem(
                 } else {
                     val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
                     val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
-                    val (transformed, quoteVisualSpans) = remember(message.blocks, quoteTextColor) {
+                    val transformed = remember(message.blocks, quoteTextColor) {
                         val restored = QuoteComposer.fromContentBlocks(message.blocks)
                         QuoteComposer.buildTransformed(
                             original = AnnotatedString(restored.value.text),
@@ -700,7 +701,7 @@ internal fun UserBubbleItem(
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                             .quoteHighlights(
                                 layoutResultProvider = { bubbleLayoutResult },
-                                spans = quoteVisualSpans,
+                                spans = transformed.spans,
                                 backgroundColor = quoteBgColor,
                             ),
                     )

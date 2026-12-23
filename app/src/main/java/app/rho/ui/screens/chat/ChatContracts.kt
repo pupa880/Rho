@@ -63,6 +63,7 @@ data class ChatActions(
     val onRetryCurrentRound: (String) -> Unit = {},
     val onSwitchBranch: (String) -> Unit = {},
     val onStopStreaming: () -> Unit,
+    val onOpenUsageStats: () -> Unit = {},
     val onOpenSettings: () -> Unit,
     val onOpenProviders: () -> Unit,
     val onOpenWebToolsSettings: () -> Unit = {},

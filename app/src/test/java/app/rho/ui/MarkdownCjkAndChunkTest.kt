@@ -24,7 +24,7 @@ import org.junit.Test
 class MarkdownCjkAndChunkTest {
 
     private fun collectStrongTexts(markdown: String): List<String> {
-        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(markdown)
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(markdown as CharSequence)
         val out = ArrayList<String>()
         fun walk(node: ASTNode) {
             if (node.type == MarkdownElementTypes.STRONG) {
@@ -39,7 +39,7 @@ class MarkdownCjkAndChunkTest {
     }
 
     private fun collectEmphTexts(markdown: String): List<String> {
-        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(markdown)
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(markdown as CharSequence)
         val out = ArrayList<String>()
         fun walk(node: ASTNode) {
             if (node.type == MarkdownElementTypes.EMPH) {
@@ -89,10 +89,11 @@ class MarkdownCjkAndChunkTest {
             25. **加粗：**说明文字
             45. **中文“弯引号”与"直引号"**
         """.trimIndent()
-        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(sample)
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(sample as CharSequence)
         val settings = DefaultAnnotatorSettings(
             linkTextSpanStyle = TextLinkStyles(),
             codeSpanStyle = SpanStyle(),
+            highlightSpanStyle = SpanStyle(),
             referenceLinkHandler = ReferenceLinkHandlerImpl(),
             annotator = DefaultMarkdownAnnotator(
                 config = DefaultMarkdownAnnotatorConfig(),
@@ -206,12 +207,13 @@ class MarkdownCjkAndChunkTest {
         val settings = DefaultAnnotatorSettings(
             linkTextSpanStyle = TextLinkStyles(),
             codeSpanStyle = codeStyle,
+            highlightSpanStyle = SpanStyle(),
             referenceLinkHandler = ReferenceLinkHandlerImpl(),
             annotator = annotator,
         )
 
         fun renderParagraph(md: String) = buildAnnotatedString {
-            val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(md)
+            val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(md as CharSequence)
             val para = root.children.first { it.type == MarkdownElementTypes.PARAGRAPH }
             buildMarkdownAnnotatedString(content = md, node = para, annotatorSettings = settings)
         }
@@ -228,6 +230,20 @@ class MarkdownCjkAndChunkTest {
 
         val case3 = renderParagraph("`` `quoted` `` 结尾")
         assertEquals("`quoted` 结尾", case3.text)
+
+        val case4 = renderParagraph("链接在这里，格式都是 `https://www.bilibili.com/video/BV号`：")
+        assertEquals("链接在这里，格式都是 https://www.bilibili.com/video/BV号：", case4.text)
+        val spans4 = case4.spanStyles.filter { it.item.background == codeBg }
+        assertEquals(
+            listOf("https://www.bilibili.com/video/BV号"),
+            spans4.map { case4.text.substring(it.start, it.end) },
+        )
+        assertTrue(case4.getLinkAnnotations(0, case4.length).isEmpty())
+
+        val case5 = renderParagraph("看 https://example.com，继续")
+        assertEquals(1, case5.getLinkAnnotations(0, case5.length).size)
+        val link5 = case5.getLinkAnnotations(0, case5.length).single()
+        assertEquals("https://example.com", case5.text.substring(link5.start, link5.end))
         val spans3 = case3.spanStyles.filter { it.item.background == codeBg }
         assertEquals(listOf("`quoted`"), spans3.map { case3.text.substring(it.start, it.end) })
     }

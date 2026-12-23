@@ -1,23 +1,46 @@
 package app.rho.ui.components
 
+import android.content.ClipData
 import android.graphics.Rect as AndroidRect
+import android.os.SystemClock
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.platform.nativeClipboardManager
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.sp
 import app.rho.core.model.ContentBlock
@@ -44,6 +67,24 @@ data class QuoteVisualSpan(
 data class ComposerChangeResult(
     val value: TextFieldValue,
     val quotes: List<ComposerQuote>,
+)
+
+interface QuoteOffsetMapping {
+    fun originalToTransformed(offset: Int): Int
+    fun transformedToOriginal(offset: Int): Int
+
+    companion object {
+        val Identity: QuoteOffsetMapping = object : QuoteOffsetMapping {
+            override fun originalToTransformed(offset: Int): Int = offset
+            override fun transformedToOriginal(offset: Int): Int = offset
+        }
+    }
+}
+
+data class TransformedQuote(
+    val text: AnnotatedString,
+    val offsetMapping: QuoteOffsetMapping,
+    val spans: List<QuoteVisualSpan>,
 )
 
 object QuoteComposer {
@@ -238,17 +279,17 @@ object QuoteComposer {
     }
 
     /**
-     * Builds the transformed [AnnotatedString], exact [OffsetMapping], and visual pill spans.
+     * Builds the transformed [AnnotatedString], exact [QuoteOffsetMapping], and visual pill spans.
      */
     fun buildTransformed(
         original: AnnotatedString,
         quotes: List<ComposerQuote>,
         quoteTextColor: Color,
         quoteBackgroundColor: Color,
-    ): Pair<TransformedText, List<QuoteVisualSpan>> {
+    ): TransformedQuote {
         val raw = original.text
         if (quotes.isEmpty() || !raw.contains(QUOTE_PLACEHOLDER_CHAR)) {
-            return TransformedText(original, OffsetMapping.Identity) to emptyList()
+            return TransformedQuote(original, QuoteOffsetMapping.Identity, emptyList())
         }
 
         val origToTrans = IntArray(raw.length + 1)
@@ -300,7 +341,7 @@ object QuoteComposer {
         val origLen = raw.length
         val transToOrig = transToOrigList.toIntArray()
 
-        val mapping = object : OffsetMapping {
+        val mapping = object : QuoteOffsetMapping {
             override fun originalToTransformed(offset: Int): Int {
                 return origToTrans[offset.coerceIn(0, origLen)].coerceIn(0, transLen)
             }
@@ -309,57 +350,270 @@ object QuoteComposer {
                 return transToOrig[offset.coerceIn(0, transLen)].coerceIn(0, origLen)
             }
         }
-        return TransformedText(out, mapping) to spans
+        return TransformedQuote(out, mapping, spans)
     }
 }
 
-class QuoteVisualTransformation(
-    private val cachedResult: TransformedText,
-) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        return if (text.text.length == cachedResult.text.length && !text.text.contains(QUOTE_PLACEHOLDER_CHAR)) {
-            TransformedText(text, OffsetMapping.Identity)
-        } else {
-            cachedResult
+class QuoteOutputTransformation(
+    private val quotes: List<ComposerQuote>,
+    private val quoteTextColor: Color,
+) : OutputTransformation {
+    override fun TextFieldBuffer.transformOutput() {
+        if (quotes.isEmpty()) return
+        val raw = asCharSequence().toString()
+        if (!raw.contains(QUOTE_PLACEHOLDER_CHAR)) return
+
+        var quoteIdx = 0
+        var offsetDelta = 0
+        for (i in raw.indices) {
+            if (raw[i] != QUOTE_PLACEHOLDER_CHAR) continue
+            val q = quotes.getOrNull(quoteIdx)
+            val chip = QuoteComposer.formatChipText(q?.text.orEmpty())
+            val start = i + offsetDelta
+            replace(start, start + 1, chip)
+            val end = start + chip.length
+            addStyle(
+                SpanStyle(
+                    color = quoteTextColor,
+                    background = Color.Transparent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                start,
+                end,
+            )
+            offsetDelta += chip.length - 1
+            quoteIdx++
         }
     }
+}
+
+fun Clipboard.copyPlainText(text: String) {
+    var target: Clipboard = this
+    while (target is QuoteInterceptingClipboard) {
+        target = target.delegate
+    }
+    target.nativeClipboardManager.setPrimaryClip(ClipData.newPlainText(null, text))
 }
 
 /**
- * Intercepts Compose's clipboard write when the user taps「引用」so we extract the exact selected text
- * synchronously without overwriting the system clipboard.
+ * Intercepts Compose's clipboard write when the user taps「引用」so we extract the selected text
+ * without overwriting the system clipboard. Uses a short deadline window so both synchronous and
+ * coroutine-dispatched `setClipEntry` calls from Compose `SelectionContainer` are captured.
  */
-class QuoteInterceptingClipboardManager(
-    private val delegate: ClipboardManager,
+class QuoteInterceptingClipboard(
+    internal val delegate: Clipboard,
     private val onQuoteCaptured: (String) -> Unit,
-) : ClipboardManager {
-    private var captureNextWrite = false
+) : Clipboard {
+    private var capturePending = false
+    private var captureDeadlineMs = 0L
 
     fun captureVia(copyAction: (() -> Unit)?) {
         if (copyAction == null) return
-        captureNextWrite = true
-        try {
-            copyAction()
-        } finally {
-            captureNextWrite = false
-        }
+        capturePending = true
+        captureDeadlineMs = SystemClock.uptimeMillis() + CAPTURE_WINDOW_MS
+        copyAction()
     }
 
-    override fun setText(annotatedString: AnnotatedString) {
-        if (captureNextWrite) {
-            captureNextWrite = false
-            val text = QuoteComposer.trimQuoteText(annotatedString.text)
+    override suspend fun getClipEntry(): ClipEntry? = delegate.getClipEntry()
+
+    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+        if (capturePending && SystemClock.uptimeMillis() <= captureDeadlineMs) {
+            capturePending = false
+            val raw = clipEntry?.clipData
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+                .orEmpty()
+            val text = QuoteComposer.trimQuoteText(raw)
             if (text.isNotEmpty()) {
                 onQuoteCaptured(text)
             }
         } else {
-            delegate.setText(annotatedString)
+            capturePending = false
+            delegate.setClipEntry(clipEntry)
         }
     }
 
-    override fun getText(): AnnotatedString? = delegate.getText()
+    companion object {
+        private const val CAPTURE_WINDOW_MS = 350L
+    }
+}
 
-    override fun hasText(): Boolean = delegate.hasText()
+private class LayoutCoordinatesHolder(var value: LayoutCoordinates? = null)
+
+/**
+ * Provides a native floating ActionMode selection toolbar for Compose 1.13's `SelectionContainer`
+ * with a leading「引用」item right before「复制」. Does not rely on
+ * `LocalTextContextMenuToolbarProvider.current` being pre-populated above the screen.
+ */
+class QuoteTextContextMenuProvider(
+    private val view: View,
+    private val coordinatesProvider: () -> LayoutCoordinates?,
+    private val onQuoteAction: (onCopyRequested: (() -> Unit)?) -> Unit,
+) : TextContextMenuProvider {
+    private var activeActionMode: ActionMode? = null
+
+    fun hide() {
+        activeActionMode?.finish()
+        activeActionMode = null
+    }
+
+    override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+        hide()
+        suspendCancellableCoroutine<Unit> { continuation ->
+            var closed = false
+            var modeRef: ActionMode? = null
+            val session = object : TextContextMenuSession {
+                override fun close() {
+                    if (!closed) {
+                        closed = true
+                        modeRef?.finish()
+                        if (activeActionMode === modeRef) {
+                            activeActionMode = null
+                        }
+                        if (continuation.isActive) {
+                            continuation.resume(Unit)
+                        }
+                    }
+                }
+            }
+            val callback = object : ActionMode.Callback2() {
+                private var itemsById: Map<Int, TextContextMenuItem> = emptyMap()
+                private var copyItem: TextContextMenuItem? = null
+
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                    val data = dataProvider.data()
+                    val items = data.components.filterIsInstance<TextContextMenuItem>()
+                    val copy = items.firstOrNull { it.key == TextContextMenuKeys.CopyKey }
+                    copyItem = copy
+                    val map = LinkedHashMap<Int, TextContextMenuItem>()
+                    var order = 0
+                    if (copy != null) {
+                        menu.add(Menu.NONE, MENU_ID_QUOTE, order++, "引用")
+                            .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    }
+                    items.forEachIndexed { idx, item ->
+                        val id = MENU_ID_ITEM_BASE + idx
+                        map[id] = item
+                        val label = when (item.key) {
+                            TextContextMenuKeys.CopyKey -> "复制"
+                            TextContextMenuKeys.CutKey -> "剪切"
+                            TextContextMenuKeys.PasteKey -> "粘贴"
+                            TextContextMenuKeys.SelectAllKey -> "全选"
+                            else -> item.label
+                        }
+                        menu.add(Menu.NONE, id, order++, label)
+                            .setShowAsAction(
+                                if (item.key == TextContextMenuKeys.CopyKey ||
+                                    item.key == TextContextMenuKeys.CutKey ||
+                                    item.key == TextContextMenuKeys.PasteKey ||
+                                    item.key == TextContextMenuKeys.SelectAllKey
+                                ) {
+                                    MenuItem.SHOW_AS_ACTION_IF_ROOM
+                                } else {
+                                    MenuItem.SHOW_AS_ACTION_NEVER
+                                }
+                            )
+                    }
+                    itemsById = map
+                    return menu.size() > 0
+                }
+
+                override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+                override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                    if (item.itemId == MENU_ID_QUOTE) {
+                        val copy = copyItem ?: return false
+                        onQuoteAction { copy.onClick(session) }
+                        session.close()
+                        return true
+                    }
+                    val target = itemsById[item.itemId] ?: return false
+                    target.onClick(session)
+                    session.close()
+                    return true
+                }
+
+                override fun onDestroyActionMode(mode: ActionMode) {
+                    if (activeActionMode === mode) {
+                        activeActionMode = null
+                    }
+                    if (!closed) {
+                        closed = true
+                        if (continuation.isActive) {
+                            continuation.resume(Unit)
+                        }
+                    }
+                }
+
+                override fun onGetContentRect(mode: ActionMode, view: View, outRect: AndroidRect) {
+                    val coords = coordinatesProvider()
+                    if (coords != null && coords.isAttached) {
+                        val bounds = dataProvider.contentBounds(coords)
+                        val rootOffset = coords.positionInRoot()
+                        outRect.set(
+                            (bounds.left + rootOffset.x).roundToInt(),
+                            (bounds.top + rootOffset.y).roundToInt(),
+                            (bounds.right + rootOffset.x).roundToInt(),
+                            (bounds.bottom + rootOffset.y).roundToInt(),
+                        )
+                    } else {
+                        super.onGetContentRect(mode, view, outRect)
+                    }
+                }
+            }
+            val started = view.startActionMode(callback, ActionMode.TYPE_FLOATING)
+            modeRef = started
+            activeActionMode = started
+            if (started == null) {
+                session.close()
+            } else {
+                continuation.invokeOnCancellation {
+                    view.post { session.close() }
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val MENU_ID_QUOTE = 100
+        private const val MENU_ID_ITEM_BASE = 200
+    }
+}
+
+@Composable
+fun ProvideQuoteTextContextMenu(
+    interceptingClipboard: QuoteInterceptingClipboard,
+    modifier: Modifier = Modifier,
+    onHideReady: ((() -> Unit) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val view = LocalView.current
+    val coordsHolder = remember { LayoutCoordinatesHolder() }
+    val provider = remember(view, interceptingClipboard) {
+        QuoteTextContextMenuProvider(
+            view = view,
+            coordinatesProvider = { coordsHolder.value },
+            onQuoteAction = { onCopyRequested ->
+                interceptingClipboard.captureVia(onCopyRequested)
+            },
+        )
+    }
+    DisposableEffect(provider) {
+        onHideReady?.invoke { provider.hide() }
+        onDispose { provider.hide() }
+    }
+    Box(
+        modifier = modifier.onGloballyPositioned { coordsHolder.value = it },
+    ) {
+        CompositionLocalProvider(
+            LocalClipboard provides interceptingClipboard,
+            LocalTextContextMenuToolbarProvider provides provider,
+            content = content,
+        )
+    }
 }
 
 /**

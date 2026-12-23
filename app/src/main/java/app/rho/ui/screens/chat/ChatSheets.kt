@@ -483,7 +483,7 @@ private fun InternetToolsDetailContent(
                     }
                 } else {
                     Text(
-                        text = "当前提供商（${activeProvider?.name}）不支持网页抓取",
+                        text = "当前提供商（${activeProvider.name}）不支持网页抓取",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),

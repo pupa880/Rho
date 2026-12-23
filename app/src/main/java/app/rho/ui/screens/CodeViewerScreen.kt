@@ -52,7 +52,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.ProvideQuoteTextContextMenu
+import app.rho.ui.components.QuoteInterceptingClipboard
+import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
@@ -65,7 +68,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.rho.ui.components.QuoteInterceptingClipboardManager
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.SyntaxHighlighter
 import app.rho.ui.components.extractHtmlTitle
@@ -93,7 +95,7 @@ fun CodeViewerScreen(
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
-    val realClipboard = LocalClipboardManager.current
+    val realClipboard = LocalClipboard.current
     val view = LocalView.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -126,7 +128,7 @@ fun CodeViewerScreen(
     }
 
     val interceptingClipboard = remember(realClipboard, onQuoteText) {
-        QuoteInterceptingClipboardManager(realClipboard) { quoted ->
+        QuoteInterceptingClipboard(realClipboard) { quoted ->
             onQuoteText(quoted)
         }
     }
@@ -222,7 +224,7 @@ fun CodeViewerScreen(
                     }
                     IconButton(
                         onClick = {
-                            realClipboard.setText(AnnotatedString(code))
+                            realClipboard.copyPlainText(code)
                             copied = true
                         },
                     ) {
@@ -317,10 +319,10 @@ fun CodeViewerScreen(
                             .then(if (softWrap) Modifier else Modifier.horizontalScroll(hScroll))
                             .padding(start = 12.dp, end = 16.dp),
                     ) {
-                        CompositionLocalProvider(
-                            LocalClipboardManager provides interceptingClipboard,
-                            LocalTextToolbar provides quoteToolbar,
+                        ProvideQuoteTextContextMenu(
+                            interceptingClipboard = interceptingClipboard,
                         ) {
+                            CompositionLocalProvider(LocalTextToolbar provides quoteToolbar) {
                             SelectionContainer {
                                 Text(
                                     text = currentPrepared.highlighted,
@@ -337,6 +339,7 @@ fun CodeViewerScreen(
                                     },
                                     modifier = if (softWrap) Modifier.fillMaxWidth() else Modifier,
                                 )
+                            }
                             }
                         }
                     }

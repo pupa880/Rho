@@ -113,7 +113,8 @@ class QuoteComposerTest {
         )
 
         val raw = AnnotatedString(state.value.text)
-        val (transformed, spans) = QuoteComposer.buildTransformed(raw, state.quotes, Color.Black, Color.Gray)
+        val transformed = QuoteComposer.buildTransformed(raw, state.quotes, Color.Black, Color.Gray)
+        val spans = transformed.spans
         val mapping = transformed.offsetMapping
 
         assertEquals(2, spans.size)

@@ -429,7 +429,10 @@ private fun saveToTreeUri(
             stream.flush()
         }
     } catch (e: Throwable) {
-        runCatching { DocumentsContract.deleteDocument(resolver, targetUri) }
+        try {
+            DocumentsContract.deleteDocument(resolver, targetUri)
+        } catch (_: Throwable) {
+        }
         throw e
     }
 }

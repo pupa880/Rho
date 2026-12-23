@@ -56,7 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -286,7 +287,7 @@ internal fun CodeBlockCard(
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     var copied by remember { mutableStateOf(false) }
     var isBodyOverflowing by remember { mutableStateOf(false) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
@@ -361,7 +362,7 @@ internal fun CodeBlockCard(
                         }
                         IconButton(
                             onClick = {
-                                clipboard.setText(AnnotatedString(code))
+                                clipboard.copyPlainText(code)
                                 copied = true
                             },
                             modifier = Modifier.size(32.dp),
@@ -398,7 +399,7 @@ internal fun SvgCodeBlockCard(
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     var copied by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
@@ -512,7 +513,7 @@ internal fun SvgCodeBlockCard(
                         }
                         IconButton(
                             onClick = {
-                                clipboard.setText(AnnotatedString(code))
+                                clipboard.copyPlainText(code)
                                 copied = true
                             },
                             modifier = Modifier.size(32.dp),

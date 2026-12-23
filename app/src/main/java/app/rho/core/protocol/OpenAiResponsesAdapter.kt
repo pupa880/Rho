@@ -82,7 +82,7 @@ class OpenAiResponsesAdapter(
         try {
             return ProtocolJson.executeCancellable(call) { response ->
                 if (!response.isSuccessful) {
-                    val errorBody = response.body?.string().orEmpty()
+                    val errorBody = response.body.string()
                     val message = ProtocolJson.extractErrorMessage(errorBody, response.code, json)
                     if (allowFallback) {
                         return@executeCancellable StreamOutcome.ShouldFallback("HTTP ${response.code}: $message")
@@ -97,11 +97,7 @@ class OpenAiResponsesAdapter(
                     return@executeCancellable StreamOutcome.Finished
                 }
 
-                val body = response.body ?: run {
-                    if (allowFallback) return@executeCancellable StreamOutcome.ShouldFallback("响应体为空")
-                    emitEvent(LlmStreamEvent.Error("响应体为空", response.code))
-                    return@executeCancellable StreamOutcome.Finished
-                }
+                val body = response.body
 
                 val itemIdToCallId = mutableMapOf<String, String>()
                 var emittedVisibleContent = false

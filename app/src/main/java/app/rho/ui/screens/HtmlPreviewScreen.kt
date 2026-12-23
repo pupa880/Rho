@@ -50,8 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,7 +72,7 @@ fun HtmlPreviewScreen(
     defaultSaveDirName: String? = null,
     onBack: () -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -187,7 +187,7 @@ fun HtmlPreviewScreen(
                     }
                     IconButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(html))
+                            clipboard.copyPlainText(html)
                             copied = true
                         },
                     ) {

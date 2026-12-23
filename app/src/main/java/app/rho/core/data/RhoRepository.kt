@@ -13,12 +13,16 @@ import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
+import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.RhoBackupData
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolDefinition
+import app.rho.core.model.UsageEvent
+import app.rho.core.model.UsageEventKind
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.AttachmentDataUrlResolver
 import app.rho.core.protocol.BiliApiClient
@@ -96,6 +100,7 @@ class RhoRepository(
     private val connectorsSavePending = AtomicBoolean(false)
     private val conversationsSavePending = AtomicBoolean(false)
     private val settingsSavePending = AtomicBoolean(false)
+    private val usageLedgerSavePending = AtomicBoolean(false)
     private val standardHttpClient: OkHttpClient = LlmHttpClientFactory.createStandard(httpClient)
 
     val modelRegistry = ModelRegistry(
@@ -130,6 +135,13 @@ class RhoRepository(
 
     private val _settings = MutableStateFlow(store.loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _usageEvents = MutableStateFlow(store.loadUsageLedger())
+    val usageEvents: StateFlow<List<UsageEvent>> = _usageEvents.asStateFlow()
+
+    init {
+        backfillUsageIfNeeded()
+    }
 
     private fun adapterFor(protocol: LlmProtocolType): LlmProtocolAdapter = when (protocol) {
         LlmProtocolType.OPENAI_CHAT -> chatAdapter
@@ -246,6 +258,8 @@ class RhoRepository(
         invocation: ToolCallInvocation,
         enabledTools: Set<BuiltInToolId> = emptySet(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
+        conversationId: String? = null,
+        conversationTitle: String? = null,
         onProgress: ((String) -> Unit)? = null,
     ): ExecutedToolResult =
         toolExecutor.execute(
@@ -257,6 +271,15 @@ class RhoRepository(
             connectorContextFor = ::connectorContextFor,
             quickJsConfig = _settings.value.quickJsConfig,
             onProgress = onProgress,
+            onWebUsageRecorded = { kind, webProvider, source ->
+                recordWebUsage(
+                    kind = kind,
+                    provider = webProvider,
+                    conversationId = conversationId,
+                    conversationTitle = conversationTitle,
+                    source = source,
+                )
+            },
         )
 
     fun buildQuickJsSystemPrompt(
@@ -617,5 +640,114 @@ class RhoRepository(
             toolExchanges = options.toolExchanges,
         )
         return adapter.streamChat(request)
+    }
+
+    fun resolveModelPricing(provider: ProviderConfig, model: ModelConfig): ModelPricing? =
+        UsageLedgerSupport.resolveModelPricing(provider, model, modelRegistry)
+
+    fun resolveWebProviderPricing(provider: WebProviderConfig): WebProviderPricing? =
+        UsageLedgerSupport.resolveWebProviderPricing(provider)
+
+    fun recordLlmUsage(
+        conversationId: String?,
+        conversationTitle: String?,
+        provider: ProviderConfig,
+        model: ModelConfig,
+        usage: TokenUsage,
+        source: String = UsageEvent.SOURCE_CHAT,
+    ) {
+        val pricing = resolveModelPricing(provider, model)
+        val event = UsageLedgerSupport.buildLlmEvent(
+            conversationId = conversationId,
+            conversationTitle = conversationTitle,
+            provider = provider,
+            providerId = provider.id,
+            providerName = provider.name,
+            modelId = model.id,
+            usage = usage,
+            pricing = pricing,
+            source = source,
+        ) ?: return
+        appendUsageEvent(event)
+    }
+
+    fun recordWebUsage(
+        kind: UsageEventKind,
+        provider: WebProviderConfig,
+        conversationId: String?,
+        conversationTitle: String?,
+        source: String = UsageEvent.SOURCE_CHAT,
+    ) {
+        val event = UsageLedgerSupport.buildWebEvent(
+            kind = kind,
+            provider = provider,
+            conversationId = conversationId,
+            conversationTitle = conversationTitle,
+            source = source,
+        )
+        appendUsageEvent(event)
+    }
+
+    fun updateModelPricing(providerId: String, modelId: String, pricing: ModelPricing?) {
+        _providers.update { list ->
+            list.map { provider ->
+                if (provider.id != providerId) {
+                    provider
+                } else {
+                    provider.copy(
+                        models = provider.models.map { model ->
+                            if (model.id == modelId) model.copy(pricing = pricing) else model
+                        }
+                    )
+                }
+            }
+        }
+        schedulePersist(providersSavePending) { store.saveProviders(_providers.value) }
+    }
+
+    fun updateWebProviderPricing(webProviderId: String, pricing: WebProviderPricing?) {
+        _webProviders.update { list ->
+            list.map { wp ->
+                if (wp.id == webProviderId) wp.copy(pricing = pricing) else wp
+            }
+        }
+        schedulePersist(webProvidersSavePending) { store.saveWebProviders(_webProviders.value) }
+    }
+
+    fun updateUsageDisplaySettings(convertToCny: Boolean, usdToCnyRate: Double) {
+        val safeRate = usdToCnyRate.takeIf { it.isFinite() && it > 0.0 } ?: 7.2
+        _settings.update { it.copy(usageConvertToCny = convertToCny, usageUsdToCnyRate = safeRate) }
+        schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
+    }
+
+    fun clearUsageLedger() {
+        _usageEvents.value = emptyList()
+        schedulePersist(usageLedgerSavePending) { store.saveUsageLedger(_usageEvents.value) }
+    }
+
+    private fun appendUsageEvent(event: UsageEvent) {
+        _usageEvents.update { it + event }
+        schedulePersist(usageLedgerSavePending) { store.saveUsageLedger(_usageEvents.value) }
+    }
+
+    private fun backfillUsageIfNeeded() {
+        if (_settings.value.usageBackfilled) return
+        val existing = _usageEvents.value
+        val backfilled = if (existing.isEmpty() && _conversations.value.isNotEmpty()) {
+            UsageLedgerSupport.buildBackfillEvents(
+                conversations = _conversations.value,
+                providers = _providers.value,
+                activeWebProvider = activeWebProvider(),
+                modelRegistry = modelRegistry,
+            )
+        } else {
+            emptyList()
+        }
+        if (backfilled.isNotEmpty()) {
+            _usageEvents.value = backfilled
+            schedulePersist(usageLedgerSavePending) { store.saveUsageLedger(_usageEvents.value) }
+        }
+        _settings.update { it.copy(usageBackfilled = true) }
+        schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
     }
 }

@@ -1,8 +1,11 @@
 package app.rho.core.data
 
+import app.rho.core.model.CapabilitySource
 import app.rho.core.model.CoreJson
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
+import app.rho.core.model.ModelPricing
+import app.rho.core.model.UsageCurrency
 import app.rho.core.model.asArrayOrNull
 import app.rho.core.model.asObjectOrNull
 import app.rho.core.model.asPrimitiveOrNull
@@ -20,6 +23,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -30,12 +34,16 @@ private data class RegistryCacheFile(
     val updatedAt: Long = 0L,
     val entries: Map<String, ModelCapabilities> = emptyMap(),
     val providerEntries: Map<String, Map<String, ModelCapabilities>> = emptyMap(),
+    val pricingEntries: Map<String, ModelPricing> = emptyMap(),
+    val providerPricingEntries: Map<String, Map<String, ModelPricing>> = emptyMap(),
     val providerHosts: Map<String, String> = emptyMap(),
 )
 
 internal data class ParsedModelsDev(
     val entries: Map<String, ModelCapabilities>,
     val providerEntries: Map<String, Map<String, ModelCapabilities>>,
+    val pricingEntries: Map<String, ModelPricing> = emptyMap(),
+    val providerPricingEntries: Map<String, Map<String, ModelPricing>> = emptyMap(),
     val providerHosts: Map<String, String>,
 )
 
@@ -78,6 +86,27 @@ class ModelRegistry(
         return null
     }
 
+    fun lookupPricing(
+        modelId: String,
+        providerBaseUrl: String? = null,
+        providerName: String? = null,
+    ): ModelPricing? {
+        val candidates = normalizeCandidates(modelId)
+        val providerKey = resolveProviderKey(providerBaseUrl, providerName)
+        if (providerKey != null) {
+            val scoped = cache.providerPricingEntries[providerKey]
+            if (scoped != null) {
+                for (candidate in candidates) {
+                    scoped[candidate]?.let { return it }
+                }
+            }
+        }
+        for (candidate in candidates) {
+            cache.pricingEntries[candidate]?.let { return it }
+        }
+        return null
+    }
+
     suspend fun refreshFromModelsDev(
         url: String = MODELS_DEV_API_URL,
         userAgent: String? = null,
@@ -90,20 +119,27 @@ class ModelRegistry(
             }
             val call = client.newCall(reqBuilder.build())
             val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-                if (cause != null) runCatching { call.cancel() }
+                if (cause != null) {
+                    try {
+                        call.cancel()
+                    } catch (_: Throwable) {
+                    }
+                }
             }
             try {
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) {
                         error("拉取 models.dev 失败（HTTP ${resp.code}）")
                     }
-                    val raw = resp.body?.string().orEmpty()
+                    val raw = resp.body.string()
                     val parsed = parseModelsDevData(raw)
                     if (parsed.entries.isEmpty()) error("models.dev 返回内容为空或格式无法解析")
                     val updated = RegistryCacheFile(
                         updatedAt = System.currentTimeMillis(),
                         entries = parsed.entries,
                         providerEntries = parsed.providerEntries,
+                        pricingEntries = parsed.pricingEntries,
+                        providerPricingEntries = parsed.providerPricingEntries,
                         providerHosts = parsed.providerHosts,
                     )
                     synchronized(cacheLock) {
@@ -127,9 +163,11 @@ class ModelRegistry(
 
     internal fun parseModelsDevData(raw: String): ParsedModelsDev {
         val root = CoreJson.parseObjectOrNull(raw, json)
-            ?: return ParsedModelsDev(emptyMap(), emptyMap(), emptyMap())
+            ?: return ParsedModelsDev(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
         val globalEntries = LinkedHashMap<String, ModelCapabilities>()
         val providerEntries = LinkedHashMap<String, Map<String, ModelCapabilities>>()
+        val globalPricing = LinkedHashMap<String, ModelPricing>()
+        val providerPricing = LinkedHashMap<String, Map<String, ModelPricing>>()
         val providerHosts = LinkedHashMap<String, String>()
 
         // Populate canonical first-party providers first so global fallback prefers official specs.
@@ -152,37 +190,60 @@ class ModelRegistry(
 
             val modelsObj = providerObj["models"].asObjectOrNull() ?: continue
             val scoped = LinkedHashMap<String, ModelCapabilities>()
+            val scopedPricing = LinkedHashMap<String, ModelPricing>()
             for ((modelKey, modelValue) in modelsObj) {
                 val modelObj = modelValue.asObjectOrNull() ?: continue
                 val caps = parseSingleModel(modelObj) ?: continue
+                val pricing = parseModelPricing(modelObj)
 
                 val normalized = modelKey.lowercase().trim()
                 scoped.putIfAbsent(normalized, caps)
                 globalEntries.putIfAbsent(normalized, caps)
+                if (pricing != null) {
+                    scopedPricing.putIfAbsent(normalized, pricing)
+                    globalPricing.putIfAbsent(normalized, pricing)
+                }
 
                 val shortId = normalized.substringAfterLast('/')
                 if (shortId.isNotBlank()) {
                     scoped.putIfAbsent(shortId, caps)
                     globalEntries.putIfAbsent(shortId, caps)
+                    if (pricing != null) {
+                        scopedPricing.putIfAbsent(shortId, pricing)
+                        globalPricing.putIfAbsent(shortId, pricing)
+                    }
                 }
 
                 modelObj.str("id")?.lowercase()?.trim()?.let { explicitId ->
                     scoped.putIfAbsent(explicitId, caps)
                     globalEntries.putIfAbsent(explicitId, caps)
+                    if (pricing != null) {
+                        scopedPricing.putIfAbsent(explicitId, pricing)
+                        globalPricing.putIfAbsent(explicitId, pricing)
+                    }
                     val explicitShort = explicitId.substringAfterLast('/')
                     if (explicitShort.isNotBlank()) {
                         scoped.putIfAbsent(explicitShort, caps)
                         globalEntries.putIfAbsent(explicitShort, caps)
+                        if (pricing != null) {
+                            scopedPricing.putIfAbsent(explicitShort, pricing)
+                            globalPricing.putIfAbsent(explicitShort, pricing)
+                        }
                     }
                 }
             }
             if (scoped.isNotEmpty()) {
                 providerEntries[providerKey] = scoped
             }
+            if (scopedPricing.isNotEmpty()) {
+                providerPricing[providerKey] = scopedPricing
+            }
         }
         return ParsedModelsDev(
             entries = globalEntries,
             providerEntries = providerEntries,
+            pricingEntries = globalPricing,
+            providerPricingEntries = providerPricing,
             providerHosts = providerHosts,
         )
     }
@@ -215,6 +276,23 @@ class ModelRegistry(
         return runCatching {
             URI(withScheme).host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotBlank() }
         }.getOrNull()
+    }
+
+    private fun parseModelPricing(obj: JsonObject): ModelPricing? {
+        val costObj = obj["cost"].asObjectOrNull() ?: return null
+        val input = costObj["input"].asPrimitiveOrNull()?.doubleOrNull ?: return null
+        val output = costObj["output"].asPrimitiveOrNull()?.doubleOrNull ?: return null
+        val cacheRead = costObj["cache_read"].asPrimitiveOrNull()?.doubleOrNull
+        val cacheWrite = costObj["cache_write"].asPrimitiveOrNull()?.doubleOrNull
+        val pricing = ModelPricing(
+            inputPerMillion = input.coerceAtLeast(0.0),
+            outputPerMillion = output.coerceAtLeast(0.0),
+            cacheReadPerMillion = cacheRead?.coerceAtLeast(0.0),
+            cacheWritePerMillion = cacheWrite?.coerceAtLeast(0.0),
+            currency = UsageCurrency.USD,
+            source = CapabilitySource.REGISTRY,
+        )
+        return pricing.takeIf { it.hasAnyRate }
     }
 
     private fun parseSingleModel(obj: JsonObject): ModelCapabilities? {

@@ -57,6 +57,9 @@ import app.rho.ui.screens.SettingsUiState
 import app.rho.ui.screens.ToolsSettingsScreen
 import app.rho.ui.screens.WebProviderEditorScreen
 import app.rho.ui.screens.WebToolsSettingsScreen
+import app.rho.ui.screens.usage.UsageStatsActions
+import app.rho.ui.screens.usage.UsageStatsScreen
+import app.rho.ui.screens.usage.UsageStatsUiState
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.theme.RhoTheme
@@ -236,6 +239,7 @@ private fun ChatRootHost(viewModel: RhoViewModel) {
             onRetryCurrentRound = viewModel::retryCurrentRound,
             onSwitchBranch = viewModel::switchBranch,
             onStopStreaming = viewModel::stopStreaming,
+            onOpenUsageStats = { viewModel.navigateTo(RhoScreen.UsageStats) },
             onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
             onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
@@ -290,6 +294,37 @@ private fun OverlayScreenHost(
         RhoScreen.Onboarding,
         RhoScreen.Chat,
         -> Unit
+
+        RhoScreen.UsageStats -> {
+            val events by viewModel.usageEvents.collectAsState()
+            val conversations by viewModel.conversations.collectAsState()
+            val providers by viewModel.providers.collectAsState()
+            val webProviders by viewModel.webProviders.collectAsState()
+            val settings by viewModel.settings.collectAsState()
+            UsageStatsScreen(
+                state = UsageStatsUiState(
+                    events = events,
+                    conversations = conversations,
+                    providers = providers,
+                    webProviders = webProviders,
+                    convertToCny = settings.usageConvertToCny,
+                    usdToCnyRate = settings.usageUsdToCnyRate,
+                ),
+                actions = UsageStatsActions(
+                    resolveModelPricing = viewModel::resolveModelPricing,
+                    resolveWebPricing = viewModel::resolveWebProviderPricing,
+                    onSaveModelPricing = viewModel::updateModelPricing,
+                    onSaveWebPricing = viewModel::updateWebProviderPricing,
+                    onUpdateDisplaySettings = viewModel::updateUsageDisplaySettings,
+                    onClearHistory = viewModel::clearUsageLedger,
+                    onOpenConversation = { id ->
+                        viewModel.openConversation(id)
+                        viewModel.navigateBack()
+                    },
+                    onBack = { viewModel.navigateBack() },
+                ),
+            )
+        }
 
         RhoScreen.Settings -> {
             val settings by viewModel.settings.collectAsState()
