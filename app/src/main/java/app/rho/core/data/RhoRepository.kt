@@ -35,6 +35,11 @@ import app.rho.core.protocol.BiliQrLoginSession
 import app.rho.core.protocol.BiliQrPollResult
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.DiscoveredModel
+import app.rho.core.protocol.DoubanApiClient
+import app.rho.core.protocol.DoubanConnector
+import app.rho.core.protocol.DoubanCredential
+import app.rho.core.protocol.HupuApiClient
+import app.rho.core.protocol.HupuConnector
 import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmHttpClientFactory
 import app.rho.core.protocol.LlmProtocolAdapter
@@ -42,6 +47,7 @@ import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
+import app.rho.core.protocol.CurlRunner
 import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
@@ -130,9 +136,14 @@ class RhoRepository(
     private val biliAuthClient = BiliAuthClient(standardHttpClient)
     private val biliApiClient = BiliApiClient(standardHttpClient, authClient = biliAuthClient)
     private val biliConnector = BiliConnector(biliApiClient)
+    private val doubanApiClient = DoubanApiClient(standardHttpClient)
+    private val doubanConnector = DoubanConnector(doubanApiClient)
+    private val hupuApiClient = HupuApiClient(standardHttpClient)
+    private val hupuConnector = HupuConnector(hupuApiClient)
     private val biliRefreshMutex = Mutex()
-    val cliRouter = VirtualCliRouter(listOf(biliConnector))
-    private val toolExecutor = BuiltInToolExecutor(webToolClient, cliRouter)
+    private val curlRunner = CurlRunner(standardHttpClient)
+    val cliRouter = VirtualCliRouter(listOf(biliConnector, doubanConnector, hupuConnector))
+    private val toolExecutor = BuiltInToolExecutor(webToolClient, cliRouter, curlRunner = curlRunner)
     private val connectivityTester = ModelConnectivityTester()
 
     private val _providers = MutableStateFlow(store.loadProviders())
@@ -288,6 +299,7 @@ class RhoRepository(
             enabledConnectors = enabledConnectors,
             connectorContextFor = ::connectorContextFor,
             quickJsConfig = _settings.value.quickJsConfig,
+            curlConfig = _settings.value.curlConfig,
             onProgress = onProgress,
             onWebUsageRecorded = { kind, webProvider, source ->
                 recordWebUsage(
@@ -315,6 +327,7 @@ class RhoRepository(
             enabledConnectors = enabledConnectors,
             webSearchEnabled = webSearchEnabled,
             webFetchEnabled = webFetchEnabled,
+            curlEnabled = BuiltInToolId.CURL in enabledTools,
         )
     }
 
@@ -328,20 +341,16 @@ class RhoRepository(
         val cfg = _connectorConfigs.value[id] ?: ConnectorConfig(id = id)
         val perms = permissionsForConnector(id)
         val rawSecret = credentialStore.getSecret(id)
-        val hasSecret = if (id == ConnectorId.BILIBILI) {
-            BiliCredential.decode(rawSecret) != null
-        } else {
-            !rawSecret.isNullOrBlank()
-        }
+        val hasSecret = hasConnectorSecret(id, rawSecret)
         return ConnectorExecutionContext(
             isLoggedIn = cfg.isLoggedIn && hasSecret,
             grantedPermissions = cfg.effectivePermissions(perms),
             defaultUserAgent = _settings.value.defaultUserAgent,
             cookieProvider = {
-                if (id == ConnectorId.BILIBILI) {
-                    BiliCredential.decode(credentialStore.getSecret(id))?.cookie
-                } else {
-                    credentialStore.getSecret(id)
+                when (id) {
+                    ConnectorId.BILIBILI -> BiliCredential.decode(credentialStore.getSecret(id))?.cookie
+                    ConnectorId.DOUBAN -> DoubanCredential.decode(credentialStore.getSecret(id))?.accessToken
+                    ConnectorId.HUPU -> credentialStore.getSecret(id)
                 }
             },
             beforeExecute = if (id == ConnectorId.BILIBILI) {
@@ -371,6 +380,9 @@ class RhoRepository(
         val previewConnectors = if (connectorsEnabled) enabledConnectors else ConnectorId.entries.toSet()
         val connectorContent = buildConnectorSystemPrompt(previewConnectors).trim()
 
+        val curlEnabled = includeToolsPrompts && BuiltInToolId.CURL in enabledTools
+        val curlContent = CurlRunner.buildSystemPromptSection(_settings.value.curlConfig).trim()
+
         val quickJsEnabled = includeToolsPrompts && BuiltInToolId.RUN_JS in enabledTools
         val activeWeb = activeWebProvider()
         val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
@@ -382,6 +394,7 @@ class RhoRepository(
             enabledConnectors = enabledConnectors,
             webSearchEnabled = webSearchEnabled,
             webFetchEnabled = webFetchEnabled,
+            curlEnabled = BuiltInToolId.CURL in enabledTools,
         ).trim()
 
         val widgetEnabled = _settings.value.widgetVisualizationEnabled
@@ -391,6 +404,13 @@ class RhoRepository(
             .sortedBy { it.ordinal }
             .joinToString("、") { it.label }
         return listOf(
+            InjectedSystemPromptSection(
+                id = "curl",
+                title = "网络请求（curl）",
+                sourceHint = "如需移除，请在工具开关中关闭「网络请求 (curl)」",
+                enabled = curlEnabled && curlContent.isNotEmpty(),
+                content = curlContent,
+            ),
             InjectedSystemPromptSection(
                 id = "connectors",
                 title = if (connectorsEnabled) "连接器（$connectorNames）" else "连接器",
@@ -552,6 +572,38 @@ class RhoRepository(
         }
     }
 
+    suspend fun saveDoubanToken(accessToken: String, refreshToken: String? = null): Result<String> = runCatching {
+        val cleaned = accessToken.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+        require(cleaned.isNotEmpty() && cleaned.none { it.isWhitespace() }) { "Token 格式无效，请去除 Bearer 前缀与空白字符" }
+        val user = doubanApiClient.fetchMe(cleaned).getOrThrow()
+        val label = user.name.ifBlank { user.id.ifBlank { "豆瓣账号" } }
+        val cred = DoubanCredential(
+            accessToken = cleaned,
+            refreshToken = refreshToken?.trim()?.takeIf { it.isNotEmpty() },
+            userId = user.id.ifBlank { null },
+            userName = user.name.ifBlank { null },
+        )
+        val now = System.currentTimeMillis()
+        credentialStore.saveSecret(ConnectorId.DOUBAN, cred.encode())
+        updateConnectorConfig(ConnectorId.DOUBAN) { current ->
+            current.copy(isLoggedIn = true, accountLabel = label, updatedAt = now)
+        }
+        label
+    }
+
+    suspend fun saveHupuCookie(cookie: String): Result<String> = runCatching {
+        val cleaned = cookie.trim()
+        require(cleaned.isNotEmpty()) { "Cookie 不能为空" }
+        val user = hupuApiClient.fetchMyInfo(cleaned).getOrThrow()
+        val label = user.nickname.ifBlank { "puid ${user.puid}" }
+        val now = System.currentTimeMillis()
+        credentialStore.saveSecret(ConnectorId.HUPU, cleaned)
+        updateConnectorConfig(ConnectorId.HUPU) { current ->
+            current.copy(isLoggedIn = true, accountLabel = label, updatedAt = now)
+        }
+        label
+    }
+
     fun logoutConnector(id: ConnectorId) {
         credentialStore.clearSecret(id)
         updateConnectorConfig(id) { current ->
@@ -573,17 +625,19 @@ class RhoRepository(
         schedulePersist(connectorsSavePending) { store.saveConnectors(_connectorConfigs.value.values.toList()) }
     }
 
+    private fun hasConnectorSecret(id: ConnectorId, raw: String?): Boolean = when (id) {
+        ConnectorId.BILIBILI -> BiliCredential.decode(raw) != null
+        ConnectorId.DOUBAN -> DoubanCredential.decode(raw) != null
+        ConnectorId.HUPU -> !raw.isNullOrBlank()
+    }
+
     private fun loadNormalizedConnectorConfigs(): Map<ConnectorId, ConnectorConfig> {
         val loaded = store.loadConnectors().associateBy { it.id }
         val result = LinkedHashMap<ConnectorId, ConnectorConfig>()
         for (id in ConnectorId.entries) {
             val existing = loaded[id] ?: ConnectorConfig(id = id)
             val raw = credentialStore.getSecret(id)
-            val hasSecret = if (id == ConnectorId.BILIBILI) {
-                BiliCredential.decode(raw) != null
-            } else {
-                !raw.isNullOrBlank()
-            }
+            val hasSecret = hasConnectorSecret(id, raw)
             result[id] = if (existing.isLoggedIn && !hasSecret) {
                 existing.copy(isLoggedIn = false, accountLabel = null)
             } else {
@@ -770,6 +824,7 @@ class RhoRepository(
             onboardingCompleted = localSettings.onboardingCompleted || rawSettings.onboardingCompleted || nextProviders.isNotEmpty(),
             activeWebProviderId = resolvedActiveWebId,
             quickJsConfig = rawSettings.quickJsConfig.normalized(),
+            curlConfig = rawSettings.curlConfig.normalized(),
         )
 
         _providers.value = nextProviders

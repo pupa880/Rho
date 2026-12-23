@@ -32,11 +32,24 @@ data class QuickJsExecutionResult(
 
 data class QuickJsBridgeContext(
     val cliExecutor: (suspend (String) -> CliResult)? = null,
+    val curlExecutor: (suspend (String) -> CurlExecutionResult)? = null,
     val webSearchExecutor: (suspend (query: String, count: Int?) -> Result<WebSearchResponse>)? = null,
     val webFetchExecutor: (suspend (url: String) -> Result<WebFetchResponse>)? = null,
     val enabledConnectors: Set<ConnectorId> = emptySet(),
+    val curlEnabled: Boolean = false,
     val webSearchEnabled: Boolean = false,
     val webFetchEnabled: Boolean = false,
+)
+
+@Serializable
+private data class JsCurlResponseDto(
+    val ok: Boolean,
+    val output: String,
+    val statusCode: Int? = null,
+    val finalUrl: String? = null,
+    val contentType: String? = null,
+    val truncated: Boolean = false,
+    val errorCode: String? = null,
 )
 
 @Serializable
@@ -80,7 +93,7 @@ class QuickJsRunner {
         val trimmedCode = code.trim()
         if (trimmedCode.isEmpty()) {
             return@withContext QuickJsExecutionResult(
-                output = "ERR [INVALID_ARGS]: 脚本代码不能为空。",
+                output = "ERR [INVALID_ARGS]: Script code cannot be empty.",
                 isError = true,
             )
         }
@@ -132,7 +145,7 @@ class QuickJsRunner {
             val count = externalCallCounter.incrementAndGet()
             if (count > norm.maxExternalCalls) {
                 externalCallCounter.decrementAndGet()
-                return "已达到单次脚本最大外部调用次数上限（${norm.maxExternalCalls} 次）。"
+                return "Exceeded max external calls per script run (${norm.maxExternalCalls})."
             }
             if (norm.callIntervalMs > 0) {
                 throttleMutex.withLock {
@@ -180,7 +193,7 @@ class QuickJsRunner {
                 val command = args.getOrNull(0)?.toString()?.trim().orEmpty()
                 if (command.isEmpty()) {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsCliResponseDto(ok = false, output = "ERR [INVALID_ARGS]: 命令不能为空。", errorCode = "INVALID_ARGS")
+                        JsCliResponseDto(ok = false, output = "ERR [INVALID_ARGS]: Command cannot be empty.", errorCode = "INVALID_ARGS")
                     )
                 }
                 val executor = bridge.cliExecutor
@@ -188,7 +201,7 @@ class QuickJsRunner {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
                         JsCliResponseDto(
                             ok = false,
-                            output = "ERR [PERMISSION_DENIED]: 当前会话未启用任何虚拟 CLI 连接器。",
+                            output = "ERR [PERMISSION_DENIED]: No virtual CLI connectors are enabled in this conversation.",
                             errorCode = "PERMISSION_DENIED",
                         )
                     )
@@ -209,6 +222,50 @@ class QuickJsRunner {
                 )
             }
 
+            quickJs.asyncFunction("__rho_curl") { args ->
+                val command = args.getOrNull(0)?.toString()?.trim().orEmpty()
+                if (!bridge.curlEnabled || bridge.curlExecutor == null) {
+                    return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsCurlResponseDto(
+                            ok = false,
+                            output = "ERR [PERMISSION_DENIED]: Network request tool (curl) is not enabled in this conversation.",
+                            errorCode = "PERMISSION_DENIED",
+                        )
+                    )
+                }
+                if (command.isEmpty()) {
+                    return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsCurlResponseDto(
+                            ok = false,
+                            output = "ERR [INVALID_ARGS]: curl command cannot be empty.",
+                            errorCode = "INVALID_ARGS",
+                        )
+                    )
+                }
+                val quotaErr = acquireExternalSlot("curl ${command.take(40)}")
+                if (quotaErr != null) {
+                    return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsCurlResponseDto(
+                            ok = false,
+                            output = "ERR [QUOTA_EXCEEDED]: $quotaErr",
+                            errorCode = "QUOTA_EXCEEDED",
+                        )
+                    )
+                }
+                val result = bridge.curlExecutor.invoke(command)
+                BRIDGE_JSON.encodeToString(
+                    JsCurlResponseDto(
+                        ok = !result.isError,
+                        output = result.output,
+                        statusCode = result.statusCode,
+                        finalUrl = result.finalUrl,
+                        contentType = result.contentType,
+                        truncated = result.truncated,
+                        errorCode = result.errorCode,
+                    )
+                )
+            }
+
             quickJs.asyncFunction("__rho_web_search") { args ->
                 val query = args.getOrNull(0)?.toString()?.trim().orEmpty()
                 val countRaw = (args.getOrNull(1) as? Number)?.toInt()
@@ -217,13 +274,13 @@ class QuickJsRunner {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
                         JsWebSearchResponseDto(
                             ok = false,
-                            error = "ERR [PERMISSION_DENIED]: 当前会话未启用网络搜索或未配置可用搜索提供商。",
+                            error = "ERR [PERMISSION_DENIED]: Web search is not enabled or no search provider is configured.",
                         )
                     )
                 }
                 if (query.isEmpty()) {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebSearchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: 搜索关键词不能为空。")
+                        JsWebSearchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: Search query cannot be empty.")
                     )
                 }
                 val quotaErr = acquireExternalSlot("web_search ${query.take(30)}")
@@ -239,7 +296,7 @@ class QuickJsRunner {
                     },
                     onFailure = { err ->
                         BRIDGE_JSON.encodeToString(
-                            JsWebSearchResponseDto(ok = false, error = err.message ?: "搜索失败")
+                            JsWebSearchResponseDto(ok = false, error = "ERR [SEARCH_FAILED]: ${err.message ?: "Web search failed"}")
                         )
                     },
                 )
@@ -251,13 +308,13 @@ class QuickJsRunner {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
                         JsWebFetchResponseDto(
                             ok = false,
-                            error = "ERR [PERMISSION_DENIED]: 当前会话未启用网页抓取或当前提供商不支持网页抓取。",
+                            error = "ERR [PERMISSION_DENIED]: Web fetch is not enabled or not supported by the active provider.",
                         )
                     )
                 }
                 if (url.isEmpty()) {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebFetchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: URL 不能为空。")
+                        JsWebFetchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: URL cannot be empty.")
                     )
                 }
                 val quotaErr = acquireExternalSlot("web_fetch ${url.removePrefix("https://").removePrefix("http://").take(36)}")
@@ -273,7 +330,7 @@ class QuickJsRunner {
                     },
                     onFailure = { err ->
                         BRIDGE_JSON.encodeToString(
-                            JsWebFetchResponseDto(ok = false, error = err.message ?: "抓取失败")
+                            JsWebFetchResponseDto(ok = false, error = "ERR [FETCH_FAILED]: ${err.message ?: "Web fetch failed"}")
                         )
                     },
                 )
@@ -294,7 +351,7 @@ class QuickJsRunner {
             if (err != null) {
                 val combined = buildString {
                     if (logs.isNotBlank()) {
-                        appendLine("输出日志：")
+                        appendLine("Logs:")
                         appendLine(logs)
                         appendLine()
                     }
@@ -327,13 +384,13 @@ class QuickJsRunner {
             val calls = externalCallCounter.get()
             val partial = synchronized(logLock) { logBuffer.toString() }
             val msg = buildString {
-                append("ERR [TIMEOUT]: 脚本执行超过 ${effectiveTimeoutSec} 秒已超时（已执行 $calls 次外部调用）。")
+                append("ERR [TIMEOUT]: Script execution timed out after ${effectiveTimeoutSec}s ($calls external call(s) completed).")
                 if (effectiveTimeoutSec < norm.maxTimeoutSeconds) {
-                    append("如需更长时间，可传入更大的 timeout_seconds（最高 ${norm.maxTimeoutSeconds}）。")
+                    append(" Pass a larger timeout_seconds (up to ${norm.maxTimeoutSeconds}) if needed.")
                 }
                 if (partial.isNotBlank()) {
                     appendLine()
-                    appendLine("超时前输出：")
+                    appendLine("Output before timeout:")
                     append(partial.take(4000))
                 }
             }
@@ -348,7 +405,7 @@ class QuickJsRunner {
         } catch (qje: QuickJsException) {
             val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
             QuickJsExecutionResult(
-                output = "ERR [JS_ERROR]: ${qje.message ?: "脚本执行失败"}",
+                output = "ERR [JS_ERROR]: ${qje.message ?: "Script execution failed"}",
                 isError = true,
                 externalCalls = externalCallCounter.get(),
                 durationMs = durationMs,
@@ -394,10 +451,10 @@ class QuickJsRunner {
             }
         }
         if (sb.isEmpty()) {
-            return "（脚本执行完成，无输出。提示：请使用 console.log(...) 或 return 返回结果）"
+            return "(Script finished with no output. Use console.log(...) or return a value.)"
         }
         if (truncated) {
-            sb.append("\n[输出已截断，达到上限 ${maxKb} KB]")
+            sb.append("\n[Output truncated at limit ${maxKb} KB]")
         }
         return sb.toString()
     }
@@ -441,6 +498,10 @@ async function cliJson(command) {
     return { ok: false, data: null, output: res.output, errorCode: "INVALID_JSON" };
   }
 }
+async function curl(command) {
+  const raw = await __rho_curl(String(command ?? ""));
+  return JSON.parse(raw);
+}
 async function web_search(query, count) {
   const raw = await __rho_web_search(String(query ?? ""), count == null ? -1 : Number(count));
   return JSON.parse(raw);
@@ -470,6 +531,7 @@ async function web_fetch(url) {
             enabledConnectors: Set<ConnectorId>,
             webSearchEnabled: Boolean,
             webFetchEnabled: Boolean,
+            curlEnabled: Boolean = false,
         ): String {
             val norm = config.normalized()
             val bridgedApiLines = buildList {
@@ -479,6 +541,9 @@ async function web_fetch(url) {
                         .joinToString(", ") { "`${it.commandName}`" }
                     add("- `await cli(command)` -> `{ ok, output, errorCode }`: invoke an enabled virtual CLI connector ($cliSummary). Append `--json` when available for structured output.")
                     add("- `await cliJson(command)` -> `{ ok, data, output, errorCode }`: invoke an enabled virtual CLI connector and auto-parse JSON output into `data`.")
+                }
+                if (curlEnabled) {
+                    add("- `await curl(command)` -> `{ ok, output, statusCode, finalUrl, contentType, truncated, errorCode }`: run a virtual `curl` HTTP/HTTPS request (redirects require `-L`).")
                 }
                 if (webSearchEnabled) {
                     add("- `await web_search(query, count?)` -> `{ ok, data: { query, results: [{ title, url, snippet, content, publishedAt, siteName }] }, error }`: run a web search.")

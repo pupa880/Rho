@@ -69,6 +69,7 @@ data class ChatActions(
     val onOpenWebToolsSettings: () -> Unit = {},
     val onOpenConnectorsSettings: () -> Unit = {},
     val onOpenQuickJsSettings: () -> Unit = {},
+    val onOpenCurlSettings: () -> Unit = {},
     val onPreviewHtml: (html: String, title: String) -> Unit,
     val onOpenHtmlCode: (html: String, title: String) -> Unit = { html, title -> onPreviewHtml(html, title) },
     val onPreviewWidget: (code: String, title: String) -> Unit = { code, title -> onPreviewHtml(code, title) },

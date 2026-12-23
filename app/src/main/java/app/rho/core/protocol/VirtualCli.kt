@@ -150,10 +150,10 @@ object CliArgvTokenizer {
         }
 
         if (escaping) {
-            return Result.failure(IllegalArgumentException("命令末尾存在未闭合的反斜杠转义"))
+            return Result.failure(IllegalArgumentException("Unclosed trailing backslash escape in command"))
         }
         if (inSingleQuote || inDoubleQuote) {
-            return Result.failure(IllegalArgumentException("命令中存在未闭合的引号"))
+            return Result.failure(IllegalArgumentException("Unclosed quote in command"))
         }
         if (tokenStarted) {
             tokens.add(current.toString())
@@ -179,7 +179,7 @@ data class ParsedCliArgs(
     fun intFlag(vararg names: String, default: Int, min: Int = Int.MIN_VALUE, max: Int = Int.MAX_VALUE): Result<Int> {
         val raw = stringFlag(*names) ?: return Result.success(default)
         val parsed = raw.toIntOrNull()
-            ?: return Result.failure(IllegalArgumentException("参数 --${names.first()} 需要整数，实际为 \"$raw\""))
+            ?: return Result.failure(IllegalArgumentException("Flag --${names.first()} expects an integer, got \"$raw\""))
         return Result.success(parsed.coerceIn(min, max))
     }
 
@@ -230,7 +230,7 @@ data class ParsedCliArgs(
                                 bools.add(key)
                             }
                         } else {
-                            return Result.failure(IllegalArgumentException("未知参数: --$key"))
+                            return Result.failure(IllegalArgumentException("Unknown flag: --$key"))
                         }
                     } else {
                         val key = body.lowercase()
@@ -238,11 +238,11 @@ data class ParsedCliArgs(
                             key in booleanFlags -> bools.add(key)
                             key in valueFlags -> {
                                 val next = args.getOrNull(i + 1)
-                                    ?: return Result.failure(IllegalArgumentException("参数 --$key 缺少取值"))
+                                    ?: return Result.failure(IllegalArgumentException("Flag --$key is missing a value"))
                                 values[key] = next
                                 i++
                             }
-                            else -> return Result.failure(IllegalArgumentException("未知参数: --$key"))
+                            else -> return Result.failure(IllegalArgumentException("Unknown flag: --$key"))
                         }
                     }
                     i++
@@ -261,7 +261,7 @@ data class ParsedCliArgs(
                     } else if (canonical in booleanFlags) {
                         bools.add(canonical)
                     } else {
-                        return Result.failure(IllegalArgumentException("未知短参数: -$shortKey"))
+                        return Result.failure(IllegalArgumentException("Unknown short flag: -$shortKey"))
                     }
                     i++
                     continue
@@ -272,11 +272,11 @@ data class ParsedCliArgs(
                     mapped in booleanFlags -> bools.add(mapped)
                     mapped in valueFlags -> {
                         val next = args.getOrNull(i + 1)
-                            ?: return Result.failure(IllegalArgumentException("参数 -$body 缺少取值"))
+                            ?: return Result.failure(IllegalArgumentException("Flag -$body is missing a value"))
                         values[mapped] = next
                         i++
                     }
-                    else -> return Result.failure(IllegalArgumentException("未知短参数: -$body"))
+                    else -> return Result.failure(IllegalArgumentException("Unknown short flag: -$body"))
                 }
                 i++
             }
@@ -307,15 +307,15 @@ class VirtualCliRouter(
         if (trimmed.isEmpty()) {
             return CliResult.error(
                 CliErrorCode.INVALID_ARGS,
-                "命令不能为空。\n${formatGlobalHelp(enabledConnectors, contextFor)}",
+                "Command cannot be empty.\n${formatGlobalHelp(enabledConnectors, contextFor)}",
             )
         }
 
         val tokens = CliArgvTokenizer.tokenize(trimmed).getOrElse { err ->
-            return CliResult.error(CliErrorCode.INVALID_ARGS, err.message ?: "命令语法错误")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, err.message ?: "Invalid command syntax")
         }
         if (tokens.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "命令不能为空。")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Command cannot be empty.")
         }
 
         val head = tokens.first().lowercase()
@@ -326,13 +326,13 @@ class VirtualCliRouter(
         val connector = connectorByName[head]
             ?: return CliResult.error(
                 CliErrorCode.UNKNOWN_COMMAND,
-                "未知连接器命令 \"$head\"。\n${formatGlobalHelp(enabledConnectors, contextFor)}",
+                "Unknown connector command \"$head\".\n${formatGlobalHelp(enabledConnectors, contextFor)}",
             )
 
         if (connector.id !in enabledConnectors) {
             return CliResult.error(
                 CliErrorCode.PERMISSION_DENIED,
-                "连接器「${connector.displayName}」(${connector.commandName}) 未在当前会话启用。请提示用户在工具面板中开启。",
+                "Connector \"${connector.commandName}\" is not enabled in this conversation. Ask the user to enable it in the Tools panel.",
             )
         }
 
@@ -363,16 +363,16 @@ class VirtualCliRouter(
     ): String {
         val active = enabledConnectors.mapNotNull { connectorById[it] }
         if (active.isEmpty()) {
-            return "当前会话未启用任何连接器。"
+            return "No connectors are enabled in this conversation."
         }
         return buildString {
-            appendLine("当前会话已启用的连接器：")
+            appendLine("Enabled connectors in this conversation:")
             for (connector in active) {
                 val ctx = contextFor(connector.id)
-                val authLabel = if (ctx.isLoggedIn) "已登录" else "未登录"
-                appendLine("  ${connector.commandName} — ${connector.displayName} [$authLabel]")
+                val authLabel = if (ctx.isLoggedIn) "signed in" else "signed out"
+                appendLine("  ${connector.commandName} — ${connector.id.name.lowercase()} [$authLabel]")
             }
-            append("查看某连接器用法：<命令> -h")
+            append("Run `<command> -h` for usage.")
         }
     }
 }

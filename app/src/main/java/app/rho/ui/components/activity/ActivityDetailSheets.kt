@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -150,6 +151,7 @@ internal fun ToolCallDetailBottomSheet(
     val icon = when (toolId) {
         BuiltInToolId.WEB_SEARCH -> Icons.Outlined.Search
         BuiltInToolId.WEB_FETCH -> Icons.Outlined.Language
+        BuiltInToolId.CURL -> Icons.Outlined.Terminal
         BuiltInToolId.RUN_JS -> Icons.Outlined.Code
         null -> Icons.Outlined.Build
     }
@@ -163,16 +165,22 @@ internal fun ToolCallDetailBottomSheet(
     val jsCode = remember(toolId, parsedArgs) {
         if (toolId == BuiltInToolId.RUN_JS) parsedArgs?.str("code") else null
     }
+    val curlCommand = remember(toolId, parsedArgs) {
+        if (toolId == BuiltInToolId.CURL) parsedArgs?.str("command") else null
+    }
     val jsTimeoutSec = remember(toolId, parsedArgs) {
         if (toolId == BuiltInToolId.RUN_JS) parsedArgs?.int("timeout_seconds") else null
     }
     val prettyArgs = remember(tool.arguments) { formatPrettyJson(tool.arguments) }
-    val copyPayload = remember(tool.name, tool.arguments, jsCode, tool.result) {
+    val copyPayload = remember(tool.name, tool.arguments, jsCode, curlCommand, tool.result) {
         buildString {
             appendLine("工具：${tool.name}")
             if (!jsCode.isNullOrBlank()) {
                 appendLine("脚本代码：")
                 appendLine(jsCode)
+            } else if (!curlCommand.isNullOrBlank()) {
+                appendLine("请求命令：")
+                appendLine(curlCommand)
             } else if (tool.arguments.isNotBlank()) {
                 appendLine("参数：")
                 appendLine(prettyArgs)
@@ -268,6 +276,28 @@ internal fun ToolCallDetailBottomSheet(
                             SelectionContainer {
                                 Text(
                                     text = jsCode,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (!curlCommand.isNullOrBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "请求命令",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = curlCommand,
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(12.dp),

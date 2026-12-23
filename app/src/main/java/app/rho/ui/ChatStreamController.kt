@@ -211,6 +211,7 @@ internal class ChatStreamController(
                             enabledTools = enabledTools,
                             activeProvider = activeWeb,
                             quickJsConfig = repository.settings.value.quickJsConfig,
+                            curlConfig = repository.settings.value.curlConfig,
                             enabledConnectors = enabledConnectors,
                         )
                     )

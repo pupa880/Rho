@@ -21,6 +21,8 @@ fun ConnectorIcon(
 ) {
     val resId = when (connectorId) {
         ConnectorId.BILIBILI -> R.drawable.ic_connector_bilibili
+        ConnectorId.DOUBAN -> R.drawable.ic_connector_douban
+        ConnectorId.HUPU -> R.drawable.ic_connector_hupu
     }
     Image(
         painter = painterResource(id = resId),

@@ -190,7 +190,7 @@ class QuickJsRunnerTest {
             config = QuickJsConfig(maxOutputKb = 4),
         )
         assertFalse(truncRes.output, truncRes.isError)
-        assertTrue(truncRes.output.contains("输出已截断"))
+        assertTrue(truncRes.output.contains("Output truncated"))
         assertTrue(truncRes.output.length < 4500)
     }
 

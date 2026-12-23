@@ -16,6 +16,16 @@ enum class ConnectorId(
         commandName = "bili",
         label = "B站",
         description = "搜索视频/UP主与首页推荐、查看UP主投稿及稿件搜索、读取视频详情/相关推荐/字幕/评论/弹幕、访问历史与收藏",
+    ),
+    DOUBAN(
+        commandName = "douban",
+        label = "豆瓣",
+        description = "搜索电影/剧集/图书、浏览 Top250 与实时热门榜单、读取条目详情/评分分布/短评/长评及用户公开主页",
+    ),
+    HUPU(
+        commandName = "hupu",
+        label = "虎扑",
+        description = "查看热榜与首页推荐、浏览专区与帖子列表、搜索帖子、读取帖子正文/亮评与楼中楼回复",
     );
 
     companion object {

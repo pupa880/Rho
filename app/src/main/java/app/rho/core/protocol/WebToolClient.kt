@@ -49,10 +49,10 @@ class WebToolClient(
     ): Result<WebSearchResponse> = withContext(Dispatchers.IO) {
         val cleanedQuery = query.trim()
         if (cleanedQuery.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("搜索关键词不能为空"))
+            return@withContext Result.failure(IllegalArgumentException("Search query cannot be empty"))
         }
         if (config.apiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("请先配置 ${config.name} 的 API Key"))
+            return@withContext Result.failure(IllegalStateException("API key is not configured for ${config.name}"))
         }
         val effectiveCount = (count ?: config.searchCount).coerceIn(1, 20)
         try {
@@ -81,13 +81,13 @@ class WebToolClient(
         if (!cleanedUrl.startsWith("http://", ignoreCase = true) &&
             !cleanedUrl.startsWith("https://", ignoreCase = true)
         ) {
-            return@withContext Result.failure(IllegalArgumentException("只支持抓取 http:// 或 https:// 链接"))
+            return@withContext Result.failure(IllegalArgumentException("Only http:// and https:// URLs are supported"))
         }
         if (!config.supportsFetch) {
-            return@withContext Result.failure(IllegalStateException("${config.name} 不支持网页抓取功能"))
+            return@withContext Result.failure(IllegalStateException("${config.name} does not support web fetch"))
         }
         if (config.apiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("请先配置 ${config.name} 的 API Key"))
+            return@withContext Result.failure(IllegalStateException("API key is not configured for ${config.name}"))
         }
         try {
             val (url, bodyJson, useXApiKey) = buildFetchRequest(config, cleanedUrl)
@@ -212,7 +212,7 @@ class WebToolClient(
             bodyJson = encode(buildJsonObject { put("url", targetUrl) }),
         )
 
-        WebProviderKind.BOCHA -> error("博查不支持网页抓取")
+        WebProviderKind.BOCHA -> error("Bocha does not support web fetch")
 
         WebProviderKind.ZHIPU -> PreparedRequest(
             url = joinBaseAndPath(config.baseUrl, "reader"),
@@ -389,7 +389,7 @@ class WebToolClient(
                 requestedUrl,
             )
 
-            WebProviderKind.BOCHA -> error("博查不支持网页抓取")
+            WebProviderKind.BOCHA -> error("Bocha does not support web fetch")
 
             WebProviderKind.ZHIPU -> {
                 val rr = root["reader_result"]?.asObj() ?: root
@@ -405,7 +405,7 @@ class WebToolClient(
                 if (first == null) {
                     val failErr = (root["failed_results"] as? JsonArray)
                         ?.firstOrNull()?.asObj()?.str("error")
-                    error(failErr ?: "Tavily 未能提取该网页内容")
+                    error(failErr ?: "Tavily failed to extract content from this page")
                 }
                 Triple(
                     first.str("title").orEmpty(),
@@ -416,7 +416,7 @@ class WebToolClient(
 
             WebProviderKind.EXA -> {
                 val first = (root["results"] as? JsonArray)?.firstOrNull()?.asObj()
-                    ?: error("Exa 未能读取该网页内容")
+                    ?: error("Exa failed to read content from this page")
                 Triple(
                     first.str("title").orEmpty(),
                     first.str("text").orEmpty(),
@@ -547,9 +547,9 @@ class WebToolClient(
             val text = response.content.trim()
             if (text.length > MAX_FETCH_CONTENT_CHARS) {
                 append(text.take(MAX_FETCH_CONTENT_CHARS))
-                append("\n\n…（内容过长，已截断至前 $MAX_FETCH_CONTENT_CHARS 字符）")
+                append("\n\n[Truncated to first $MAX_FETCH_CONTENT_CHARS characters]")
             } else {
-                append(text.ifEmpty { "（未提取到正文内容）" })
+                append(text.ifEmpty { "(No readable content extracted)" })
             }
         }.trim()
     }

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -183,6 +184,7 @@ internal data class ToolsSheetActions(
     val onToggleConnector: (ConnectorId) -> Unit = {},
     val onManageConnectors: () -> Unit = {},
     val onManageQuickJs: () -> Unit = {},
+    val onManageCurl: () -> Unit = {},
     val onDismiss: () -> Unit,
 )
 
@@ -209,11 +211,13 @@ internal fun ToolsQuickSheet(
             label = "tools_sheet_level",
         ) { category ->
             when (category) {
-                null, ToolCategory.SCRIPTING -> ToolsCategoryListContent(
+                null, ToolCategory.SCRIPTING, ToolCategory.NETWORK -> ToolsCategoryListContent(
                     state = state,
                     onSelectCategory = { selectedCategory = it },
                     onToggleQuickJs = { actions.onToggleTool(BuiltInToolId.RUN_JS) },
                     onManageQuickJs = actions.onManageQuickJs,
+                    onToggleCurl = { actions.onToggleTool(BuiltInToolId.CURL) },
+                    onManageCurl = actions.onManageCurl,
                 )
 
                 ToolCategory.INTERNET -> InternetToolsDetailContent(
@@ -238,6 +242,8 @@ private fun ToolsCategoryListContent(
     onSelectCategory: (ToolCategory) -> Unit,
     onToggleQuickJs: () -> Unit,
     onManageQuickJs: () -> Unit,
+    onToggleCurl: () -> Unit,
+    onManageCurl: () -> Unit,
 ) {
     val enabledTools = state.enabledTools
     val configuredProviders = state.configuredProviders
@@ -254,66 +260,38 @@ private fun ToolsCategoryListContent(
         Text("工具", style = MaterialTheme.typography.titleMedium)
 
         for (category in ToolCategory.entries) {
-            if (category == ToolCategory.SCRIPTING) {
-                val isEnabled = BuiltInToolId.RUN_JS in enabledTools
-                val summary = formatToolCategorySummary(
-                    category = category,
-                    enabledTools = enabledTools,
-                    activeProvider = activeProvider,
-                    hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+            if (category == ToolCategory.NETWORK) {
+                StandaloneToolToggleCard(
+                    icon = Icons.Outlined.Terminal,
+                    label = BuiltInToolId.CURL.label,
+                    summary = formatToolCategorySummary(
+                        category = category,
+                        enabledTools = enabledTools,
+                        activeProvider = activeProvider,
+                        hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                    ),
+                    isEnabled = BuiltInToolId.CURL in enabledTools,
+                    settingsContentDescription = "配置网络请求限制",
+                    onToggle = onToggleCurl,
+                    onOpenSettings = onManageCurl,
                 )
-                Surface(
-                    onClick = onToggleQuickJs,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Code,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = if (isEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(BuiltInToolId.RUN_JS.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isEnabled) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(
-                            onClick = onManageQuickJs,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "配置脚本限制",
-                                modifier = Modifier.size(19.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = isEnabled,
-                            onCheckedChange = { onToggleQuickJs() },
-                        )
-                    }
-                }
+                continue
+            }
+            if (category == ToolCategory.SCRIPTING) {
+                StandaloneToolToggleCard(
+                    icon = Icons.Outlined.Code,
+                    label = BuiltInToolId.RUN_JS.label,
+                    summary = formatToolCategorySummary(
+                        category = category,
+                        enabledTools = enabledTools,
+                        activeProvider = activeProvider,
+                        hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                    ),
+                    isEnabled = BuiltInToolId.RUN_JS in enabledTools,
+                    settingsContentDescription = "配置脚本限制",
+                    onToggle = onToggleQuickJs,
+                    onOpenSettings = onManageQuickJs,
+                )
                 continue
             }
 
@@ -328,7 +306,7 @@ private fun ToolsCategoryListContent(
                     enabledConnectors = enabledConnectors,
                     connectorConfigs = connectorConfigs,
                 )
-                ToolCategory.SCRIPTING -> ""
+                ToolCategory.NETWORK, ToolCategory.SCRIPTING -> ""
             }
             val isHighlighted = summary.startsWith("已启用")
             Surface(
@@ -345,6 +323,7 @@ private fun ToolsCategoryListContent(
                     Icon(
                         imageVector = when (category) {
                             ToolCategory.INTERNET -> Icons.Outlined.Language
+                            ToolCategory.NETWORK -> Icons.Outlined.Terminal
                             ToolCategory.CONNECTORS -> Icons.Outlined.Extension
                             ToolCategory.SCRIPTING -> Icons.Outlined.Code
                         },
@@ -379,6 +358,70 @@ private fun ToolsCategoryListContent(
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
+    }
+}
+
+@Composable
+private fun StandaloneToolToggleCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    summary: String,
+    isEnabled: Boolean,
+    settingsContentDescription: String,
+    onToggle: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        onClick = onToggle,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+                tint = if (isEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = settingsContentDescription,
+                    modifier = Modifier.size(19.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = isEnabled,
+                onCheckedChange = { onToggle() },
+            )
+        }
     }
 }
 

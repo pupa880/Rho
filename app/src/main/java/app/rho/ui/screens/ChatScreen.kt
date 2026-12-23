@@ -406,11 +406,11 @@ fun ChatScreen(
             when (tool) {
                 BuiltInToolId.WEB_SEARCH -> activeWebProvider.supportsSearch
                 BuiltInToolId.WEB_FETCH -> activeWebProvider.supportsFetch
-                BuiltInToolId.RUN_JS -> false
+                BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> false
             }
         }
-        val jsCount = if (BuiltInToolId.RUN_JS in currentEnabledTools) 1 else 0
-        webCount + jsCount + currentEnabledConnectors.size
+        val standaloneCount = listOf(BuiltInToolId.CURL, BuiltInToolId.RUN_JS).count { it in currentEnabledTools }
+        webCount + standaloneCount + currentEnabledConnectors.size
     }
 
     val currentOnDismissEmptyState by rememberUpdatedState(actions.onDismissEmptyState)
@@ -738,6 +738,10 @@ fun ChatScreen(
                 onManageQuickJs = {
                     showToolsSheet = false
                     actions.onOpenQuickJsSettings()
+                },
+                onManageCurl = {
+                    showToolsSheet = false
+                    actions.onOpenCurlSettings()
                 },
                 onDismiss = { showToolsSheet = false },
             ),

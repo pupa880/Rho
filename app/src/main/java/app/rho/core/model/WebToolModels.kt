@@ -11,6 +11,10 @@ enum class ToolCategory(
         label = "联网搜索与网页抓取",
         description = "网络搜索、网页抓取与服务提供商",
     ),
+    NETWORK(
+        label = "网络请求",
+        description = "通过虚拟 curl 直连 HTTP/HTTPS（支持 llms.txt、Markdown 与 JSON API）",
+    ),
     CONNECTORS(
         label = "连接器",
         description = "通过统一虚拟 CLI 按需访问外部服务（如 B 站）",
@@ -40,6 +44,12 @@ enum class BuiltInToolId(
         description = "读取指定 URL 的网页正文内容",
         category = ToolCategory.INTERNET,
     ),
+    CURL(
+        apiName = "curl",
+        label = "网络请求 (curl)",
+        description = "以受限 curl 语法直连 HTTP/HTTPS，免费获取 llms.txt、Markdown 或 API",
+        category = ToolCategory.NETWORK,
+    ),
     RUN_JS(
         apiName = "run_js",
         label = "脚本执行 (QuickJS)",
@@ -64,7 +74,7 @@ fun effectiveEnabledToolsInCategory(
     enabledTools: Set<BuiltInToolId>,
     activeProvider: WebProviderConfig?,
 ): List<BuiltInToolId> {
-    if (category == ToolCategory.SCRIPTING) {
+    if (category == ToolCategory.SCRIPTING || category == ToolCategory.NETWORK) {
         return BuiltInToolId.byCategory(category).filter { it in enabledTools }
     }
     if (activeProvider == null || !activeProvider.isConfigured) return emptyList()
@@ -73,7 +83,7 @@ fun effectiveEnabledToolsInCategory(
         when (tool) {
             BuiltInToolId.WEB_SEARCH -> activeProvider.supportsSearch
             BuiltInToolId.WEB_FETCH -> activeProvider.supportsFetch
-            BuiltInToolId.RUN_JS -> true
+            BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> true
         }
     }
 }
@@ -98,6 +108,11 @@ fun formatToolCategorySummary(
                 "已启用：${activeTools.joinToString(" · ") { it.label }}（${activeProvider.name}）"
             }
         }
+    }
+    ToolCategory.NETWORK -> if (BuiltInToolId.CURL in enabledTools) {
+        "已启用 · 直连 llms.txt / Markdown / API"
+    } else {
+        "未启用 · 支持受限 curl 语法直连 HTTP"
     }
     ToolCategory.CONNECTORS -> "按会话显式启用"
     ToolCategory.SCRIPTING -> if (BuiltInToolId.RUN_JS in enabledTools) {
@@ -147,6 +162,47 @@ data class QuickJsConfig(
         const val DEFAULT_CALL_INTERVAL_MS: Int = 0
         const val DEFAULT_MEMORY_LIMIT_MB: Int = 128
         const val DEFAULT_MAX_OUTPUT_KB: Int = 32
+    }
+}
+
+/**
+ * User-configurable permission and safety limits for the virtual `curl` network request tool.
+ */
+@Serializable
+data class CurlConfig(
+    /** When false, only read-only methods (GET, HEAD) are allowed. */
+    val allowWriteMethods: Boolean = false,
+    /** When false, blocks loopback, private LAN, link-local, and multicast destinations. */
+    val allowPrivateNetwork: Boolean = false,
+    /** Default request timeout in seconds when `-m` / `--max-time` is omitted. */
+    val defaultTimeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
+    /** Upper bound for per-call `-m` / `--max-time`. */
+    val maxTimeoutSeconds: Int = DEFAULT_MAX_TIMEOUT_SECONDS,
+    /** Maximum response body size read and returned in KB. */
+    val maxResponseKb: Int = DEFAULT_MAX_RESPONSE_KB,
+    /** Maximum number of redirect hops allowed when `-L` / `--location` is passed. */
+    val maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
+    /** Injects the app's default Firefox User-Agent unless overridden by `-A` or `-H User-Agent`. */
+    val useDefaultUserAgent: Boolean = true,
+) {
+    fun normalized(): CurlConfig {
+        val safeMaxTimeout = maxTimeoutSeconds.coerceIn(MIN_TIMEOUT_SECONDS, HARD_MAX_TIMEOUT_SECONDS)
+        val safeDefaultTimeout = defaultTimeoutSeconds.coerceIn(MIN_TIMEOUT_SECONDS, safeMaxTimeout)
+        return copy(
+            defaultTimeoutSeconds = safeDefaultTimeout,
+            maxTimeoutSeconds = safeMaxTimeout,
+            maxResponseKb = maxResponseKb.coerceIn(4, 256),
+            maxRedirects = maxRedirects.coerceIn(0, 20),
+        )
+    }
+
+    companion object {
+        const val MIN_TIMEOUT_SECONDS: Int = 3
+        const val HARD_MAX_TIMEOUT_SECONDS: Int = 120
+        const val DEFAULT_TIMEOUT_SECONDS: Int = 20
+        const val DEFAULT_MAX_TIMEOUT_SECONDS: Int = 60
+        const val DEFAULT_MAX_RESPONSE_KB: Int = 32
+        const val DEFAULT_MAX_REDIRECTS: Int = 10
     }
 }
 
@@ -345,17 +401,43 @@ object BuiltInToolDefinitions {
         parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"The HTTP or HTTPS URL of the page to read."}},"required":["url"]}""",
     )
 
+    fun curl(config: CurlConfig = CurlConfig()): ToolDefinition {
+        val norm = config.normalized()
+        val methodsClause = if (norm.allowWriteMethods) {
+            "Allowed methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS."
+        } else {
+            "Allowed methods: GET, HEAD only (write methods disabled by user)."
+        }
+        val netClause = if (norm.allowPrivateNetwork) {
+            "Private/local network access enabled."
+        } else {
+            "Private/loopback hosts blocked."
+        }
+        return ToolDefinition(
+            name = BuiltInToolId.CURL.apiName,
+            description = "Execute a virtual `curl`-like HTTP/HTTPS request directly from the device (no shell, no file I/O). " +
+                "Prefer this for `llms.txt`, Markdown docs, plain text, and JSON APIs to avoid paid `web_fetch` calls. " +
+                "Redirects are NOT followed by default; pass `-L` to follow redirects. " +
+                "$methodsClause $netClause Default timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s), response cap ${norm.maxResponseKb} KB.",
+            parametersJson = """{"type":"object","properties":{"command":{"type":"string","description":"curl-style command arguments (leading `curl` optional), e.g. `-sL -H \"Accept: text/markdown\" https://example.com/llms.txt` or `-sI https://example.com/llms.txt`."}},"required":["command"]}""",
+        )
+    }
+
     fun runJs(
         config: QuickJsConfig = QuickJsConfig(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
         webSearchEnabled: Boolean = false,
         webFetchEnabled: Boolean = false,
+        curlEnabled: Boolean = false,
     ): ToolDefinition {
         val norm = config.normalized()
         val bridged = buildList {
             if (enabledConnectors.isNotEmpty()) {
                 val names = enabledConnectors.sortedBy { it.ordinal }.joinToString(", ") { "`${it.commandName}`" }
                 add("`await cli(command)` / `await cliJson(command)` for enabled connectors ($names)")
+            }
+            if (curlEnabled) {
+                add("`await curl(command)` for direct HTTP/HTTPS requests")
             }
             if (webSearchEnabled) {
                 add("`await web_search(query, count?)` for web search")
@@ -382,17 +464,22 @@ object BuiltInToolDefinitions {
         enabledTools: Set<BuiltInToolId>,
         activeProvider: WebProviderConfig?,
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
+        curlConfig: CurlConfig = CurlConfig(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
     ): List<ToolDefinition> = buildList {
         val searchEnabled = activeProvider != null && activeProvider.isConfigured &&
             BuiltInToolId.WEB_SEARCH in enabledTools && activeProvider.supportsSearch
         val fetchEnabled = activeProvider != null && activeProvider.isConfigured &&
             BuiltInToolId.WEB_FETCH in enabledTools && activeProvider.supportsFetch
+        val curlEnabled = BuiltInToolId.CURL in enabledTools
         if (searchEnabled) {
             add(WEB_SEARCH)
         }
         if (fetchEnabled) {
             add(WEB_FETCH)
+        }
+        if (curlEnabled) {
+            add(curl(curlConfig))
         }
         if (BuiltInToolId.RUN_JS in enabledTools) {
             add(
@@ -401,6 +488,7 @@ object BuiltInToolDefinitions {
                     enabledConnectors = enabledConnectors,
                     webSearchEnabled = searchEnabled,
                     webFetchEnabled = fetchEnabled,
+                    curlEnabled = curlEnabled,
                 )
             )
         }

@@ -19,6 +19,7 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
+import app.rho.core.model.CurlConfig
 import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
@@ -319,12 +320,22 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> =
         repository.saveBiliCredential(credential)
 
+    suspend fun saveDoubanToken(accessToken: String, refreshToken: String? = null): Result<String> =
+        repository.saveDoubanToken(accessToken, refreshToken)
+
+    suspend fun saveHupuCookie(cookie: String): Result<String> =
+        repository.saveHupuCookie(cookie)
+
     fun logoutConnector(connectorId: ConnectorId) {
         repository.logoutConnector(connectorId)
     }
 
     fun updateQuickJsConfig(config: QuickJsConfig) {
         repository.updateSettings { it.copy(quickJsConfig = config.normalized()) }
+    }
+
+    fun updateCurlConfig(config: CurlConfig) {
+        repository.updateSettings { it.copy(curlConfig = config.normalized()) }
     }
 
     fun activeWebProvider(): WebProviderConfig? = repository.activeWebProvider()

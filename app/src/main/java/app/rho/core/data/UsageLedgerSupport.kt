@@ -166,7 +166,7 @@ internal object UsageLedgerSupport {
                     val kind = when (toolId) {
                         BuiltInToolId.WEB_SEARCH -> UsageEventKind.WEB_SEARCH
                         BuiltInToolId.WEB_FETCH -> UsageEventKind.WEB_FETCH
-                        BuiltInToolId.RUN_JS -> continue
+                        BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> continue
                     }
                     events.add(
                         buildWebEvent(

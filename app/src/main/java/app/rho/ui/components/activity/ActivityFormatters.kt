@@ -45,6 +45,15 @@ internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
             val url = argsObj?.str("url")?.trim()
             if (!url.isNullOrEmpty()) "抓取 ${url.removePrefix("https://").removePrefix("http://").take(40)}" else "网页抓取"
         }
+        BuiltInToolId.CURL -> {
+            val cmd = argsObj?.str("command")?.trim()
+            if (!cmd.isNullOrEmpty()) {
+                val clean = if (cmd.startsWith("curl ", ignoreCase = true)) cmd.substring(5).trim() else cmd
+                "curl ${clean.take(44)}"
+            } else {
+                "网络请求 (curl)"
+            }
+        }
         BuiltInToolId.RUN_JS -> {
             val progress = tool.result?.lineSequence()?.firstOrNull()?.trim()
             if (tool.status == app.rho.core.model.ToolCallStatus.RUNNING && !progress.isNullOrEmpty()) {

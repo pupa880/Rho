@@ -51,7 +51,9 @@ import app.rho.ui.screens.BiliLoginScreen
 import app.rho.ui.screens.ChatScreen
 import app.rho.ui.screens.CodeViewerScreen
 import app.rho.ui.screens.ConnectorDetailScreen
+import app.rho.ui.screens.ConnectorTokenLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
+import app.rho.ui.screens.CurlSettingsScreen
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.OnboardingScreen
 import app.rho.ui.screens.ProviderEditorScreen
@@ -310,6 +312,7 @@ private fun ChatRootHost(
             onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
             onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
             onOpenQuickJsSettings = { viewModel.navigateTo(RhoScreen.QuickJsSettings) },
+            onOpenCurlSettings = { viewModel.navigateTo(RhoScreen.CurlSettings) },
             onPreviewHtml = { html, title ->
                 viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title, startInCode = false))
             },
@@ -449,9 +452,11 @@ private fun OverlayScreenHost(
                 enabledConnectorCount = enabledConnectors,
                 totalConnectorCount = ConnectorId.entries.size,
                 quickJsConfig = settings.quickJsConfig,
+                curlConfig = settings.curlConfig,
                 onOpenCategory = { category ->
                     when (category) {
                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
+                        ToolCategory.NETWORK -> viewModel.navigateTo(RhoScreen.CurlSettings)
                         ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)
                         ToolCategory.SCRIPTING -> viewModel.navigateTo(RhoScreen.QuickJsSettings)
                     }
@@ -469,6 +474,15 @@ private fun OverlayScreenHost(
             )
         }
 
+        RhoScreen.CurlSettings -> {
+            val settings by viewModel.settings.collectAsState()
+            CurlSettingsScreen(
+                config = settings.curlConfig,
+                onSave = viewModel::updateCurlConfig,
+                onBack = { viewModel.navigateBack() },
+            )
+        }
+
         RhoScreen.SystemPromptSettings -> {
             val settings by viewModel.settings.collectAsState()
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
@@ -477,6 +491,7 @@ private fun OverlayScreenHost(
                 settings.defaultEnabledTools,
                 settings.defaultEnabledConnectors,
                 settings.quickJsConfig,
+                settings.curlConfig,
                 settings.activeWebProviderId,
                 connectorConfigs,
             ) {
@@ -528,6 +543,28 @@ private fun OverlayScreenHost(
                     onPollQr = viewModel::pollBiliQrLogin,
                     onSaveCredential = viewModel::saveBiliCredential,
                     onSaveCookie = viewModel::saveBiliCookie,
+                    onLoginSuccess = { viewModel.navigateBack() },
+                    onBack = { viewModel.navigateBack() },
+                )
+                ConnectorId.DOUBAN -> ConnectorTokenLoginScreen(
+                    title = "登录豆瓣",
+                    hint = "公开搜索（影视/图书）、榜单、详情、评分、短评与长评无需登录。导入豆瓣 App 的 access_token 后，可解锁综合搜索与个人账号/标记查询。凭证仅保存在本地加密存储中。",
+                    fieldLabel = "Access Token",
+                    fieldPlaceholder = "不含 Bearer 前缀的令牌",
+                    optionalFieldLabel = "Refresh Token（可选）",
+                    optionalFieldPlaceholder = "用于后续续期",
+                    maskPrimary = true,
+                    onSubmit = viewModel::saveDoubanToken,
+                    onLoginSuccess = { viewModel.navigateBack() },
+                    onBack = { viewModel.navigateBack() },
+                )
+                ConnectorId.HUPU -> ConnectorTokenLoginScreen(
+                    title = "登录虎扑",
+                    hint = "热榜、首页推荐、专区、搜索、帖子详情与评论均无需登录。导入虎扑网页版 Cookie（需含 euid 或 u 字段）后，可查询当前登录账号资料。凭证仅保存在本地加密存储中。",
+                    fieldLabel = "Cookie",
+                    fieldPlaceholder = "粘贴 m.hupu.com / bbs.hupu.com 的完整 Cookie",
+                    maskPrimary = false,
+                    onSubmit = { cookie, _ -> viewModel.saveHupuCookie(cookie) },
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )

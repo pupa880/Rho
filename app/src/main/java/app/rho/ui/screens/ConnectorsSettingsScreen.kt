@@ -207,8 +207,13 @@ fun ConnectorDetailScreen(
                             )
                         }
                         if (!config.isLoggedIn) {
+                            val hint = when (connectorId) {
+                                ConnectorId.BILIBILI -> "登录后可获取完整字幕、个性化推荐、观看历史与收藏夹等内容。"
+                                ConnectorId.DOUBAN -> "公开搜索、榜单、评分、短评与长评无需登录；导入 App Token 后支持综合搜索与查看个人标记。"
+                                ConnectorId.HUPU -> "热榜、首页推荐、专区、搜索、帖子与评论无需登录；导入 Cookie 后可查看个人账号资料。"
+                            }
                             Text(
-                                text = "登录后可获取完整字幕、个性化推荐、观看历史与收藏夹等内容。",
+                                text = hint,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

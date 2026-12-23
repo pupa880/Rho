@@ -360,6 +360,8 @@ data class AppSettings(
     val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
     /** Configurable sandbox limits for the QuickJS scripting tool (`run_js`). */
     val quickJsConfig: QuickJsConfig = QuickJsConfig(),
+    /** Configurable permission and safety limits for the virtual `curl` tool (`curl`). */
+    val curlConfig: CurlConfig = CurlConfig(),
     /** Whether existing conversations have been backfilled into the usage ledger once. */
     val usageBackfilled: Boolean = false,
     /** When true, displays a combined CNY estimate using [usageUsdToCnyRate]. */

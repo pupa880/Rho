@@ -101,7 +101,7 @@ class VirtualCliAndBiliTest {
         assertTrue(help.output.contains("user search"))
         assertTrue(help.output.contains("video comments"))
         assertTrue(help.output.contains("me history"))
-        assertTrue(help.output.contains("未登录"))
+        assertTrue(help.output.contains("signed out"))
 
         val typo = router.execute("bili vid", setOf(ConnectorId.BILIBILI)) { ctx }
         assertTrue(typo.isError)

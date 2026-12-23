@@ -49,7 +49,7 @@ class BiliApiClient(
             val data = root.asObjectOrNull("data")
             val code = root.int("code") ?: 0
             if (code != 0 && code != -101) {
-                throw BiliApiException(code, message = root.str("message") ?: "获取账号信息失败 (code=$code)")
+                throw BiliApiException(code, message = root.str("message") ?: "Failed to fetch account info (code=$code)")
             }
             val wbi = data?.asObjectOrNull("wbi_img")
             val imgKey = BiliWbiSigner.extractKey(wbi?.str("img_url"))
@@ -107,7 +107,7 @@ class BiliApiClient(
                 referer = "https://search.bilibili.com/video?keyword=${BiliWbiSigner.urlEncode(query)}",
                 origin = "https://search.bilibili.com",
             )
-            ensureOkCode(root, "搜索失败")
+            ensureOkCode(root, "Search failed")
             val data = root.asObjectOrNull("data")
             ensureNoRiskVoucher(data)
             val total = data?.int("numResults") ?: 0
@@ -157,7 +157,7 @@ class BiliApiClient(
                 referer = "https://search.bilibili.com/bili_user?keyword=${BiliWbiSigner.urlEncode(query)}",
                 origin = "https://search.bilibili.com",
             )
-            ensureOkCode(root, "搜索 UP 主失败")
+            ensureOkCode(root, "Failed to search creators")
             val data = root.asObjectOrNull("data")
             ensureNoRiskVoucher(data)
             val total = data?.int("numResults") ?: 0
@@ -190,7 +190,7 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/v/popular/all",
             )
-            ensureOkCode(root, "获取热门视频失败")
+            ensureOkCode(root, "Failed to fetch popular videos")
             parseStandardVideoItems(root.asObjectOrNull("data")?.asArrayOrNull("list"), limit)
         }
     }
@@ -223,7 +223,7 @@ class BiliApiClient(
                 referer = "https://www.bilibili.com/",
                 origin = "https://www.bilibili.com",
             )
-            ensureOkCode(root, "获取推荐视频失败")
+            ensureOkCode(root, "Failed to fetch recommended videos")
             val rawItems = root.asObjectOrNull("data")?.asArrayOrNull("item").orEmpty()
             rawItems.mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
@@ -261,7 +261,7 @@ class BiliApiClient(
             val query = when (resolved) {
                 is BiliVideoRef.Bvid -> "bvid=${BiliWbiSigner.urlEncode(resolved.bvid)}"
                 is BiliVideoRef.Aid -> "aid=${resolved.aid}"
-                is BiliVideoRef.ShortUrl -> throw BiliApiException(null, message = "无法解析短链：${resolved.url}")
+                is BiliVideoRef.ShortUrl -> throw BiliApiException(null, message = "Failed to resolve short URL: ${resolved.url}")
             }
             val referer = when (resolved) {
                 is BiliVideoRef.Bvid -> "https://www.bilibili.com/video/${resolved.bvid}"
@@ -274,7 +274,7 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = referer,
             )
-            ensureOkCode(root, "获取相关推荐视频失败")
+            ensureOkCode(root, "Failed to fetch related videos")
             resolved to parseStandardVideoItems(root.asArrayOrNull("data"), limit)
         }
     }
@@ -289,7 +289,7 @@ class BiliApiClient(
             val query = when (resolved) {
                 is BiliVideoRef.Bvid -> "bvid=${BiliWbiSigner.urlEncode(resolved.bvid)}"
                 is BiliVideoRef.Aid -> "aid=${resolved.aid}"
-                is BiliVideoRef.ShortUrl -> throw BiliApiException(null, message = "无法解析短链：${resolved.url}")
+                is BiliVideoRef.ShortUrl -> throw BiliApiException(null, message = "Failed to resolve short URL: ${resolved.url}")
             }
             val root = getJson(
                 url = "https://api.bilibili.com/x/web-interface/view?$query",
@@ -300,14 +300,14 @@ class BiliApiClient(
             val code = root.int("code") ?: 0
             if (code != 0) {
                 val msg = when (code) {
-                    -404 -> "未找到该视频 (-404)"
-                    62002 -> "该视频不可见或已删除 (62002)"
-                    else -> root.str("message") ?: "获取视频详情失败 (code=$code)"
+                    -404 -> "Video not found (-404)"
+                    62002 -> "Video is unavailable or deleted (62002)"
+                    else -> root.str("message") ?: "Failed to fetch video info (code=$code)"
                 }
                 throw BiliApiException(code, message = msg)
             }
             val d = root.asObjectOrNull("data")
-                ?: throw BiliApiException(null, message = "视频详情响应缺少 data 字段")
+                ?: throw BiliApiException(null, message = "Video info response is missing data field")
             val owner = d.asObjectOrNull("owner")
             val stat = d.asObjectOrNull("stat")
             val pages = d.asArrayOrNull("pages").orEmpty().mapNotNull { elem ->
@@ -360,7 +360,7 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/video/${info.bvid}",
             )
-            ensureOkCode(root, "获取字幕信息失败")
+            ensureOkCode(root, "Failed to fetch subtitle info")
 
             val tracks = root.asObjectOrNull("data")?.asObjectOrNull("subtitle")
                 ?.asArrayOrNull("subtitles").orEmpty()
@@ -372,10 +372,10 @@ class BiliApiClient(
                     throw BiliApiException(
                         apiCode = null,
                         requiresLoginHint = true,
-                        message = "未能获取到字幕。B 站大多数 AI/CC 字幕需要登录后才会返回，请提示用户在「设置 → 工具 → 连接器 → B站」登录账号后重试。",
+                        message = "No subtitles returned. Most Bilibili AI/CC subtitles require signing in; ask the user to sign in under Settings -> Tools -> Connectors -> Bilibili.",
                     )
                 }
-                throw BiliApiException(null, message = "该视频（P${selectedPage.page}）没有可用的字幕轨。")
+                throw BiliApiException(null, message = "No subtitle tracks available for P${selectedPage.page}.")
             }
 
             val availableLangs = tracks.mapNotNull { it.str("lan") }
@@ -438,7 +438,7 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/video/${info.bvid}",
             )
-            ensureOkCode(root, "获取评论失败")
+            ensureOkCode(root, "Failed to fetch comments")
             val data = root.asObjectOrNull("data")
             val totalCount = data?.asObjectOrNull("page")?.int("count") ?: 0
             val items = data?.asArrayOrNull("replies").orEmpty().mapNotNull { elem ->
@@ -518,7 +518,7 @@ class BiliApiClient(
     ): Result<BiliUserInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val mid = BiliUserIdParser.parse(rawUser)
-                ?: throw BiliApiException(null, message = "无法识别的 UP 主标识 \"$rawUser\"。期望数字 UID 或 space.bilibili.com 链接。")
+                ?: throw BiliApiException(null, message = "Unrecognized creator identifier \"$rawUser\". Expected a numeric UID or space.bilibili.com URL.")
             // Prefer public card endpoint (reliable even without login); fall back to WBI space info.
             val cardRoot = runCatching {
                 getJson(
@@ -554,9 +554,9 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = "https://space.bilibili.com/$mid",
             )
-            ensureOkCode(root, "获取 UP 主信息失败")
+            ensureOkCode(root, "Failed to fetch creator info")
             val d = root.asObjectOrNull("data")
-                ?: throw BiliApiException(null, message = "未找到 UP 主信息")
+                ?: throw BiliApiException(null, message = "Creator info not found")
             val stat = runCatching {
                 getJson(
                     url = "https://api.bilibili.com/x/relation/stat?vmid=$mid",
@@ -588,7 +588,7 @@ class BiliApiClient(
     ): Result<BiliUserVideosResult> = withContext(Dispatchers.IO) {
         runCatching {
             val mid = BiliUserIdParser.parse(rawUser)
-                ?: throw BiliApiException(null, message = "无法识别的 UP 主标识 \"$rawUser\"。期望数字 UID 或 space.bilibili.com 链接。")
+                ?: throw BiliApiException(null, message = "Unrecognized creator identifier \"$rawUser\". Expected a numeric UID or space.bilibili.com URL.")
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
             val order = when (sort.lowercase()) {
                 "click", "play", "views" -> "click"
@@ -621,7 +621,7 @@ class BiliApiClient(
                 referer = "https://space.bilibili.com/$mid",
                 origin = "https://space.bilibili.com",
             )
-            ensureOkCode(root, if (cleanedKeyword.isNotEmpty()) "搜索 UP 主投稿失败" else "获取 UP 主投稿失败")
+            ensureOkCode(root, if (cleanedKeyword.isNotEmpty()) "Failed to search creator videos" else "Failed to fetch creator videos")
             val data = root.asObjectOrNull("data")
             val total = data?.asObjectOrNull("page")?.int("count") ?: 0
             val vlist = data?.asObjectOrNull("list")?.asArrayOrNull("vlist").orEmpty()
@@ -654,7 +654,7 @@ class BiliApiClient(
     ): Result<List<BiliHistoryItem>> = withContext(Dispatchers.IO) {
         runCatching {
             if (cookie.isNullOrBlank()) {
-                throw BiliApiException(-101, requiresLoginHint = true, message = "查看观看历史需要登录 B 站。")
+                throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view watch history.")
             }
             val root = getJson(
                 url = "https://api.bilibili.com/x/web-interface/history/cursor?ps=${limit.coerceIn(1, 30)}&type=archive",
@@ -662,7 +662,7 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/account/history",
             )
-            ensureOkCode(root, "获取观看历史失败")
+            ensureOkCode(root, "Failed to fetch watch history")
             root.asObjectOrNull("data")?.asArrayOrNull("list").orEmpty().mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
                 val hist = obj.asObjectOrNull("history")
@@ -685,18 +685,18 @@ class BiliApiClient(
     ): Result<List<BiliFavoriteFolder>> = withContext(Dispatchers.IO) {
         runCatching {
             if (cookie.isNullOrBlank()) {
-                throw BiliApiException(-101, requiresLoginHint = true, message = "查看收藏夹需要登录 B 站。")
+                throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view favorites.")
             }
             val nav = fetchNavInfo(cookie, userAgent).getOrThrow()
             val mid = nav.mid
-                ?: throw BiliApiException(-101, requiresLoginHint = true, message = "未检测到登录账号，请重新登录 B 站。")
+                ?: throw BiliApiException(-101, requiresLoginHint = true, message = "Signed-in account not detected; ask the user to sign in again.")
             val root = getJson(
                 url = "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=$mid",
                 cookie = cookie,
                 userAgent = userAgent,
                 referer = "https://space.bilibili.com/$mid/favlist",
             )
-            ensureOkCode(root, "获取收藏夹列表失败")
+            ensureOkCode(root, "Failed to fetch favorite folders")
             root.asObjectOrNull("data")?.asArrayOrNull("list").orEmpty().mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
                 val id = obj.long("id") ?: return@mapNotNull null
@@ -718,7 +718,7 @@ class BiliApiClient(
     ): Result<BiliFavoriteItemsResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (cookie.isNullOrBlank()) {
-                throw BiliApiException(-101, requiresLoginHint = true, message = "查看收藏夹内容需要登录 B 站。")
+                throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view favorite folder items.")
             }
             val root = getJson(
                 url = "https://api.bilibili.com/x/v3/fav/resource/list?media_id=$folderId&pn=${page.coerceAtLeast(1)}&ps=${limit.coerceIn(1, 20)}",
@@ -726,7 +726,7 @@ class BiliApiClient(
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/medialist/detail/ml$folderId",
             )
-            ensureOkCode(root, "获取收藏夹视频失败")
+            ensureOkCode(root, "Failed to fetch favorite folder items")
             val data = root.asObjectOrNull("data")
             val info = data?.asObjectOrNull("info")
             val items = data?.asArrayOrNull("medias").orEmpty().mapNotNull { elem ->
@@ -753,11 +753,11 @@ class BiliApiClient(
 
     private fun pickPage(info: BiliVideoInfo, part: Int): BiliVideoPage {
         if (info.pages.isEmpty()) {
-            throw BiliApiException(null, message = "该视频没有可用的分 P 信息")
+            throw BiliApiException(null, message = "No page (part) info available for this video")
         }
         return info.pages.firstOrNull { it.page == part }
             ?: if (part == 1) info.pages.first()
-            else throw BiliApiException(null, message = "分 P $part 不存在（该视频共 ${info.pages.size} P）")
+            else throw BiliApiException(null, message = "Part P$part does not exist (video has ${info.pages.size} part(s))")
     }
 
     private fun parseStandardVideoItems(array: JsonArray?, limit: Int): List<BiliSearchVideoItem> =
@@ -783,7 +783,7 @@ class BiliApiClient(
     private fun ensureNoRiskVoucher(data: JsonObject?) {
         val voucher = data?.str("v_voucher")
         if (!voucher.isNullOrBlank()) {
-            throw BiliApiException(-352, requiresLoginHint = true, message = "请求触发 B 站风控验证，请稍后重试或登录账号后再试。")
+            throw BiliApiException(-352, requiresLoginHint = true, message = "Blocked by Bilibili risk control verification; retry later or sign in.")
         }
     }
 
@@ -792,10 +792,10 @@ class BiliApiClient(
         if (code == 0) return
         val hint = code == -101 || code == -412 || code == -352
         val msg = when (code) {
-            -101 -> "需要登录 B 站账号 (-101)"
-            -352 -> "请求触发 B 站风控校验 (-352)，请稍后重试"
-            -412 -> "请求被 B 站风控拦截 (-412)，请稍后重试"
-            -404 -> "目标内容不存在 (-404)"
+            -101 -> "Bilibili sign-in required (-101)"
+            -352 -> "Triggered Bilibili risk control verification (-352); retry later"
+            -412 -> "Request blocked by Bilibili risk control (-412); retry later"
+            -404 -> "Target not found (-404)"
             else -> root.str("message") ?: "$fallback (code=$code)"
         }
         throw BiliApiException(code, requiresLoginHint = hint, message = msg)
@@ -829,7 +829,7 @@ class BiliApiClient(
 
     private suspend fun resolveVideoRef(raw: String, userAgent: String): BiliVideoRef {
         val parsed = BiliVideoIdParser.parse(raw)
-            ?: throw BiliApiException(null, message = "无法识别的视频标识 \"$raw\"。期望 BV 号、av 号或 B 站视频链接。")
+            ?: throw BiliApiException(null, message = "Unrecognized video identifier \"$raw\". Expected a BV ID, av ID, or Bilibili video URL.")
         if (parsed !is BiliVideoRef.ShortUrl) return parsed
 
         val noRedirectClient = httpClient.newBuilder()
@@ -840,7 +840,7 @@ class BiliApiClient(
         val location = noRedirectClient.newCall(req).execute().use { resp -> resp.header("Location").orEmpty() }
         val next = BiliVideoIdParser.parse(location)
         if (next == null || next is BiliVideoRef.ShortUrl) {
-            throw BiliApiException(null, message = "未能从短链 ${parsed.url} 解析出视频 ID")
+            throw BiliApiException(null, message = "Failed to resolve video ID from short URL: ${parsed.url}")
         }
         return next
     }
@@ -855,7 +855,7 @@ class BiliApiClient(
         val img = nav.imgKey
         val sub = nav.subKey
         if (img.isNullOrBlank() || sub.isNullOrBlank()) {
-            throw BiliApiException(null, message = "未能从 B 站 nav 接口获取 WBI 签名密钥")
+            throw BiliApiException(null, message = "Failed to fetch WBI signing keys from Bilibili nav endpoint")
         }
         return WbiKeys(img, sub, now).also { cachedWbiKeys = it }
     }
@@ -869,7 +869,7 @@ class BiliApiClient(
     ): JsonObject {
         val body = getRawText(url, cookie, userAgent, referer, origin)
         return CoreJson.parseObjectOrNull(body)
-            ?: throw BiliApiException(null, message = "B 站接口返回了非 JSON 内容")
+            ?: throw BiliApiException(null, message = "Bilibili endpoint returned non-JSON content")
     }
 
     private fun getRawText(
@@ -879,7 +879,7 @@ class BiliApiClient(
         referer: String,
         origin: String? = null,
     ): String {
-        val parsedUrl = url.toHttpUrlOrNull() ?: throw BiliApiException(null, message = "无效的请求地址")
+        val parsedUrl = url.toHttpUrlOrNull() ?: throw BiliApiException(null, message = "Invalid request URL")
         val builder = Request.Builder()
             .url(parsedUrl)
             .header("User-Agent", userAgent)
@@ -895,7 +895,7 @@ class BiliApiClient(
         return httpClient.newCall(builder.build()).execute().use { resp ->
             val body = resp.body.string()
             if (!resp.isSuccessful) {
-                throw BiliApiException(resp.code, message = "B 站接口 HTTP ${resp.code}")
+                throw BiliApiException(resp.code, message = "Bilibili API HTTP ${resp.code}")
             }
             body
         }

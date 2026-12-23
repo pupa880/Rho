@@ -3,6 +3,7 @@ package app.rho.core.data
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
+import app.rho.core.model.CurlConfig
 import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.UsageEventKind
@@ -10,6 +11,7 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.int
 import app.rho.core.model.str
 import app.rho.core.protocol.ConnectorExecutionContext
+import app.rho.core.protocol.CurlRunner
 import app.rho.core.protocol.QuickJsBridgeContext
 import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
@@ -29,6 +31,7 @@ internal class BuiltInToolExecutor(
     private val webToolClient: WebToolClient,
     private val cliRouter: VirtualCliRouter? = null,
     private val quickJsRunner: QuickJsRunner = QuickJsRunner(),
+    private val curlRunner: CurlRunner? = null,
 ) {
     suspend fun execute(
         invocation: ToolCallInvocation,
@@ -38,6 +41,7 @@ internal class BuiltInToolExecutor(
         enabledConnectors: Set<ConnectorId> = emptySet(),
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
+        curlConfig: CurlConfig = CurlConfig(),
         onProgress: ((String) -> Unit)? = null,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
     ): ExecutedToolResult {
@@ -58,11 +62,20 @@ internal class BuiltInToolExecutor(
                 protocolResult = ToolCallExecutionResult(
                     callId = invocation.id,
                     name = invocation.name,
-                    output = "错误：不支持的工具 ${invocation.name}",
+                    output = "ERR [UNSUPPORTED_TOOL]: Unsupported tool \"${invocation.name}\".",
                 ),
                 isError = true,
                 displayResult = "不支持的工具：${invocation.name}",
             )
+
+        if (toolId == BuiltInToolId.CURL) {
+            return executeCurl(
+                invocation = invocation,
+                argsObj = argsObj,
+                curlConfig = curlConfig,
+                defaultUserAgent = defaultUserAgent,
+            )
+        }
 
         if (toolId == BuiltInToolId.RUN_JS) {
             return executeRunJs(
@@ -74,6 +87,7 @@ internal class BuiltInToolExecutor(
                 enabledConnectors = enabledConnectors,
                 connectorContextFor = connectorContextFor,
                 quickJsConfig = quickJsConfig,
+                curlConfig = curlConfig,
                 onProgress = onProgress,
                 onWebUsageRecorded = onWebUsageRecorded,
             )
@@ -84,7 +98,7 @@ internal class BuiltInToolExecutor(
                 protocolResult = ToolCallExecutionResult(
                     callId = invocation.id,
                     name = invocation.name,
-                    output = "错误：未配置或未启用任何搜索/网页工具提供商。",
+                    output = "ERR [NOT_CONFIGURED]: No web search/fetch provider is configured or enabled.",
                 ),
                 isError = true,
                 displayResult = "未配置或未启用搜索提供商",
@@ -93,8 +107,55 @@ internal class BuiltInToolExecutor(
         return when (toolId) {
             BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
             BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
-            BuiltInToolId.RUN_JS -> error("Handled above")
+            BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> error("Handled above")
         }
+    }
+
+    private suspend fun executeCurl(
+        invocation: ToolCallInvocation,
+        argsObj: JsonObject,
+        curlConfig: CurlConfig,
+        defaultUserAgent: String,
+    ): ExecutedToolResult {
+        val runner = curlRunner ?: return ExecutedToolResult(
+            protocolResult = ToolCallExecutionResult(
+                callId = invocation.id,
+                name = invocation.name,
+                output = "ERR [INTERNAL]: HTTP request runtime is not initialized.",
+            ),
+            isError = true,
+            displayResult = "网络请求运行时未初始化",
+        )
+        val command = argsObj.str("command")?.trim().orEmpty()
+        val result = runner.execute(
+            command = command,
+            config = curlConfig,
+            defaultUserAgent = defaultUserAgent,
+        )
+        val meta = buildList {
+            result.statusCode?.let { add("HTTP $it") }
+            result.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            if (result.truncated) add("已截断")
+        }
+        val bodyPreview = if (result.output.length > 2000) {
+            result.output.take(2000) + "\n…"
+        } else {
+            result.output
+        }
+        val display = if (meta.isNotEmpty() && !bodyPreview.startsWith("[HTTP ")) {
+            "（${meta.joinToString(" · ")}）\n$bodyPreview"
+        } else {
+            bodyPreview
+        }
+        return ExecutedToolResult(
+            protocolResult = ToolCallExecutionResult(
+                callId = invocation.id,
+                name = invocation.name,
+                output = result.output,
+            ),
+            isError = result.isError,
+            displayResult = display.trim(),
+        )
     }
 
     private suspend fun executeRunJs(
@@ -106,11 +167,13 @@ internal class BuiltInToolExecutor(
         enabledConnectors: Set<ConnectorId>,
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
         quickJsConfig: QuickJsConfig,
+        curlConfig: CurlConfig,
         onProgress: ((String) -> Unit)?,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
         val code = argsObj.str("code").orEmpty()
         val timeoutSeconds = argsObj.int("timeout_seconds")
+        val curlEnabled = BuiltInToolId.CURL in enabledTools && curlRunner != null
         val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
             activeWebProvider != null && activeWebProvider.isConfigured && activeWebProvider.supportsSearch
         val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
@@ -127,6 +190,15 @@ internal class BuiltInToolExecutor(
                 }
             } else {
                 null
+            },
+            curlExecutor = curlRunner?.takeIf { curlEnabled }?.let { runner ->
+                { cmd ->
+                    runner.execute(
+                        command = cmd,
+                        config = curlConfig,
+                        defaultUserAgent = defaultUserAgent,
+                    )
+                }
             },
             webSearchExecutor = activeWebProvider?.takeIf { webSearchEnabled }?.let { provider ->
                 { query, count ->
@@ -152,6 +224,7 @@ internal class BuiltInToolExecutor(
                 }
             },
             enabledConnectors = enabledConnectors,
+            curlEnabled = curlEnabled,
             webSearchEnabled = webSearchEnabled,
             webFetchEnabled = webFetchEnabled,
         )
@@ -197,7 +270,7 @@ internal class BuiltInToolExecutor(
                 protocolResult = ToolCallExecutionResult(
                     callId = invocation.id,
                     name = invocation.name,
-                    output = "ERR [PERMISSION_DENIED]: 连接器运行时未初始化。",
+                    output = "ERR [PERMISSION_DENIED]: Connector runtime is not initialized.",
                 ),
                 isError = true,
                 displayResult = "连接器运行时未初始化",
@@ -258,9 +331,9 @@ internal class BuiltInToolExecutor(
                 )
             },
             onFailure = { err ->
-                val msg = err.message ?: "搜索失败"
+                val msg = err.message ?: "Web search failed"
                 ExecutedToolResult(
-                    protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, "搜索失败：$msg"),
+                    protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, "ERR [SEARCH_FAILED]: $msg"),
                     isError = true,
                     displayResult = "搜索失败：$msg",
                 )
@@ -294,9 +367,9 @@ internal class BuiltInToolExecutor(
                 )
             },
             onFailure = { err ->
-                val msg = err.message ?: "抓取失败"
+                val msg = err.message ?: "Web fetch failed"
                 ExecutedToolResult(
-                    protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, "抓取失败：$msg"),
+                    protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, "ERR [FETCH_FAILED]: $msg"),
                     isError = true,
                     displayResult = "抓取失败：$msg",
                 )

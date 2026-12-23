@@ -183,26 +183,27 @@ class ResumeAndBackupTest {
         }
 
         val sections = repo.buildInjectedSystemPromptSections(
-            enabledTools = setOf(BuiltInToolId.RUN_JS),
+            enabledTools = setOf(BuiltInToolId.CURL, BuiltInToolId.RUN_JS),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             includeToolsPrompts = true,
         )
-        assertEquals(listOf("connectors", "quickjs", "widget"), sections.map { it.id })
+        assertEquals(listOf("curl", "connectors", "quickjs", "widget"), sections.map { it.id })
         assertTrue(sections.all { it.enabled && it.content.isNotEmpty() && it.sourceHint.isNotBlank() })
-        assertTrue(sections[0].title.contains("B站"))
+        assertTrue(sections[1].title.contains("B站"))
 
         val combined = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
-            enabledTools = setOf(BuiltInToolId.RUN_JS),
+            enabledTools = setOf(BuiltInToolId.CURL, BuiltInToolId.RUN_JS),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             includeToolsPrompts = true,
         )
         val userIdx = combined.indexOf("你是一个简洁的助手。")
-        val connIdx = combined.indexOf(sections[0].content)
-        val jsIdx = combined.indexOf(sections[1].content)
-        val widgetIdx = combined.indexOf(sections[2].content)
+        val curlIdx = combined.indexOf(sections[0].content)
+        val connIdx = combined.indexOf(sections[1].content)
+        val jsIdx = combined.indexOf(sections[2].content)
+        val widgetIdx = combined.indexOf(sections[3].content)
         assertEquals(0, userIdx)
-        assertTrue(userIdx < connIdx && connIdx < jsIdx && jsIdx < widgetIdx)
+        assertTrue(userIdx < curlIdx && curlIdx < connIdx && connIdx < jsIdx && jsIdx < widgetIdx)
 
         // When model doesn't support tools, connector & QuickJS sections are omitted while widget stays.
         val noTools = repo.composeEffectiveSystemPrompt(
@@ -215,7 +216,8 @@ class ResumeAndBackupTest {
         assertFalse(noTools.contains("你是一个简洁的助手。"))
         assertFalse(noTools.contains(sections[0].content))
         assertFalse(noTools.contains(sections[1].content))
-        assertTrue(noTools.contains(sections[2].content))
+        assertFalse(noTools.contains(sections[2].content))
+        assertTrue(noTools.contains(sections[3].content))
 
         // Turning off widget visualization removes the widget section.
         repo.updateSettings { it.copy(widgetVisualizationEnabled = false) }

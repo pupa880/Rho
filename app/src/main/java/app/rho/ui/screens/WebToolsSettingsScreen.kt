@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AssistChip
@@ -73,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BuiltInWebProviderPresets
+import app.rho.core.model.CurlConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ToolCategory
@@ -93,10 +95,12 @@ fun ToolsSettingsScreen(
     enabledConnectorCount: Int = 0,
     totalConnectorCount: Int = 0,
     quickJsConfig: QuickJsConfig = QuickJsConfig(),
+    curlConfig: CurlConfig = CurlConfig(),
     onOpenCategory: (ToolCategory) -> Unit,
     onBack: () -> Unit,
 ) {
     val normJs = remember(quickJsConfig) { quickJsConfig.normalized() }
+    val normCurl = remember(curlConfig) { curlConfig.normalized() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -121,6 +125,11 @@ fun ToolsSettingsScreen(
                         configuredWebProviderCount > 0 -> "已配置 $configuredWebProviderCount 个提供商（未启用）"
                         else -> "未配置提供商"
                     }
+                    ToolCategory.NETWORK -> {
+                        val methodPart = if (normCurl.allowWriteMethods) "允许写方法" else "仅 GET/HEAD"
+                        val netPart = if (normCurl.allowPrivateNetwork) "允许内网" else "禁内网"
+                        "curl · $methodPart · $netPart · 上限 ${normCurl.maxResponseKb}KB"
+                    }
                     ToolCategory.CONNECTORS -> when {
                         enabledConnectorCount > 0 -> "已启用 $enabledConnectorCount 个连接器"
                         totalConnectorCount > 0 -> "内置 $totalConnectorCount 个连接器"
@@ -133,6 +142,7 @@ fun ToolsSettingsScreen(
                         Icon(
                             imageVector = when (category) {
                                 ToolCategory.INTERNET -> Icons.Outlined.Language
+                                ToolCategory.NETWORK -> Icons.Outlined.Terminal
                                 ToolCategory.CONNECTORS -> Icons.Outlined.Extension
                                 ToolCategory.SCRIPTING -> Icons.Outlined.Code
                             },
