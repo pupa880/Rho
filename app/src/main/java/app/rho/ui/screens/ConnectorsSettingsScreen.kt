@@ -96,14 +96,18 @@ fun ConnectorsSettingsScreen(
                 val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
                 val perms = permissionsFor(id)
                 val grantedCount = config.effectivePermissions(perms).size
-                val statusText = buildString {
-                    if (config.isLoggedIn) {
-                        append("已登录")
-                        config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
-                    } else {
-                        append("未登录")
+                val statusText = if (id == ConnectorId.MCP) {
+                    "自定义远程服务器 · 已开启 $grantedCount/${perms.size} 项权限"
+                } else {
+                    buildString {
+                        if (config.isLoggedIn) {
+                            append("已登录")
+                            config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
+                        } else {
+                            append("未登录")
+                        }
+                        append(" · 已开启 $grantedCount/${perms.size} 项权限")
                     }
-                    append(" · 已开启 $grantedCount/${perms.size} 项权限")
                 }
                 ListItem(
                     leadingContent = {
@@ -211,6 +215,7 @@ fun ConnectorDetailScreen(
                                 ConnectorId.BILIBILI -> "登录后可获取完整字幕、个性化推荐、观看历史与收藏夹等内容。"
                                 ConnectorId.DOUBAN -> "公开搜索、榜单、评分、短评与长评无需登录；导入 App Token 后支持综合搜索与查看个人标记。"
                                 ConnectorId.HUPU -> "热榜、首页推荐、专区、搜索、帖子与评论无需登录；导入 Cookie 后可查看个人账号资料。"
+                                ConnectorId.MCP -> "在 MCP 服务器管理页添加远程 HTTP MCP 地址与鉴权头。"
                             }
                             Text(
                                 text = hint,

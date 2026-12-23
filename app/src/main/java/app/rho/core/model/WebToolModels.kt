@@ -17,7 +17,11 @@ enum class ToolCategory(
     ),
     CONNECTORS(
         label = "连接器",
-        description = "通过统一虚拟 CLI 按需访问外部服务（如 B 站）",
+        description = "通过统一虚拟 CLI 按需访问外部服务（如 B 站、豆瓣、虎扑、MCP）",
+    ),
+    VISION(
+        label = "读取图片",
+        description = "下载并压缩网络或 Base64 图片交给视觉模型查看（仅支持视觉的模型生效）",
     ),
     SCRIPTING(
         label = "脚本执行",
@@ -50,6 +54,12 @@ enum class BuiltInToolId(
         description = "以受限 curl 语法直连 HTTP/HTTPS，免费获取 llms.txt、Markdown 或 API",
         category = ToolCategory.NETWORK,
     ),
+    READ_IMAGE(
+        apiName = "read_image",
+        label = "读取图片",
+        description = "通过 URL 或 data URL 读取图片并交给视觉模型查看",
+        category = ToolCategory.VISION,
+    ),
     RUN_JS(
         apiName = "run_js",
         label = "脚本执行 (QuickJS)",
@@ -74,7 +84,7 @@ fun effectiveEnabledToolsInCategory(
     enabledTools: Set<BuiltInToolId>,
     activeProvider: WebProviderConfig?,
 ): List<BuiltInToolId> {
-    if (category == ToolCategory.SCRIPTING || category == ToolCategory.NETWORK) {
+    if (category == ToolCategory.SCRIPTING || category == ToolCategory.NETWORK || category == ToolCategory.VISION) {
         return BuiltInToolId.byCategory(category).filter { it in enabledTools }
     }
     if (activeProvider == null || !activeProvider.isConfigured) return emptyList()
@@ -83,7 +93,7 @@ fun effectiveEnabledToolsInCategory(
         when (tool) {
             BuiltInToolId.WEB_SEARCH -> activeProvider.supportsSearch
             BuiltInToolId.WEB_FETCH -> activeProvider.supportsFetch
-            BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> true
+            BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> true
         }
     }
 }
@@ -115,6 +125,11 @@ fun formatToolCategorySummary(
         "未启用 · 支持受限 curl 语法直连 HTTP"
     }
     ToolCategory.CONNECTORS -> "按会话显式启用"
+    ToolCategory.VISION -> if (BuiltInToolId.READ_IMAGE in enabledTools) {
+        "已启用 · 仅视觉模型生效"
+    } else {
+        "未启用 · 支持 URL 与 data URL"
+    }
     ToolCategory.SCRIPTING -> if (BuiltInToolId.RUN_JS in enabledTools) {
         "已启用 · 可桥接 CLI 与联网工具"
     } else {
@@ -401,6 +416,13 @@ object BuiltInToolDefinitions {
         parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"The HTTP or HTTPS URL of the page to read."}},"required":["url"]}""",
     )
 
+    val READ_IMAGE = ToolDefinition(
+        name = BuiltInToolId.READ_IMAGE.apiName,
+        description = "Download and inspect a single image from an HTTP/HTTPS URL (preferred) or a small `data:image/...;base64,...` URI so you can view it directly. " +
+            "Images are resized (long edge <= 1280px) and compressed on-device. Avoid copying very large base64 strings directly into tool arguments.",
+        parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"An HTTP/HTTPS image URL, or a small data:image/...;base64,... URI."},"referer":{"type":"string","description":"Optional HTTP Referer header (useful for hotlink-protected CDNs)."},"detail":{"type":"string","enum":["auto","low","high"],"description":"Optional vision detail hint (default: auto)."}},"required":["url"]}""",
+    )
+
     fun curl(config: CurlConfig = CurlConfig()): ToolDefinition {
         val norm = config.normalized()
         val methodsClause = if (norm.allowWriteMethods) {
@@ -466,6 +488,7 @@ object BuiltInToolDefinitions {
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
         curlConfig: CurlConfig = CurlConfig(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
+        supportsVision: Boolean = false,
     ): List<ToolDefinition> = buildList {
         val searchEnabled = activeProvider != null && activeProvider.isConfigured &&
             BuiltInToolId.WEB_SEARCH in enabledTools && activeProvider.supportsSearch
@@ -480,6 +503,9 @@ object BuiltInToolDefinitions {
         }
         if (curlEnabled) {
             add(curl(curlConfig))
+        }
+        if (supportsVision && BuiltInToolId.READ_IMAGE in enabledTools) {
+            add(READ_IMAGE)
         }
         if (BuiltInToolId.RUN_JS in enabledTools) {
             add(

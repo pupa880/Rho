@@ -21,10 +21,22 @@ data class ToolCallInvocation(
     val arguments: String,
 )
 
+/**
+ * In-memory image returned by a built-in tool call (e.g. `read_image`), attached as a synthetic
+ * user message right after the tool response when calling vision-capable models.
+ */
+data class ToolImageAttachment(
+    val dataUrl: String,
+    val mimeType: String,
+    val sourceLabel: String = "",
+    val detail: String = "auto",
+)
+
 data class ToolCallExecutionResult(
     val callId: String,
     val name: String,
     val output: String,
+    val images: List<ToolImageAttachment> = emptyList(),
 )
 
 /**

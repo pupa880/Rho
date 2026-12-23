@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -135,6 +136,7 @@ fun ToolsSettingsScreen(
                         totalConnectorCount > 0 -> "内置 $totalConnectorCount 个连接器"
                         else -> "暂无可用连接器"
                     }
+                    ToolCategory.VISION -> "默认开启 · 支持 URL / Base64 · 仅视觉模型生效"
                     ToolCategory.SCRIPTING -> "QuickJS · 默认超时 ${normJs.defaultTimeoutSeconds}s · 上限 ${normJs.maxExternalCalls} 次调用"
                 }
                 ListItem(
@@ -144,6 +146,7 @@ fun ToolsSettingsScreen(
                                 ToolCategory.INTERNET -> Icons.Outlined.Language
                                 ToolCategory.NETWORK -> Icons.Outlined.Terminal
                                 ToolCategory.CONNECTORS -> Icons.Outlined.Extension
+                                ToolCategory.VISION -> Icons.Outlined.Image
                                 ToolCategory.SCRIPTING -> Icons.Outlined.Code
                             },
                             contentDescription = null,

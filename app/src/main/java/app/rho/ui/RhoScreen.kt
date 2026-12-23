@@ -14,6 +14,7 @@ sealed interface RhoScreen {
     data object WebToolsSettings : RhoScreen
     data class WebProviderEditor(val kind: WebProviderKind) : RhoScreen
     data object ConnectorsSettings : RhoScreen
+    data object McpSettings : RhoScreen
     data class ConnectorDetail(val connectorId: ConnectorId) : RhoScreen
     data class ConnectorLogin(val connectorId: ConnectorId) : RhoScreen
     data object QuickJsSettings : RhoScreen

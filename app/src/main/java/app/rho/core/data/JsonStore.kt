@@ -3,6 +3,7 @@ package app.rho.core.data
 import app.rho.core.model.AppSettings
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.Conversation
+import app.rho.core.model.McpServerConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.WebProviderConfig
@@ -22,6 +23,7 @@ class JsonStore(
     private val providersFile = File(baseDir, "providers.json")
     private val webProvidersFile = File(baseDir, "web_providers.json")
     private val connectorsFile = File(baseDir, "connectors.json")
+    private val mcpServersFile = File(baseDir, "mcp_servers.json")
     private val conversationsFile = File(baseDir, "conversations.json")
     private val settingsFile = File(baseDir, "settings.json")
     private val usageLedgerFile = File(baseDir, "usage_ledger.json")
@@ -29,6 +31,7 @@ class JsonStore(
     private val providersLock = Any()
     private val webProvidersLock = Any()
     private val connectorsLock = Any()
+    private val mcpServersLock = Any()
     private val conversationsLock = Any()
     private val settingsLock = Any()
     private val usageLedgerLock = Any()
@@ -55,6 +58,14 @@ class JsonStore(
 
     fun saveConnectors(connectors: List<ConnectorConfig>) = synchronized(connectorsLock) {
         writeAtomic(connectorsFile, ListSerializer(ConnectorConfig.serializer()), connectors)
+    }
+
+    fun loadMcpServers(): List<McpServerConfig> = synchronized(mcpServersLock) {
+        readJson(mcpServersFile, ListSerializer(McpServerConfig.serializer()), emptyList())
+    }
+
+    fun saveMcpServers(servers: List<McpServerConfig>) = synchronized(mcpServersLock) {
+        writeAtomic(mcpServersFile, ListSerializer(McpServerConfig.serializer()), servers)
     }
 
     fun loadConversations(): List<Conversation> = synchronized(conversationsLock) {

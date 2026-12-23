@@ -20,6 +20,9 @@ import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.CurlConfig
+import app.rho.core.model.McpServerConfig
+import app.rho.core.model.McpServerSecret
+import app.rho.core.model.McpToolInfo
 import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
@@ -40,6 +43,7 @@ import app.rho.core.protocol.BiliNavInfo
 import app.rho.core.protocol.BiliQrLoginSession
 import app.rho.core.protocol.BiliQrPollResult
 import app.rho.core.protocol.DiscoveredModel
+import app.rho.ui.data.AndroidImageCompressor
 import app.rho.ui.data.AndroidKeystoreCredentialStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,11 +62,13 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         dataDir = File(appContext.filesDir, "rho"),
         credentialStore = AndroidKeystoreCredentialStore(appContext),
         persistDispatcher = Dispatchers.IO,
+        imageCompressor = AndroidImageCompressor,
     )
 
     val providers: StateFlow<List<ProviderConfig>> = repository.providers
     val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
+    val mcpServers: StateFlow<List<McpServerConfig>> = repository.mcpServers
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
     val usageEvents: StateFlow<List<UsageEvent>> = repository.usageEvents
@@ -204,6 +210,10 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _pendingQuotedText.value = null
     }
 
+    fun showStatusBanner(message: String) {
+        _statusBanner.value = message
+    }
+
     fun clearStatusBanner() {
         _statusBanner.value = null
     }
@@ -325,6 +335,27 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun saveHupuCookie(cookie: String): Result<String> =
         repository.saveHupuCookie(cookie)
+
+    fun mcpSecretFor(serverId: String): McpServerSecret? = repository.mcpSecretFor(serverId)
+
+    fun saveMcpServer(config: McpServerConfig, secret: McpServerSecret?) {
+        repository.saveMcpServer(config, secret)
+    }
+
+    fun deleteMcpServer(serverId: String) {
+        repository.deleteMcpServer(serverId)
+    }
+
+    fun toggleMcpServer(serverId: String, enabled: Boolean) {
+        repository.toggleMcpServer(serverId, enabled)
+    }
+
+    fun toggleMcpTool(serverId: String, toolName: String, enabled: Boolean) {
+        repository.toggleMcpTool(serverId, toolName, enabled)
+    }
+
+    suspend fun testMcpServer(server: McpServerConfig, secret: McpServerSecret?): Result<List<McpToolInfo>> =
+        repository.testMcpServer(server, secret)
 
     fun logoutConnector(connectorId: ConnectorId) {
         repository.logoutConnector(connectorId)

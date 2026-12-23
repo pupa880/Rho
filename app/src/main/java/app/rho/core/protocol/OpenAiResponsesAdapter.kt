@@ -342,6 +342,48 @@ class OpenAiResponsesAdapter(
                     }
                 )
             }
+            if (request.model.capabilities.supportsVision) {
+                val attachedImages = exchange.results.flatMap { r ->
+                    r.images.map { img -> r.callId to img }
+                }
+                if (attachedImages.isNotEmpty()) {
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put(
+                                "content",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "input_text")
+                                            val labels = attachedImages.mapNotNull { (_, img) ->
+                                                img.sourceLabel.takeIf { it.isNotBlank() }
+                                            }.distinct().joinToString(", ")
+                                            val note = if (labels.isNotEmpty()) {
+                                                "Attached image(s) from tool call(s) ($labels):"
+                                            } else {
+                                                "Attached image(s) from tool call(s):"
+                                            }
+                                            put("text", note)
+                                        }
+                                    )
+                                    for ((_, img) in attachedImages) {
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "input_image")
+                                                put("image_url", img.dataUrl)
+                                                if (img.detail in setOf("low", "high")) {
+                                                    put("detail", img.detail)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
         }
     }
 

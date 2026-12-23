@@ -26,6 +26,11 @@ enum class ConnectorId(
         commandName = "hupu",
         label = "虎扑",
         description = "查看热榜与首页推荐、浏览专区与帖子列表、搜索帖子、读取帖子正文/亮评与楼中楼回复",
+    ),
+    MCP(
+        commandName = "mcp",
+        label = "MCP",
+        description = "连接自定义远程 MCP 服务器（Streamable HTTP / SSE），按需列出工具、查看 Schema 并调用",
     );
 
     companion object {
@@ -102,8 +107,12 @@ fun formatConnectorCategorySummary(
         return if (loggedInCount > 0) "未启用（已登录 $loggedInCount 个）" else "未启用"
     }
     val names = enabledConnectors.joinToString(" · ") { id ->
-        val loggedIn = connectorConfigs[id]?.isLoggedIn == true
-        if (loggedIn) id.label else "${id.label}(未登录)"
+        if (id == ConnectorId.MCP) {
+            id.label
+        } else {
+            val loggedIn = connectorConfigs[id]?.isLoggedIn == true
+            if (loggedIn) id.label else "${id.label}(未登录)"
+        }
     }
     return "已启用：$names"
 }

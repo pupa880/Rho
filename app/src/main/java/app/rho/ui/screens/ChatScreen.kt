@@ -406,10 +406,10 @@ fun ChatScreen(
             when (tool) {
                 BuiltInToolId.WEB_SEARCH -> activeWebProvider.supportsSearch
                 BuiltInToolId.WEB_FETCH -> activeWebProvider.supportsFetch
-                BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> false
+                BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> false
             }
         }
-        val standaloneCount = listOf(BuiltInToolId.CURL, BuiltInToolId.RUN_JS).count { it in currentEnabledTools }
+        val standaloneCount = listOf(BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS).count { it in currentEnabledTools }
         webCount + standaloneCount + currentEnabledConnectors.size
     }
 

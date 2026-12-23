@@ -213,6 +213,7 @@ internal class ChatStreamController(
                             quickJsConfig = repository.settings.value.quickJsConfig,
                             curlConfig = repository.settings.value.curlConfig,
                             enabledConnectors = enabledConnectors,
+                            supportsVision = model.capabilities.supportsVision,
                         )
                     )
                     if (enabledConnectors.isNotEmpty()) {

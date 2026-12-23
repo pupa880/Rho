@@ -55,6 +55,7 @@ import app.rho.ui.screens.ConnectorTokenLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
 import app.rho.ui.screens.CurlSettingsScreen
 import app.rho.ui.screens.HtmlPreviewScreen
+import app.rho.ui.screens.McpSettingsScreen
 import app.rho.ui.screens.OnboardingScreen
 import app.rho.ui.screens.ProviderEditorScreen
 import app.rho.ui.screens.ProvidersListScreen
@@ -458,6 +459,7 @@ private fun OverlayScreenHost(
                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
                         ToolCategory.NETWORK -> viewModel.navigateTo(RhoScreen.CurlSettings)
                         ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)
+                        ToolCategory.VISION -> viewModel.showStatusBanner("「读取图片」默认开启，仅对支持视觉的模型生效，可在对话工具面板随时开关")
                         ToolCategory.SCRIPTING -> viewModel.navigateTo(RhoScreen.QuickJsSettings)
                     }
                 },
@@ -510,7 +512,28 @@ private fun OverlayScreenHost(
             ConnectorsSettingsScreen(
                 connectorConfigs = connectorConfigs,
                 permissionsFor = viewModel::permissionsForConnector,
-                onOpenConnector = { id -> viewModel.navigateTo(RhoScreen.ConnectorDetail(id)) },
+                onOpenConnector = { id ->
+                    if (id == ConnectorId.MCP) {
+                        viewModel.navigateTo(RhoScreen.McpSettings)
+                    } else {
+                        viewModel.navigateTo(RhoScreen.ConnectorDetail(id))
+                    }
+                },
+                onBack = { viewModel.navigateBack() },
+            )
+        }
+
+        RhoScreen.McpSettings -> {
+            val mcpServers by viewModel.mcpServers.collectAsState()
+            McpSettingsScreen(
+                servers = mcpServers,
+                secretFor = viewModel::mcpSecretFor,
+                howItWorksText = viewModel.connectorHowItWorksText(ConnectorId.MCP),
+                onSaveServer = viewModel::saveMcpServer,
+                onDeleteServer = viewModel::deleteMcpServer,
+                onToggleServer = viewModel::toggleMcpServer,
+                onToggleTool = viewModel::toggleMcpTool,
+                onTestServer = viewModel::testMcpServer,
                 onBack = { viewModel.navigateBack() },
             )
         }
@@ -568,6 +591,7 @@ private fun OverlayScreenHost(
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )
+                ConnectorId.MCP -> Unit
             }
         }
 

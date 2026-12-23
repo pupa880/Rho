@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
@@ -152,6 +153,7 @@ internal fun ToolCallDetailBottomSheet(
         BuiltInToolId.WEB_SEARCH -> Icons.Outlined.Search
         BuiltInToolId.WEB_FETCH -> Icons.Outlined.Language
         BuiltInToolId.CURL -> Icons.Outlined.Terminal
+        BuiltInToolId.READ_IMAGE -> Icons.Outlined.Image
         BuiltInToolId.RUN_JS -> Icons.Outlined.Code
         null -> Icons.Outlined.Build
     }

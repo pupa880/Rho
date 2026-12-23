@@ -23,6 +23,7 @@ fun ConnectorIcon(
         ConnectorId.BILIBILI -> R.drawable.ic_connector_bilibili
         ConnectorId.DOUBAN -> R.drawable.ic_connector_douban
         ConnectorId.HUPU -> R.drawable.ic_connector_hupu
+        ConnectorId.MCP -> R.drawable.ic_connector_mcp
     }
     Image(
         painter = painterResource(id = resId),

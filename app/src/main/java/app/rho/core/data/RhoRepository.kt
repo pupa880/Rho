@@ -10,6 +10,10 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.Conversation
 import app.rho.core.model.LlmProtocolType
+import app.rho.core.model.McpSecretsBundle
+import app.rho.core.model.McpServerConfig
+import app.rho.core.model.McpServerSecret
+import app.rho.core.model.McpToolInfo
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
@@ -40,6 +44,10 @@ import app.rho.core.protocol.DoubanConnector
 import app.rho.core.protocol.DoubanCredential
 import app.rho.core.protocol.HupuApiClient
 import app.rho.core.protocol.HupuConnector
+import app.rho.core.protocol.ImageCompressor
+import app.rho.core.protocol.ImageReader
+import app.rho.core.protocol.McpClient
+import app.rho.core.protocol.McpConnector
 import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmHttpClientFactory
 import app.rho.core.protocol.LlmProtocolAdapter
@@ -113,6 +121,7 @@ class RhoRepository(
     httpClient: OkHttpClient = LlmHttpClientFactory.create(),
     private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
     persistDispatcher: CoroutineDispatcher? = null,
+    imageCompressor: ImageCompressor? = null,
 ) {
     private val store = JsonStore(dataDir)
     private val serializedPersistDispatcher: CoroutineDispatcher? = persistDispatcher?.limitedParallelism(1)
@@ -120,6 +129,7 @@ class RhoRepository(
     private val providersSavePending = AtomicBoolean(false)
     private val webProvidersSavePending = AtomicBoolean(false)
     private val connectorsSavePending = AtomicBoolean(false)
+    private val mcpServersSavePending = AtomicBoolean(false)
     private val conversationsSavePending = AtomicBoolean(false)
     private val settingsSavePending = AtomicBoolean(false)
     private val usageLedgerSavePending = AtomicBoolean(false)
@@ -140,10 +150,24 @@ class RhoRepository(
     private val doubanConnector = DoubanConnector(doubanApiClient)
     private val hupuApiClient = HupuApiClient(standardHttpClient)
     private val hupuConnector = HupuConnector(hupuApiClient)
+    private val mcpClient = McpClient(standardHttpClient)
+    private val _mcpServers = MutableStateFlow(store.loadMcpServers())
+    val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
+    private val mcpConnector = McpConnector(
+        mcpClient = mcpClient,
+        serversProvider = { _mcpServers.value },
+        secretProvider = ::mcpSecretFor,
+    )
     private val biliRefreshMutex = Mutex()
     private val curlRunner = CurlRunner(standardHttpClient)
-    val cliRouter = VirtualCliRouter(listOf(biliConnector, doubanConnector, hupuConnector))
-    private val toolExecutor = BuiltInToolExecutor(webToolClient, cliRouter, curlRunner = curlRunner)
+    private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
+    val cliRouter = VirtualCliRouter(listOf(biliConnector, doubanConnector, hupuConnector, mcpConnector))
+    private val toolExecutor = BuiltInToolExecutor(
+        webToolClient = webToolClient,
+        cliRouter = cliRouter,
+        curlRunner = curlRunner,
+        imageReader = imageReader,
+    )
     private val connectivityTester = ModelConnectivityTester()
 
     private val _providers = MutableStateFlow(store.loadProviders())
@@ -351,6 +375,7 @@ class RhoRepository(
                     ConnectorId.BILIBILI -> BiliCredential.decode(credentialStore.getSecret(id))?.cookie
                     ConnectorId.DOUBAN -> DoubanCredential.decode(credentialStore.getSecret(id))?.accessToken
                     ConnectorId.HUPU -> credentialStore.getSecret(id)
+                    ConnectorId.MCP -> null
                 }
             },
             beforeExecute = if (id == ConnectorId.BILIBILI) {
@@ -604,6 +629,68 @@ class RhoRepository(
         label
     }
 
+    fun mcpSecretFor(serverId: String): McpServerSecret? =
+        McpSecretsBundle.decode(credentialStore.getSecret(ConnectorId.MCP)).servers[serverId]
+
+    fun saveMcpServer(config: McpServerConfig, secret: McpServerSecret?) {
+        mcpClient.invalidateCache(config.id)
+        _mcpServers.update { list ->
+            val idx = list.indexOfFirst { it.id == config.id }
+            if (idx >= 0) list.toMutableList().apply { this[idx] = config } else list + config
+        }
+        val bundle = McpSecretsBundle.decode(credentialStore.getSecret(ConnectorId.MCP))
+        val nextMap = LinkedHashMap(bundle.servers)
+        if (secret != null && secret.hasAnySecret) {
+            nextMap[config.id] = secret
+        } else {
+            nextMap.remove(config.id)
+        }
+        if (nextMap.isEmpty()) {
+            credentialStore.clearSecret(ConnectorId.MCP)
+        } else {
+            credentialStore.saveSecret(ConnectorId.MCP, McpSecretsBundle(nextMap).encode())
+        }
+        schedulePersist(mcpServersSavePending) { store.saveMcpServers(_mcpServers.value) }
+    }
+
+    fun deleteMcpServer(serverId: String) {
+        mcpClient.invalidateCache(serverId)
+        _mcpServers.update { list -> list.filterNot { it.id == serverId } }
+        val bundle = McpSecretsBundle.decode(credentialStore.getSecret(ConnectorId.MCP))
+        if (serverId in bundle.servers) {
+            val nextMap = LinkedHashMap(bundle.servers).apply { remove(serverId) }
+            if (nextMap.isEmpty()) {
+                credentialStore.clearSecret(ConnectorId.MCP)
+            } else {
+                credentialStore.saveSecret(ConnectorId.MCP, McpSecretsBundle(nextMap).encode())
+            }
+        }
+        schedulePersist(mcpServersSavePending) { store.saveMcpServers(_mcpServers.value) }
+    }
+
+    fun toggleMcpServer(serverId: String, enabled: Boolean) {
+        _mcpServers.update { list ->
+            list.map { if (it.id == serverId) it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) else it }
+        }
+        schedulePersist(mcpServersSavePending) { store.saveMcpServers(_mcpServers.value) }
+    }
+
+    fun toggleMcpTool(serverId: String, toolName: String, enabled: Boolean) {
+        _mcpServers.update { list ->
+            list.map { server ->
+                if (server.id != serverId) server
+                else {
+                    val nextDisabled = if (enabled) server.disabledTools - toolName else server.disabledTools + toolName
+                    server.copy(disabledTools = nextDisabled, updatedAt = System.currentTimeMillis())
+                }
+            }
+        }
+        schedulePersist(mcpServersSavePending) { store.saveMcpServers(_mcpServers.value) }
+    }
+
+    suspend fun testMcpServer(server: McpServerConfig, secret: McpServerSecret?): Result<List<McpToolInfo>> =
+        mcpClient.listTools(server, secret, forceRefresh = true)
+
     fun logoutConnector(id: ConnectorId) {
         credentialStore.clearSecret(id)
         updateConnectorConfig(id) { current ->
@@ -629,6 +716,7 @@ class RhoRepository(
         ConnectorId.BILIBILI -> BiliCredential.decode(raw) != null
         ConnectorId.DOUBAN -> DoubanCredential.decode(raw) != null
         ConnectorId.HUPU -> !raw.isNullOrBlank()
+        ConnectorId.MCP -> McpSecretsBundle.decode(raw).servers.isNotEmpty()
     }
 
     private fun loadNormalizedConnectorConfigs(): Map<ConnectorId, ConnectorConfig> {

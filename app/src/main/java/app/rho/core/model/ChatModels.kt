@@ -355,7 +355,7 @@ data class AppSettings(
     /** Globally single-selected web search/fetch provider ID. */
     val activeWebProviderId: String? = null,
     /** Default enabled tools inherited by new conversations. */
-    val defaultEnabledTools: Set<BuiltInToolId> = emptySet(),
+    val defaultEnabledTools: Set<BuiltInToolId> = setOf(BuiltInToolId.READ_IMAGE),
     /** Default enabled virtual CLI connectors inherited by new conversations. */
     val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
     /** Configurable sandbox limits for the QuickJS scripting tool (`run_js`). */

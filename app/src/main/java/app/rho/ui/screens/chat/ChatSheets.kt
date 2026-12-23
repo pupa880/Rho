@@ -23,13 +23,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -42,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -195,8 +199,9 @@ internal fun ToolsQuickSheet(
     actions: ToolsSheetActions,
 ) {
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(onDismissRequest = actions.onDismiss) {
+    ModalBottomSheet(onDismissRequest = actions.onDismiss, sheetState = sheetState) {
         AnimatedContent(
             targetState = selectedCategory,
             transitionSpec = {
@@ -211,13 +216,14 @@ internal fun ToolsQuickSheet(
             label = "tools_sheet_level",
         ) { category ->
             when (category) {
-                null, ToolCategory.SCRIPTING, ToolCategory.NETWORK -> ToolsCategoryListContent(
+                null, ToolCategory.SCRIPTING, ToolCategory.NETWORK, ToolCategory.VISION -> ToolsCategoryListContent(
                     state = state,
                     onSelectCategory = { selectedCategory = it },
                     onToggleQuickJs = { actions.onToggleTool(BuiltInToolId.RUN_JS) },
                     onManageQuickJs = actions.onManageQuickJs,
                     onToggleCurl = { actions.onToggleTool(BuiltInToolId.CURL) },
                     onManageCurl = actions.onManageCurl,
+                    onToggleReadImage = { actions.onToggleTool(BuiltInToolId.READ_IMAGE) },
                 )
 
                 ToolCategory.INTERNET -> InternetToolsDetailContent(
@@ -244,6 +250,7 @@ private fun ToolsCategoryListContent(
     onManageQuickJs: () -> Unit,
     onToggleCurl: () -> Unit,
     onManageCurl: () -> Unit,
+    onToggleReadImage: () -> Unit,
 ) {
     val enabledTools = state.enabledTools
     val configuredProviders = state.configuredProviders
@@ -253,9 +260,10 @@ private fun ToolsCategoryListContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("工具", style = MaterialTheme.typography.titleMedium)
 
@@ -295,6 +303,47 @@ private fun ToolsCategoryListContent(
                 continue
             }
 
+            if (category == ToolCategory.VISION) {
+                val isEnabled = BuiltInToolId.READ_IMAGE in enabledTools
+                val summary = formatToolCategorySummary(
+                    category = category,
+                    enabledTools = enabledTools,
+                    activeProvider = activeProvider,
+                    hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                )
+                Surface(
+                    onClick = onToggleReadImage,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(BuiltInToolId.READ_IMAGE.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(checked = isEnabled, onCheckedChange = { onToggleReadImage() })
+                    }
+                }
+                continue
+            }
+
             val summary = when (category) {
                 ToolCategory.INTERNET -> formatToolCategorySummary(
                     category = category,
@@ -306,7 +355,7 @@ private fun ToolsCategoryListContent(
                     enabledConnectors = enabledConnectors,
                     connectorConfigs = connectorConfigs,
                 )
-                ToolCategory.NETWORK, ToolCategory.SCRIPTING -> ""
+                ToolCategory.NETWORK, ToolCategory.VISION, ToolCategory.SCRIPTING -> ""
             }
             val isHighlighted = summary.startsWith("已启用")
             Surface(
@@ -653,6 +702,7 @@ private fun ConnectorsToolsDetailContent(
                     val cfg = connectorConfigs[id]
                     val isEnabled = id in enabledConnectors
                     val statusNote = when {
+                        id == ConnectorId.MCP -> "自定义远程服务 · 命令：${id.commandName}"
                         cfg?.isLoggedIn == true -> "已登录${cfg.accountLabel?.let { "（$it）" }.orEmpty()} · 命令：${id.commandName}"
                         else -> "未登录 · 命令：${id.commandName}"
                     }

@@ -54,6 +54,14 @@ internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
                 "网络请求 (curl)"
             }
         }
+        BuiltInToolId.READ_IMAGE -> {
+            val url = argsObj?.str("url")?.trim()
+            when {
+                url.isNullOrEmpty() -> "读取图片"
+                url.startsWith("data:", ignoreCase = true) -> "读取 Base64 图片"
+                else -> "读取图片 ${url.removePrefix("https://").removePrefix("http://").take(36)}"
+            }
+        }
         BuiltInToolId.RUN_JS -> {
             val progress = tool.result?.lineSequence()?.firstOrNull()?.trim()
             if (tool.status == app.rho.core.model.ToolCallStatus.RUNNING && !progress.isNullOrEmpty()) {

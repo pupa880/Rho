@@ -12,6 +12,7 @@ import app.rho.core.model.int
 import app.rho.core.model.str
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.CurlRunner
+import app.rho.core.protocol.ImageReader
 import app.rho.core.protocol.QuickJsBridgeContext
 import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
@@ -32,6 +33,7 @@ internal class BuiltInToolExecutor(
     private val cliRouter: VirtualCliRouter? = null,
     private val quickJsRunner: QuickJsRunner = QuickJsRunner(),
     private val curlRunner: CurlRunner? = null,
+    private val imageReader: ImageReader? = null,
 ) {
     suspend fun execute(
         invocation: ToolCallInvocation,
@@ -77,6 +79,14 @@ internal class BuiltInToolExecutor(
             )
         }
 
+        if (toolId == BuiltInToolId.READ_IMAGE) {
+            return executeReadImage(
+                invocation = invocation,
+                argsObj = argsObj,
+                defaultUserAgent = defaultUserAgent,
+            )
+        }
+
         if (toolId == BuiltInToolId.RUN_JS) {
             return executeRunJs(
                 invocation = invocation,
@@ -107,8 +117,60 @@ internal class BuiltInToolExecutor(
         return when (toolId) {
             BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
             BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
-            BuiltInToolId.CURL, BuiltInToolId.RUN_JS -> error("Handled above")
+            BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> error("Handled above")
         }
+    }
+
+    private suspend fun executeReadImage(
+        invocation: ToolCallInvocation,
+        argsObj: JsonObject,
+        defaultUserAgent: String,
+    ): ExecutedToolResult {
+        val reader = imageReader ?: return ExecutedToolResult(
+            protocolResult = ToolCallExecutionResult(
+                callId = invocation.id,
+                name = invocation.name,
+                output = "ERR [INTERNAL]: Image reader runtime is not initialized.",
+            ),
+            isError = true,
+            displayResult = "图片读取组件未初始化",
+        )
+        val url = argsObj.str("url")?.trim().orEmpty()
+        val referer = argsObj.str("referer")?.trim()
+        val detail = argsObj.str("detail")?.trim().orEmpty().ifBlank { "auto" }
+        val result = reader.read(
+            rawSource = url,
+            defaultUserAgent = defaultUserAgent,
+            referer = referer,
+            detail = detail,
+        )
+        return result.fold(
+            onSuccess = { loaded ->
+                val protocolText = "${loaded.summary}（${loaded.image.sourceLabel}）。图片内容已附在下一条消息中，请直接查看。"
+                ExecutedToolResult(
+                    protocolResult = ToolCallExecutionResult(
+                        callId = invocation.id,
+                        name = invocation.name,
+                        output = protocolText,
+                        images = listOf(loaded.image),
+                    ),
+                    isError = false,
+                    displayResult = "${loaded.summary}\n${loaded.image.sourceLabel}",
+                )
+            },
+            onFailure = { err ->
+                val msg = err.message ?: "读取图片失败"
+                ExecutedToolResult(
+                    protocolResult = ToolCallExecutionResult(
+                        callId = invocation.id,
+                        name = invocation.name,
+                        output = "ERR [IMAGE_READ_FAILED]: $msg",
+                    ),
+                    isError = true,
+                    displayResult = "读取图片失败：$msg",
+                )
+            },
+        )
     }
 
     private suspend fun executeCurl(
