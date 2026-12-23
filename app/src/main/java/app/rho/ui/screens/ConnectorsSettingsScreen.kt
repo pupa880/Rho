@@ -128,6 +128,7 @@ fun ConnectorDetailScreen(
     config: ConnectorConfig,
     permissions: List<ConnectorPermission>,
     howItWorksText: String,
+    autoRefreshEnabled: Boolean = false,
     onTogglePermission: (String) -> Unit,
     onSetPermissions: (Collection<String>, Boolean) -> Unit,
     onLogin: () -> Unit,
@@ -207,7 +208,17 @@ fun ConnectorDetailScreen(
                         }
                         if (!config.isLoggedIn) {
                             Text(
-                                text = "登录后可获取完整字幕、观看历史与收藏夹等内容。",
+                                text = "登录后可获取完整字幕、个性化推荐、观看历史与收藏夹等内容。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (connectorId == ConnectorId.BILIBILI) {
+                            Text(
+                                text = if (autoRefreshEnabled) {
+                                    "已开启 Cookie 自动续期，启动应用或调用命令时按需静默刷新"
+                                } else {
+                                    "当前为手动 Cookie 登录（未包含 refresh_token，不支持自动续期）"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

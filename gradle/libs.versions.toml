@@ -13,6 +13,7 @@ jlatexmath = "0.2.0"
 markdownRenderer = "0.46.0"
 highlights = "1.2.0"
 quickjsKt = "1.1.0"
+zxing = "3.6.0"
 junit = "4.13.2"
 
 [libraries]
@@ -38,6 +39,7 @@ markdown-renderer-code = { group = "com.mikepenz", name = "multiplatform-markdow
 highlights = { group = "dev.snipme", name = "highlights", version.ref = "highlights" }
 quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt", version.ref = "quickjsKt" }
 quickjs-kt-jvm = { group = "io.github.dokar3", name = "quickjs-kt-jvm", version.ref = "quickjsKt" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

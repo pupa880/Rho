@@ -96,6 +96,9 @@ class VirtualCliAndBiliTest {
 
         val help = router.execute("bili -h", setOf(ConnectorId.BILIBILI)) { ctx }
         assertFalse(help.isError)
+        assertTrue(help.output.contains("recommend"))
+        assertTrue(help.output.contains("video related"))
+        assertTrue(help.output.contains("user search"))
         assertTrue(help.output.contains("video comments"))
         assertTrue(help.output.contains("me history"))
         assertTrue(help.output.contains("未登录"))
@@ -109,9 +112,28 @@ class VirtualCliAndBiliTest {
         assertTrue(denied.isError)
         assertEquals(CliErrorCode.PERMISSION_DENIED, denied.errorCode)
 
+        val deniedRec = router.execute("bili recommend", setOf(ConnectorId.BILIBILI)) { ctx }
+        assertTrue(deniedRec.isError)
+        assertEquals(CliErrorCode.PERMISSION_DENIED, deniedRec.errorCode)
+
+        val deniedRelated = router.execute("bili video related BV1xx411c7mD", setOf(ConnectorId.BILIBILI)) { ctx }
+        assertTrue(deniedRelated.isError)
+        assertEquals(CliErrorCode.PERMISSION_DENIED, deniedRelated.errorCode)
+
         val authErr = router.execute("bili me history", setOf(ConnectorId.BILIBILI)) { ctx }
         assertTrue(authErr.isError)
         assertEquals(CliErrorCode.AUTH_REQUIRED, authErr.errorCode)
+
+        var prepareCount = 0
+        val ctxWithPrepare = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = setOf(BiliConnector.PERM_SEARCH),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+            beforeExecute = { prepareCount++ },
+        )
+        router.execute("bili -h", setOf(ConnectorId.BILIBILI)) { ctxWithPrepare }
+        assertEquals(1, prepareCount)
 
         val prompt = router.buildSystemPromptSection(setOf(ConnectorId.BILIBILI)) { ctx }
         assertTrue(prompt.contains("run_command"))

@@ -47,7 +47,7 @@ import app.rho.core.model.ToolCategory
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.screens.AboutScreen
-import app.rho.ui.screens.BiliLoginWebViewScreen
+import app.rho.ui.screens.BiliLoginScreen
 import app.rho.ui.screens.ChatScreen
 import app.rho.ui.screens.CodeViewerScreen
 import app.rho.ui.screens.ConnectorDetailScreen
@@ -508,6 +508,7 @@ private fun OverlayScreenHost(
                 config = cfg,
                 permissions = viewModel.permissionsForConnector(screen.connectorId),
                 howItWorksText = viewModel.connectorHowItWorksText(screen.connectorId),
+                autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && viewModel.biliAutoRefreshEnabled(),
                 onTogglePermission = { permId ->
                     viewModel.toggleConnectorPermission(screen.connectorId, permId)
                 },
@@ -522,7 +523,10 @@ private fun OverlayScreenHost(
 
         is RhoScreen.ConnectorLogin -> {
             when (screen.connectorId) {
-                ConnectorId.BILIBILI -> BiliLoginWebViewScreen(
+                ConnectorId.BILIBILI -> BiliLoginScreen(
+                    onGenerateQr = viewModel::generateBiliQrLogin,
+                    onPollQr = viewModel::pollBiliQrLogin,
+                    onSaveCredential = viewModel::saveBiliCredential,
                     onSaveCookie = viewModel::saveBiliCookie,
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },

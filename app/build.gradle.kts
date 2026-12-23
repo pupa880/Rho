@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.markdown.renderer.code)
     implementation(libs.highlights)
     implementation(libs.quickjs.kt)
+    implementation(libs.zxing.core)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

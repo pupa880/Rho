@@ -10,24 +10,30 @@ import app.rho.core.model.str
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Lightweight Bilibili Web API client covering nav/WBI signing, search, popular,
- * video details/subtitles/comments/danmaku, user profile/videos, and personal history/favorites.
+ * Lightweight Bilibili Web API client covering nav/WBI signing, search, popular, recommend,
+ * video details/related/subtitles/comments/danmaku, user profile/videos/search, and personal history/favorites.
  * Pure OkHttp + kotlinx.serialization (no Android dependencies).
  */
 class BiliApiClient(
     private val httpClient: OkHttpClient,
     private val json: Json = CoreJson.Default,
+    private val apiBaseUrl: String = "https://api.bilibili.com",
+    private val authClient: BiliAuthClient = BiliAuthClient(httpClient, json, apiBaseUrl = apiBaseUrl),
 ) {
     private data class WbiKeys(val imgKey: String, val subKey: String, val fetchedAtMs: Long)
 
     @Volatile
     private var cachedWbiKeys: WbiKeys? = null
+
+    @Volatile
+    private var cachedBuvid: BiliBuvidCookies? = null
 
     suspend fun fetchNavInfo(
         cookie: String?,
@@ -35,7 +41,7 @@ class BiliApiClient(
     ): Result<BiliNavInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val root = getJson(
-                url = "https://api.bilibili.com/x/web-interface/nav",
+                url = "$apiBaseUrl/x/web-interface/nav",
                 cookie = cookie,
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/",
@@ -82,23 +88,28 @@ class BiliApiClient(
                 "stow", "fav", "favorite" -> "stow"
                 else -> "totalrank"
             }
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
             val params = mapOf(
                 "search_type" to "video",
                 "keyword" to query,
                 "page" to page.coerceAtLeast(1).toString(),
                 "page_size" to limit.coerceIn(1, 50).toString(),
                 "order" to order,
+                "platform" to "pc",
+                "web_location" to "1430654",
             )
             val root = getWbiOrFallback(
                 wbiPath = "/x/web-interface/wbi/search/type",
                 fallbackPath = "/x/web-interface/search/type",
                 params = params,
-                cookie = cookie,
+                cookie = effectiveCookie,
                 userAgent = userAgent,
-                referer = "https://search.bilibili.com/all?keyword=${BiliWbiSigner.urlEncode(query)}",
+                referer = "https://search.bilibili.com/video?keyword=${BiliWbiSigner.urlEncode(query)}",
+                origin = "https://search.bilibili.com",
             )
             ensureOkCode(root, "搜索失败")
             val data = root.asObjectOrNull("data")
+            ensureNoRiskVoucher(data)
             val total = data?.int("numResults") ?: 0
             val items = data?.asArrayOrNull("result").orEmpty().mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
@@ -128,22 +139,27 @@ class BiliApiClient(
         userAgent: String,
     ): Result<BiliSearchUserResult> = withContext(Dispatchers.IO) {
         runCatching {
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
             val params = mapOf(
                 "search_type" to "bili_user",
                 "keyword" to query,
                 "page" to page.coerceAtLeast(1).toString(),
                 "page_size" to limit.coerceIn(1, 50).toString(),
+                "platform" to "pc",
+                "web_location" to "1430654",
             )
             val root = getWbiOrFallback(
                 wbiPath = "/x/web-interface/wbi/search/type",
                 fallbackPath = "/x/web-interface/search/type",
                 params = params,
-                cookie = cookie,
+                cookie = effectiveCookie,
                 userAgent = userAgent,
-                referer = "https://search.bilibili.com/upuser?keyword=${BiliWbiSigner.urlEncode(query)}",
+                referer = "https://search.bilibili.com/bili_user?keyword=${BiliWbiSigner.urlEncode(query)}",
+                origin = "https://search.bilibili.com",
             )
             ensureOkCode(root, "搜索 UP 主失败")
             val data = root.asObjectOrNull("data")
+            ensureNoRiskVoucher(data)
             val total = data?.int("numResults") ?: 0
             val items = data?.asArrayOrNull("result").orEmpty().mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
@@ -169,31 +185,97 @@ class BiliApiClient(
     ): Result<List<BiliSearchVideoItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val root = getJson(
-                url = "https://api.bilibili.com/x/web-interface/popular?pn=${page.coerceAtLeast(1)}&ps=${limit.coerceIn(1, 50)}",
+                url = "$apiBaseUrl/x/web-interface/popular?pn=${page.coerceAtLeast(1)}&ps=${limit.coerceIn(1, 50)}",
                 cookie = cookie,
                 userAgent = userAgent,
                 referer = "https://www.bilibili.com/v/popular/all",
             )
             ensureOkCode(root, "获取热门视频失败")
-            root.asObjectOrNull("data")?.asArrayOrNull("list").orEmpty().mapNotNull { elem ->
+            parseStandardVideoItems(root.asObjectOrNull("data")?.asArrayOrNull("list"), limit)
+        }
+    }
+
+    /** Home feed recommendations (`Api.recommendListWeb` from PiliPlus). */
+    suspend fun getRecommendVideos(
+        page: Int,
+        limit: Int,
+        cookie: String?,
+        userAgent: String,
+    ): Result<List<BiliSearchVideoItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
+            val safePage = page.coerceAtLeast(1)
+            val params = mapOf(
+                "version" to "1",
+                "feed_version" to "V8",
+                "homepage_ver" to "1",
+                "ps" to limit.coerceIn(1, 30).toString(),
+                "fresh_idx" to safePage.toString(),
+                "brush" to safePage.toString(),
+                "fresh_type" to "4",
+            )
+            val keys = getWbiKeys(effectiveCookie, userAgent)
+            val signed = BiliWbiSigner.sign(params, keys.imgKey, keys.subKey)
+            val root = getJson(
+                url = "$apiBaseUrl/x/web-interface/wbi/index/top/feed/rcmd?$signed",
+                cookie = effectiveCookie,
+                userAgent = userAgent,
+                referer = "https://www.bilibili.com/",
+                origin = "https://www.bilibili.com",
+            )
+            ensureOkCode(root, "获取推荐视频失败")
+            val rawItems = root.asObjectOrNull("data")?.asArrayOrNull("item").orEmpty()
+            rawItems.mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
+                // Filter out live rooms and ads, matching PiliPlus's `_filterWebRcmd`.
+                val gotoType = obj.str("goto")
+                if (!gotoType.isNullOrBlank() && gotoType != "av") return@mapNotNull null
                 val bvid = obj.str("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val owner = obj.asObjectOrNull("owner")
                 val stat = obj.asObjectOrNull("stat")
-                val durSec = obj.int("duration") ?: 0
                 BiliSearchVideoItem(
                     bvid = bvid,
-                    aid = obj.long("aid") ?: 0L,
-                    title = obj.str("title").orEmpty(),
+                    aid = obj.long("id") ?: obj.long("aid") ?: 0L,
+                    title = cleanHtmlText(obj.str("title").orEmpty()),
                     author = owner?.str("name").orEmpty(),
                     mid = owner?.long("mid") ?: 0L,
-                    duration = formatMinSec(durSec),
+                    duration = formatMinSec(obj.int("duration") ?: 0),
                     play = stat?.long("view") ?: 0L,
                     danmaku = stat?.long("danmaku") ?: 0L,
                     pubdate = obj.long("pubdate") ?: 0L,
                     description = obj.str("desc").orEmpty(),
                 )
-            }.take(limit.coerceIn(1, 50))
+            }.take(limit.coerceIn(1, 30))
+        }
+    }
+
+    /** Related videos for a given video (`Api.relatedList` from PiliPlus). */
+    suspend fun getRelatedVideos(
+        target: String,
+        limit: Int,
+        cookie: String?,
+        userAgent: String,
+    ): Result<Pair<BiliVideoRef, List<BiliSearchVideoItem>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolved = resolveVideoRef(target, userAgent)
+            val query = when (resolved) {
+                is BiliVideoRef.Bvid -> "bvid=${BiliWbiSigner.urlEncode(resolved.bvid)}"
+                is BiliVideoRef.Aid -> "aid=${resolved.aid}"
+                is BiliVideoRef.ShortUrl -> throw BiliApiException(null, message = "无法解析短链：${resolved.url}")
+            }
+            val referer = when (resolved) {
+                is BiliVideoRef.Bvid -> "https://www.bilibili.com/video/${resolved.bvid}"
+                is BiliVideoRef.Aid -> "https://www.bilibili.com/video/av${resolved.aid}"
+                is BiliVideoRef.ShortUrl -> "https://www.bilibili.com/"
+            }
+            val root = getJson(
+                url = "$apiBaseUrl/x/web-interface/archive/related?$query",
+                cookie = cookie,
+                userAgent = userAgent,
+                referer = referer,
+            )
+            ensureOkCode(root, "获取相关推荐视频失败")
+            resolved to parseStandardVideoItems(root.asArrayOrNull("data"), limit)
         }
     }
 
@@ -502,33 +584,44 @@ class BiliApiClient(
         sort: String,
         cookie: String?,
         userAgent: String,
+        keyword: String? = null,
     ): Result<BiliUserVideosResult> = withContext(Dispatchers.IO) {
         runCatching {
             val mid = BiliUserIdParser.parse(rawUser)
                 ?: throw BiliApiException(null, message = "无法识别的 UP 主标识 \"$rawUser\"。期望数字 UID 或 space.bilibili.com 链接。")
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
             val order = when (sort.lowercase()) {
                 "click", "play", "views" -> "click"
                 "stow", "fav", "favorite" -> "stow"
                 else -> "pubdate"
             }
-            val keys = getWbiKeys(cookie, userAgent)
-            val signed = BiliWbiSigner.sign(
-                mapOf(
-                    "mid" to mid.toString(),
-                    "pn" to page.coerceAtLeast(1).toString(),
-                    "ps" to limit.coerceIn(1, 30).toString(),
-                    "order" to order,
-                ),
-                keys.imgKey,
-                keys.subKey,
-            )
+            val cleanedKeyword = keyword?.trim().orEmpty()
+            val params = LinkedHashMap<String, String>().apply {
+                put("mid", mid.toString())
+                put("pn", page.coerceAtLeast(1).toString())
+                put("ps", limit.coerceIn(1, 30).toString())
+                put("tid", "0")
+                if (cleanedKeyword.isNotEmpty()) put("keyword", cleanedKeyword)
+                put("order", order)
+                put("platform", "web")
+                put("web_location", "333.1387")
+                put("order_avoided", "true")
+                // Anti-risk-control params aligned with PiliPlus's MemberHttp.searchArchive.
+                put("dm_img_list", "[]")
+                put("dm_img_str", BiliCookieUtils.randomBase64Param(16, 64))
+                put("dm_cover_img_str", BiliCookieUtils.randomBase64Param(32, 128))
+                put("dm_img_inter", """{"ds":[],"wh":[0,0,0],"of":[0,0,0]}""")
+            }
+            val keys = getWbiKeys(effectiveCookie, userAgent)
+            val signed = BiliWbiSigner.sign(params, keys.imgKey, keys.subKey)
             val root = getJson(
-                url = "https://api.bilibili.com/x/space/wbi/arc/search?$signed",
-                cookie = cookie,
+                url = "$apiBaseUrl/x/space/wbi/arc/search?$signed",
+                cookie = effectiveCookie,
                 userAgent = userAgent,
-                referer = "https://space.bilibili.com/$mid/video",
+                referer = "https://space.bilibili.com/$mid",
+                origin = "https://space.bilibili.com",
             )
-            ensureOkCode(root, "获取 UP 主投稿失败")
+            ensureOkCode(root, if (cleanedKeyword.isNotEmpty()) "搜索 UP 主投稿失败" else "获取 UP 主投稿失败")
             val data = root.asObjectOrNull("data")
             val total = data?.asObjectOrNull("page")?.int("count") ?: 0
             val vlist = data?.asObjectOrNull("list")?.asArrayOrNull("vlist").orEmpty()
@@ -544,7 +637,13 @@ class BiliApiClient(
                     created = obj.long("created") ?: 0L,
                 )
             }
-            BiliUserVideosResult(mid = mid, page = page.coerceAtLeast(1), totalCount = total, items = items)
+            BiliUserVideosResult(
+                mid = mid,
+                page = page.coerceAtLeast(1),
+                totalCount = total,
+                items = items,
+                keyword = cleanedKeyword,
+            )
         }
     }
 
@@ -661,12 +760,40 @@ class BiliApiClient(
             else throw BiliApiException(null, message = "分 P $part 不存在（该视频共 ${info.pages.size} P）")
     }
 
+    private fun parseStandardVideoItems(array: JsonArray?, limit: Int): List<BiliSearchVideoItem> =
+        array.orEmpty().mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val bvid = obj.str("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val owner = obj.asObjectOrNull("owner")
+            val stat = obj.asObjectOrNull("stat")
+            BiliSearchVideoItem(
+                bvid = bvid,
+                aid = obj.long("aid") ?: 0L,
+                title = obj.str("title").orEmpty(),
+                author = owner?.str("name").orEmpty(),
+                mid = owner?.long("mid") ?: 0L,
+                duration = formatMinSec(obj.int("duration") ?: 0),
+                play = stat?.long("view") ?: 0L,
+                danmaku = stat?.long("danmaku") ?: 0L,
+                pubdate = obj.long("pubdate") ?: 0L,
+                description = obj.str("desc").orEmpty(),
+            )
+        }.take(limit.coerceIn(1, 50))
+
+    private fun ensureNoRiskVoucher(data: JsonObject?) {
+        val voucher = data?.str("v_voucher")
+        if (!voucher.isNullOrBlank()) {
+            throw BiliApiException(-352, requiresLoginHint = true, message = "请求触发 B 站风控验证，请稍后重试或登录账号后再试。")
+        }
+    }
+
     private fun ensureOkCode(root: JsonObject, fallback: String) {
         val code = root.int("code") ?: 0
         if (code == 0) return
-        val hint = code == -101 || code == -412
+        val hint = code == -101 || code == -412 || code == -352
         val msg = when (code) {
             -101 -> "需要登录 B 站账号 (-101)"
+            -352 -> "请求触发 B 站风控校验 (-352)，请稍后重试"
             -412 -> "请求被 B 站风控拦截 (-412)，请稍后重试"
             -404 -> "目标内容不存在 (-404)"
             else -> root.str("message") ?: "$fallback (code=$code)"
@@ -681,13 +808,23 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
         referer: String,
+        origin: String? = null,
     ): JsonObject = try {
         val keys = getWbiKeys(cookie, userAgent)
         val signedQuery = BiliWbiSigner.sign(params, keys.imgKey, keys.subKey)
-        getJson("https://api.bilibili.com$wbiPath?$signedQuery", cookie, userAgent, referer)
+        getJson("$apiBaseUrl$wbiPath?$signedQuery", cookie, userAgent, referer, origin)
     } catch (_: Exception) {
         cachedWbiKeys = null
-        getJson("https://api.bilibili.com$fallbackPath?${BiliWbiSigner.buildQueryString(params)}", cookie, userAgent, referer)
+        getJson("$apiBaseUrl$fallbackPath?${BiliWbiSigner.buildQueryString(params)}", cookie, userAgent, referer, origin)
+    }
+
+    private suspend fun ensureBuvidCookie(cookie: String?, userAgent: String): String? {
+        if (!BiliCookieUtils.getCookieValue(cookie, "buvid3").isNullOrBlank()) return cookie
+        val now = System.currentTimeMillis()
+        val buvid = cachedBuvid?.takeIf { now - it.fetchedAtMs < BUVID_CACHE_TTL_MS }
+            ?: authClient.fetchBuvidCookies(userAgent).getOrNull()?.also { cachedBuvid = it }
+            ?: return cookie
+        return BiliCookieUtils.fillMissingCookies(cookie, buvid.asMap()).ifBlank { cookie }
     }
 
     private suspend fun resolveVideoRef(raw: String, userAgent: String): BiliVideoRef {
@@ -723,13 +860,25 @@ class BiliApiClient(
         return WbiKeys(img, sub, now).also { cachedWbiKeys = it }
     }
 
-    private fun getJson(url: String, cookie: String?, userAgent: String, referer: String): JsonObject {
-        val body = getRawText(url, cookie, userAgent, referer)
+    private fun getJson(
+        url: String,
+        cookie: String?,
+        userAgent: String,
+        referer: String,
+        origin: String? = null,
+    ): JsonObject {
+        val body = getRawText(url, cookie, userAgent, referer, origin)
         return CoreJson.parseObjectOrNull(body)
             ?: throw BiliApiException(null, message = "B 站接口返回了非 JSON 内容")
     }
 
-    private fun getRawText(url: String, cookie: String?, userAgent: String, referer: String): String {
+    private fun getRawText(
+        url: String,
+        cookie: String?,
+        userAgent: String,
+        referer: String,
+        origin: String? = null,
+    ): String {
         val parsedUrl = url.toHttpUrlOrNull() ?: throw BiliApiException(null, message = "无效的请求地址")
         val builder = Request.Builder()
             .url(parsedUrl)
@@ -737,6 +886,9 @@ class BiliApiClient(
             .header("Referer", referer)
             .header("Accept", "application/json, text/plain, */*")
             .get()
+        if (!origin.isNullOrBlank()) {
+            builder.header("Origin", origin)
+        }
         if (!cookie.isNullOrBlank()) {
             builder.header("Cookie", cookie)
         }
@@ -756,6 +908,7 @@ class BiliApiClient(
 
     companion object {
         private const val WBI_CACHE_TTL_MS = 30L * 60L * 1000L
+        private const val BUVID_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
         private val HTML_TAG_RE = Regex("""<[^>]+>""")
         private val DANMAKU_TAG_RE = Regex("""<d\s+p="([^"]+)">([^<]*)</d>""")
 

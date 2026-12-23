@@ -57,9 +57,13 @@ class ConnectorExecutionContext(
     val grantedPermissions: Set<String>,
     val defaultUserAgent: String,
     private val cookieProvider: () -> String?,
+    private val beforeExecute: (suspend () -> Unit)? = null,
 ) {
     fun hasPermission(permissionId: String): Boolean = permissionId in grantedPermissions
     fun readCookie(): String? = cookieProvider()?.takeIf { it.isNotBlank() }
+    suspend fun prepare() {
+        beforeExecute?.invoke()
+    }
 }
 
 /**
@@ -333,6 +337,7 @@ class VirtualCliRouter(
         }
 
         val context = contextFor(connector.id)
+        context.prepare()
         return connector.execute(tokens.drop(1), context)
     }
 

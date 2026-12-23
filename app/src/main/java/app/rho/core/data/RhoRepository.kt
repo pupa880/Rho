@@ -26,8 +26,13 @@ import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.AttachmentDataUrlResolver
 import app.rho.core.protocol.BiliApiClient
+import app.rho.core.protocol.BiliAuthClient
 import app.rho.core.protocol.BiliConnector
+import app.rho.core.protocol.BiliCookieRefreshOutcome
+import app.rho.core.protocol.BiliCredential
 import app.rho.core.protocol.BiliNavInfo
+import app.rho.core.protocol.BiliQrLoginSession
+import app.rho.core.protocol.BiliQrPollResult
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.core.protocol.LlmChatRequest
@@ -54,6 +59,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
@@ -120,8 +127,10 @@ class RhoRepository(
     private val chatAdapter = OpenAiChatAdapter(httpClient)
     private val responsesAdapter = OpenAiResponsesAdapter(httpClient)
     private val webToolClient = WebToolClient(standardHttpClient)
-    private val biliApiClient = BiliApiClient(standardHttpClient)
+    private val biliAuthClient = BiliAuthClient(standardHttpClient)
+    private val biliApiClient = BiliApiClient(standardHttpClient, authClient = biliAuthClient)
     private val biliConnector = BiliConnector(biliApiClient)
+    private val biliRefreshMutex = Mutex()
     val cliRouter = VirtualCliRouter(listOf(biliConnector))
     private val toolExecutor = BuiltInToolExecutor(webToolClient, cliRouter)
     private val connectivityTester = ModelConnectivityTester()
@@ -318,12 +327,28 @@ class RhoRepository(
     fun connectorContextFor(id: ConnectorId): ConnectorExecutionContext {
         val cfg = _connectorConfigs.value[id] ?: ConnectorConfig(id = id)
         val perms = permissionsForConnector(id)
-        val hasSecret = !credentialStore.getSecret(id).isNullOrBlank()
+        val rawSecret = credentialStore.getSecret(id)
+        val hasSecret = if (id == ConnectorId.BILIBILI) {
+            BiliCredential.decode(rawSecret) != null
+        } else {
+            !rawSecret.isNullOrBlank()
+        }
         return ConnectorExecutionContext(
             isLoggedIn = cfg.isLoggedIn && hasSecret,
             grantedPermissions = cfg.effectivePermissions(perms),
             defaultUserAgent = _settings.value.defaultUserAgent,
-            cookieProvider = { credentialStore.getSecret(id) },
+            cookieProvider = {
+                if (id == ConnectorId.BILIBILI) {
+                    BiliCredential.decode(credentialStore.getSecret(id))?.cookie
+                } else {
+                    credentialStore.getSecret(id)
+                }
+            },
+            beforeExecute = if (id == ConnectorId.BILIBILI) {
+                { refreshBiliCookieIfNeeded(force = false) }
+            } else {
+                null
+            },
         )
     }
 
@@ -438,25 +463,92 @@ class RhoRepository(
         }
     }
 
-    suspend fun saveBiliCookie(rawCookie: String): Result<BiliNavInfo> {
+    fun getBiliCredential(): BiliCredential? =
+        BiliCredential.decode(credentialStore.getSecret(ConnectorId.BILIBILI))
+
+    suspend fun generateBiliQrLogin(): Result<BiliQrLoginSession> =
+        biliAuthClient.generateWebQrCode(_settings.value.defaultUserAgent)
+
+    suspend fun pollBiliQrLogin(qrcodeKey: String): BiliQrPollResult =
+        biliAuthClient.pollWebQrCode(qrcodeKey, _settings.value.defaultUserAgent)
+
+    suspend fun saveBiliCookie(
+        rawCookie: String,
+        refreshToken: String? = null,
+    ): Result<BiliNavInfo> {
         val cleaned = rawCookie.trim()
         if (cleaned.isEmpty()) {
             return Result.failure(IllegalArgumentException("Cookie 为空，请完成登录后再试"))
         }
-        val navResult = biliApiClient.fetchNavInfo(cleaned, _settings.value.defaultUserAgent)
+        val now = System.currentTimeMillis()
+        val credential = BiliCredential(
+            cookie = cleaned,
+            refreshToken = refreshToken?.trim()?.takeIf { it.isNotEmpty() },
+            lastRefreshCheckAt = now,
+            updatedAt = now,
+        )
+        return saveBiliCredential(credential)
+    }
+
+    suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> {
+        val cleanedCookie = credential.cookie.trim()
+        if (cleanedCookie.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cookie 为空，请完成登录后再试"))
+        }
+        val navResult = biliApiClient.fetchNavInfo(cleanedCookie, _settings.value.defaultUserAgent)
         return navResult.map { nav ->
             if (!nav.isLogin) {
                 throw IllegalStateException("未检测到有效的 B 站登录态，请确认已完成登录")
             }
-            credentialStore.saveSecret(ConnectorId.BILIBILI, cleaned)
+            val now = System.currentTimeMillis()
+            val normalized = credential.copy(
+                cookie = cleanedCookie,
+                lastRefreshCheckAt = credential.lastRefreshCheckAt.takeIf { it > 0L } ?: now,
+                updatedAt = now,
+            )
+            credentialStore.saveSecret(ConnectorId.BILIBILI, normalized.encode())
             updateConnectorConfig(ConnectorId.BILIBILI) { current ->
                 current.copy(
                     isLoggedIn = true,
                     accountLabel = nav.uname ?: nav.mid?.let { "UID $it" },
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = now,
                 )
             }
             nav
+        }
+    }
+
+    suspend fun refreshBiliCookieIfNeeded(force: Boolean = false): BiliCookieRefreshOutcome {
+        return biliRefreshMutex.withLock {
+            val current = getBiliCredential() ?: return@withLock BiliCookieRefreshOutcome.AuthExpired
+            val now = System.currentTimeMillis()
+            if (!force && now - current.lastRefreshCheckAt < BILI_REFRESH_CHECK_INTERVAL_MS) {
+                return@withLock BiliCookieRefreshOutcome.NotNeeded
+            }
+            val outcome = biliAuthClient.refreshCookie(current, _settings.value.defaultUserAgent)
+            when (outcome) {
+                is BiliCookieRefreshOutcome.Refreshed -> {
+                    credentialStore.saveSecret(ConnectorId.BILIBILI, outcome.credential.encode())
+                    updateConnectorConfig(ConnectorId.BILIBILI) { cfg ->
+                        cfg.copy(isLoggedIn = true, updatedAt = outcome.credential.updatedAt)
+                    }
+                }
+                BiliCookieRefreshOutcome.NotNeeded,
+                BiliCookieRefreshOutcome.SkippedNoRefreshToken -> {
+                    credentialStore.saveSecret(
+                        ConnectorId.BILIBILI,
+                        current.copy(lastRefreshCheckAt = now).encode(),
+                    )
+                }
+                BiliCookieRefreshOutcome.AuthExpired -> {
+                    credentialStore.clearSecret(ConnectorId.BILIBILI)
+                    updateConnectorConfig(ConnectorId.BILIBILI) { cfg ->
+                        cfg.copy(isLoggedIn = false, accountLabel = null, updatedAt = now)
+                    }
+                }
+                is BiliCookieRefreshOutcome.Failed -> Unit
+            }
+            outcome
         }
     }
 
@@ -486,7 +578,12 @@ class RhoRepository(
         val result = LinkedHashMap<ConnectorId, ConnectorConfig>()
         for (id in ConnectorId.entries) {
             val existing = loaded[id] ?: ConnectorConfig(id = id)
-            val hasSecret = !credentialStore.getSecret(id).isNullOrBlank()
+            val raw = credentialStore.getSecret(id)
+            val hasSecret = if (id == ConnectorId.BILIBILI) {
+                BiliCredential.decode(raw) != null
+            } else {
+                !raw.isNullOrBlank()
+            }
             result[id] = if (existing.isLoggedIn && !hasSecret) {
                 existing.copy(isLoggedIn = false, accountLabel = null)
             } else {
@@ -830,5 +927,9 @@ class RhoRepository(
         }
         _settings.update { it.copy(usageBackfilled = true) }
         schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
+    }
+
+    companion object {
+        private const val BILI_REFRESH_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
     }
 }

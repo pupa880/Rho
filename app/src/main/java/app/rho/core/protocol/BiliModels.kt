@@ -219,6 +219,7 @@ data class BiliUserVideosResult(
     val page: Int,
     val totalCount: Int,
     val items: List<BiliUserVideoItem>,
+    val keyword: String = "",
 )
 
 @Serializable

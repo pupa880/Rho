@@ -85,6 +85,20 @@ internal object BiliCliFormatters {
         }
     }
 
+    fun formatUserVideosOutput(res: BiliUserVideosResult): String = buildString {
+        val scope = if (res.keyword.isNotBlank()) "投稿搜索「${res.keyword}」" else "投稿"
+        if (res.items.isEmpty()) {
+            append("未找到该 UP 主（mid:${res.mid}）的匹配${scope}（第 ${res.page} 页）。")
+        } else {
+            appendLine("UP主 mid:${res.mid} $scope（第 ${res.page} 页，共 ${res.totalCount} 个，显示 ${res.items.size} 条）：")
+            res.items.forEachIndexed { idx, v ->
+                appendLine("${idx + 1}. [${v.bvid}] ${v.title} | ${v.length} | ${formatCount(v.play)}播放 | ${formatUnixDate(v.created)}")
+            }
+            val kwFlag = if (res.keyword.isNotBlank()) " --keyword \"${res.keyword}\"" else ""
+            append("提示：查看详情 -> bili video info <BV号>；翻页 -> bili user videos ${res.mid}$kwFlag --page ${res.page + 1}")
+        }
+    }
+
     fun formatCommentsOutput(res: BiliCommentResult): String {
         if (res.items.isEmpty()) return "该视频暂无评论（第 ${res.page} 页）。"
         return buildString {

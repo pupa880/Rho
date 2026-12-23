@@ -15,7 +15,7 @@ enum class ConnectorId(
     BILIBILI(
         commandName = "bili",
         label = "B站",
-        description = "搜索视频与UP主、读取视频详情/字幕/评论/弹幕、访问历史与收藏",
+        description = "搜索视频/UP主与首页推荐、查看UP主投稿及稿件搜索、读取视频详情/相关推荐/字幕/评论/弹幕、访问历史与收藏",
     );
 
     companion object {

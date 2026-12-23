@@ -7,7 +7,8 @@ import kotlinx.serialization.encodeToString
 
 /**
  * Bilibili virtual CLI connector (`bili`).
- * Covers discover/search, video info/subtitle/comments/danmaku, user profile/videos, and personal history/favorites.
+ * Covers discover/search/recommend, video info/related/subtitle/comments/danmaku,
+ * user profile/videos/search, and personal history/favorites.
  */
 class BiliConnector(
     private val apiClient: BiliApiClient,
@@ -21,6 +22,13 @@ class BiliConnector(
             id = PERM_SEARCH,
             label = "搜索",
             description = "搜索视频与 UP 主",
+            groupId = GROUP_DISCOVER,
+            groupLabel = "发现与搜索",
+        ),
+        ConnectorPermission(
+            id = PERM_RECOMMEND,
+            label = "推荐视频",
+            description = "获取首页个性化或综合推荐，以及视频相关推荐",
             groupId = GROUP_DISCOVER,
             groupLabel = "发现与搜索",
         ),
@@ -72,7 +80,7 @@ class BiliConnector(
         ConnectorPermission(
             id = PERM_USER_VIDEOS,
             label = "UP 主投稿",
-            description = "浏览指定 UP 主发布的视频列表",
+            description = "浏览或搜索指定 UP 主发布的视频",
             groupId = GROUP_USER,
             groupLabel = "UP 主",
         ),
@@ -107,23 +115,24 @@ class BiliConnector(
         appendLine("B 站连接器通过统一的虚拟 CLI 工具 `run_command`（命令前缀：`bili`）按需调用 B 站接口，不会运行系统 shell。")
         appendLine()
         appendLine("命令分组：")
-        appendLine("• bili search / bili popular（搜索与热门）")
-        appendLine("• bili video info | subtitle | comments | danmaku")
-        appendLine("• bili user info | videos")
+        appendLine("• bili search / bili recommend / bili popular（搜索、推荐与热门）")
+        appendLine("• bili video info | related | subtitle | comments | danmaku")
+        appendLine("• bili user info | videos | search")
         appendLine("• bili me info | history | favorites")
         appendLine()
         appendLine("模型可通过 `bili -h` 查看当前实时授权状态与参数用法；关闭某项权限后，即使模型尝试调用也会在本地被拦截。")
-        append("登录态使用 Android Keystore 在本地加密保存，仅在请求时注入，不会发送给模型。")
+        append("登录态（含刷新令牌）使用 Android Keystore 在本地加密保存，并自动按 B 站风控周期续期，不会发送给模型。")
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
         val authStatus = if (context.isLoggedIn) "signed in" else "signed out"
-        val hasVideo = listOf(PERM_VIDEO_INFO, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU)
+        val hasVideo = listOf(PERM_VIDEO_INFO, PERM_RECOMMEND, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU)
             .any { context.hasPermission(it) }
         val hasUser = listOf(PERM_USER_INFO, PERM_USER_VIDEOS).any { context.hasPermission(it) }
         val hasMe = listOf(PERM_ME_INFO, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }
         val groups = buildList {
             if (context.hasPermission(PERM_SEARCH)) add("search")
+            if (context.hasPermission(PERM_RECOMMEND)) add("recommend")
             if (context.hasPermission(PERM_POPULAR)) add("popular")
             if (hasVideo) add("video")
             if (hasUser) add("user")
@@ -134,12 +143,16 @@ class BiliConnector(
             if (context.hasPermission(PERM_SEARCH)) {
                 add("""- `bili search "<query>" [--type video|user] [--page 1] [--limit 10]`""")
             }
+            if (context.hasPermission(PERM_RECOMMEND)) {
+                add("- `bili recommend [--page 1] [--limit 15]`")
+            }
             if (context.hasPermission(PERM_POPULAR)) {
                 add("- `bili popular [--page 1] [--limit 15]`")
             }
             if (hasVideo) {
                 val subs = buildList {
                     if (context.hasPermission(PERM_VIDEO_INFO)) add("info")
+                    if (context.hasPermission(PERM_RECOMMEND)) add("related")
                     if (context.hasPermission(PERM_VIDEO_SUBTITLE)) add("subtitle")
                     if (context.hasPermission(PERM_VIDEO_COMMENTS)) add("comments")
                     if (context.hasPermission(PERM_VIDEO_DANMAKU)) add("danmaku")
@@ -149,9 +162,9 @@ class BiliConnector(
             if (hasUser) {
                 val subs = buildList {
                     if (context.hasPermission(PERM_USER_INFO)) add("info")
-                    if (context.hasPermission(PERM_USER_VIDEOS)) add("videos")
+                    if (context.hasPermission(PERM_USER_VIDEOS)) add("videos|search")
                 }.joinToString("|")
-                add("- `bili user $subs <UID|profile_url>`")
+                add("- `bili user $subs <UID|profile_url> [query]`")
             }
             if (hasMe) {
                 val subs = buildList {
@@ -168,12 +181,16 @@ class BiliConnector(
             if (context.hasPermission(PERM_SEARCH)) {
                 add("""- Search videos: `bili search "Kotlin coroutines" --limit 5`""")
             }
+            if (context.hasPermission(PERM_RECOMMEND)) {
+                add("- Recommended feed: `bili recommend --limit 10`")
+            }
             if (context.hasPermission(PERM_POPULAR)) {
                 add("- Popular feed: `bili popular --limit 10`")
             }
             if (context.hasPermission(PERM_VIDEO_INFO) || context.hasPermission(PERM_VIDEO_SUBTITLE)) {
                 val videoExamples = buildList {
                     if (context.hasPermission(PERM_VIDEO_INFO)) add("`bili video info BV1xx411c7mD`")
+                    if (context.hasPermission(PERM_RECOMMEND)) add("`bili video related BV1xx411c7mD`")
                     if (context.hasPermission(PERM_VIDEO_SUBTITLE)) add("`bili video subtitle BV1xx411c7mD`")
                 }.joinToString(", ")
                 add("- Inspect a video: $videoExamples")
@@ -182,6 +199,7 @@ class BiliConnector(
                 val userExamples = buildList {
                     if (context.hasPermission(PERM_USER_INFO)) add("`bili user info <UID>`")
                     if (context.hasPermission(PERM_USER_VIDEOS)) add("`bili user videos <UID>`")
+                    if (context.hasPermission(PERM_USER_VIDEOS)) add("""`bili user search <UID> "<query>"`""")
                 }.joinToString(", ")
                 add("- Inspect a creator: $userExamples")
             }
@@ -215,12 +233,13 @@ class BiliConnector(
         }
         return when (val group = args.first().lowercase()) {
             "search" -> handleSearch(args.drop(1), context)
+            "recommend", "rcmd", "feed" -> handleRecommend(args.drop(1), context)
             "popular", "hot" -> handlePopular(args.drop(1), context)
             "video" -> handleVideo(args.drop(1), context)
             "user", "up" -> handleUser(args.drop(1), context)
             "me", "account" -> handleMe(args.drop(1), context)
             else -> {
-                val hint = suggestClosestCommand(group, listOf("search", "popular", "video", "user", "me"))
+                val hint = suggestClosestCommand(group, listOf("search", "recommend", "popular", "video", "user", "me"))
                 val suggestion = if (hint != null) " 你是不是想用：$hint？" else ""
                 CliResult.error(
                     CliErrorCode.UNKNOWN_COMMAND,
@@ -270,6 +289,38 @@ class BiliConnector(
         }
     }
 
+    private suspend fun handleRecommend(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        val parsed = ParsedCliArgs.parse(
+            args = args,
+            valueFlags = setOf("page", "limit"),
+            shortAliases = mapOf("p" to "page", "n" to "limit"),
+            booleanFlags = setOf("help", "h", "json"),
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_RECOMMEND") }
+
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_RECOMMEND\n  --json  返回视频数组 [{bvid, aid, title, author, mid, duration, play, pubdate}]")
+        if (!context.hasPermission(PERM_RECOMMEND)) return denyPermission("推荐视频")
+
+        val page = parsed.intFlag("page", default = 1, min = 1, max = 20)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+
+        return apiClient.getRecommendVideos(page, limit, context.readCookie(), context.defaultUserAgent).fold(
+            onSuccess = { items ->
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
+                else if (items.isEmpty()) CliResult.ok("暂未获取到推荐视频。")
+                else CliResult.ok(
+                    BiliCliFormatters.formatVideoListOutput(
+                        header = "首页推荐（第 $page 页，共 ${items.size} 条）",
+                        items = items,
+                        nextHint = "bili recommend --page ${page + 1}",
+                    )
+                )
+            },
+            onFailure = { mapApiError(it, "获取推荐视频失败") },
+        )
+    }
+
     private suspend fun handlePopular(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(
             args = args,
@@ -301,15 +352,54 @@ class BiliConnector(
         }
         return when (val action = args.first().lowercase()) {
             "info" -> handleVideoInfo(args.drop(1), context)
+            "related", "rcmd" -> handleVideoRelated(args.drop(1), context)
             "subtitle", "sub" -> handleVideoSubtitle(args.drop(1), context)
             "comments", "comment" -> handleVideoComments(args.drop(1), context)
             "danmaku", "dm" -> handleVideoDanmaku(args.drop(1), context)
             else -> {
-                val hint = suggestClosestCommand(action, listOf("info", "subtitle", "comments", "danmaku"))
+                val hint = suggestClosestCommand(action, listOf("info", "related", "subtitle", "comments", "danmaku"))
                 val suggestion = if (hint != null) " 你是不是想用：$hint？" else ""
                 CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "未知子命令 \"bili video $action\"。$suggestion\n查看帮助：bili video -h")
             }
         }
+    }
+
+    private suspend fun handleVideoRelated(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        val parsed = ParsedCliArgs.parse(
+            args = args,
+            valueFlags = setOf("limit"),
+            shortAliases = mapOf("n" to "limit"),
+            booleanFlags = setOf("help", "h", "json"),
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_VIDEO_RELATED") }
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_VIDEO_RELATED\n  --json  返回视频数组 [{bvid, aid, title, author, mid, duration, play, pubdate}]")
+        if (!context.hasPermission(PERM_RECOMMEND)) return denyPermission("推荐视频")
+        val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少视频标识。\n用法：$USAGE_VIDEO_RELATED")
+
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+
+        return apiClient.getRelatedVideos(target, limit, context.readCookie(), context.defaultUserAgent).fold(
+            onSuccess = { (ref, items) ->
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
+                else if (items.isEmpty()) CliResult.ok("未找到相关推荐视频。")
+                else {
+                    val label = when (ref) {
+                        is BiliVideoRef.Bvid -> ref.bvid
+                        is BiliVideoRef.Aid -> "av${ref.aid}"
+                        is BiliVideoRef.ShortUrl -> ref.url
+                    }
+                    CliResult.ok(
+                        BiliCliFormatters.formatVideoListOutput(
+                            header = "视频 $label 的相关推荐（共 ${items.size} 条）",
+                            items = items,
+                            nextHint = "bili recommend",
+                        )
+                    )
+                }
+            },
+            onFailure = { mapApiError(it, "获取相关推荐视频失败") },
+        )
     }
 
     private suspend fun handleVideoInfo(args: List<String>, context: ConnectorExecutionContext): CliResult {
@@ -419,8 +509,9 @@ class BiliConnector(
         return when (val action = args.first().lowercase()) {
             "info" -> handleUserInfo(args.drop(1), context)
             "videos", "video" -> handleUserVideos(args.drop(1), context)
+            "search" -> handleUserSearch(args.drop(1), context)
             else -> {
-                val hint = suggestClosestCommand(action, listOf("info", "videos"))
+                val hint = suggestClosestCommand(action, listOf("info", "videos", "search"))
                 val suggestion = if (hint != null) " 你是不是想用：$hint？" else ""
                 CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "未知子命令 \"bili user $action\"。$suggestion\n查看帮助：bili user -h")
             }
@@ -453,11 +544,11 @@ class BiliConnector(
     private suspend fun handleUserVideos(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(
             args = args,
-            valueFlags = setOf("page", "limit", "sort"),
-            shortAliases = mapOf("p" to "page", "n" to "limit", "s" to "sort"),
+            valueFlags = setOf("page", "limit", "sort", "keyword"),
+            shortAliases = mapOf("p" to "page", "n" to "limit", "s" to "sort", "k" to "keyword"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_USER_VIDEOS") }
-        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_VIDEOS\n  --json  返回 {mid, page, totalCount, items: [{bvid, title, length, play, comment, created}]}")
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_VIDEOS\n  --keyword, -k  按关键词筛选该 UP 主的投稿\n  --json         返回 {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created}]}")
         if (!context.hasPermission(PERM_USER_VIDEOS)) return denyPermission("UP 主投稿")
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少 UP 主 UID 或主页链接。\n用法：$USAGE_USER_VIDEOS")
@@ -467,23 +558,44 @@ class BiliConnector(
         val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
         val sort = parsed.stringFlag("sort") ?: "pubdate"
+        val keyword = parsed.stringFlag("keyword")
 
-        return apiClient.getUserVideos(target, page, limit, sort, context.readCookie(), context.defaultUserAgent).fold(
+        return apiClient.getUserVideos(target, page, limit, sort, context.readCookie(), context.defaultUserAgent, keyword = keyword).fold(
             onSuccess = { res ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
-                else CliResult.ok(buildString {
-                    if (res.items.isEmpty()) {
-                        append("未找到该 UP 主的投稿视频（第 ${res.page} 页）。")
-                    } else {
-                        appendLine("UP主 mid:${res.mid} 投稿（第 ${res.page} 页，共 ${res.totalCount} 个，显示 ${res.items.size} 条）：")
-                        res.items.forEachIndexed { idx, v ->
-                            appendLine("${idx + 1}. [${v.bvid}] ${v.title} | ${v.length} | ${BiliCliFormatters.formatCount(v.play)}播放 | ${BiliCliFormatters.formatUnixDate(v.created)}")
-                        }
-                        append("提示：查看详情 -> bili video info <BV号>；翻页 -> --page ${res.page + 1}")
-                    }
-                })
+                else CliResult.ok(BiliCliFormatters.formatUserVideosOutput(res))
             },
             onFailure = { mapApiError(it, "获取 UP 主投稿失败") },
+        )
+    }
+
+    private suspend fun handleUserSearch(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        val parsed = ParsedCliArgs.parse(
+            args = args,
+            valueFlags = setOf("page", "limit", "sort"),
+            shortAliases = mapOf("p" to "page", "n" to "limit", "s" to "sort"),
+            booleanFlags = setOf("help", "h", "json"),
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n用法：$USAGE_USER_SEARCH") }
+        if (parsed.wantsHelp) return CliResult.ok("用法：$USAGE_USER_SEARCH\n  --json  返回 {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created}]}")
+        if (!context.hasPermission(PERM_USER_VIDEOS)) return denyPermission("UP 主投稿")
+        val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
+        val query = parsed.positionals.drop(1).joinToString(" ").trim()
+        if (target.isEmpty() || query.isEmpty()) {
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "缺少 UP 主标识或搜索关键词。\n用法：$USAGE_USER_SEARCH")
+        }
+
+        val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val sort = parsed.stringFlag("sort") ?: "pubdate"
+
+        return apiClient.getUserVideos(target, page, limit, sort, context.readCookie(), context.defaultUserAgent, keyword = query).fold(
+            onSuccess = { res ->
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                else CliResult.ok(BiliCliFormatters.formatUserVideosOutput(res))
+            },
+            onFailure = { mapApiError(it, "搜索 UP 主投稿失败") },
         )
     }
 
@@ -642,27 +754,31 @@ class BiliConnector(
             appendLine()
             appendLine("发现与搜索：")
             appendLine("  search           搜索视频与 UP 主 [${stateTag(context, PERM_SEARCH)}]")
+            appendLine("  recommend        首页推荐视频 [${stateTag(context, PERM_RECOMMEND)}]")
             appendLine("  popular          综合热门视频 [${stateTag(context, PERM_POPULAR)}]")
             appendLine("视频（bili video -h）：")
             appendLine("  video info       视频详情与分 P [${stateTag(context, PERM_VIDEO_INFO)}]")
+            appendLine("  video related    相关推荐视频 [${stateTag(context, PERM_RECOMMEND)}]")
             appendLine("  video subtitle   视频字幕读取 [${stateTag(context, PERM_VIDEO_SUBTITLE, authNote = true)}]")
             appendLine("  video comments   视频评论 [${stateTag(context, PERM_VIDEO_COMMENTS)}]")
             appendLine("  video danmaku    视频弹幕 [${stateTag(context, PERM_VIDEO_DANMAKU)}]")
             appendLine("UP 主（bili user -h）：")
             appendLine("  user info        UP 主主页资料 [${stateTag(context, PERM_USER_INFO)}]")
             appendLine("  user videos      UP 主投稿列表 [${stateTag(context, PERM_USER_VIDEOS)}]")
+            appendLine("  user search      搜索 UP 主投稿 [${stateTag(context, PERM_USER_VIDEOS)}]")
             appendLine("个人账号（bili me -h）：")
             appendLine("  me info          当前账号信息 [${stateTag(context, PERM_ME_INFO, authNote = true)}]")
             appendLine("  me history       观看历史 [${stateTag(context, PERM_ME_HISTORY, authNote = true)}]")
             appendLine("  me favorites     收藏夹列表/内容 [${stateTag(context, PERM_ME_FAVORITES, authNote = true)}]")
             appendLine()
-            append("查看分组用法：bili <search|popular|video|user|me> -h")
+            append("查看分组用法：bili <search|recommend|popular|video|user|me> -h")
         }
     }
 
     private fun formatVideoHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("bili video — 视频相关命令")
         appendLine("  info <id|url> [--json]                           [${stateTag(context, PERM_VIDEO_INFO)}] 视频详情、数据与分P")
+        appendLine("  related <id|url> [--limit 10] [--json]           [${stateTag(context, PERM_RECOMMEND)}] 相关推荐视频")
         appendLine("  subtitle <id|url> [flags]                        [${stateTag(context, PERM_VIDEO_SUBTITLE, true)}] 读取字幕文本（支持分段续读）")
         appendLine("  comments <id|url> [--sort hot|new] [--page 1]    [${stateTag(context, PERM_VIDEO_COMMENTS)}] 查看评论")
         appendLine("  danmaku <id|url> [--part 1] [--limit 80]         [${stateTag(context, PERM_VIDEO_DANMAKU)}] 读取弹幕")
@@ -672,7 +788,8 @@ class BiliConnector(
     private fun formatUserHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("bili user — UP 主相关命令")
         appendLine("  info <mid|url> [--json]                          [${stateTag(context, PERM_USER_INFO)}] 主页资料与粉丝数")
-        append("  videos <mid|url> [--page 1] [--sort pubdate]     [${stateTag(context, PERM_USER_VIDEOS)}] 投稿视频列表")
+        appendLine("  videos <mid|url> [--keyword q] [--sort pubdate]  [${stateTag(context, PERM_USER_VIDEOS)}] 投稿视频列表")
+        append("  search <mid|url> \"<query>\" [--sort pubdate]      [${stateTag(context, PERM_USER_VIDEOS)}] 搜索指定 UP 主投稿")
     }
 
     private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
@@ -689,6 +806,7 @@ class BiliConnector(
         const val GROUP_ME = "me"
 
         const val PERM_SEARCH = "search"
+        const val PERM_RECOMMEND = "recommend"
         const val PERM_POPULAR = "popular"
         const val PERM_VIDEO_INFO = "video.info"
         const val PERM_VIDEO_SUBTITLE = "video.subtitle"
@@ -701,13 +819,16 @@ class BiliConnector(
         const val PERM_ME_FAVORITES = "me.favorites"
 
         private const val USAGE_SEARCH = "bili search \"关键词\" [--type video|user] [--page 1] [--limit 10] [--sort default|pubdate|click|dm] [--json]"
+        private const val USAGE_RECOMMEND = "bili recommend [--page 1] [--limit 15] [--json]"
         private const val USAGE_POPULAR = "bili popular [--page 1] [--limit 15] [--json]"
         private const val USAGE_VIDEO_INFO = "bili video info <BV号|av号|链接> [--json]"
+        private const val USAGE_VIDEO_RELATED = "bili video related <BV号|av号|链接> [--limit 10] [--json]"
         private const val USAGE_VIDEO_SUBTITLE = "bili video subtitle <BV号|av号|链接> [--part 1] [--lang zh-CN] [--offset 0] [--limit 4000] [--timestamps] [--json]"
         private const val USAGE_VIDEO_COMMENTS = "bili video comments <BV号|av号|链接> [--sort hot|new] [--page 1] [--limit 15] [--json]"
         private const val USAGE_VIDEO_DANMAKU = "bili video danmaku <BV号|av号|链接> [--part 1] [--limit 80] [--json]"
         private const val USAGE_USER_INFO = "bili user info <UID|space链接> [--json]"
-        private const val USAGE_USER_VIDEOS = "bili user videos <UID|space链接> [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
+        private const val USAGE_USER_VIDEOS = "bili user videos <UID|space链接> [--keyword 关键词] [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
+        private const val USAGE_USER_SEARCH = "bili user search <UID|space链接> \"关键词\" [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
 
         private const val HELP_SEARCH = """用法：$USAGE_SEARCH
 参数：

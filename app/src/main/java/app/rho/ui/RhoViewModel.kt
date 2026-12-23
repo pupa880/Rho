@@ -34,7 +34,10 @@ import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
+import app.rho.core.protocol.BiliCredential
 import app.rho.core.protocol.BiliNavInfo
+import app.rho.core.protocol.BiliQrLoginSession
+import app.rho.core.protocol.BiliQrPollResult
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.data.AndroidKeystoreCredentialStore
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +137,14 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     ) { map, convId ->
         if (convId == null) null else map[convId]
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (repository.getBiliCredential()?.canAutoRefresh == true) {
+                repository.refreshBiliCookieIfNeeded(force = false)
+            }
+        }
+    }
 
     override fun onCleared() {
         streamController.stopAllStreams()
@@ -293,8 +304,20 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.setConnectorPermissions(connectorId, permissionIds, enabled)
     }
 
-    suspend fun saveBiliCookie(cookie: String): Result<BiliNavInfo> =
-        repository.saveBiliCookie(cookie)
+    fun biliAutoRefreshEnabled(): Boolean =
+        repository.getBiliCredential()?.canAutoRefresh == true
+
+    suspend fun generateBiliQrLogin(): Result<BiliQrLoginSession> =
+        repository.generateBiliQrLogin()
+
+    suspend fun pollBiliQrLogin(qrcodeKey: String): BiliQrPollResult =
+        repository.pollBiliQrLogin(qrcodeKey)
+
+    suspend fun saveBiliCookie(cookie: String, refreshToken: String? = null): Result<BiliNavInfo> =
+        repository.saveBiliCookie(cookie, refreshToken)
+
+    suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> =
+        repository.saveBiliCredential(credential)
 
     fun logoutConnector(connectorId: ConnectorId) {
         repository.logoutConnector(connectorId)
