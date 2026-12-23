@@ -31,6 +31,7 @@ import java.net.URI
 
 @Serializable
 private data class RegistryCacheFile(
+    val schemaVersion: Int = 1,
     val updatedAt: Long = 0L,
     val entries: Map<String, ModelCapabilities> = emptyMap(),
     val providerEntries: Map<String, Map<String, ModelCapabilities>> = emptyMap(),
@@ -64,6 +65,16 @@ class ModelRegistry(
     @Volatile
     private var cache: RegistryCacheFile = loadCache()
 
+    fun needsAutoRefresh(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = AUTO_REFRESH_INTERVAL_MS,
+    ): Boolean {
+        val current = cache
+        if (current.entries.isEmpty()) return true
+        if (current.schemaVersion < CURRENT_SCHEMA_VERSION) return true
+        return current.updatedAt <= 0L || nowMs - current.updatedAt >= maxAgeMs
+    }
+
     fun lookup(
         modelId: String,
         providerBaseUrl: String? = null,
@@ -75,15 +86,24 @@ class ModelRegistry(
             val scoped = cache.providerEntries[providerKey]
             if (scoped != null) {
                 for (candidate in candidates) {
-                    scoped[candidate]?.let { return it }
+                    scoped[candidate]?.let { return fillMissingToolSupport(it, candidate) }
                 }
             }
         }
         for (candidate in candidates) {
-            cache.entries[candidate]?.let { return it }
+            cache.entries[candidate]?.let { return fillMissingToolSupport(it, candidate) }
             BUILT_IN_SNAPSHOT[candidate]?.let { return it }
         }
         return null
+    }
+
+    private fun fillMissingToolSupport(
+        caps: ModelCapabilities,
+        candidate: String,
+    ): ModelCapabilities {
+        if (caps.supportsTools != null) return caps
+        val fallbackTools = BUILT_IN_SNAPSHOT[candidate]?.supportsTools ?: return caps
+        return caps.copy(supportsTools = fallbackTools)
     }
 
     fun lookupPricing(
@@ -135,6 +155,7 @@ class ModelRegistry(
                     val parsed = parseModelsDevData(raw)
                     if (parsed.entries.isEmpty()) error("models.dev 返回内容为空或格式无法解析")
                     val updated = RegistryCacheFile(
+                        schemaVersion = CURRENT_SCHEMA_VERSION,
                         updatedAt = System.currentTimeMillis(),
                         entries = parsed.entries,
                         providerEntries = parsed.providerEntries,
@@ -376,6 +397,8 @@ class ModelRegistry(
 
     companion object {
         const val MODELS_DEV_API_URL = "https://models.dev/api.json"
+        private const val CURRENT_SCHEMA_VERSION = 2
+        private const val AUTO_REFRESH_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L
 
         private val DATE_SUFFIX_RE = Regex("""-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$""")
 

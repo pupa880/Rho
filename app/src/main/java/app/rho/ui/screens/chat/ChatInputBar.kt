@@ -453,39 +453,37 @@ internal fun ChatInputOverlay(
                             }
                         }
 
-                        if (supportsTools) {
-                            val isToolsActive = activeToolCount > 0
-                            Surface(
-                                onClick = actions.onOpenToolsSheet,
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (isToolsActive) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
+                        val isToolsActive = supportsTools && activeToolCount > 0
+                        Surface(
+                            onClick = actions.onOpenToolsSheet,
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isToolsActive) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Build,
-                                        contentDescription = "工具",
-                                        modifier = Modifier.size(19.dp),
-                                        tint = if (isToolsActive) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                Icon(
+                                    imageVector = Icons.Outlined.Build,
+                                    contentDescription = if (supportsTools) "工具" else "工具（当前模型不支持）",
+                                    modifier = Modifier.size(19.dp),
+                                    tint = when {
+                                        isToolsActive -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                if (isToolsActive) {
+                                    Text(
+                                        text = activeToolCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
-                                    if (isToolsActive) {
-                                        Text(
-                                            text = activeToolCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                    }
                                 }
                             }
                         }

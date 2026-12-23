@@ -14,19 +14,35 @@ class DoubanApiException(
 ) : RuntimeException(message)
 
 /**
- * Persisted Frodo OAuth token bundle stored encrypted via `ConnectorCredentialStore`.
+ * Persisted Douban session bundle stored encrypted via `ConnectorCredentialStore`.
+ * Supports WebView Cookie (`dbcl2`/`ck`) and remains backward-compatible with legacy Frodo tokens.
  * Never logged or exposed to the LLM.
  */
 @Serializable
 data class DoubanCredential(
-    val accessToken: String,
+    val cookie: String = "",
+    val accessToken: String = "",
     val refreshToken: String? = null,
     val userId: String? = null,
     val userName: String? = null,
 ) {
+    val effectiveCookie: String?
+        get() = cookie.trim().takeIf { it.isNotEmpty() }
+
+    val effectiveAccessToken: String?
+        get() = accessToken.trim().takeIf { it.isNotEmpty() }
+
+    val hasAuth: Boolean
+        get() = effectiveCookie != null || effectiveAccessToken != null
+
     fun encode(): String = CoreJson.Default.encodeToString(this)
 
     companion object {
+        fun looksLikeWebCookie(raw: String): Boolean {
+            val t = raw.trim()
+            return t.contains("dbcl2=") || t.contains("ck=") || (t.contains('=') && t.contains(';'))
+        }
+
         fun decode(raw: String?): DoubanCredential? {
             val trimmed = raw?.trim().orEmpty()
             if (trimmed.isEmpty()) return null
@@ -34,12 +50,16 @@ data class DoubanCredential(
                 val parsed = runCatching {
                     CoreJson.Default.decodeFromString<DoubanCredential>(trimmed)
                 }.getOrNull()
-                if (parsed != null && parsed.accessToken.isNotBlank()) {
+                if (parsed != null && parsed.hasAuth) {
                     return parsed.copy(
+                        cookie = parsed.cookie.trim(),
                         accessToken = parsed.accessToken.trim(),
                         refreshToken = parsed.refreshToken?.trim()?.takeIf { it.isNotEmpty() },
                     )
                 }
+            }
+            if (looksLikeWebCookie(trimmed)) {
+                return DoubanCredential(cookie = trimmed)
             }
             val cleaned = trimmed.removePrefix("Bearer ").removePrefix("bearer ").trim()
             if (cleaned.isEmpty() || cleaned.any { it.isWhitespace() }) return null

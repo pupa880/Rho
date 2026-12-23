@@ -27,6 +27,11 @@ enum class ConnectorId(
         label = "虎扑",
         description = "查看热榜与首页推荐、浏览专区与帖子列表、搜索帖子、读取帖子正文/亮评与楼中楼回复",
     ),
+    WEIBO(
+        commandName = "weibo",
+        label = "微博",
+        description = "查看微博热搜、搜索微博与用户、浏览热门与关注流、读取微博全文/评论/楼中楼及用户主页",
+    ),
     MCP(
         commandName = "mcp",
         label = "MCP",
@@ -115,4 +120,26 @@ fun formatConnectorCategorySummary(
         }
     }
     return "已启用：$names"
+}
+
+const val DEFAULT_CONNECTOR_CACHE_MAX_BYTES: Long = 30L * 1024L * 1024L
+
+/**
+ * Snapshot of on-disk connector command cache usage shown in Settings.
+ */
+data class ConnectorCacheStats(
+    val entryCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val maxBytes: Long = DEFAULT_CONNECTOR_CACHE_MAX_BYTES,
+)
+
+fun formatCacheBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    val mb = 1024L * 1024L
+    return when {
+        safe < 1024L -> "$safe B"
+        safe < mb -> String.format(java.util.Locale.US, "%.1f KB", safe / 1024.0)
+        safe % mb == 0L -> "${safe / mb} MB"
+        else -> String.format(java.util.Locale.US, "%.2f MB", safe / mb.toDouble())
+    }
 }

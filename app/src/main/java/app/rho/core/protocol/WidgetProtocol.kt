@@ -5,7 +5,7 @@ const val WIDGET_FENCE_LANGUAGE: String = "rho-widget"
 
 private val WIDGET_ATTR_RE = Regex("""([a-zA-Z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
 private const val MIN_HEIGHT_HINT_DP = 120
-private const val MAX_HEIGHT_HINT_DP = 640
+private const val MAX_HEIGHT_HINT_DP = 1200
 
 data class WidgetFenceMeta(
     val title: String = "",

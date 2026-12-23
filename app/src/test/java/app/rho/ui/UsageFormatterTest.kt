@@ -88,12 +88,12 @@ class UsageFormatterTest {
             buildSummaryText(hasThinking = true, thinkingMs = 2400L, toolCount = 0, isInterrupted = true),
         )
         assertEquals(
-            "调用了 1 个工具（已停止）",
-            buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 1, cancelledToolCount = 1),
+            "工作了 12 秒 · 1 个工具（已停止）",
+            buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 1, groupDurationMs = 12_000L, cancelledToolCount = 1),
         )
         assertEquals(
-            "调用了 2 个工具（1 个失败）",
-            buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 2, errorToolCount = 1, cancelledToolCount = 1),
+            "工作了 15 秒 · 2 个工具（1 个失败）",
+            buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 2, groupDurationMs = 15_000L, errorToolCount = 1, cancelledToolCount = 1),
         )
     }
 }

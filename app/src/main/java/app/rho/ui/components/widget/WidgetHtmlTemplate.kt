@@ -543,12 +543,34 @@ if (window.preact && window.preactHooks && window.htm) {
     if (!bridge || !bridge.onHeight) return;
     var root = document.documentElement;
     var body = document.body;
-    var h = body ? Math.ceil(body.getBoundingClientRect().height) : 0;
-    if (body && body.scrollHeight > h) h = body.scrollHeight;
+    var app = document.getElementById('app');
+    var h = 0;
+    if (body) {
+      var bodyRect = body.getBoundingClientRect();
+      h = Math.max(h, Math.ceil(bodyRect.height), body.scrollHeight);
+      var children = body.children;
+      for (var i = 0; i < children.length; i++) {
+        var child = children[i];
+        if (!child || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') continue;
+        var cr = child.getBoundingClientRect();
+        if (cr.height > 0) {
+          var cs = getComputedStyle(child);
+          var mb = parseFloat(cs && cs.marginBottom) || 0;
+          h = Math.max(h, Math.ceil(cr.bottom + mb));
+        }
+      }
+    }
+    if (app) {
+      var appRect = app.getBoundingClientRect();
+      h = Math.max(h, Math.ceil(appRect.bottom), Math.ceil(appRect.height), app.scrollHeight);
+    }
     if (h <= 0 && root) h = root.scrollHeight;
-    if (h > 0 && Math.abs(h - lastHeight) >= 2) {
-      lastHeight = h;
-      try { bridge.onHeight(h); } catch (_) {}
+    if (h > 0) {
+      var reported = h + 2;
+      if (Math.abs(reported - lastHeight) >= 2) {
+        lastHeight = reported;
+        try { bridge.onHeight(reported); } catch (_) {}
+      }
     }
   }
 
@@ -668,14 +690,23 @@ if (window.preact && window.preactHooks && window.htm) {
     scheduleHeight();
     setTimeout(scheduleHeight, 120);
     setTimeout(scheduleHeight, 400);
+    setTimeout(scheduleHeight, 800);
     if (window.ResizeObserver && document.body) {
       try {
-        new ResizeObserver(scheduleHeight).observe(document.body);
+        var ro = new ResizeObserver(scheduleHeight);
+        ro.observe(document.body);
+        var appEl = document.getElementById('app');
+        if (appEl) ro.observe(appEl);
       } catch (_) {}
     }
     if (window.MutationObserver && document.body) {
       try {
-        new MutationObserver(scheduleHeight).observe(document.body, { childList: true, subtree: true, attributes: false });
+        new MutationObserver(scheduleHeight).observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class', 'open', 'hidden']
+        });
       } catch (_) {}
     }
   });

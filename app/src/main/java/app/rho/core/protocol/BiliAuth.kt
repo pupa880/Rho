@@ -33,6 +33,8 @@ import javax.crypto.spec.PSource
 data class BiliCredential(
     val cookie: String,
     val refreshToken: String? = null,
+    val accessToken: String? = null,
+    val appRefreshToken: String? = null,
     val lastRefreshCheckAt: Long = 0L,
     val updatedAt: Long = 0L,
 ) {

@@ -27,14 +27,26 @@ class DoubanAndHupuConnectorTest {
     private val client = OkHttpClient()
 
     @Test
-    fun doubanCredentialCodecHandlesJsonAndRawToken() {
-        val cred = DoubanCredential(
+    fun doubanCredentialCodecHandlesJsonWebCookieAndLegacyToken() {
+        val cookieCred = DoubanCredential(
+            cookie = """dbcl2="12345:abc"; ck=xyz""",
+            userId = "12345",
+            userName = "阿北",
+        )
+        assertEquals(cookieCred, DoubanCredential.decode(cookieCred.encode()))
+        assertEquals("""dbcl2="12345:abc"; ck=xyz""", cookieCred.effectiveCookie)
+
+        val rawCookie = DoubanCredential.decode("""dbcl2="12345:abc"; ck=xyz""")
+        assertNotNull(rawCookie)
+        assertEquals("""dbcl2="12345:abc"; ck=xyz""", rawCookie?.effectiveCookie)
+
+        val legacyCred = DoubanCredential(
             accessToken = "tok_123",
             refreshToken = "rt_456",
             userId = "999",
             userName = "阿北",
         )
-        assertEquals(cred, DoubanCredential.decode(cred.encode()))
+        assertEquals(legacyCred, DoubanCredential.decode(legacyCred.encode()))
 
         val raw = DoubanCredential.decode("Bearer raw_tok_abc")
         assertNotNull(raw)
@@ -144,6 +156,73 @@ class DoubanAndHupuConnectorTest {
             assertFalse(meOk.isError)
             assertTrue(meOk.output.contains("测试豆友"))
             assertEquals("Bearer secret_token_xyz", seenAuthHeaders.last())
+        }
+    }
+
+    @Test
+    fun doubanWebCookieRoutesAuthenticatedEndpointsToRexxar() = runTest {
+        val seenCookies = mutableListOf<String?>()
+        val seenReferers = mutableListOf<String?>()
+        val testCookie = """dbcl2="42:session_secret"; ck=abcd; bid=xyz"""
+
+        withLocalServer({ ex ->
+            seenCookies.add(ex.requestHeaders.getFirst("Cookie"))
+            seenReferers.add(ex.requestHeaders.getFirst("Referer"))
+            when (ex.requestURI.path) {
+                "/rexxar/api/v2/~me" -> {
+                    val cookie = ex.requestHeaders.getFirst("Cookie").orEmpty()
+                    if (cookie.contains("expired")) {
+                        replyJson(ex, """{"code":103,"msg":"need_login"}""", 403)
+                    } else {
+                        replyJson(ex, """{"id":"42","uid":"webuser","name":"网页豆友","followers_count":8,"following_count":3}""")
+                    }
+                }
+                "/rexxar/api/v2/search" -> replyJson(
+                    ex,
+                    """{"subjects":{"items":[{"layout":"subject","target_type":"movie","target":{"id":"26266893","title":"流浪地球","year":"2019","card_subtitle":"科幻","rating":{"value":7.9,"count":2000000}}}]}}""",
+                )
+                "/rexxar/api/v2/movie/1292052" -> replyJson(
+                    ex,
+                    """{"id":"1292052","type":"movie","title":"肖申克的救赎","year":"1994","rating":{"value":9.7,"count":3370000},"interest":{"status":"done","rating":{"value":5},"comment":"神作"}}""",
+                )
+                else -> replyJson(ex, """{"code":404,"msg":"not found"}""", 404)
+            }
+        }) { baseUrl ->
+            val api = DoubanApiClient(client, apiBaseUrl = baseUrl, webBaseUrl = baseUrl)
+            val connector = DoubanConnector(api)
+            val router = VirtualCliRouter(listOf(connector))
+            val webAuthCtx = ConnectorExecutionContext(
+                isLoggedIn = true,
+                grantedPermissions = connector.permissions.map { it.id }.toSet(),
+                defaultUserAgent = "TestUA",
+                cookieProvider = { testCookie },
+            )
+
+            val meOk = router.execute("douban me info", setOf(ConnectorId.DOUBAN)) { webAuthCtx }
+            assertFalse(meOk.isError)
+            assertTrue(meOk.output.contains("网页豆友"))
+            assertEquals(testCookie, seenCookies.last())
+            assertTrue(seenReferers.last().orEmpty().startsWith(baseUrl))
+
+            val searchAll = router.execute("douban search 流浪地球 --type all", setOf(ConnectorId.DOUBAN)) { webAuthCtx }
+            assertFalse(searchAll.isError)
+            assertTrue(searchAll.output.contains("流浪地球"))
+
+            val myInterest = router.execute("douban me interest movie 1292052", setOf(ConnectorId.DOUBAN)) { webAuthCtx }
+            assertFalse(myInterest.isError)
+            assertTrue(myInterest.output.contains("done"))
+            assertTrue(myInterest.output.contains("5星"))
+            assertTrue(myInterest.output.contains("神作"))
+
+            val expiredCtx = ConnectorExecutionContext(
+                isLoggedIn = true,
+                grantedPermissions = connector.permissions.map { it.id }.toSet(),
+                defaultUserAgent = "TestUA",
+                cookieProvider = { """dbcl2="42:expired"; ck=bad""" },
+            )
+            val expiredRes = router.execute("douban me info", setOf(ConnectorId.DOUBAN)) { expiredCtx }
+            assertTrue(expiredRes.isError)
+            assertEquals(CliErrorCode.AUTH_REQUIRED, expiredRes.errorCode)
         }
     }
 

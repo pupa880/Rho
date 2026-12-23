@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,9 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,7 +40,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -49,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,9 +67,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.rho.core.protocol.BiliCredential
+import app.rho.core.protocol.BiliGeetestChallenge
+import app.rho.core.protocol.BiliGeetestResult
 import app.rho.core.protocol.BiliNavInfo
+import app.rho.core.protocol.BiliPasswordLoginOutcome
 import app.rho.core.protocol.BiliQrLoginSession
 import app.rho.core.protocol.BiliQrPollResult
+import app.rho.core.protocol.BiliRiskVerifySession
+import app.rho.core.protocol.BiliSendSmsOutcome
+import app.rho.core.protocol.BiliSmsLoginOutcome
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -83,30 +89,41 @@ import java.nio.charset.StandardCharsets
 private const val QR_VALID_SECONDS = 180
 private const val QR_POLL_INTERVAL_MS = 2000L
 
+@Immutable
+data class BiliLoginActions(
+    val generateQr: suspend () -> Result<BiliQrLoginSession>,
+    val pollQr: suspend (String) -> BiliQrPollResult,
+    val loginByPassword: suspend (String, String, BiliGeetestResult?) -> BiliPasswordLoginOutcome,
+    val sendSmsCode: suspend (Int, String, BiliGeetestResult?) -> BiliSendSmsOutcome,
+    val loginBySms: suspend (Int, String, String, String) -> BiliSmsLoginOutcome,
+    val preCapture: suspend () -> Result<BiliGeetestChallenge>,
+    val sendRiskSmsCode: suspend (BiliRiskVerifySession, BiliGeetestResult) -> Result<String>,
+    val verifyRiskSmsAndLogin: suspend (BiliRiskVerifySession, String, String) -> Result<BiliCredential>,
+    val saveCredential: suspend (BiliCredential) -> Result<BiliNavInfo>,
+)
+
 private enum class BiliLoginTab(val label: String) {
-    QR_CODE("扫码登录"),
-    COOKIE("Cookie 登录"),
+    PASSWORD("密码"),
+    SMS("短信"),
+    QR_CODE("扫码"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BiliLoginScreen(
-    onGenerateQr: suspend () -> Result<BiliQrLoginSession>,
-    onPollQr: suspend (String) -> BiliQrPollResult,
-    onSaveCredential: suspend (BiliCredential) -> Result<BiliNavInfo>,
-    onSaveCookie: suspend (String, String?) -> Result<BiliNavInfo>,
+    actions: BiliLoginActions,
     onLoginSuccess: (BiliNavInfo) -> Unit,
     onBack: () -> Unit,
 ) {
-    var selectedTab by remember { mutableStateOf(BiliLoginTab.QR_CODE) }
-    var isSaving by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableStateOf(BiliLoginTab.PASSWORD) }
+    var isBusy by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("登录 B 站") },
                 navigationIcon = {
-                    IconButton(onClick = onBack, enabled = !isSaving) {
+                    IconButton(onClick = onBack, enabled = !isBusy) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -128,10 +145,14 @@ fun BiliLoginScreen(
                 BiliLoginTab.entries.forEachIndexed { index, tab ->
                     SegmentedButton(
                         selected = selectedTab == tab,
-                        onClick = { if (!isSaving) selectedTab = tab },
+                        onClick = { if (!isBusy) selectedTab = tab },
                         shape = SegmentedButtonDefaults.itemShape(index, BiliLoginTab.entries.size),
                         icon = {
-                            val icon = if (tab == BiliLoginTab.QR_CODE) Icons.Outlined.QrCode2 else Icons.Outlined.Key
+                            val icon = when (tab) {
+                                BiliLoginTab.PASSWORD -> Icons.Outlined.Lock
+                                BiliLoginTab.SMS -> Icons.Outlined.Sms
+                                BiliLoginTab.QR_CODE -> Icons.Outlined.QrCode2
+                            }
                             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
                         },
                         label = { Text(tab.label) },
@@ -143,19 +164,26 @@ fun BiliLoginScreen(
                 targetState = selectedTab,
                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                 label = "bili_login_tab",
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) { tab ->
                 when (tab) {
-                    BiliLoginTab.QR_CODE -> QrLoginTab(
-                        onGenerateQr = onGenerateQr,
-                        onPollQr = onPollQr,
-                        onSaveCredential = onSaveCredential,
-                        onSavingChange = { isSaving = it },
+                    BiliLoginTab.PASSWORD -> PasswordLoginTab(
+                        actions = actions,
+                        onBusyChange = { isBusy = it },
                         onLoginSuccess = onLoginSuccess,
                     )
-                    BiliLoginTab.COOKIE -> CookieLoginTab(
-                        onSaveCookie = onSaveCookie,
-                        onSavingChange = { isSaving = it },
+                    BiliLoginTab.SMS -> SmsLoginTab(
+                        actions = actions,
+                        onBusyChange = { isBusy = it },
+                        onLoginSuccess = onLoginSuccess,
+                    )
+                    BiliLoginTab.QR_CODE -> QrLoginTab(
+                        onGenerateQr = actions.generateQr,
+                        onPollQr = actions.pollQr,
+                        onSaveCredential = actions.saveCredential,
+                        onSavingChange = { isBusy = it },
                         onLoginSuccess = onLoginSuccess,
                     )
                 }
@@ -279,7 +307,7 @@ private fun QrLoginTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = "无需 WebView，登录自动下发刷新令牌，支持风控周期自动续期",
+            text = "扫码登录自动下发刷新令牌，支持风控周期自动续期",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -294,7 +322,9 @@ private fun QrLoginTab(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize().padding(14.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
             ) {
                 when {
                     isLoadingQr || (session != null && qrBitmap == null) -> {
@@ -393,7 +423,7 @@ private fun QrLoginTab(
                     } catch (_: ActivityNotFoundException) {
                         scope.launch {
                             isError = true
-                            statusText = "未检测到 B 站 App，请使用其他设备扫码或切换到 Cookie 登录"
+                            statusText = "未检测到 B 站 App，请使用其他设备扫码或切换到密码/短信登录"
                         }
                     }
                 },
@@ -411,104 +441,6 @@ private fun QrLoginTab(
                 Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("刷新")
-            }
-        }
-    }
-}
-
-@Composable
-private fun CookieLoginTab(
-    onSaveCookie: suspend (String, String?) -> Result<BiliNavInfo>,
-    onSavingChange: (Boolean) -> Unit,
-    onLoginSuccess: (BiliNavInfo) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var cookieInput by remember { mutableStateOf("") }
-    var refreshTokenInput by remember { mutableStateOf("") }
-    var isVerifying by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("从浏览器复制 B 站 Cookie（至少包含 SESSDATA 与 bili_jct）；若同时填写 refresh_token（ac_time_value）可支持自动续期。") }
-    var isError by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            )
-        }
-
-        OutlinedTextField(
-            value = cookieInput,
-            onValueChange = { cookieInput = it },
-            label = { Text("Cookie（必填）") },
-            placeholder = { Text("SESSDATA=...; bili_jct=...; DedeUserID=...") },
-            enabled = !isVerifying,
-            minLines = 4,
-            maxLines = 8,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        OutlinedTextField(
-            value = refreshTokenInput,
-            onValueChange = { refreshTokenInput = it },
-            label = { Text("refresh_token / ac_time_value（可选）") },
-            placeholder = { Text("用于触发风控时自动刷新 Cookie") },
-            enabled = !isVerifying,
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Button(
-            onClick = {
-                if (isVerifying) return@Button
-                val cleaned = cookieInput.trim()
-                if (!cleaned.contains("SESSDATA=")) {
-                    isError = true
-                    statusText = "未检测到 SESSDATA，请确认粘贴了完整的 B 站 Cookie"
-                    return@Button
-                }
-                isVerifying = true
-                isError = false
-                statusText = "正在验证并加密保存…"
-                onSavingChange(true)
-                scope.launch {
-                    val res = onSaveCookie(cleaned, refreshTokenInput.trim().ifEmpty { null })
-                    isVerifying = false
-                    onSavingChange(false)
-                    res.fold(
-                        onSuccess = { nav -> onLoginSuccess(nav) },
-                        onFailure = { err ->
-                            isError = true
-                            statusText = err.message ?: "Cookie 验证失败，请检查后重试"
-                        },
-                    )
-                }
-            },
-            enabled = !isVerifying && cookieInput.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (isVerifying) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("验证中…")
-            } else {
-                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("验证并保存")
             }
         }
     }

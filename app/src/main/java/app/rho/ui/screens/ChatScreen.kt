@@ -133,6 +133,9 @@ fun ChatScreen(
         state.streamingMessageId,
         lastAssistantIndex,
         actions.lookupCapabilities,
+        actions.resolveMessagePricing,
+        state.usageConvertToCny,
+        state.usageUsdToCnyRate,
     ) {
         buildChatListItems(
             messages = messages,
@@ -141,6 +144,9 @@ fun ChatScreen(
             streamingMessageId = state.streamingMessageId,
             lastAssistantIndex = lastAssistantIndex,
             lookupCapabilities = actions.lookupCapabilities,
+            resolveMessagePricing = actions.resolveMessagePricing,
+            usageConvertToCny = state.usageConvertToCny,
+            usageUsdToCnyRate = state.usageUsdToCnyRate,
         )
     }
     val lastUserItemIndex = remember(chatItems) {
@@ -715,6 +721,7 @@ fun ChatScreen(
     }
 
     if (showToolsSheet) {
+        val modelSupportsTools = selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true
         ToolsQuickSheet(
             state = ToolsSheetState(
                 enabledTools = currentEnabledTools,
@@ -722,6 +729,7 @@ fun ChatScreen(
                 activeProvider = activeWebProvider,
                 enabledConnectors = currentEnabledConnectors,
                 connectorConfigs = state.connectorConfigs,
+                supportsTools = modelSupportsTools,
             ),
             actions = ToolsSheetActions(
                 onToggleTool = actions.onToggleTool,

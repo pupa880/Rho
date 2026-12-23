@@ -8,11 +8,22 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class app.rho.core.model.**$$serializer { *; }
+-keep,includedescriptorclasses class app.rho.core.protocol.**$$serializer { *; }
 -keepclassmembers class app.rho.core.model.** {
     *** Companion;
 }
 -keepclasseswithmembers class app.rho.core.model.** {
     kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class app.rho.core.protocol.** {
+    *** Companion;
+}
+-keepclasseswithmembers class app.rho.core.protocol.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
 }
 -if @kotlinx.serialization.Serializable class **
 -keepclassmembers class <1> {

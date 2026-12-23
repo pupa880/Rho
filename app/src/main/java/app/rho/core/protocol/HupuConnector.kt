@@ -76,9 +76,9 @@ class HupuConnector(
         appendLine("• hupu hot / hupu topic <tagId> / hupu home / hupu search <关键词>")
         appendLine("• hupu zones / hupu zone <topicId> [--sort reply|post|hot]")
         appendLine("• hupu post <tid> / hupu comments <tid> / hupu replies <tid> <pid>")
-        appendLine("• hupu me info（需导入 Cookie）")
+        appendLine("• hupu me info（需登录虎扑账号）")
         appendLine()
-        append("公开内容无需登录即可浏览；导入的 Cookie 仅在本地加密保存，不会发送给模型。")
+        append("公开内容无需登录即可浏览；登录后保存的 Cookie 仅在本地加密存储，不会发送给模型。")
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
@@ -116,6 +116,9 @@ class HupuConnector(
             append("Help: `hupu -h`")
         }
     }
+
+    override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
+        ConnectorCachePolicies.resolveHupu(args, context)
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
@@ -331,7 +334,7 @@ class HupuConnector(
         if (!context.hasPermission(PERM_ME)) return denied(PERM_ME)
         val cookie = context.readCookie()
         if (!context.isLoggedIn || cookie.isNullOrBlank()) {
-            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录虎扑账号，请先在「设置 → 连接器 → 虎扑」中导入 Cookie。")
+            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录虎扑账号，请先在「设置 → 连接器 → 虎扑」中登录。")
         }
         val wantJson = args.any { it == "--json" }
         return apiClient.fetchMyInfo(cookie).fold(

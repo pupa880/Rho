@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -178,6 +179,7 @@ internal data class ToolsSheetState(
     val activeProvider: WebProviderConfig?,
     val enabledConnectors: Set<ConnectorId> = emptySet(),
     val connectorConfigs: Map<ConnectorId, ConnectorConfig> = emptyMap(),
+    val supportsTools: Boolean = true,
 )
 
 @Immutable
@@ -266,6 +268,30 @@ private fun ToolsCategoryListContent(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("工具", style = MaterialTheme.typography.titleMedium)
+
+        if (!state.supportsTools) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "当前模型不支持工具调用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         for (category in ToolCategory.entries) {
             if (category == ToolCategory.NETWORK) {

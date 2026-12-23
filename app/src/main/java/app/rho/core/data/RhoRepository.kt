@@ -5,6 +5,7 @@ import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
+import app.rho.core.model.ConnectorCacheStats
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
@@ -30,13 +31,20 @@ import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.AttachmentDataUrlResolver
 import app.rho.core.protocol.BiliApiClient
+import app.rho.core.protocol.BiliAppLoginClient
 import app.rho.core.protocol.BiliAuthClient
 import app.rho.core.protocol.BiliConnector
 import app.rho.core.protocol.BiliCookieRefreshOutcome
 import app.rho.core.protocol.BiliCredential
+import app.rho.core.protocol.BiliGeetestChallenge
+import app.rho.core.protocol.BiliGeetestResult
 import app.rho.core.protocol.BiliNavInfo
+import app.rho.core.protocol.BiliPasswordLoginOutcome
 import app.rho.core.protocol.BiliQrLoginSession
 import app.rho.core.protocol.BiliQrPollResult
+import app.rho.core.protocol.BiliRiskVerifySession
+import app.rho.core.protocol.BiliSendSmsOutcome
+import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.core.protocol.DoubanApiClient
@@ -44,6 +52,8 @@ import app.rho.core.protocol.DoubanConnector
 import app.rho.core.protocol.DoubanCredential
 import app.rho.core.protocol.HupuApiClient
 import app.rho.core.protocol.HupuConnector
+import app.rho.core.protocol.WeiboApiClient
+import app.rho.core.protocol.WeiboConnector
 import app.rho.core.protocol.ImageCompressor
 import app.rho.core.protocol.ImageReader
 import app.rho.core.protocol.McpClient
@@ -65,6 +75,7 @@ import app.rho.core.protocol.WebToolClient
 import app.rho.core.protocol.buildWidgetSystemPromptSection
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
@@ -78,6 +89,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class ModelTestResult(
@@ -122,6 +134,7 @@ class RhoRepository(
     private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
     persistDispatcher: CoroutineDispatcher? = null,
     imageCompressor: ImageCompressor? = null,
+    cacheDir: File = File(dataDir, "connector_cache"),
 ) {
     private val store = JsonStore(dataDir)
     private val serializedPersistDispatcher: CoroutineDispatcher? = persistDispatcher?.limitedParallelism(1)
@@ -144,12 +157,15 @@ class RhoRepository(
     private val responsesAdapter = OpenAiResponsesAdapter(httpClient)
     private val webToolClient = WebToolClient(standardHttpClient)
     private val biliAuthClient = BiliAuthClient(standardHttpClient)
+    private val biliAppLoginClient = BiliAppLoginClient(standardHttpClient)
     private val biliApiClient = BiliApiClient(standardHttpClient, authClient = biliAuthClient)
     private val biliConnector = BiliConnector(biliApiClient)
     private val doubanApiClient = DoubanApiClient(standardHttpClient)
     private val doubanConnector = DoubanConnector(doubanApiClient)
     private val hupuApiClient = HupuApiClient(standardHttpClient)
     private val hupuConnector = HupuConnector(hupuApiClient)
+    private val weiboApiClient = WeiboApiClient(standardHttpClient)
+    private val weiboConnector = WeiboConnector(weiboApiClient)
     private val mcpClient = McpClient(standardHttpClient)
     private val _mcpServers = MutableStateFlow(store.loadMcpServers())
     val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
@@ -161,7 +177,16 @@ class RhoRepository(
     private val biliRefreshMutex = Mutex()
     private val curlRunner = CurlRunner(standardHttpClient)
     private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
-    val cliRouter = VirtualCliRouter(listOf(biliConnector, doubanConnector, hupuConnector, mcpConnector))
+    private val connectorCommandCache = PersistentConnectorCache(
+        cacheDir = cacheDir,
+        ioDispatcher = persistDispatcher ?: Dispatchers.IO,
+    )
+    val connectorCacheStats: StateFlow<ConnectorCacheStats> = connectorCommandCache.stats
+    val cliRouter = VirtualCliRouter(
+        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector, mcpConnector),
+        commandCache = connectorCommandCache,
+        cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
+    )
     private val toolExecutor = BuiltInToolExecutor(
         webToolClient = webToolClient,
         cliRouter = cliRouter,
@@ -366,15 +391,24 @@ class RhoRepository(
         val perms = permissionsForConnector(id)
         val rawSecret = credentialStore.getSecret(id)
         val hasSecret = hasConnectorSecret(id, rawSecret)
+        val loggedIn = cfg.isLoggedIn && hasSecret
+        val accountScope = if (loggedIn && !rawSecret.isNullOrBlank()) {
+            "auth:${shortHash(rawSecret)}"
+        } else {
+            "anon"
+        }
         return ConnectorExecutionContext(
-            isLoggedIn = cfg.isLoggedIn && hasSecret,
+            isLoggedIn = loggedIn,
             grantedPermissions = cfg.effectivePermissions(perms),
             defaultUserAgent = _settings.value.defaultUserAgent,
             cookieProvider = {
                 when (id) {
                     ConnectorId.BILIBILI -> BiliCredential.decode(credentialStore.getSecret(id))?.cookie
-                    ConnectorId.DOUBAN -> DoubanCredential.decode(credentialStore.getSecret(id))?.accessToken
+                    ConnectorId.DOUBAN -> DoubanCredential.decode(credentialStore.getSecret(id))?.let {
+                        it.effectiveCookie ?: it.effectiveAccessToken
+                    }
                     ConnectorId.HUPU -> credentialStore.getSecret(id)
+                    ConnectorId.WEIBO -> credentialStore.getSecret(id)
                     ConnectorId.MCP -> null
                 }
             },
@@ -383,7 +417,23 @@ class RhoRepository(
             } else {
                 null
             },
+            accountScope = accountScope,
         )
+    }
+
+    fun setConnectorCacheEnabled(enabled: Boolean) {
+        updateSettings { it.copy(connectorCacheEnabled = enabled) }
+    }
+
+    suspend fun refreshConnectorCacheStats(): ConnectorCacheStats =
+        connectorCommandCache.refreshStats()
+
+    suspend fun clearConnectorCache() {
+        connectorCommandCache.clear()
+    }
+
+    suspend fun invalidateConnectorCache(id: ConnectorId) {
+        connectorCommandCache.invalidateConnector(id)
     }
 
     fun buildConnectorSystemPrompt(enabledConnectors: Set<ConnectorId>): String =
@@ -517,23 +567,43 @@ class RhoRepository(
     suspend fun pollBiliQrLogin(qrcodeKey: String): BiliQrPollResult =
         biliAuthClient.pollWebQrCode(qrcodeKey, _settings.value.defaultUserAgent)
 
-    suspend fun saveBiliCookie(
-        rawCookie: String,
-        refreshToken: String? = null,
-    ): Result<BiliNavInfo> {
-        val cleaned = rawCookie.trim()
-        if (cleaned.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Cookie 为空，请完成登录后再试"))
-        }
-        val now = System.currentTimeMillis()
-        val credential = BiliCredential(
-            cookie = cleaned,
-            refreshToken = refreshToken?.trim()?.takeIf { it.isNotEmpty() },
-            lastRefreshCheckAt = now,
-            updatedAt = now,
-        )
-        return saveBiliCredential(credential)
-    }
+    suspend fun loginBiliByPassword(
+        username: String,
+        password: String,
+        captcha: BiliGeetestResult? = null,
+    ): BiliPasswordLoginOutcome =
+        biliAppLoginClient.loginByPassword(username, password, captcha)
+
+    suspend fun sendBiliSmsCode(
+        cid: Int,
+        tel: String,
+        captcha: BiliGeetestResult? = null,
+    ): BiliSendSmsOutcome =
+        biliAppLoginClient.sendSmsCode(cid, tel, captcha)
+
+    suspend fun loginBiliBySms(
+        cid: Int,
+        tel: String,
+        smsCode: String,
+        captchaKey: String,
+    ): BiliSmsLoginOutcome =
+        biliAppLoginClient.loginBySms(cid, tel, smsCode, captchaKey)
+
+    suspend fun preCaptureBiliGeetest(): Result<BiliGeetestChallenge> =
+        biliAppLoginClient.preCapture()
+
+    suspend fun sendBiliRiskSmsCode(
+        session: BiliRiskVerifySession,
+        captcha: BiliGeetestResult,
+    ): Result<String> =
+        biliAppLoginClient.sendRiskSmsCode(session, captcha)
+
+    suspend fun verifyBiliRiskSmsAndLogin(
+        session: BiliRiskVerifySession,
+        smsCode: String,
+        captchaKey: String,
+    ): Result<BiliCredential> =
+        biliAppLoginClient.verifyRiskSmsAndLogin(session, smsCode, captchaKey)
 
     suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> {
         val cleanedCookie = credential.cookie.trim()
@@ -559,6 +629,7 @@ class RhoRepository(
                     updatedAt = now,
                 )
             }
+            connectorCommandCache.invalidateConnector(ConnectorId.BILIBILI)
             nav
         }
     }
@@ -590,6 +661,7 @@ class RhoRepository(
                     updateConnectorConfig(ConnectorId.BILIBILI) { cfg ->
                         cfg.copy(isLoggedIn = false, accountLabel = null, updatedAt = now)
                     }
+                    connectorCommandCache.invalidateConnector(ConnectorId.BILIBILI)
                 }
                 is BiliCookieRefreshOutcome.Failed -> Unit
             }
@@ -597,14 +669,15 @@ class RhoRepository(
         }
     }
 
-    suspend fun saveDoubanToken(accessToken: String, refreshToken: String? = null): Result<String> = runCatching {
-        val cleaned = accessToken.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
-        require(cleaned.isNotEmpty() && cleaned.none { it.isWhitespace() }) { "Token 格式无效，请去除 Bearer 前缀与空白字符" }
+    suspend fun saveDoubanCookie(rawCookie: String): Result<String> = runCatching {
+        val cleaned = rawCookie.trim()
+        require(cleaned.isNotEmpty() && cleaned.contains("dbcl2=")) {
+            "未检测到豆瓣登录态（dbcl2），请完成登录后再试"
+        }
         val user = doubanApiClient.fetchMe(cleaned).getOrThrow()
         val label = user.name.ifBlank { user.id.ifBlank { "豆瓣账号" } }
         val cred = DoubanCredential(
-            accessToken = cleaned,
-            refreshToken = refreshToken?.trim()?.takeIf { it.isNotEmpty() },
+            cookie = cleaned,
             userId = user.id.ifBlank { null },
             userName = user.name.ifBlank { null },
         )
@@ -613,6 +686,7 @@ class RhoRepository(
         updateConnectorConfig(ConnectorId.DOUBAN) { current ->
             current.copy(isLoggedIn = true, accountLabel = label, updatedAt = now)
         }
+        connectorCommandCache.invalidateConnector(ConnectorId.DOUBAN)
         label
     }
 
@@ -626,6 +700,23 @@ class RhoRepository(
         updateConnectorConfig(ConnectorId.HUPU) { current ->
             current.copy(isLoggedIn = true, accountLabel = label, updatedAt = now)
         }
+        connectorCommandCache.invalidateConnector(ConnectorId.HUPU)
+        label
+    }
+
+    suspend fun saveWeiboCookie(cookie: String): Result<String> = runCatching {
+        val cleaned = cookie.trim()
+        require(cleaned.isNotEmpty() && cleaned.contains("SUB=")) {
+            "未检测到微博登录态（SUB），请完成登录后再试"
+        }
+        val user = weiboApiClient.fetchMe(cleaned).getOrThrow()
+        val label = user.screenName.ifBlank { "uid ${user.id}" }
+        val now = System.currentTimeMillis()
+        credentialStore.saveSecret(ConnectorId.WEIBO, cleaned)
+        updateConnectorConfig(ConnectorId.WEIBO) { current ->
+            current.copy(isLoggedIn = true, accountLabel = label, updatedAt = now)
+        }
+        connectorCommandCache.invalidateConnector(ConnectorId.WEIBO)
         label
     }
 
@@ -700,6 +791,23 @@ class RhoRepository(
                 updatedAt = System.currentTimeMillis(),
             )
         }
+        val scope = persistScope
+        if (scope != null) {
+            scope.launch { connectorCommandCache.invalidateConnector(id) }
+        } else {
+            CoroutineScope(Dispatchers.IO).launch { connectorCommandCache.invalidateConnector(id) }
+        }
+    }
+
+    private fun shortHash(input: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(16)
+        for (i in 0 until minOf(8, bytes.size)) {
+            val b = bytes[i].toInt() and 0xFF
+            sb.append("0123456789abcdef"[b ushr 4])
+            sb.append("0123456789abcdef"[b and 0xF])
+        }
+        return sb.toString()
     }
 
     private fun updateConnectorConfig(id: ConnectorId, transform: (ConnectorConfig) -> ConnectorConfig) {
@@ -716,6 +824,7 @@ class RhoRepository(
         ConnectorId.BILIBILI -> BiliCredential.decode(raw) != null
         ConnectorId.DOUBAN -> DoubanCredential.decode(raw) != null
         ConnectorId.HUPU -> !raw.isNullOrBlank()
+        ConnectorId.WEIBO -> !raw.isNullOrBlank()
         ConnectorId.MCP -> McpSecretsBundle.decode(raw).servers.isNotEmpty()
     }
 
@@ -807,6 +916,8 @@ class RhoRepository(
         defaultUserAgent = _settings.value.defaultUserAgent,
         timeoutMs = timeoutMs,
     )
+
+    fun shouldAutoRefreshModelRegistry(): Boolean = modelRegistry.needsAutoRefresh()
 
     suspend fun refreshModelRegistry(): Result<Int> {
         val res = modelRegistry.refreshFromModelsDev(userAgent = _settings.value.defaultUserAgent)
@@ -965,6 +1076,19 @@ class RhoRepository(
 
     fun resolveModelPricing(provider: ProviderConfig, model: ModelConfig): ModelPricing? =
         UsageLedgerSupport.resolveModelPricing(provider, model, modelRegistry)
+
+    fun resolveMessageModelPricing(provider: ProviderConfig?, modelId: String?): ModelPricing? {
+        if (modelId.isNullOrBlank()) return null
+        val model = provider?.models?.firstOrNull { it.id == modelId }
+        if (provider != null && model != null) {
+            return UsageLedgerSupport.resolveModelPricing(provider, model, modelRegistry)
+        }
+        return modelRegistry.lookupPricing(
+            modelId = modelId,
+            providerBaseUrl = provider?.baseUrl,
+            providerName = provider?.name,
+        )
+    }
 
     fun resolveWebProviderPricing(provider: WebProviderConfig): WebProviderPricing? =
         UsageLedgerSupport.resolveWebProviderPricing(provider)

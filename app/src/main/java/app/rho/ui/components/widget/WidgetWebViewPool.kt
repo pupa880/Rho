@@ -29,7 +29,7 @@ import kotlin.math.abs
 
 const val DEFAULT_MAX_WEBVIEW_SLOTS = 3
 private const val WIDGET_SNAPSHOT_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB
-private const val WIDGET_SNAPSHOT_MAX_HEIGHT_PX = 1600
+private const val WIDGET_SNAPSHOT_MAX_HEIGHT_PX = 2400
 private const val WIDGET_STATE_CACHE_MAX_ENTRIES = 64
 private const val WIDGET_STATE_MAX_BYTES = 16 * 1024
 

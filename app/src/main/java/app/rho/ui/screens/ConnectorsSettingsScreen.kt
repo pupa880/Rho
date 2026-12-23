@@ -1,5 +1,6 @@
 package app.rho.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -7,6 +8,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,11 +34,13 @@ import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,15 +49,19 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,20 +69,41 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.rho.core.model.ConnectorCacheStats
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
+import app.rho.core.model.formatCacheBytes
 import app.rho.core.model.groupConnectorPermissions
 import app.rho.ui.components.ConnectorIcon
+import kotlinx.coroutines.launch
+
+data class ConnectorCacheUiState(
+    val enabled: Boolean,
+    val stats: ConnectorCacheStats,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectorsSettingsScreen(
     connectorConfigs: Map<ConnectorId, ConnectorConfig>,
     permissionsFor: (ConnectorId) -> List<ConnectorPermission>,
+    cacheState: ConnectorCacheUiState,
+    onToggleCacheEnabled: (Boolean) -> Unit,
+    onRefreshCacheStats: () -> Unit,
+    onClearCache: suspend () -> Unit,
     onOpenConnector: (ConnectorId) -> Unit,
     onBack: () -> Unit,
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var showClearDialog by remember { mutableStateOf(false) }
+    var isClearingCache by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onRefreshCacheStats()
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -86,6 +115,7 @@ fun ConnectorsSettingsScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -120,6 +150,178 @@ fun ConnectorsSettingsScreen(
                     modifier = Modifier.clickable { onOpenConnector(id) },
                 ) { Text(id.label) }
                 HorizontalDivider()
+            }
+
+            item(key = "connector_cache_section") {
+                ConnectorCacheSettingsSection(
+                    cacheEnabled = cacheState.enabled,
+                    cacheStats = cacheState.stats,
+                    isClearing = isClearingCache,
+                    onToggleCacheEnabled = onToggleCacheEnabled,
+                    onRequestClear = { showClearDialog = true },
+                )
+            }
+        }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isClearingCache) showClearDialog = false },
+            title = { Text("清空连接器缓存") },
+            text = {
+                Text(
+                    text = "将删除当前保存的 ${cacheState.stats.entryCount} 条连接器命令缓存（约 ${formatCacheBytes(cacheState.stats.totalBytes)}），不影响登录态与权限配置。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isClearingCache,
+                    onClick = {
+                        showClearDialog = false
+                        isClearingCache = true
+                        scope.launch {
+                            try {
+                                onClearCache()
+                                snackbarHostState.showSnackbar("已清空连接器缓存")
+                            } finally {
+                                isClearingCache = false
+                            }
+                        }
+                    },
+                ) {
+                    Text("清空")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isClearingCache,
+                    onClick = { showClearDialog = false },
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ConnectorCacheSettingsSection(
+    cacheEnabled: Boolean,
+    cacheStats: ConnectorCacheStats,
+    isClearing: Boolean,
+    onToggleCacheEnabled: (Boolean) -> Unit,
+    onRequestClear: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "缓存",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleCacheEnabled(!cacheEnabled) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "命令结果缓存",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "缓存同一只读命令的返回结果，重启后仍可复用（上限 ${formatCacheBytes(cacheStats.maxBytes)}，超限时优先清理旧缓存）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = cacheEnabled,
+                        onCheckedChange = onToggleCacheEnabled,
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        val usageText = if (cacheStats.entryCount > 0) {
+                            "已使用 ${formatCacheBytes(cacheStats.totalBytes)} / ${formatCacheBytes(cacheStats.maxBytes)} · ${cacheStats.entryCount} 条"
+                        } else {
+                            "暂无缓存 · 上限 ${formatCacheBytes(cacheStats.maxBytes)}"
+                        }
+                        Text(
+                            text = usageText,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        AnimatedContent(
+                            targetState = cacheEnabled,
+                            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                            label = "connector_cache_note",
+                        ) { enabled ->
+                            val note = if (enabled) {
+                                "仅缓存只读查询，MCP 工具调用与推荐流不缓存"
+                            } else {
+                                "当前已关闭缓存，已有缓存不会生效"
+                            }
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onRequestClear,
+                        enabled = !isClearing && (cacheStats.entryCount > 0 || cacheStats.totalBytes > 0L),
+                    ) {
+                        if (isClearing) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("清空中")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("清空缓存")
+                        }
+                    }
+                }
             }
         }
     }
@@ -213,8 +415,9 @@ fun ConnectorDetailScreen(
                         if (!config.isLoggedIn) {
                             val hint = when (connectorId) {
                                 ConnectorId.BILIBILI -> "登录后可获取完整字幕、个性化推荐、观看历史与收藏夹等内容。"
-                                ConnectorId.DOUBAN -> "公开搜索、榜单、评分、短评与长评无需登录；导入 App Token 后支持综合搜索与查看个人标记。"
-                                ConnectorId.HUPU -> "热榜、首页推荐、专区、搜索、帖子与评论无需登录；导入 Cookie 后可查看个人账号资料。"
+                                ConnectorId.DOUBAN -> "公开搜索、榜单、评分、短评与长评无需登录；登录后支持综合搜索与查看个人标记。"
+                                ConnectorId.HUPU -> "热榜、首页推荐、专区、搜索、帖子与评论无需登录；登录后可查看个人账号资料。"
+                                ConnectorId.WEIBO -> "微博热搜、单条微博正文与评论无需登录；登录后可搜索微博/用户、浏览热门流、查看用户主页与关注时间线。"
                                 ConnectorId.MCP -> "在 MCP 服务器管理页添加远程 HTTP MCP 地址与鉴权头。"
                             }
                             Text(
@@ -227,7 +430,7 @@ fun ConnectorDetailScreen(
                                 text = if (autoRefreshEnabled) {
                                     "已开启 Cookie 自动续期，启动应用或调用命令时按需静默刷新"
                                 } else {
-                                    "当前为手动 Cookie 登录（未包含 refresh_token，不支持自动续期）"
+                                    "已加密保存 B 站登录凭证，若遇风控失效可随时重新登录"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

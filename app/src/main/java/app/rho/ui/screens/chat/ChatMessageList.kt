@@ -294,6 +294,7 @@ internal fun ChatListItemContent(
             message = item.message,
             isLastAssistant = item.isLastAssistant,
             contextWindow = item.contextWindow,
+            estimatedCostText = item.estimatedCostText,
             branchInfo = item.branchInfo,
             branchSwitchEnabled = !callbacks.isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,

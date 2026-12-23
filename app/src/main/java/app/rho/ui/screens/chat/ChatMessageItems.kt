@@ -71,8 +71,12 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
+import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.TokenUsage
+import app.rho.core.model.UsageCurrency
 import app.rho.core.protocol.extractToolLoopResumeState
+import app.rho.ui.screens.usage.UsageCostFormatter
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.AttachmentThumbnailImage
@@ -210,6 +214,7 @@ internal sealed interface ChatListItem {
         val message: ChatMessage,
         val isLastAssistant: Boolean,
         val contextWindow: Int?,
+        val estimatedCostText: String? = null,
         val branchInfo: BranchInfo?,
     ) : ChatListItem {
         override val isMessageStart: Boolean = false
@@ -224,6 +229,9 @@ internal fun buildChatListItems(
     streamingMessageId: String?,
     lastAssistantIndex: Int,
     lookupCapabilities: (String) -> ModelCapabilities?,
+    resolveMessagePricing: (ProviderConfig?, String?) -> ModelPricing? = { _, _ -> null },
+    usageConvertToCny: Boolean = false,
+    usageUsdToCnyRate: Double = 7.2,
 ): List<ChatListItem> {
     val result = ArrayList<ChatListItem>(messages.size * 3)
     val providersById = providers.associateBy { it.id }
@@ -257,7 +265,7 @@ internal fun buildChatListItems(
                     )
                 )
 
-                val segments = groupContentBlocks(msg.blocks, isMsgStreaming)
+                val segments = groupContentBlocks(msg.blocks, isMsgStreaming, msg.activityGroupDurations)
                 val lastActivityIndex = segments.indexOfLast { it is MessageSegment.ActivityGroup }
 
                 segments.forEachIndexed { segIndex, segment ->
@@ -376,6 +384,15 @@ internal fun buildChatListItems(
                 }
 
                 if (!isMsgStreaming) {
+                    val pricing = msg.usage?.takeIf { it.hasAnyValue }?.let {
+                        resolveMessagePricing(matchedProvider, msg.modelId)
+                    }
+                    val estimatedCostText = formatEstimatedMessageCost(
+                        usage = msg.usage,
+                        pricing = pricing,
+                        convertToCny = usageConvertToCny,
+                        usdToCnyRate = usageUsdToCnyRate,
+                    )
                     result.add(
                         ChatListItem.AssistantFooter(
                             key = "a:${msg.id}:ftr",
@@ -383,6 +400,7 @@ internal fun buildChatListItems(
                             message = msg,
                             isLastAssistant = index == lastAssistantIndex,
                             contextWindow = contextWindow,
+                            estimatedCostText = estimatedCostText,
                             branchInfo = branchInfoMap[msg.id],
                         )
                     )
@@ -421,6 +439,7 @@ internal fun AssistantFooterRow(
     message: ChatMessage,
     isLastAssistant: Boolean,
     contextWindow: Int?,
+    estimatedCostText: String?,
     branchInfo: BranchInfo?,
     branchSwitchEnabled: Boolean,
     onSwitchBranch: (String) -> Unit,
@@ -468,6 +487,7 @@ internal fun AssistantFooterRow(
                     UsageDetailsContent(
                         message = message,
                         contextWindow = contextWindow,
+                        estimatedCostText = estimatedCostText,
                     )
                 }
             }
@@ -916,10 +936,27 @@ internal fun UserBubbleItem(
     }
 }
 
+private fun formatEstimatedMessageCost(
+    usage: TokenUsage?,
+    pricing: ModelPricing?,
+    convertToCny: Boolean,
+    usdToCnyRate: Double,
+): String? {
+    if (usage == null || !usage.hasAnyValue || pricing == null || !pricing.hasAnyRate) return null
+    val cost = pricing.estimateCost(usage)
+    val nativeText = UsageCostFormatter.formatMoney(cost, pricing.currency)
+    if (convertToCny && pricing.currency == UsageCurrency.USD && usdToCnyRate > 0.0 && cost > 0.0) {
+        val cnyText = UsageCostFormatter.formatMoney(cost * usdToCnyRate, UsageCurrency.CNY)
+        return "$nativeText (≈ $cnyText)"
+    }
+    return nativeText
+}
+
 @Composable
 private fun UsageDetailsContent(
     message: ChatMessage,
     contextWindow: Int?,
+    estimatedCostText: String?,
 ) {
     val usage = message.usage
     val durationMs = message.durationMs?.takeIf { it > 0 }
@@ -949,6 +986,9 @@ private fun UsageDetailsContent(
             usage.effectiveTotalTokens?.let { total ->
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 UsageDetailRow(label = "总计 tokens", value = UsageFormatter.formatExact(total), emphasize = true)
+            }
+            estimatedCostText?.let { cost ->
+                UsageDetailRow(label = "预估费用", value = cost, emphasize = true)
             }
             if (contextWindow != null && contextWindow > 0) {
                 val occupied = usage.effectiveTotalTokens

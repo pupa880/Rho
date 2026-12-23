@@ -116,6 +116,8 @@ data class ChatMessage(
     val responseId: String? = null,
     val usage: TokenUsage? = null,
     val durationMs: Long? = null,
+    /** Wall-clock duration (ms) per ActivityGroup ID (keyed by the group's first block ID). */
+    val activityGroupDurations: Map<String, Long> = emptyMap(),
     val errorMessage: String? = null,
     val isInterrupted: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
@@ -358,6 +360,8 @@ data class AppSettings(
     val defaultEnabledTools: Set<BuiltInToolId> = setOf(BuiltInToolId.READ_IMAGE),
     /** Default enabled virtual CLI connectors inherited by new conversations. */
     val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
+    /** Whether eligible read-only connector command results are cached across restarts. */
+    val connectorCacheEnabled: Boolean = true,
     /** Configurable sandbox limits for the QuickJS scripting tool (`run_js`). */
     val quickJsConfig: QuickJsConfig = QuickJsConfig(),
     /** Configurable permission and safety limits for the virtual `curl` tool (`curl`). */

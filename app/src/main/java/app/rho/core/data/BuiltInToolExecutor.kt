@@ -344,10 +344,15 @@ internal class BuiltInToolExecutor(
             enabledConnectors = enabledConnectors,
             contextFor = ctxProvider,
         )
-        val display = if (result.output.length > 1600) {
+        val preview = if (result.output.length > 1600) {
             result.output.take(1600) + "\n…"
         } else {
             result.output
+        }
+        val display = if (result.fromCache) {
+            "（来自缓存）\n$preview"
+        } else {
+            preview
         }
         return ExecutedToolResult(
             protocolResult = ToolCallExecutionResult(

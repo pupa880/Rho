@@ -47,11 +47,14 @@ import app.rho.core.model.ToolCategory
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.screens.AboutScreen
+import app.rho.ui.screens.BiliLoginActions
 import app.rho.ui.screens.BiliLoginScreen
 import app.rho.ui.screens.ChatScreen
 import app.rho.ui.screens.CodeViewerScreen
+import app.rho.ui.screens.ConnectorCacheUiState
 import app.rho.ui.screens.ConnectorDetailScreen
-import app.rho.ui.screens.ConnectorTokenLoginScreen
+import app.rho.ui.screens.ConnectorWebViewLoginConfigs
+import app.rho.ui.screens.ConnectorWebViewLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
 import app.rho.ui.screens.CurlSettingsScreen
 import app.rho.ui.screens.HtmlPreviewScreen
@@ -288,6 +291,7 @@ private fun ChatRootHost(
             onAcknowledgeJumpToLastUserTurn = viewModel::acknowledgeJumpToLastUserTurn,
             onAcknowledgePendingQuotedText = viewModel::acknowledgePendingQuotedText,
             lookupCapabilities = viewModel::lookupCapabilities,
+            resolveMessagePricing = viewModel::resolveMessageModelPricing,
             effectiveSupportsTools = viewModel::effectiveSupportsTools,
             onAcknowledgeUserScroll = viewModel::acknowledgeUserScroll,
             onDismissBanner = viewModel::clearStatusBanner,
@@ -355,6 +359,8 @@ private fun ChatRootHost(
         emptyStateDismissed = emptyStateDismissed,
         savedScrollPosition = viewModel.getSavedScrollPosition(activeConversation?.id),
         isForeground = isForeground,
+        usageConvertToCny = settings.usageConvertToCny,
+        usageUsdToCnyRate = settings.usageUsdToCnyRate,
     )
     ChatScreen(
         state = chatState,
@@ -509,9 +515,18 @@ private fun OverlayScreenHost(
 
         RhoScreen.ConnectorsSettings -> {
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
+            val settings by viewModel.settings.collectAsState()
+            val cacheStats by viewModel.connectorCacheStats.collectAsState()
             ConnectorsSettingsScreen(
                 connectorConfigs = connectorConfigs,
                 permissionsFor = viewModel::permissionsForConnector,
+                cacheState = ConnectorCacheUiState(
+                    enabled = settings.connectorCacheEnabled,
+                    stats = cacheStats,
+                ),
+                onToggleCacheEnabled = viewModel::setConnectorCacheEnabled,
+                onRefreshCacheStats = viewModel::refreshConnectorCacheStats,
+                onClearCache = viewModel::clearConnectorCache,
                 onOpenConnector = { id ->
                     if (id == ConnectorId.MCP) {
                         viewModel.navigateTo(RhoScreen.McpSettings)
@@ -561,33 +576,41 @@ private fun OverlayScreenHost(
 
         is RhoScreen.ConnectorLogin -> {
             when (screen.connectorId) {
-                ConnectorId.BILIBILI -> BiliLoginScreen(
-                    onGenerateQr = viewModel::generateBiliQrLogin,
-                    onPollQr = viewModel::pollBiliQrLogin,
-                    onSaveCredential = viewModel::saveBiliCredential,
-                    onSaveCookie = viewModel::saveBiliCookie,
+                ConnectorId.BILIBILI -> {
+                    val biliActions = remember(viewModel) {
+                        BiliLoginActions(
+                            generateQr = viewModel::generateBiliQrLogin,
+                            pollQr = viewModel::pollBiliQrLogin,
+                            loginByPassword = viewModel::loginBiliByPassword,
+                            sendSmsCode = viewModel::sendBiliSmsCode,
+                            loginBySms = viewModel::loginBiliBySms,
+                            preCapture = viewModel::preCaptureBiliGeetest,
+                            sendRiskSmsCode = viewModel::sendBiliRiskSmsCode,
+                            verifyRiskSmsAndLogin = viewModel::verifyBiliRiskSmsAndLogin,
+                            saveCredential = viewModel::saveBiliCredential,
+                        )
+                    }
+                    BiliLoginScreen(
+                        actions = biliActions,
+                        onLoginSuccess = { viewModel.navigateBack() },
+                        onBack = { viewModel.navigateBack() },
+                    )
+                }
+                ConnectorId.DOUBAN -> ConnectorWebViewLoginScreen(
+                    config = ConnectorWebViewLoginConfigs.DOUBAN,
+                    onSaveCookie = viewModel::saveDoubanCookie,
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )
-                ConnectorId.DOUBAN -> ConnectorTokenLoginScreen(
-                    title = "登录豆瓣",
-                    hint = "公开搜索（影视/图书）、榜单、详情、评分、短评与长评无需登录。导入豆瓣 App 的 access_token 后，可解锁综合搜索与个人账号/标记查询。凭证仅保存在本地加密存储中。",
-                    fieldLabel = "Access Token",
-                    fieldPlaceholder = "不含 Bearer 前缀的令牌",
-                    optionalFieldLabel = "Refresh Token（可选）",
-                    optionalFieldPlaceholder = "用于后续续期",
-                    maskPrimary = true,
-                    onSubmit = viewModel::saveDoubanToken,
+                ConnectorId.HUPU -> ConnectorWebViewLoginScreen(
+                    config = ConnectorWebViewLoginConfigs.HUPU,
+                    onSaveCookie = viewModel::saveHupuCookie,
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )
-                ConnectorId.HUPU -> ConnectorTokenLoginScreen(
-                    title = "登录虎扑",
-                    hint = "热榜、首页推荐、专区、搜索、帖子详情与评论均无需登录。导入虎扑网页版 Cookie（需含 euid 或 u 字段）后，可查询当前登录账号资料。凭证仅保存在本地加密存储中。",
-                    fieldLabel = "Cookie",
-                    fieldPlaceholder = "粘贴 m.hupu.com / bbs.hupu.com 的完整 Cookie",
-                    maskPrimary = false,
-                    onSubmit = { cookie, _ -> viewModel.saveHupuCookie(cookie) },
+                ConnectorId.WEIBO -> ConnectorWebViewLoginScreen(
+                    config = ConnectorWebViewLoginConfigs.WEIBO,
+                    onSaveCookie = viewModel::saveWeiboCookie,
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )

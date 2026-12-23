@@ -67,18 +67,35 @@ object DoubanFrodoSigner {
 }
 
 /**
- * Lightweight Douban Frodo API client (pure OkHttp + kotlinx.serialization).
- * Public reads work anonymously; `search --type all` and `me` accept an optional Bearer token.
+ * Lightweight Douban API client (pure OkHttp + kotlinx.serialization).
+ * Public reads work anonymously via Frodo API; authenticated requests (`~me`, `search --type all`,
+ * personal subject interest, user interests) automatically use Douban mobile web Rexxar API when
+ * given a WebView Cookie (`dbcl2`/`ck`), while remaining backward-compatible with Frodo Bearer tokens.
  */
 class DoubanApiClient(
     private val httpClient: OkHttpClient,
     private val json: Json = CoreJson.Default,
     private val apiBaseUrl: String = "https://frodo.douban.com",
+    private val webBaseUrl: String = "https://m.douban.com",
     private val apiKey: String = DoubanFrodoSigner.DEFAULT_API_KEY,
     private val apiSecret: String = DoubanFrodoSigner.DEFAULT_API_SECRET,
     private val frodoUserAgent: String = DoubanFrodoSigner.DEFAULT_USER_AGENT,
+    private val webUserAgent: String = DEFAULT_WEB_USER_AGENT,
     private val clockEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
 ) {
+    private sealed interface DoubanAuth {
+        data object None : DoubanAuth
+        data class WebCookie(val cookie: String) : DoubanAuth
+        data class FrodoToken(val token: String) : DoubanAuth
+    }
+
+    private fun resolveAuth(raw: String?): DoubanAuth {
+        val cred = DoubanCredential.decode(raw) ?: return DoubanAuth.None
+        cred.effectiveCookie?.let { return DoubanAuth.WebCookie(it) }
+        cred.effectiveAccessToken?.let { return DoubanAuth.FrodoToken(it) }
+        return DoubanAuth.None
+    }
+
     suspend fun search(
         query: String,
         category: String = "movie",
@@ -92,23 +109,42 @@ class DoubanApiClient(
                 "all" -> "all"
                 else -> "movie"
             }
-            val path = if (normalizedCat == "all") "/api/v2/search" else "/api/v2/search/$normalizedCat"
-            val root = getJson(
-                path = path,
-                params = mapOf(
-                    "q" to query,
-                    "start" to start.coerceAtLeast(0).toString(),
-                    "count" to count.coerceIn(1, 50).toString(),
-                ),
-                accessToken = accessToken,
-            )
-            val total = root.int("total") ?: 0
-            val rawItems = root.asArrayOrNull("items").orEmpty()
+            val auth = resolveAuth(accessToken)
+            val root = if (normalizedCat == "all" && auth is DoubanAuth.WebCookie) {
+                getRexxarJson(
+                    path = "/api/v2/search",
+                    params = mapOf(
+                        "q" to query,
+                        "type" to "all",
+                        "start" to start.coerceAtLeast(0).toString(),
+                        "count" to count.coerceIn(1, 50).toString(),
+                    ),
+                    cookie = auth.cookie,
+                    referer = "$webBaseUrl/search/?query=${DoubanFrodoSigner.urlEncode(query)}",
+                )
+            } else {
+                val path = if (normalizedCat == "all") "/api/v2/search" else "/api/v2/search/$normalizedCat"
+                getJson(
+                    path = path,
+                    params = mapOf(
+                        "q" to query,
+                        "start" to start.coerceAtLeast(0).toString(),
+                        "count" to count.coerceIn(1, 50).toString(),
+                    ),
+                    accessToken = accessToken,
+                )
+            }
+            val subjectsObj = root.asObjectOrNull("subjects")
+            val rawItems = subjectsObj?.asArrayOrNull("items")
+                ?: root.asArrayOrNull("items").orEmpty()
             val items = rawItems.mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
                 val target = obj.asObjectOrNull("target") ?: obj
-                parseSubjectSummary(target, fallbackType = if (normalizedCat == "book") "book" else "movie")
+                val fallback = obj.str("target_type")?.takeIf { it.isNotBlank() }
+                    ?: if (normalizedCat == "book") "book" else "movie"
+                parseSubjectSummary(target, fallbackType = fallback)
             }
+            val total = root.int("total") ?: subjectsObj?.int("total") ?: items.size
             DoubanSearchResult(
                 query = query,
                 category = normalizedCat,
@@ -197,10 +233,20 @@ class DoubanApiClient(
         runCatching {
             val safeType = normalizeSubjectType(type)
             validateSegment(subjectId)
-            val root = getJson(
-                path = "/api/v2/$safeType/$subjectId",
-                accessToken = accessToken,
-            )
+            val auth = resolveAuth(accessToken)
+            val root = if (auth is DoubanAuth.WebCookie) {
+                getRexxarJson(
+                    path = "/api/v2/$safeType/$subjectId",
+                    params = mapOf("for_mobile" to "1"),
+                    cookie = auth.cookie,
+                    referer = "$webBaseUrl/$safeType/subject/$subjectId/",
+                )
+            } else {
+                getJson(
+                    path = "/api/v2/$safeType/$subjectId",
+                    accessToken = accessToken,
+                )
+            }
             val interest = root.asObjectOrNull("interest")
             val myRatingObj = interest?.asObjectOrNull("rating")
             DoubanSubjectDetail(
@@ -341,16 +387,33 @@ class DoubanApiClient(
     ): Result<DoubanUser> = withContext(Dispatchers.IO) {
         runCatching {
             validateSegment(userId)
-            val root = getJson(path = "/api/v2/user/$userId", accessToken = accessToken)
+            val auth = resolveAuth(accessToken)
+            val root = if (auth is DoubanAuth.WebCookie) {
+                getRexxarJson(path = "/api/v2/user/$userId", cookie = auth.cookie)
+            } else {
+                getJson(path = "/api/v2/user/$userId", accessToken = accessToken)
+            }
             parseUser(root)
         }
     }
 
-    suspend fun fetchMe(accessToken: String): Result<DoubanUser> = withContext(Dispatchers.IO) {
+    suspend fun fetchMe(authCredential: String): Result<DoubanUser> = withContext(Dispatchers.IO) {
         runCatching {
-            require(accessToken.isNotBlank()) { "Access token is required" }
-            val root = getJson(path = "/api/v2/~me", accessToken = accessToken)
-            parseUser(root)
+            when (val auth = resolveAuth(authCredential)) {
+                is DoubanAuth.WebCookie -> {
+                    val root = getRexxarJson(
+                        path = "/api/v2/~me",
+                        cookie = auth.cookie,
+                        referer = "$webBaseUrl/mine/",
+                    )
+                    parseUser(root)
+                }
+                is DoubanAuth.FrodoToken -> {
+                    val root = getJson(path = "/api/v2/~me", accessToken = auth.token)
+                    parseUser(root)
+                }
+                DoubanAuth.None -> throw DoubanApiException("auth_required", httpStatus = 401, message = "未检测到有效的豆瓣登录凭证")
+            }
         }
     }
 
@@ -371,11 +434,21 @@ class DoubanApiClient(
             if (normalizedStatus != null) params["status"] = normalizedStatus
             params["start"] = start.coerceAtLeast(0).toString()
             params["count"] = count.coerceIn(1, 50).toString()
-            val root = getJson(
-                path = "/api/v2/user/$userId/interests",
-                params = params,
-                accessToken = accessToken,
-            )
+            val auth = resolveAuth(accessToken)
+            val root = if (auth is DoubanAuth.WebCookie) {
+                getRexxarJson(
+                    path = "/api/v2/user/$userId/interests",
+                    params = params,
+                    cookie = auth.cookie,
+                    referer = "$webBaseUrl/mine/",
+                )
+            } else {
+                getJson(
+                    path = "/api/v2/user/$userId/interests",
+                    params = params,
+                    accessToken = accessToken,
+                )
+            }
             val items = root.asArrayOrNull("interests").orEmpty().mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
                 val subjectObj = obj.asObjectOrNull("subject") ?: return@mapNotNull null
@@ -410,15 +483,26 @@ class DoubanApiClient(
         runCatching {
             validateSegment(userId)
             val safeType = normalizeSubjectType(type)
-            val root = getJson(
-                path = "/api/v2/user/$userId/reviews",
-                params = mapOf(
-                    "type" to safeType,
-                    "start" to start.coerceAtLeast(0).toString(),
-                    "count" to count.coerceIn(1, 50).toString(),
-                ),
-                accessToken = accessToken,
+            val params = mapOf(
+                "type" to safeType,
+                "start" to start.coerceAtLeast(0).toString(),
+                "count" to count.coerceIn(1, 50).toString(),
             )
+            val auth = resolveAuth(accessToken)
+            val root = if (auth is DoubanAuth.WebCookie) {
+                getRexxarJson(
+                    path = "/api/v2/user/$userId/reviews",
+                    params = params,
+                    cookie = auth.cookie,
+                    referer = "$webBaseUrl/mine/",
+                )
+            } else {
+                getJson(
+                    path = "/api/v2/user/$userId/reviews",
+                    params = params,
+                    accessToken = accessToken,
+                )
+            }
             parseReviewList(root, scope = "user:$userId/$safeType", start = start)
         }
     }
@@ -488,6 +572,29 @@ class DoubanApiClient(
             )
         }
 
+    private fun getRexxarJson(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        cookie: String,
+        referer: String = "$webBaseUrl/",
+    ): JsonObject {
+        val baseUrl = (webBaseUrl.trimEnd('/') + "/rexxar" + path).toHttpUrlOrNull()
+            ?: throw DoubanApiException("invalid_url", message = "无效的豆瓣网页接口地址")
+        val urlBuilder = baseUrl.newBuilder()
+        params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+        val req = Request.Builder()
+            .url(urlBuilder.build())
+            .header("User-Agent", webUserAgent)
+            .header("Referer", referer)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Cookie", cookie)
+            .get()
+            .build()
+        val elem = executeDoubanJson(req, tokenToRedact = cookie, sigToRedact = "")
+        return elem as? JsonObject
+            ?: throw DoubanApiException("invalid_response", message = "豆瓣网页接口返回了非对象 JSON 响应")
+    }
+
     private fun getJson(
         path: String,
         params: Map<String, String> = emptyMap(),
@@ -503,7 +610,10 @@ class DoubanApiClient(
         params: Map<String, String> = emptyMap(),
         accessToken: String? = null,
     ): JsonElement {
-        val token = accessToken?.trim().orEmpty()
+        val token = when (val auth = resolveAuth(accessToken)) {
+            is DoubanAuth.FrodoToken -> auth.token
+            else -> ""
+        }
         val ts = clockEpochSeconds().toString()
         val sig = DoubanFrodoSigner.sign(
             method = "GET",
@@ -529,8 +639,16 @@ class DoubanApiClient(
             requestBuilder.header("Authorization", "Bearer $token")
         }
 
-        httpClient.newCall(requestBuilder.build()).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
+        return executeDoubanJson(requestBuilder.build(), tokenToRedact = token, sigToRedact = sig)
+    }
+
+    private fun executeDoubanJson(
+        request: Request,
+        tokenToRedact: String,
+        sigToRedact: String,
+    ): JsonElement {
+        httpClient.newCall(request).execute().use { resp ->
+            val body = resp.body.string()
             val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
             if (parsed == null) {
                 throw DoubanApiException(
@@ -542,17 +660,23 @@ class DoubanApiClient(
             if (parsed is JsonObject) {
                 val errCode = parsed.str("code")
                 val errText = parsed.str("error")
+                val errMsg = parsed.str("msg")
                 val isApiError = !errText.isNullOrBlank() || (errCode != null && errCode !in setOf("0", "200"))
                 if (!resp.isSuccessful || isApiError) {
-                    val rawMsg = parsed.str("localized_message")
-                        ?: parsed.str("msg")
-                        ?: parsed.str("error_description")
-                        ?: errText
-                        ?: "豆瓣请求失败（HTTP ${resp.code}）"
-                    val safeMsg = redactSecrets(rawMsg, token, sig)
+                    val isNeedLogin = errCode == "103" || errMsg == "need_login" || resp.code == 401
+                    val rawMsg = if (isNeedLogin) {
+                        "豆瓣登录态已失效，请在「设置 → 连接器 → 豆瓣」重新登录"
+                    } else {
+                        parsed.str("localized_message")
+                            ?: errMsg
+                            ?: parsed.str("error_description")
+                            ?: errText
+                            ?: "豆瓣请求失败（HTTP ${resp.code}）"
+                    }
+                    val safeMsg = redactSecrets(rawMsg, tokenToRedact, sigToRedact)
                     throw DoubanApiException(
-                        code = redactSecrets(errCode ?: errText ?: "http_${resp.code}", token, sig),
-                        httpStatus = resp.code,
+                        code = redactSecrets(errCode ?: errText ?: "http_${resp.code}", tokenToRedact, sigToRedact),
+                        httpStatus = if (isNeedLogin) 401 else resp.code,
                         message = safeMsg.take(300),
                     )
                 }
@@ -593,6 +717,10 @@ class DoubanApiClient(
         }
 
     companion object {
+        const val DEFAULT_WEB_USER_AGENT: String =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/131.0.0.0 Mobile Safari/537.36"
+
         private val SEGMENT_REGEX = Regex("^[A-Za-z0-9_-]{1,100}$")
 
         fun normalizeSubjectType(raw: String): String = when (raw.trim().lowercase()) {

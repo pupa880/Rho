@@ -2,12 +2,20 @@ package app.rho.core
 
 import app.rho.core.protocol.BiliApiClient
 import app.rho.core.protocol.BiliApiException
+import app.rho.core.protocol.BiliAppDeviceIds
+import app.rho.core.protocol.BiliAppLoginClient
+import app.rho.core.protocol.BiliAppSigner
 import app.rho.core.protocol.BiliAuthClient
 import app.rho.core.protocol.BiliCookieRefreshOutcome
 import app.rho.core.protocol.BiliCookieUtils
 import app.rho.core.protocol.BiliCorrespondPath
 import app.rho.core.protocol.BiliCredential
+import app.rho.core.protocol.BiliGeetestResult
+import app.rho.core.protocol.BiliPasswordLoginOutcome
 import app.rho.core.protocol.BiliQrPollResult
+import app.rho.core.protocol.BiliRsaCrypto
+import app.rho.core.protocol.BiliSendSmsOutcome
+import app.rho.core.protocol.BiliSmsLoginOutcome
 import com.sun.net.httpserver.HttpExchange
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -17,7 +25,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.StandardCharsets
+import java.security.KeyPairGenerator
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
 
 class BiliAuthAndApiTest {
 
@@ -249,6 +260,165 @@ class BiliAuthAndApiTest {
 
             val riskErr = api.searchVideos("test", 1, 10, "default", cookie = null, userAgent = ua).exceptionOrNull()
             assertTrue(riskErr is BiliApiException && riskErr.requiresLoginHint)
+        }
+    }
+
+    @Test
+    fun appSignerAndDeviceIdsAndRsaWork() {
+        val params = linkedMapOf("b" to "hello world", "a" to "1+2/3=")
+        val sig = BiliAppSigner.sign(params, appKey = "k", appSec = "s", timestampSeconds = 1700000000L)
+        assertEquals(32, sig.length)
+        assertEquals(sig, params["sign"])
+        assertEquals("k", params["appkey"])
+        assertEquals("1700000000", params["ts"])
+        assertEquals("1%2B2%2F3%3D", BiliAppSigner.encodeUriComponent("1+2/3="))
+
+        val buvid = BiliAppDeviceIds.generateBuvid()
+        assertTrue(buvid.startsWith("XY"))
+        assertEquals(37, buvid.length)
+        val devId = BiliAppDeviceIds.generateDeviceId()
+        assertEquals(34, devId.length)
+
+        val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair()
+        val pem = "-----BEGIN PUBLIC KEY-----\n" +
+            Base64.getEncoder().encodeToString(kp.public.encoded) +
+            "\n-----END PUBLIC KEY-----"
+        val enc = BiliRsaCrypto.encryptPkcs1Base64(pem, "salt_secret123")
+        val dec = Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
+            init(Cipher.DECRYPT_MODE, kp.private)
+            String(doFinal(Base64.getDecoder().decode(enc)), StandardCharsets.UTF_8)
+        }
+        assertEquals("salt_secret123", dec)
+    }
+
+    @Test
+    fun appPasswordSmsAndRiskLoginFlowsWork() = runTest {
+        val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair()
+        val pemJson = ("-----BEGIN PUBLIC KEY-----\\n" +
+            Base64.getEncoder().encodeToString(kp.public.encoded) +
+            "\\n-----END PUBLIC KEY-----")
+        val pwdAttempts = AtomicInteger(0)
+        val smsAttempts = AtomicInteger(0)
+        var lastRiskReferer = ""
+
+        val successPayload = """{"token_info":{"access_token":"acc_tok_1","refresh_token":"app_rt_1"},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"sess_app"},{"name":"bili_jct","value":"csrf_app"},{"name":"DedeUserID","value":"888"}]}}"""
+
+        withLocalServer(
+            handler = { ex ->
+                val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                when (ex.requestURI.path) {
+                    "/x/passport-login/web/key" -> replyJson(
+                        ex,
+                        """{"code":0,"data":{"hash":"salt_","key":"$pemJson"}}""",
+                    )
+                    "/x/passport-login/oauth2/login" -> {
+                        when (pwdAttempts.incrementAndGet()) {
+                            1 -> replyJson(
+                                ex,
+                                """{"code":-105,"message":"need captcha","data":{"url":"https://www.bilibili.com/h5/login?gee_gt=gt_1&gee_challenge=ch_1&recaptcha_token=tok_1"}}""",
+                            )
+                            2 -> {
+                                assertTrue(body.contains("gee_validate=val_1"))
+                                assertTrue(body.contains("sign="))
+                                replyJson(ex, """{"code":0,"data":$successPayload}""")
+                            }
+                            else -> replyJson(
+                                ex,
+                                """{"code":0,"data":{"status":2,"message":"risk","url":"https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=tmp_9&request_id=req_9&source=risk"}}""",
+                            )
+                        }
+                    }
+                    "/x/safecenter/user/info" -> replyJson(
+                        ex,
+                        """{"code":0,"data":{"account_info":{"hide_tel":"138****8888","hide_mail":"a***@b.com","tel_verify":true}}}""",
+                    )
+                    "/x/safecenter/captcha/pre" -> replyJson(
+                        ex,
+                        """{"code":0,"data":{"gee_gt":"gt_pre","gee_challenge":"ch_pre","recaptcha_token":"tok_pre"}}""",
+                    )
+                    "/x/safecenter/common/sms/send" -> {
+                        lastRiskReferer = ex.requestHeaders.getFirst("Referer").orEmpty()
+                        replyJson(ex, """{"code":0,"data":{"captcha_key":"risk_ck_1"}}""")
+                    }
+                    "/x/safecenter/login/tel/verify" -> replyJson(
+                        ex,
+                        """{"code":0,"data":{"code":"oauth_code_1"}}""",
+                    )
+                    "/x/passport-login/oauth2/access_token" -> replyJson(
+                        ex,
+                        """{"code":0,"data":$successPayload}""",
+                    )
+                    "/x/passport-login/sms/send" -> {
+                        if (smsAttempts.incrementAndGet() == 1) {
+                            replyJson(
+                                ex,
+                                """{"code":0,"data":{"recaptcha_url":"https://www.bilibili.com/h5?gee_gt=gt_sms&gee_challenge=ch_sms&recaptcha_token=tok_sms"}}""",
+                            )
+                        } else {
+                            assertTrue(body.contains("gee_seccode=sec_sms"))
+                            replyJson(ex, """{"code":0,"data":{"captcha_key":"sms_ck_1","recaptcha_url":""}}""")
+                        }
+                    }
+                    "/x/passport-login/login/sms" -> {
+                        assertTrue(body.contains("captcha_key=sms_ck_1"))
+                        replyJson(ex, """{"code":0,"data":$successPayload}""")
+                    }
+                    else -> replyJson(ex, """{"code":-404}""", 404)
+                }
+            },
+        ) { baseUrl ->
+            val appAuth = BiliAppLoginClient(
+                httpClient = client,
+                passportBaseUrl = baseUrl,
+                clockEpochMs = { 1700000000000L },
+                buvid = "XY1234567890",
+                deviceId = "dev_001",
+            )
+
+            // 1. Password login -> NeedCaptcha -> retry with Geetest -> Success
+            val first = appAuth.loginByPassword("user@test.com", "pwd123")
+            assertTrue(first is BiliPasswordLoginOutcome.NeedCaptcha)
+            val ch = (first as BiliPasswordLoginOutcome.NeedCaptcha).challenge
+            assertEquals("gt_1", ch.gt)
+            val second = appAuth.loginByPassword(
+                "user@test.com",
+                "pwd123",
+                BiliGeetestResult(challenge = "ch_1", validate = "val_1", seccode = "sec_1", recaptchaToken = ch.recaptchaToken),
+            )
+            assertTrue(second is BiliPasswordLoginOutcome.Success)
+            val cred = (second as BiliPasswordLoginOutcome.Success).credential
+            assertEquals("sess_app", BiliCookieUtils.getCookieValue(cred.cookie, "SESSDATA"))
+            assertEquals("acc_tok_1", cred.accessToken)
+            assertEquals("app_rt_1", cred.appRefreshToken)
+
+            // 2. Password login -> Risk verify -> preCapture -> sendRiskSms -> verifyRiskSmsAndLogin
+            val risk = appAuth.loginByPassword("user@test.com", "pwd123")
+            assertTrue(risk is BiliPasswordLoginOutcome.NeedRiskVerify)
+            val riskSession = (risk as BiliPasswordLoginOutcome.NeedRiskVerify).session
+            assertEquals("138****8888", riskSession.hideTel)
+            val pre = appAuth.preCapture().getOrThrow()
+            assertEquals("gt_pre", pre.gt)
+            val riskCk = appAuth.sendRiskSmsCode(
+                riskSession,
+                BiliGeetestResult("ch_pre", "val_pre", "sec_pre", pre.recaptchaToken),
+            ).getOrThrow()
+            assertEquals("risk_ck_1", riskCk)
+            assertTrue(lastRiskReferer.contains("tmp_token=tmp_9"))
+            val riskCred = appAuth.verifyRiskSmsAndLogin(riskSession, "123456", riskCk).getOrThrow()
+            assertEquals("sess_app", BiliCookieUtils.getCookieValue(riskCred.cookie, "SESSDATA"))
+
+            // 3. SMS login -> NeedCaptcha -> retry send -> loginBySms
+            val sms1 = appAuth.sendSmsCode(86, "13800138000")
+            assertTrue(sms1 is BiliSendSmsOutcome.NeedCaptcha)
+            val smsCh = (sms1 as BiliSendSmsOutcome.NeedCaptcha).challenge
+            val sms2 = appAuth.sendSmsCode(
+                86,
+                "13800138000",
+                BiliGeetestResult(smsCh.challenge, "val_sms", "sec_sms", smsCh.recaptchaToken),
+            )
+            assertEquals(BiliSendSmsOutcome.Sent("sms_ck_1"), sms2)
+            val smsLogin = appAuth.loginBySms(86, "13800138000", "654321", "sms_ck_1")
+            assertTrue(smsLogin is BiliSmsLoginOutcome.Success)
         }
     }
 

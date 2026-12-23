@@ -58,8 +58,8 @@ class WidgetProtocolAndTemplateTest {
         val clampedLow = parseWidgetFenceMeta("rho-widget height=40")
         assertEquals(120, clampedLow.heightHintDp)
 
-        val clampedHigh = parseWidgetFenceMeta("rho-widget height=1200")
-        assertEquals(640, clampedHigh.heightHintDp)
+        val clampedHigh = parseWidgetFenceMeta("rho-widget height=3000")
+        assertEquals(1200, clampedHigh.heightHintDp)
     }
 
     @Test

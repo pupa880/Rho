@@ -70,15 +70,15 @@ class DoubanConnector(
     )
 
     override fun howItWorksText(): String = buildString {
-        appendLine("豆瓣连接器通过统一的虚拟 CLI 工具 `run_command`（命令前缀：`douban`）按需调用豆瓣移动端 Frodo 接口，不会运行系统 shell。")
+        appendLine("豆瓣连接器通过统一的虚拟 CLI 工具 `run_command`（命令前缀：`douban`）按需调用豆瓣公开接口与移动网页接口，不会运行系统 shell。")
         appendLine()
         appendLine("命令分组：")
         appendLine("• douban search / douban suggest / douban chart（搜索、联想与榜单）")
         appendLine("• douban info / douban rating / douban comments / douban reviews")
         appendLine("• douban user info | interests | reviews")
-        appendLine("• douban me info | interest（需导入 Token）")
+        appendLine("• douban me info | interest（需登录豆瓣账号）")
         appendLine()
-        append("公开读操作无需登录即可使用；导入的 Token 仅在本地加密保存并注入请求头，不会发送给模型。")
+        append("公开读操作无需登录即可使用；网页登录后保存的凭证仅在本地加密存储并注入请求头，不会发送给模型。")
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
@@ -116,6 +116,9 @@ class DoubanConnector(
             append("Help: `douban -h`")
         }
     }
+
+    override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
+        ConnectorCachePolicies.resolveDouban(args, context)
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
@@ -164,7 +167,7 @@ class DoubanConnector(
         }
         val category = parsed.stringFlag("type")?.lowercase() ?: "movie"
         if (category == "all" && (!context.isLoggedIn || token.isNullOrBlank())) {
-            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "综合搜索（--type all）需要登录豆瓣 Token；可改用 --type movie 或 --type book 进行匿名搜索。")
+            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "综合搜索（--type all）需要登录豆瓣账号；可改用 --type movie 或 --type book 进行匿名搜索。")
         }
         val start = parsed.intFlag("start", default = 0, min = 0, max = 5000).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --start")
@@ -395,7 +398,7 @@ class DoubanConnector(
     ): CliResult {
         if (!context.hasPermission(PERM_ME)) return denied(PERM_ME)
         if (!context.isLoggedIn || token.isNullOrBlank()) {
-            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录豆瓣账号，请先在「设置 → 连接器 → 豆瓣」中导入 App Token。")
+            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录豆瓣账号，请先在「设置 → 连接器 → 豆瓣」中登录。")
         }
         val action = args.firstOrNull()?.lowercase() ?: "info"
         val rest = args.drop(1)

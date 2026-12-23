@@ -49,6 +49,7 @@ import app.rho.ui.components.activity.ToolCallDetailBottomSheet
 import app.rho.ui.components.activity.buildActiveSummaryText as buildActiveSummaryInternal
 import app.rho.ui.components.activity.buildSummaryText as buildSummaryInternal
 import app.rho.ui.components.activity.formatToolCompactLabel
+import app.rho.ui.components.activity.rememberLiveDurationMs
 
 @Immutable
 sealed interface MessageSegment {
@@ -56,6 +57,7 @@ sealed interface MessageSegment {
         val id: String,
         val items: List<ContentBlock>,
         val isActive: Boolean,
+        val durationMs: Long? = null,
     ) : MessageSegment
 
     data class Text(val block: ContentBlock.TextBlock) : MessageSegment
@@ -132,7 +134,11 @@ fun StickyThinkingHeaderBar(
  * Splits ordered assistant content blocks using TextBlock as natural boundaries.
  * Consecutive ThinkingBlock / ToolCallBlock entries merge into a single collapsible ActivityGroup.
  */
-fun groupContentBlocks(blocks: List<ContentBlock>, isMessageStreaming: Boolean): List<MessageSegment> {
+fun groupContentBlocks(
+    blocks: List<ContentBlock>,
+    isMessageStreaming: Boolean,
+    groupDurations: Map<String, Long> = emptyMap(),
+): List<MessageSegment> {
     val result = ArrayList<MessageSegment>()
     val pendingActivity = ArrayList<ContentBlock>()
 
@@ -144,7 +150,14 @@ fun groupContentBlocks(blocks: List<ContentBlock>, isMessageStreaming: Boolean):
                 is ContentBlock.TextBlock -> first.id
                 is ContentBlock.QuoteBlock -> first.id
             }
-            result.add(MessageSegment.ActivityGroup(id = id, items = pendingActivity.toList(), isActive = active))
+            result.add(
+                MessageSegment.ActivityGroup(
+                    id = id,
+                    items = pendingActivity.toList(),
+                    isActive = active,
+                    durationMs = groupDurations[id],
+                )
+            )
             pendingActivity.clear()
         }
     }
@@ -163,26 +176,26 @@ fun groupContentBlocks(blocks: List<ContentBlock>, isMessageStreaming: Boolean):
 
 internal fun buildActiveSummaryText(
     isCurrentlyThinking: Boolean,
-    activeThinkingMs: Long,
     runningToolCount: Int,
-): String = buildActiveSummaryInternal(isCurrentlyThinking, activeThinkingMs, runningToolCount)
+    elapsedMs: Long,
+): String = buildActiveSummaryInternal(isCurrentlyThinking, runningToolCount, elapsedMs)
 
 internal fun buildSummaryText(
     hasThinking: Boolean,
     thinkingMs: Long,
     toolCount: Int,
-    isCurrentlyThinking: Boolean = false,
+    groupDurationMs: Long? = null,
     errorToolCount: Int = 0,
     cancelledToolCount: Int = 0,
     isInterrupted: Boolean = false,
 ): String = buildSummaryInternal(
-    hasThinking,
-    thinkingMs,
-    toolCount,
-    isCurrentlyThinking,
-    errorToolCount,
-    cancelledToolCount,
-    isInterrupted,
+    hasThinking = hasThinking,
+    thinkingMs = thinkingMs,
+    toolCount = toolCount,
+    groupDurationMs = groupDurationMs,
+    errorToolCount = errorToolCount,
+    cancelledToolCount = cancelledToolCount,
+    isInterrupted = isInterrupted,
 )
 
 private class StickyMeasureState {
@@ -232,31 +245,32 @@ fun ActivityGroupCard(
     val cancelledToolCount = toolBlocks.count { it.status == ToolCallStatus.CANCELLED }
     val isActiveNow = group.isActive
     val isCurrentlyThinkingIcon = activeThinking != null || isActiveNow
-    val currentThinkingMs = activeThinking?.durationMs ?: 0L
-    val summaryText = remember(
-        isActiveNow,
-        thinkingBlocks.size,
-        toolBlocks.size,
-        totalThinkingMs,
-        currentThinkingMs,
-        activeThinking != null,
-        runningTools.size,
-        errorToolCount,
-        cancelledToolCount,
-        isInterrupted,
-    ) {
-        if (isActiveNow) {
-            buildActiveSummaryText(
-                isCurrentlyThinking = activeThinking != null,
-                activeThinkingMs = currentThinkingMs,
-                runningToolCount = runningTools.size,
-            )
-        } else {
+    val liveGroupDurationMs = rememberLiveDurationMs(
+        key = "group:${group.id}",
+        reportedDurationMs = group.durationMs ?: 0L,
+        isRunning = isActiveNow,
+    )
+    val summaryText = if (isActiveNow) {
+        buildActiveSummaryText(
+            isCurrentlyThinking = activeThinking != null,
+            runningToolCount = runningTools.size,
+            elapsedMs = liveGroupDurationMs,
+        )
+    } else {
+        remember(
+            thinkingBlocks.size,
+            toolBlocks.size,
+            totalThinkingMs,
+            group.durationMs,
+            errorToolCount,
+            cancelledToolCount,
+            isInterrupted,
+        ) {
             buildSummaryText(
                 hasThinking = thinkingBlocks.isNotEmpty(),
                 thinkingMs = totalThinkingMs,
                 toolCount = toolBlocks.size,
-                isCurrentlyThinking = false,
+                groupDurationMs = group.durationMs,
                 errorToolCount = errorToolCount,
                 cancelledToolCount = cancelledToolCount,
                 isInterrupted = isInterrupted,

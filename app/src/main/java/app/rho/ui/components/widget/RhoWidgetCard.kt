@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -68,7 +70,7 @@ import kotlinx.coroutines.delay
 
 private const val DEFAULT_WIDGET_HEIGHT_DP = 240
 private const val MIN_WIDGET_HEIGHT_DP = 110
-private const val MAX_WIDGET_HEIGHT_DP = 960
+private const val MAX_WIDGET_HEIGHT_DP = 2400
 
 private class BoundWebViewHolder {
     var webView: WidgetTouchWebView? = null
@@ -109,6 +111,7 @@ internal fun RhoWidgetCard(
     var contentHeightDp by remember(widgetKey, heightHintDp) {
         mutableIntStateOf((heightHintDp ?: DEFAULT_WIDGET_HEIGHT_DP).coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP))
     }
+    var isHeightClipped by remember(widgetKey, reloadNonce) { mutableStateOf(false) }
 
     val isActive by remember(pool, widgetKey) {
         derivedStateOf { pool == null || pool.isWidgetActive(widgetKey) }
@@ -120,8 +123,11 @@ internal fun RhoWidgetCard(
     LaunchedEffect(snapshot) {
         val snap = snapshot ?: return@LaunchedEffect
         val clamped = snap.contentHeightDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
-        if (clamped != contentHeightDp && !isActive) {
-            contentHeightDp = clamped
+        if (!isActive) {
+            isHeightClipped = snap.contentHeightDp > MAX_WIDGET_HEIGHT_DP
+            if (clamped != contentHeightDp) {
+                contentHeightDp = clamped
+            }
         }
     }
 
@@ -371,6 +377,7 @@ internal fun RhoWidgetCard(
                         fallbackSnapshot = snapshot,
                         pool = pool,
                         onHeightDpChanged = { nextDp ->
+                            isHeightClipped = nextDp > MAX_WIDGET_HEIGHT_DP
                             val clamped = nextDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
                             if (clamped != contentHeightDp) {
                                 contentHeightDp = clamped
@@ -441,6 +448,35 @@ internal fun RhoWidgetCard(
                             topPadding = 4.dp,
                         )
                     }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !isStreaming && !showSource && isHeightClipped && onPreviewFullscreen != null,
+                enter = previewToolbarActionEnter(),
+                exit = previewToolbarActionExit(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f))
+                        .clickable { onPreviewFullscreen?.invoke(code, displayTitle) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fullscreen,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "内容较长，点击全屏查看完整视图",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
 

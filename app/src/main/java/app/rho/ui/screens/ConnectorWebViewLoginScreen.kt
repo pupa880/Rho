@@ -1,0 +1,318 @@
+package app.rho.ui.screens
+
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Immutable
+data class ConnectorWebViewLoginConfig(
+    val title: String,
+    val loginUrl: String,
+    val cookieDomains: List<String>,
+    val initialHint: String,
+    val missingCookieHint: String,
+    val hasRequiredCookies: (Map<String, String>) -> Boolean,
+)
+
+object ConnectorWebViewLoginConfigs {
+    val DOUBAN = ConnectorWebViewLoginConfig(
+        title = "登录豆瓣",
+        loginUrl = "https://accounts.douban.com/passport/login?redir=https%3A%2F%2Fm.douban.com%2Fmine%2F",
+        cookieDomains = listOf(
+            "https://m.douban.com",
+            "https://www.douban.com",
+            "https://accounts.douban.com",
+            "https://movie.douban.com",
+        ),
+        initialHint = "请在下方登录豆瓣账号，登录完成后会自动提取并加密保存登录态",
+        missingCookieHint = "暂未检测到豆瓣登录态（dbcl2），请先完成登录",
+        hasRequiredCookies = { cookies -> !cookies["dbcl2"].isNullOrBlank() },
+    )
+
+    val HUPU = ConnectorWebViewLoginConfig(
+        title = "登录虎扑",
+        loginUrl = "https://passport.hupu.com/v2/login?jumpurl=https%3A%2F%2Fm.hupu.com&from=m",
+        cookieDomains = listOf(
+            "https://m.hupu.com",
+            "https://bbs.hupu.com",
+            "https://my.hupu.com",
+            "https://passport.hupu.com",
+            "https://www.hupu.com",
+        ),
+        initialHint = "请在下方登录虎扑账号，登录完成后会自动提取并加密保存登录态",
+        missingCookieHint = "暂未检测到虎扑登录态（euid / u），请先完成登录",
+        hasRequiredCookies = { cookies ->
+            !cookies["euid"].isNullOrBlank() || !cookies["u"].isNullOrBlank()
+        },
+    )
+
+    val WEIBO = ConnectorWebViewLoginConfig(
+        title = "登录微博",
+        loginUrl = "https://passport.weibo.com/sso/signin?entry=wapsso&source=wapssowb&url=https%3A%2F%2Fm.weibo.cn%2F",
+        cookieDomains = listOf(
+            "https://m.weibo.cn",
+            "https://weibo.com",
+            "https://passport.weibo.com",
+            "https://s.weibo.com",
+        ),
+        initialHint = "请在下方登录微博账号，登录完成后会自动提取并加密保存登录态",
+        missingCookieHint = "暂未检测到微博登录态（SUB），请先完成登录",
+        hasRequiredCookies = { cookies -> !cookies["SUB"].isNullOrBlank() },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ConnectorWebViewLoginScreen(
+    config: ConnectorWebViewLoginConfig,
+    onSaveCookie: suspend (String) -> Result<String>,
+    onLoginSuccess: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var isVerifying by remember { mutableStateOf(false) }
+    var loginCompleted by remember { mutableStateOf(false) }
+    var cookiesCleared by remember { mutableStateOf(false) }
+    var statusText by remember(config) { mutableStateOf(config.initialHint) }
+    var isError by remember { mutableStateOf(false) }
+    var lastFailedCookie by remember { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun collectCookieMap(): LinkedHashMap<String, String> {
+        val cm = CookieManager.getInstance()
+        val pairs = LinkedHashMap<String, String>()
+        for (url in config.cookieDomains) {
+            val raw = cm.getCookie(url).orEmpty()
+            for (part in raw.split(';')) {
+                val eq = part.indexOf('=')
+                if (eq <= 0) continue
+                val key = part.substring(0, eq).trim()
+                val value = part.substring(eq + 1).trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) {
+                    pairs[key] = value
+                }
+            }
+        }
+        return pairs
+    }
+
+    fun tryVerifyAndSave(manual: Boolean) {
+        if (!cookiesCleared || isVerifying || loginCompleted) return
+        val cookieMap = collectCookieMap()
+        if (!config.hasRequiredCookies(cookieMap)) {
+            if (manual) {
+                isError = true
+                statusText = config.missingCookieHint
+            }
+            return
+        }
+        val mergedCookie = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (!manual && mergedCookie == lastFailedCookie) return
+
+        isVerifying = true
+        isError = false
+        statusText = "检测到登录态，正在验证并加密保存…"
+        scope.launch {
+            CookieManager.getInstance().flush()
+            val res = onSaveCookie(mergedCookie)
+            isVerifying = false
+            res.fold(
+                onSuccess = {
+                    loginCompleted = true
+                    onLoginSuccess()
+                },
+                onFailure = { err ->
+                    lastFailedCookie = mergedCookie
+                    isError = true
+                    statusText = err.message ?: "登录态验证失败，请重试"
+                },
+            )
+        }
+    }
+
+    // Periodically check cookies in case login completes via XHR/SPA without a full page reload.
+    LaunchedEffect(config, cookiesCleared, loginCompleted) {
+        while (cookiesCleared && !loginCompleted) {
+            delay(1500L)
+            tryVerifyAndSave(manual = false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                stopLoading()
+                destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(config.title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, enabled = !isVerifying) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { webViewRef?.reload() },
+                        enabled = !isVerifying && !loginCompleted,
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                    }
+                    TextButton(
+                        onClick = { tryVerifyAndSave(manual = true) },
+                        enabled = !isVerifying && !loginCompleted,
+                    ) {
+                        if (isVerifying) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("完成")
+                        }
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (loadProgress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { loadProgress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Surface(
+                color = if (isError) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.textZoom = 100
+                        settings.setSupportZoom(false)
+                        settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase()
+                                // Keep login inside WebView; block native app deep-link schemes.
+                                return scheme != null && scheme != "http" && scheme != "https"
+                            }
+
+                            override fun doUpdateVisitedHistory(
+                                view: WebView?,
+                                url: String?,
+                                isReload: Boolean,
+                            ) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                tryVerifyAndSave(manual = false)
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                tryVerifyAndSave(manual = false)
+                            }
+                        }
+                        webViewRef = this
+                        // Clear previous session cookies before loading so re-login / account switch starts clean.
+                        cm.removeAllCookies {
+                            cm.flush()
+                            cookiesCleared = true
+                            loadUrl(config.loginUrl)
+                        }
+                    }
+                },
+            )
+        }
+    }
+}

@@ -303,8 +303,13 @@ class WebToolsTest {
                 ContentBlock.ThinkingBlock(id = "t2", text = "second", durationMs = 800L),
                 ContentBlock.ToolCallBlock(id = "c2", name = "web_fetch", status = ToolCallStatus.RUNNING),
             )
-            val segments = groupContentBlocks(interleaved, isMessageStreaming = true)
+            val segments = groupContentBlocks(
+                interleaved,
+                isMessageStreaming = true,
+                groupDurations = mapOf("t1" to 18_000L),
+            )
             val group = segments.single() as app.rho.ui.components.MessageSegment.ActivityGroup
+            assertEquals(18_000L, group.durationMs)
             assertEquals(listOf("t1", "c1", "t2", "c2"), group.items.map {
                 when (it) {
                     is ContentBlock.ThinkingBlock -> it.id
@@ -313,17 +318,17 @@ class WebToolsTest {
                     is ContentBlock.QuoteBlock -> it.id
                 }
             })
-            assertEquals("思考了 2.0 秒，调用了 2 个工具", buildSummaryText(true, 2000L, 2))
-            assertEquals("调用了 1 个工具", buildSummaryText(false, 0L, 1))
-            assertEquals("思考中，调用了 1 个工具", buildSummaryText(true, 0L, 1, isCurrentlyThinking = true))
-            assertEquals("思考中 · 18 秒", buildSummaryText(true, 18_000L, 0, isCurrentlyThinking = true))
-            assertEquals("思考中 · 18 秒，调用了 2 个工具", buildSummaryText(true, 18_000L, 2, isCurrentlyThinking = true))
-            assertEquals("思考中…", buildActiveSummaryText(isCurrentlyThinking = true, activeThinkingMs = 0L, runningToolCount = 0))
-            assertEquals("思考中 · 18 秒", buildActiveSummaryText(isCurrentlyThinking = true, activeThinkingMs = 18_000L, runningToolCount = 0))
-            assertEquals("正在调用工具…", buildActiveSummaryText(isCurrentlyThinking = false, activeThinkingMs = 0L, runningToolCount = 2))
-            assertEquals("等待回复…", buildActiveSummaryText(isCurrentlyThinking = false, activeThinkingMs = 0L, runningToolCount = 0))
-            assertEquals("思考了 2.0 秒，调用了 2 个工具（1 个失败）", buildSummaryText(true, 2000L, 2, errorToolCount = 1))
-            assertEquals("调用了 1 个工具（1 个失败）", buildSummaryText(false, 0L, 1, errorToolCount = 1))
+            assertEquals("思考了 2.0 秒", buildSummaryText(hasThinking = true, thinkingMs = 2000L, toolCount = 0))
+            assertEquals("思考了 4.2 秒", buildSummaryText(hasThinking = true, thinkingMs = 2000L, toolCount = 0, groupDurationMs = 4200L))
+            assertEquals("工作了 18 秒 · 2 个工具", buildSummaryText(hasThinking = true, thinkingMs = 2000L, toolCount = 2, groupDurationMs = 18_000L))
+            assertEquals("工作了 12 秒 · 1 个工具", buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 1, groupDurationMs = 12_000L))
+            assertEquals("调用了 1 个工具", buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 1))
+            assertEquals("工作了 18 秒 · 2 个工具（1 个失败）", buildSummaryText(hasThinking = true, thinkingMs = 2000L, toolCount = 2, groupDurationMs = 18_000L, errorToolCount = 1))
+            assertEquals("调用了 1 个工具（1 个失败）", buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 1, errorToolCount = 1))
+            assertEquals("思考中…", buildActiveSummaryText(isCurrentlyThinking = true, runningToolCount = 0, elapsedMs = 0L))
+            assertEquals("思考中 · 18 秒", buildActiveSummaryText(isCurrentlyThinking = true, runningToolCount = 0, elapsedMs = 18_000L))
+            assertEquals("调用工具中 · 21 秒", buildActiveSummaryText(isCurrentlyThinking = false, runningToolCount = 2, elapsedMs = 21_000L))
+            assertEquals("等待回复 · 25 秒", buildActiveSummaryText(isCurrentlyThinking = false, runningToolCount = 0, elapsedMs = 25_000L))
         } finally {
             dir.deleteRecursively()
         }

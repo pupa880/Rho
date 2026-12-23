@@ -227,6 +227,9 @@ class BiliConnector(
         }.trimEnd()
     }
 
+    override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
+        ConnectorCachePolicies.resolveBili(args, context)
+
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
             return CliResult.ok(formatRootHelp(context))

@@ -14,6 +14,7 @@ import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
+import app.rho.core.model.ConnectorCacheStats
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
@@ -39,9 +40,15 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.BiliCredential
+import app.rho.core.protocol.BiliGeetestChallenge
+import app.rho.core.protocol.BiliGeetestResult
 import app.rho.core.protocol.BiliNavInfo
+import app.rho.core.protocol.BiliPasswordLoginOutcome
 import app.rho.core.protocol.BiliQrLoginSession
 import app.rho.core.protocol.BiliQrPollResult
+import app.rho.core.protocol.BiliRiskVerifySession
+import app.rho.core.protocol.BiliSendSmsOutcome
+import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.data.AndroidImageCompressor
 import app.rho.ui.data.AndroidKeystoreCredentialStore
@@ -63,11 +70,13 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         credentialStore = AndroidKeystoreCredentialStore(appContext),
         persistDispatcher = Dispatchers.IO,
         imageCompressor = AndroidImageCompressor,
+        cacheDir = File(appContext.cacheDir, "connector_cache"),
     )
 
     val providers: StateFlow<List<ProviderConfig>> = repository.providers
     val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
+    val connectorCacheStats: StateFlow<ConnectorCacheStats> = repository.connectorCacheStats
     val mcpServers: StateFlow<List<McpServerConfig>> = repository.mcpServers
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
@@ -149,6 +158,11 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             if (repository.getBiliCredential()?.canAutoRefresh == true) {
                 repository.refreshBiliCookieIfNeeded(force = false)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (repository.shouldAutoRefreshModelRegistry()) {
+                repository.refreshModelRegistry()
             }
         }
     }
@@ -324,17 +338,55 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun pollBiliQrLogin(qrcodeKey: String): BiliQrPollResult =
         repository.pollBiliQrLogin(qrcodeKey)
 
-    suspend fun saveBiliCookie(cookie: String, refreshToken: String? = null): Result<BiliNavInfo> =
-        repository.saveBiliCookie(cookie, refreshToken)
+    suspend fun loginBiliByPassword(
+        username: String,
+        password: String,
+        captcha: BiliGeetestResult? = null,
+    ): BiliPasswordLoginOutcome =
+        repository.loginBiliByPassword(username, password, captcha)
+
+    suspend fun sendBiliSmsCode(
+        cid: Int,
+        tel: String,
+        captcha: BiliGeetestResult? = null,
+    ): BiliSendSmsOutcome =
+        repository.sendBiliSmsCode(cid, tel, captcha)
+
+    suspend fun loginBiliBySms(
+        cid: Int,
+        tel: String,
+        smsCode: String,
+        captchaKey: String,
+    ): BiliSmsLoginOutcome =
+        repository.loginBiliBySms(cid, tel, smsCode, captchaKey)
+
+    suspend fun preCaptureBiliGeetest(): Result<BiliGeetestChallenge> =
+        repository.preCaptureBiliGeetest()
+
+    suspend fun sendBiliRiskSmsCode(
+        session: BiliRiskVerifySession,
+        captcha: BiliGeetestResult,
+    ): Result<String> =
+        repository.sendBiliRiskSmsCode(session, captcha)
+
+    suspend fun verifyBiliRiskSmsAndLogin(
+        session: BiliRiskVerifySession,
+        smsCode: String,
+        captchaKey: String,
+    ): Result<BiliCredential> =
+        repository.verifyBiliRiskSmsAndLogin(session, smsCode, captchaKey)
 
     suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> =
         repository.saveBiliCredential(credential)
 
-    suspend fun saveDoubanToken(accessToken: String, refreshToken: String? = null): Result<String> =
-        repository.saveDoubanToken(accessToken, refreshToken)
+    suspend fun saveDoubanCookie(cookie: String): Result<String> =
+        repository.saveDoubanCookie(cookie)
 
     suspend fun saveHupuCookie(cookie: String): Result<String> =
         repository.saveHupuCookie(cookie)
+
+    suspend fun saveWeiboCookie(cookie: String): Result<String> =
+        repository.saveWeiboCookie(cookie)
 
     fun mcpSecretFor(serverId: String): McpServerSecret? = repository.mcpSecretFor(serverId)
 
@@ -359,6 +411,20 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logoutConnector(connectorId: ConnectorId) {
         repository.logoutConnector(connectorId)
+    }
+
+    fun setConnectorCacheEnabled(enabled: Boolean) {
+        repository.setConnectorCacheEnabled(enabled)
+    }
+
+    fun refreshConnectorCacheStats() {
+        viewModelScope.launch {
+            repository.refreshConnectorCacheStats()
+        }
+    }
+
+    suspend fun clearConnectorCache() {
+        repository.clearConnectorCache()
     }
 
     fun updateQuickJsConfig(config: QuickJsConfig) {
@@ -698,6 +764,9 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resolveModelPricing(provider: ProviderConfig, model: ModelConfig): ModelPricing? =
         repository.resolveModelPricing(provider, model)
+
+    fun resolveMessageModelPricing(provider: ProviderConfig?, modelId: String?): ModelPricing? =
+        repository.resolveMessageModelPricing(provider, modelId)
 
     fun resolveWebProviderPricing(provider: WebProviderConfig): WebProviderPricing? =
         repository.resolveWebProviderPricing(provider)

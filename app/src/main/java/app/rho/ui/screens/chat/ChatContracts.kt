@@ -10,6 +10,7 @@ import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
+import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.WebProviderConfig
@@ -35,6 +36,8 @@ data class ChatUiState(
     val emptyStateDismissed: Boolean = false,
     val savedScrollPosition: Pair<Int, Int>? = null,
     val isForeground: Boolean = true,
+    val usageConvertToCny: Boolean = false,
+    val usageUsdToCnyRate: Double = 7.2,
 )
 
 @Immutable
@@ -44,6 +47,7 @@ data class ChatActions(
     val onAcknowledgeJumpToLastUserTurn: () -> Unit = {},
     val onAcknowledgePendingQuotedText: () -> Unit = {},
     val lookupCapabilities: (String) -> ModelCapabilities? = { null },
+    val resolveMessagePricing: (ProviderConfig?, String?) -> ModelPricing? = { _, _ -> null },
     val effectiveSupportsTools: (ProviderConfig, ModelConfig) -> Boolean = { _, m -> m.capabilities.effectiveSupportsTools },
     val onAcknowledgeUserScroll: (String) -> Unit,
     val onDismissBanner: () -> Unit,

@@ -75,41 +75,39 @@ internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
 
 internal fun buildActiveSummaryText(
     isCurrentlyThinking: Boolean,
-    activeThinkingMs: Long,
     runningToolCount: Int,
-): String = when {
-    isCurrentlyThinking -> if (activeThinkingMs > 0L) "思考中 · ${formatDuration(activeThinkingMs)}" else "思考中…"
-    runningToolCount > 0 -> "正在调用工具…"
-    else -> "等待回复…"
+    elapsedMs: Long,
+): String {
+    val label = when {
+        isCurrentlyThinking -> "思考中"
+        runningToolCount > 0 -> "调用工具中"
+        else -> "等待回复"
+    }
+    return if (elapsedMs > 0L) "$label · ${formatDuration(elapsedMs)}" else "$label…"
 }
 
 internal fun buildSummaryText(
     hasThinking: Boolean,
     thinkingMs: Long,
     toolCount: Int,
-    isCurrentlyThinking: Boolean = false,
+    groupDurationMs: Long? = null,
     errorToolCount: Int = 0,
     cancelledToolCount: Int = 0,
     isInterrupted: Boolean = false,
 ): String {
-    val parts = ArrayList<String>()
-    if (hasThinking) {
-        val label = if (isCurrentlyThinking) {
-            if (thinkingMs > 0L) "思考中 · ${formatDuration(thinkingMs)}" else "思考中"
+    val base = if (toolCount > 0) {
+        val toolLabel = if (errorToolCount > 0) "$toolCount 个工具（$errorToolCount 个失败）" else "$toolCount 个工具"
+        if (groupDurationMs != null && groupDurationMs > 0L) {
+            "工作了 ${formatDuration(groupDurationMs)} · $toolLabel"
         } else {
-            "思考了 ${formatDuration(thinkingMs)}"
+            "调用了 $toolLabel"
         }
-        parts.add(label)
+    } else if (hasThinking) {
+        "思考了 ${formatDuration(groupDurationMs?.takeIf { it > 0L } ?: thinkingMs)}"
+    } else {
+        "处理完成"
     }
-    if (toolCount > 0) {
-        val toolPart = when {
-            errorToolCount > 0 -> "调用了 $toolCount 个工具（$errorToolCount 个失败）"
-            else -> "调用了 $toolCount 个工具"
-        }
-        parts.add(toolPart)
-    }
-    val base = parts.joinToString("，").ifEmpty { "处理完成" }
-    return if ((isInterrupted || cancelledToolCount > 0) && errorToolCount == 0 && !isCurrentlyThinking) {
+    return if ((isInterrupted || cancelledToolCount > 0) && errorToolCount == 0) {
         "$base（已停止）"
     } else {
         base
