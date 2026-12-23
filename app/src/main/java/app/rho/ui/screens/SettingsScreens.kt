@@ -17,20 +17,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Contrast
-import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -62,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
@@ -72,8 +77,6 @@ import app.rho.core.model.ThemeMode
 import app.rho.core.model.ToolCategory
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
-import app.rho.ui.components.extractTreeDirDisplayName
-import app.rho.ui.components.formatSaveDirLabel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -84,19 +87,20 @@ data class SettingsUiState(
     val providerCount: Int,
     val conversationCount: Int = 0,
     val themeMode: ThemeMode,
-    val defaultSaveDirUri: String?,
-    val defaultSaveDirName: String?,
+    val systemPrompt: String = "",
+    val widgetVisualizationEnabled: Boolean = true,
 )
 
 @Immutable
 data class SettingsActions(
     val onThemeModeChange: (ThemeMode) -> Unit,
-    val onDefaultSaveDirChange: (uri: String?, displayName: String?) -> Unit,
+    val onWidgetVisualizationChange: (Boolean) -> Unit = {},
     val onExportBackup: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
     val onParseBackup: suspend (Uri) -> Result<RhoBackupData> = { Result.failure(UnsupportedOperationException()) },
     val onApplyBackup: (RhoBackupData, BackupImportMode) -> BackupImportSummary = { _, _ -> BackupImportSummary(0, 0, 0, 0) },
     val onOpenProviders: () -> Unit,
     val onOpenWebTools: () -> Unit,
+    val onOpenSystemPrompt: () -> Unit = {},
     val onOpenAbout: () -> Unit,
     val onBack: () -> Unit,
 )
@@ -110,22 +114,21 @@ fun SettingsScreen(
     val providerCount = state.providerCount
     val conversationCount = state.conversationCount
     val themeMode = state.themeMode
-    val defaultSaveDirUri = state.defaultSaveDirUri
-    val defaultSaveDirName = state.defaultSaveDirName
+    val systemPrompt = state.systemPrompt
+    val widgetVisualizationEnabled = state.widgetVisualizationEnabled
     val onThemeModeChange = actions.onThemeModeChange
-    val onDefaultSaveDirChange = actions.onDefaultSaveDirChange
+    val onWidgetVisualizationChange = actions.onWidgetVisualizationChange
     val onExportBackup = actions.onExportBackup
     val onParseBackup = actions.onParseBackup
     val onApplyBackup = actions.onApplyBackup
     val onOpenProviders = actions.onOpenProviders
     val onOpenWebTools = actions.onOpenWebTools
+    val onOpenSystemPrompt = actions.onOpenSystemPrompt
     val onOpenAbout = actions.onOpenAbout
     val onBack = actions.onBack
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showThemeDialog by remember { mutableStateOf(false) }
-    var showSaveDirDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var backupBusy by remember { mutableStateOf(false) }
     var pendingImportBackup by remember { mutableStateOf<RhoBackupData?>(null) }
@@ -133,20 +136,6 @@ fun SettingsScreen(
         ThemeMode.SYSTEM -> "跟随系统"
         ThemeMode.LIGHT -> "浅色模式"
         ThemeMode.DARK -> "深色模式"
-    }
-    val saveDirLabel = formatSaveDirLabel(defaultSaveDirName)
-
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        try {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            context.contentResolver.takePersistableUriPermission(uri, flags)
-        } catch (_: Throwable) {
-        }
-        val displayName = extractTreeDirDisplayName(uri)
-        onDefaultSaveDirChange(uri.toString(), displayName)
     }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -203,7 +192,8 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState()),
         ) {
             ListItem(
                 supportingContent = { Text("已配置 $providerCount 个提供商") },
@@ -229,11 +219,30 @@ fun SettingsScreen(
             ) { Text("外观") }
             HorizontalDivider()
             ListItem(
-                supportingContent = { Text("默认：$saveDirLabel") },
-                leadingContent = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
+                supportingContent = { Text("允许模型输出并交互渲染 rho-widget") },
+                leadingContent = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = widgetVisualizationEnabled,
+                        onCheckedChange = onWidgetVisualizationChange,
+                    )
+                },
+                modifier = Modifier.clickable { onWidgetVisualizationChange(!widgetVisualizationEnabled) },
+            ) { Text("交互可视化") }
+            HorizontalDivider()
+            ListItem(
+                supportingContent = {
+                    val trimmedPrompt = systemPrompt.trim()
+                    Text(
+                        text = if (trimmedPrompt.isEmpty()) "未设置（仅注入已启用的内置规则）" else trimmedPrompt,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingContent = { Icon(Icons.Outlined.Description, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable { showSaveDirDialog = true },
-            ) { Text("代码保存位置") }
+                modifier = Modifier.clickable(onClick = onOpenSystemPrompt),
+            ) { Text("系统提示词") }
             HorizontalDivider()
             ListItem(
                 supportingContent = {
@@ -260,52 +269,6 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(onClick = onOpenAbout),
             ) { Text("关于") }
         }
-    }
-
-    if (showSaveDirDialog) {
-        val hasCustomDir = !defaultSaveDirUri.isNullOrBlank()
-        AlertDialog(
-            onDismissRequest = { showSaveDirDialog = false },
-            title = { Text("代码保存位置") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "当前默认保存到「$saveDirLabel」",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            showSaveDirDialog = false
-                            folderPickerLauncher.launch(null)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("选择文件夹")
-                    }
-                    if (hasCustomDir) {
-                        OutlinedButton(
-                            onClick = {
-                                onDefaultSaveDirChange(null, null)
-                                showSaveDirDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("恢复为下载文件夹")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSaveDirDialog = false }) { Text("关闭") }
-            },
-        )
     }
 
     if (showBackupDialog) {

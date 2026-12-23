@@ -33,9 +33,8 @@ data class ChatUiState(
     val pendingJumpToLastUserTurn: Boolean = false,
     val pendingQuotedText: String? = null,
     val emptyStateDismissed: Boolean = false,
-    val defaultSaveDirUri: String? = null,
-    val defaultSaveDirName: String? = null,
     val savedScrollPosition: Pair<Int, Int>? = null,
+    val isForeground: Boolean = true,
 )
 
 @Immutable
@@ -60,6 +59,7 @@ data class ChatActions(
     val onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,
     val onEditAndResendMessage: (String, List<ContentBlock>, List<Attachment>) -> Unit,
     val onRegenerateMessage: (String) -> Unit,
+    val onRetryFromUserMessage: (String) -> Unit = {},
     val onRetryCurrentRound: (String) -> Unit = {},
     val onSwitchBranch: (String) -> Unit = {},
     val onStopStreaming: () -> Unit,
@@ -70,6 +70,9 @@ data class ChatActions(
     val onOpenConnectorsSettings: () -> Unit = {},
     val onOpenQuickJsSettings: () -> Unit = {},
     val onPreviewHtml: (html: String, title: String) -> Unit,
+    val onOpenHtmlCode: (html: String, title: String) -> Unit = { html, title -> onPreviewHtml(html, title) },
+    val onPreviewWidget: (code: String, title: String) -> Unit = { code, title -> onPreviewHtml(code, title) },
+    val onOpenWidgetCode: (code: String, title: String) -> Unit = { code, title -> onOpenHtmlCode(code, title) },
     val onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     val onResolveAttachment: suspend (Uri) -> Attachment?,
 )

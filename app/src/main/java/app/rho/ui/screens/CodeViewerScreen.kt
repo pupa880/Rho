@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,18 +67,18 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.rho.core.protocol.WIDGET_FENCE_LANGUAGE
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.SyntaxHighlighter
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
-import app.rho.ui.components.rememberCodeDownloader
 import app.rho.ui.theme.LocalRhoIsDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class PreparedCode(
+internal data class PreparedCode(
     val highlighted: AnnotatedString,
     val logicalLineStarts: IntArray,
 )
@@ -89,21 +88,19 @@ private data class PreparedCode(
 fun CodeViewerScreen(
     code: String,
     language: String,
-    defaultSaveDirUri: String?,
-    defaultSaveDirName: String?,
     onQuoteText: (String) -> Unit,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onPreviewWidget: ((code: String, title: String) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val realClipboard = LocalClipboard.current
     val view = LocalView.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
     val isDark = LocalRhoIsDark.current
 
     var softWrap by remember { mutableStateOf(true) }
     var copied by remember { mutableStateOf(false) }
-    var downloaded by remember { mutableStateOf(false) }
+    val isWidget = remember(language) { language.trim().equals(WIDGET_FENCE_LANGUAGE, ignoreCase = true) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
     var mountCode by remember { mutableStateOf(false) }
     var contentReady by remember(code, language) { mutableStateOf(false) }
@@ -123,7 +120,7 @@ fun CodeViewerScreen(
     // Defer heavy syntax highlighting and text layout until after the page slide-in animation completes
     // so navigation feels instant with a smooth loading indicator.
     LaunchedEffect(Unit) {
-        delay(280L)
+        delay(310L)
         mountCode = true
     }
 
@@ -141,25 +138,10 @@ fun CodeViewerScreen(
         onDispose { quoteToolbar.hide() }
     }
 
-    val downloadCode = rememberCodeDownloader(
-        defaultSaveDirUri = defaultSaveDirUri,
-        defaultSaveDirName = defaultSaveDirName,
-    ) { success, message ->
-        if (success) downloaded = true
-        scope.launch { snackbarHostState.showSnackbar(message) }
-    }
-
     LaunchedEffect(copied) {
         if (copied) {
             delay(1500)
             copied = false
-        }
-    }
-
-    LaunchedEffect(downloaded) {
-        if (downloaded) {
-            delay(1500)
-            downloaded = false
         }
     }
 
@@ -184,7 +166,16 @@ fun CodeViewerScreen(
                     }
                 },
                 actions = {
-                    if (isHtml && onPreviewHtml != null) {
+                    if (isWidget && onPreviewWidget != null) {
+                        IconButton(
+                            onClick = { onPreviewWidget(code, extractHtmlTitle(code, fallback = "交互演示")) },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = "预览交互演示",
+                            )
+                        }
+                    } else if (isHtml && onPreviewHtml != null) {
                         IconButton(
                             onClick = { onPreviewHtml(code, extractHtmlTitle(code)) },
                         ) {
@@ -214,16 +205,6 @@ fun CodeViewerScreen(
                     }
                     IconButton(
                         onClick = {
-                            downloadCode(code, language.ifBlank { if (isHtml) "html" else "txt" }, null)
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (downloaded) Icons.Outlined.Check else Icons.Outlined.Download,
-                            contentDescription = "下载代码",
-                        )
-                    }
-                    IconButton(
-                        onClick = {
                             realClipboard.copyPlainText(code)
                             copied = true
                         },
@@ -239,6 +220,40 @@ fun CodeViewerScreen(
     ) { innerPadding ->
         val vScroll = rememberScrollState()
         val hScroll = rememberScrollState()
+        FullCodeViewerBody(
+            code = code,
+            language = language,
+            softWrap = softWrap,
+            mountCode = mountCode,
+            prepared = prepared,
+            contentReady = contentReady,
+            onContentReady = { contentReady = true },
+            interceptingClipboard = interceptingClipboard,
+            quoteToolbar = quoteToolbar,
+            vScroll = vScroll,
+            hScroll = hScroll,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        )
+    }
+}
+
+@Composable
+internal fun FullCodeViewerBody(
+    code: String,
+    language: String,
+    softWrap: Boolean,
+    mountCode: Boolean,
+    prepared: PreparedCode?,
+    contentReady: Boolean,
+    onContentReady: () -> Unit,
+    interceptingClipboard: QuoteInterceptingClipboard,
+    quoteToolbar: QuoteTextToolbar,
+    vScroll: androidx.compose.foundation.ScrollState,
+    hScroll: androidx.compose.foundation.ScrollState,
+    modifier: Modifier = Modifier,
+) {
         val density = LocalDensity.current
         val textMeasurer = rememberTextMeasurer()
         val lineNumberColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
@@ -254,9 +269,7 @@ fun CodeViewerScreen(
         var codeLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = modifier
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
             val currentPrepared = prepared
@@ -335,7 +348,7 @@ fun CodeViewerScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     onTextLayout = {
                                         codeLayoutResult = it
-                                        contentReady = true
+                                        onContentReady()
                                     },
                                     modifier = if (softWrap) Modifier.fillMaxWidth() else Modifier,
                                 )
@@ -369,5 +382,24 @@ fun CodeViewerScreen(
                 }
             }
         }
+}
+
+@Composable
+internal fun rememberPreparedCode(
+    code: String,
+    language: String,
+    isDark: Boolean,
+): PreparedCode? {
+    val prepared by produceState<PreparedCode?>(initialValue = null, key1 = code, key2 = language, key3 = isDark) {
+        value = withContext(Dispatchers.Default) {
+            val highlighted = SyntaxHighlighter.highlight(code, language, isDark)
+            val starts = ArrayList<Int>()
+            starts.add(0)
+            for (i in code.indices) {
+                if (code[i] == '\n') starts.add(i + 1)
+            }
+            PreparedCode(highlighted = highlighted, logicalLineStarts = starts.toIntArray())
+        }
     }
+    return prepared
 }

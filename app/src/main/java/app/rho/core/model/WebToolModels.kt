@@ -345,17 +345,36 @@ object BuiltInToolDefinitions {
         parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"The HTTP or HTTPS URL of the page to read."}},"required":["url"]}""",
     )
 
-    fun runJs(config: QuickJsConfig = QuickJsConfig()): ToolDefinition {
+    fun runJs(
+        config: QuickJsConfig = QuickJsConfig(),
+        enabledConnectors: Set<ConnectorId> = emptySet(),
+        webSearchEnabled: Boolean = false,
+        webFetchEnabled: Boolean = false,
+    ): ToolDefinition {
         val norm = config.normalized()
+        val bridged = buildList {
+            if (enabledConnectors.isNotEmpty()) {
+                val names = enabledConnectors.sortedBy { it.ordinal }.joinToString(", ") { "`${it.commandName}`" }
+                add("`await cli(command)` / `await cliJson(command)` for enabled connectors ($names)")
+            }
+            if (webSearchEnabled) {
+                add("`await web_search(query, count?)` for web search")
+            }
+            if (webFetchEnabled) {
+                add("`await web_fetch(url)` for reading web pages")
+            }
+        }
+        val bridgeClause = if (bridged.isNotEmpty()) {
+            " Available bridged async interfaces: ${bridged.joinToString("; ")}."
+        } else {
+            ""
+        }
         return ToolDefinition(
             name = BuiltInToolId.RUN_JS.apiName,
-            description = "Execute sandboxed JavaScript (ES2020+, QuickJS) with top-level `await` for batch searching, filtering, aggregation, and computation. " +
-                "Bridged async host interfaces: " +
-                "(1) `await cli(command)` -> `{ok, output, errorCode}` and `await cliJson(command)` -> `{ok, data, output, errorCode}` to invoke enabled virtual CLI connectors (e.g. `bili search \"...\" --json`, `bili video subtitle <BV> --json`); " +
-                "(2) `await web_search(query, count?)` -> `{ok, data, error}` for web search when enabled; " +
-                "(3) `await web_fetch(url)` -> `{ok, data, error}` for fetching web pages when enabled. " +
-                "Use `console.log(...)` or `return <value>` to output concise matched results. No filesystem, arbitrary network, or shell access.",
-            parametersJson = """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript code to execute in the QuickJS sandbox. Top-level await is supported; use console.log(...) or return to produce output."},"timeout_seconds":{"type":"integer","description":"Optional execution timeout in seconds (${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}, default ${norm.defaultTimeoutSeconds})."}},"required":["code"]}""",
+            description = "Execute sandboxed ES2020+ JavaScript (QuickJS, top-level `await`) on-device for exact computation, batch processing, and local filtering." +
+                bridgeClause +
+                " Emit concise results via `console.log(...)` or `return <value>`.",
+            parametersJson = """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript code to execute in the QuickJS sandbox. Top-level await is supported; emit output with console.log(...) or return."},"timeout_seconds":{"type":"integer","description":"Optional execution timeout in seconds (${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}, default ${norm.defaultTimeoutSeconds})."}},"required":["code"]}""",
         )
     }
 
@@ -363,17 +382,27 @@ object BuiltInToolDefinitions {
         enabledTools: Set<BuiltInToolId>,
         activeProvider: WebProviderConfig?,
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
+        enabledConnectors: Set<ConnectorId> = emptySet(),
     ): List<ToolDefinition> = buildList {
-        if (activeProvider != null && activeProvider.isConfigured) {
-            if (BuiltInToolId.WEB_SEARCH in enabledTools && activeProvider.supportsSearch) {
-                add(WEB_SEARCH)
-            }
-            if (BuiltInToolId.WEB_FETCH in enabledTools && activeProvider.supportsFetch) {
-                add(WEB_FETCH)
-            }
+        val searchEnabled = activeProvider != null && activeProvider.isConfigured &&
+            BuiltInToolId.WEB_SEARCH in enabledTools && activeProvider.supportsSearch
+        val fetchEnabled = activeProvider != null && activeProvider.isConfigured &&
+            BuiltInToolId.WEB_FETCH in enabledTools && activeProvider.supportsFetch
+        if (searchEnabled) {
+            add(WEB_SEARCH)
+        }
+        if (fetchEnabled) {
+            add(WEB_FETCH)
         }
         if (BuiltInToolId.RUN_JS in enabledTools) {
-            add(runJs(quickJsConfig))
+            add(
+                runJs(
+                    config = quickJsConfig,
+                    enabledConnectors = enabledConnectors,
+                    webSearchEnabled = searchEnabled,
+                    webFetchEnabled = fetchEnabled,
+                )
+            )
         }
     }
 }

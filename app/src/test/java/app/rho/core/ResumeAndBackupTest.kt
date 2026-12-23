@@ -171,4 +171,60 @@ class ResumeAndBackupTest {
         assertEquals(1, targetRepo.conversations.value.size)
         assertEquals("c1", targetRepo.conversations.value.single().id)
     }
+
+    @Test
+    fun `composeEffectiveSystemPrompt appends fixed sections after user prompt`() {
+        val repo = RhoRepository(tempFolder.newFolder("prompt"))
+        repo.updateSettings {
+            it.copy(
+                systemPrompt = "你是一个简洁的助手。",
+                widgetVisualizationEnabled = true,
+            )
+        }
+
+        val sections = repo.buildInjectedSystemPromptSections(
+            enabledTools = setOf(BuiltInToolId.RUN_JS),
+            enabledConnectors = setOf(ConnectorId.BILIBILI),
+            includeToolsPrompts = true,
+        )
+        assertEquals(listOf("connectors", "quickjs", "widget"), sections.map { it.id })
+        assertTrue(sections.all { it.enabled && it.content.isNotEmpty() && it.sourceHint.isNotBlank() })
+        assertTrue(sections[0].title.contains("B站"))
+
+        val combined = repo.composeEffectiveSystemPrompt(
+            conversationSystemPrompt = "",
+            enabledTools = setOf(BuiltInToolId.RUN_JS),
+            enabledConnectors = setOf(ConnectorId.BILIBILI),
+            includeToolsPrompts = true,
+        )
+        val userIdx = combined.indexOf("你是一个简洁的助手。")
+        val connIdx = combined.indexOf(sections[0].content)
+        val jsIdx = combined.indexOf(sections[1].content)
+        val widgetIdx = combined.indexOf(sections[2].content)
+        assertEquals(0, userIdx)
+        assertTrue(userIdx < connIdx && connIdx < jsIdx && jsIdx < widgetIdx)
+
+        // When model doesn't support tools, connector & QuickJS sections are omitted while widget stays.
+        val noTools = repo.composeEffectiveSystemPrompt(
+            conversationSystemPrompt = "会话覆盖提示词",
+            enabledTools = setOf(BuiltInToolId.RUN_JS),
+            enabledConnectors = setOf(ConnectorId.BILIBILI),
+            includeToolsPrompts = false,
+        )
+        assertTrue(noTools.startsWith("会话覆盖提示词"))
+        assertFalse(noTools.contains("你是一个简洁的助手。"))
+        assertFalse(noTools.contains(sections[0].content))
+        assertFalse(noTools.contains(sections[1].content))
+        assertTrue(noTools.contains(sections[2].content))
+
+        // Turning off widget visualization removes the widget section.
+        repo.updateSettings { it.copy(widgetVisualizationEnabled = false) }
+        val widgetOff = repo.composeEffectiveSystemPrompt(
+            conversationSystemPrompt = "",
+            enabledTools = emptySet(),
+            enabledConnectors = emptySet(),
+            includeToolsPrompts = true,
+        )
+        assertEquals("你是一个简洁的助手。", widgetOff)
+    }
 }

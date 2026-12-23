@@ -1,7 +1,9 @@
 package app.rho.ui.screens.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,14 +44,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import app.rho.core.model.BranchInfo
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
@@ -135,6 +152,18 @@ internal sealed interface ChatListItem {
     ) : ChatListItem {
         override val isMessageStart: Boolean = false
         override val contentType: String = "asst_svg"
+    }
+
+    data class AssistantWidget(
+        override val key: String,
+        override val messageId: String,
+        val code: String,
+        val title: String,
+        val heightHintDp: Int?,
+        val isStreaming: Boolean,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_widget"
     }
 
     data class AssistantCode(
@@ -276,6 +305,17 @@ internal fun buildChatListItems(
                                             key = "$baseKey:s",
                                             messageId = msg.id,
                                             code = chunk.code,
+                                            isStreaming = isMsgStreaming && !chunk.isClosed,
+                                        )
+                                    )
+
+                                    is MarkdownRenderChunk.WidgetBlock -> result.add(
+                                        ChatListItem.AssistantWidget(
+                                            key = "$baseKey:w",
+                                            messageId = msg.id,
+                                            code = chunk.code,
+                                            title = chunk.title,
+                                            heightHintDp = chunk.heightHintDp,
                                             isStreaming = isMsgStreaming && !chunk.isClosed,
                                         )
                                     )
@@ -562,6 +602,154 @@ internal fun BranchSwitcherRow(
     }
 }
 
+private class PressPointState {
+    var localOffset: Offset = Offset.Zero
+}
+
+private class PressPointPopupPositionProvider(
+    private val localAnchor: Offset,
+    private val edgeMarginPx: Int,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val desiredX = anchorBounds.left + localAnchor.x.toInt()
+        val desiredY = anchorBounds.top + localAnchor.y.toInt()
+        val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val maxY = (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val x = desiredX.coerceIn(edgeMarginPx, maxX)
+        val y = desiredY.coerceIn(edgeMarginPx, maxY)
+        return IntOffset(x, y)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun UserBubblePressSurface(
+    shape: Shape,
+    color: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke? = null,
+    copyText: String,
+    onClick: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val clipboard = LocalClipboard.current
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val edgeMarginPx = remember(density) { with(density) { 10.dp.roundToPx() } }
+    val pressPoint = remember { PressPointState() }
+    var showMenu by remember { mutableStateOf(false) }
+    var menuAnchor by remember { mutableStateOf(Offset.Zero) }
+
+    Box(modifier = modifier) {
+        Surface(
+            color = color,
+            border = border,
+            shape = shape,
+            modifier = Modifier
+                .clip(shape)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull() ?: continue
+                            if (change.pressed && !change.previousPressed) {
+                                pressPoint.localOffset = change.position
+                            }
+                        }
+                    }
+                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuAnchor = pressPoint.localOffset
+                        showMenu = true
+                    },
+                ),
+            content = content,
+        )
+        if (showMenu) {
+            val positionProvider = remember(menuAnchor, edgeMarginPx) {
+                PressPointPopupPositionProvider(menuAnchor, edgeMarginPx)
+            }
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = { showMenu = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .padding(4.dp),
+                    ) {
+                        if (copyText.isNotBlank()) {
+                            CompactPopupMenuRow(
+                                icon = Icons.Outlined.ContentCopy,
+                                label = "复制",
+                                onClick = {
+                                    clipboard.copyPlainText(copyText)
+                                    showMenu = false
+                                },
+                            )
+                        }
+                        CompactPopupMenuRow(
+                            icon = Icons.Outlined.Refresh,
+                            label = "重试",
+                            onClick = {
+                                showMenu = false
+                                onRetry()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPopupMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(17.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UserBubbleItem(
@@ -570,6 +758,7 @@ internal fun UserBubbleItem(
     branchSwitchEnabled: Boolean = true,
     onSwitchBranch: (String) -> Unit = {},
     onClick: () -> Unit,
+    onRetry: () -> Unit = {},
 ) {
     val imageAttachments = remember(message.attachments) {
         message.attachments.filter { it.isImageAttachment() }
@@ -583,6 +772,7 @@ internal fun UserBubbleItem(
                 (block is ContentBlock.QuoteBlock && block.text.isNotBlank())
         }
     }
+    val messageCopyText = message.plainText
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -592,10 +782,12 @@ internal fun UserBubbleItem(
         if (imageAttachments.isNotEmpty()) {
             if (imageAttachments.size == 1) {
                 val img = imageAttachments.first()
-                Surface(
-                    onClick = onClick,
+                UserBubblePressSurface(
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    copyText = messageCopyText,
+                    onClick = onClick,
+                    onRetry = onRetry,
                     modifier = Modifier
                         .widthIn(min = 100.dp, max = 220.dp)
                         .heightIn(min = 80.dp, max = 280.dp),
@@ -614,10 +806,12 @@ internal fun UserBubbleItem(
                     modifier = Modifier.widthIn(max = 310.dp),
                 ) {
                     imageAttachments.forEach { img ->
-                        Surface(
-                            onClick = onClick,
+                        UserBubblePressSurface(
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            copyText = messageCopyText,
+                            onClick = onClick,
+                            onRetry = onRetry,
                         ) {
                             AttachmentThumbnailImage(
                                 attachment = img,
@@ -636,10 +830,12 @@ internal fun UserBubbleItem(
                 modifier = Modifier.widthIn(max = 310.dp),
             ) {
                 fileAttachments.forEach { att ->
-                    Surface(
-                        onClick = onClick,
+                    UserBubblePressSurface(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(10.dp),
+                        copyText = messageCopyText,
+                        onClick = onClick,
+                        onRetry = onRetry,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -664,11 +860,13 @@ internal fun UserBubbleItem(
             }
         }
         if (hasTextContent) {
-            Surface(
-                onClick = onClick,
+            UserBubblePressSurface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                copyText = messageCopyText,
+                onClick = onClick,
+                onRetry = onRetry,
                 modifier = Modifier.widthIn(max = 310.dp),
             ) {
                 val hasQuotes = message.blocks.any { it is ContentBlock.QuoteBlock }

@@ -117,37 +117,96 @@ class BiliConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val authStatus = if (context.isLoggedIn) "已登录" else "未登录"
+        val authStatus = if (context.isLoggedIn) "signed in" else "signed out"
+        val hasVideo = listOf(PERM_VIDEO_INFO, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU)
+            .any { context.hasPermission(it) }
+        val hasUser = listOf(PERM_USER_INFO, PERM_USER_VIDEOS).any { context.hasPermission(it) }
+        val hasMe = listOf(PERM_ME_INFO, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }
         val groups = buildList {
             if (context.hasPermission(PERM_SEARCH)) add("search")
             if (context.hasPermission(PERM_POPULAR)) add("popular")
-            if (listOf(PERM_VIDEO_INFO, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU).any { context.hasPermission(it) }) {
-                add("video")
-            }
-            if (listOf(PERM_USER_INFO, PERM_USER_VIDEOS).any { context.hasPermission(it) }) add("user")
-            if (listOf(PERM_ME_INFO, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }) add("me")
-        }.joinToString(" | ").ifEmpty { "无" }
-        return buildString {
-            appendLine("### `bili` — B站连接器（状态：$authStatus；可用分组：$groups）")
+            if (hasVideo) add("video")
+            if (hasUser) add("user")
+            if (hasMe) add("me")
+        }.joinToString(" | ").ifEmpty { "none" }
+
+        val syntaxLines = buildList {
             if (context.hasPermission(PERM_SEARCH)) {
-                appendLine("- `bili search \"关键词\" [--type video|user] [--page 1] [--limit 10]`")
-            }
-            if (context.hasPermission(PERM_VIDEO_INFO) || context.hasPermission(PERM_VIDEO_SUBTITLE) ||
-                context.hasPermission(PERM_VIDEO_COMMENTS) || context.hasPermission(PERM_VIDEO_DANMAKU)
-            ) {
-                appendLine("- `bili video info|subtitle|comments|danmaku <BV号|av号|链接>`")
-            }
-            if (context.hasPermission(PERM_USER_INFO) || context.hasPermission(PERM_USER_VIDEOS)) {
-                appendLine("- `bili user info|videos <UID|主页链接>`")
-            }
-            if (context.hasPermission(PERM_ME_INFO) || context.hasPermission(PERM_ME_HISTORY) || context.hasPermission(PERM_ME_FAVORITES)) {
-                appendLine("- `bili me info|history|favorites [folder_id]`")
+                add("""- `bili search "<query>" [--type video|user] [--page 1] [--limit 10]`""")
             }
             if (context.hasPermission(PERM_POPULAR)) {
-                appendLine("- `bili popular [--page 1] [--limit 15]`")
+                add("- `bili popular [--page 1] [--limit 15]`")
             }
-            append("- 查看各分组参数与权限状态：`bili -h` / `bili <分组> -h`")
+            if (hasVideo) {
+                val subs = buildList {
+                    if (context.hasPermission(PERM_VIDEO_INFO)) add("info")
+                    if (context.hasPermission(PERM_VIDEO_SUBTITLE)) add("subtitle")
+                    if (context.hasPermission(PERM_VIDEO_COMMENTS)) add("comments")
+                    if (context.hasPermission(PERM_VIDEO_DANMAKU)) add("danmaku")
+                }.joinToString("|")
+                add("- `bili video $subs <BV|av|url>`")
+            }
+            if (hasUser) {
+                val subs = buildList {
+                    if (context.hasPermission(PERM_USER_INFO)) add("info")
+                    if (context.hasPermission(PERM_USER_VIDEOS)) add("videos")
+                }.joinToString("|")
+                add("- `bili user $subs <UID|profile_url>`")
+            }
+            if (hasMe) {
+                val subs = buildList {
+                    if (context.hasPermission(PERM_ME_INFO)) add("info")
+                    if (context.hasPermission(PERM_ME_HISTORY)) add("history")
+                    if (context.hasPermission(PERM_ME_FAVORITES)) add("favorites")
+                }.joinToString("|")
+                val suffix = if (context.hasPermission(PERM_ME_FAVORITES)) " [folder_id]" else ""
+                add("- `bili me $subs$suffix`")
+            }
         }
+
+        val exampleLines = buildList {
+            if (context.hasPermission(PERM_SEARCH)) {
+                add("""- Search videos: `bili search "Kotlin coroutines" --limit 5`""")
+            }
+            if (context.hasPermission(PERM_POPULAR)) {
+                add("- Popular feed: `bili popular --limit 10`")
+            }
+            if (context.hasPermission(PERM_VIDEO_INFO) || context.hasPermission(PERM_VIDEO_SUBTITLE)) {
+                val videoExamples = buildList {
+                    if (context.hasPermission(PERM_VIDEO_INFO)) add("`bili video info BV1xx411c7mD`")
+                    if (context.hasPermission(PERM_VIDEO_SUBTITLE)) add("`bili video subtitle BV1xx411c7mD`")
+                }.joinToString(", ")
+                add("- Inspect a video: $videoExamples")
+            }
+            if (context.hasPermission(PERM_USER_INFO) || context.hasPermission(PERM_USER_VIDEOS)) {
+                val userExamples = buildList {
+                    if (context.hasPermission(PERM_USER_INFO)) add("`bili user info <UID>`")
+                    if (context.hasPermission(PERM_USER_VIDEOS)) add("`bili user videos <UID>`")
+                }.joinToString(", ")
+                add("- Inspect a creator: $userExamples")
+            }
+            if (context.hasPermission(PERM_ME_INFO) || context.hasPermission(PERM_ME_HISTORY) || context.hasPermission(PERM_ME_FAVORITES)) {
+                val meExamples = buildList {
+                    if (context.hasPermission(PERM_ME_INFO)) add("`bili me info`")
+                    if (context.hasPermission(PERM_ME_HISTORY)) add("`bili me history`")
+                    if (context.hasPermission(PERM_ME_FAVORITES)) add("`bili me favorites`")
+                }.joinToString(", ")
+                add("- Account records: $meExamples")
+            }
+        }
+
+        return buildString {
+            appendLine("### `bili` — Bilibili Connector")
+            appendLine("**Overview**: Query Bilibili public videos, creators, and personal account records (status: $authStatus; enabled groups: $groups).")
+            if (syntaxLines.isNotEmpty()) {
+                appendLine("**Command syntax**:")
+                syntaxLines.forEach { appendLine(it) }
+            }
+            if (exampleLines.isNotEmpty()) {
+                appendLine("**Common examples**:")
+                exampleLines.forEach { appendLine(it) }
+            }
+        }.trimEnd()
     }
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {

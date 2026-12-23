@@ -4,7 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.LruCache
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -45,7 +46,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.copyPlainText
+import app.rho.ui.components.previewFadeThroughContentTransform
+import app.rho.ui.components.previewIconFadeThroughTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -135,7 +139,6 @@ internal fun LatexBlockCard(
     headerColor: Color,
     bodyColor: Color,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
-    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -209,9 +212,26 @@ internal fun LatexBlockCard(
         else -> "rendering"
     }
 
+    val isDarkSource = modeState == "source"
+    val containerColor by animateColorAsState(
+        targetValue = if (isDarkSource) CODE_BLOCK_DARK_BG else bodyColor,
+        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        label = "latex_container_color",
+    )
+    val toolbarBgColor by animateColorAsState(
+        targetValue = if (isDarkSource) Color.Transparent else headerColor,
+        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        label = "latex_toolbar_bg_color",
+    )
+    val toolbarTint by animateColorAsState(
+        targetValue = if (isDarkSource) CODE_BLOCK_DARK_MUTED else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        label = "latex_toolbar_tint",
+    )
+
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = bodyColor,
+        color = containerColor,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
@@ -219,7 +239,7 @@ internal fun LatexBlockCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 36.dp)
-                    .background(headerColor)
+                    .background(toolbarBgColor)
                     .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -236,22 +256,28 @@ internal fun LatexBlockCard(
                         }
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = toolbarTint,
                 )
                 if (isStreaming) {
-                    CodeStreamingBadge(lineCount = lineCount)
+                    CodeStreamingBadge(lineCount = lineCount, tint = toolbarTint)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { showSource = !showSource },
                             modifier = Modifier.size(32.dp),
                         ) {
-                            Icon(
-                                imageVector = if (showSource) Icons.Outlined.Functions else Icons.Outlined.Code,
-                                contentDescription = if (showSource) "返回公式预览" else "查看源码",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            AnimatedContent(
+                                targetState = showSource,
+                                transitionSpec = { previewIconFadeThroughTransform() },
+                                label = "latex_toggle_icon",
+                            ) { inSource ->
+                                Icon(
+                                    imageVector = if (inSource) Icons.Outlined.Functions else Icons.Outlined.Code,
+                                    contentDescription = if (inSource) "返回公式预览" else "查看源码",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = toolbarTint,
+                                )
+                            }
                         }
                         if (onOpenCodeViewer != null) {
                             IconButton(
@@ -262,7 +288,7 @@ internal fun LatexBlockCard(
                                     imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                                     contentDescription = "在新页面打开",
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = toolbarTint,
                                 )
                             }
                         }
@@ -273,21 +299,31 @@ internal fun LatexBlockCard(
                             },
                             modifier = Modifier.size(32.dp),
                         ) {
-                            Icon(
-                                imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = "复制公式源码",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            AnimatedContent(
+                                targetState = copied,
+                                transitionSpec = { previewIconFadeThroughTransform() },
+                                label = "latex_copy_icon",
+                            ) { isCopied ->
+                                Icon(
+                                    imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                    contentDescription = "复制公式源码",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = toolbarTint,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Crossfade(targetState = modeState, label = "latex_block_state") { state ->
+            AnimatedContent(
+                targetState = modeState,
+                transitionSpec = { previewFadeThroughContentTransform() },
+                label = "latex_block_state",
+            ) { state ->
                 when (state) {
                     "preview" -> {
-                        val img = renderedImage ?: return@Crossfade
+                        val img = renderedImage ?: return@AnimatedContent
                         val bmpWidthDp = with(density) { img.widthPx.toDp() }
                         val bmpHeightDp = with(density) { img.heightPx.toDp() }
                         Box(
@@ -357,8 +393,10 @@ internal fun LatexBlockCard(
                         ScrollableCodeBody(
                             code = code,
                             language = "latex",
-                            isDark = isDark,
+                            isDark = true,
                             isStreaming = isStreaming,
+                            fadeColor = CODE_BLOCK_DARK_BG,
+                            topPadding = 4.dp,
                         )
                     }
                 }

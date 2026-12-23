@@ -63,6 +63,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
@@ -72,7 +75,8 @@ import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
-import app.rho.ui.components.rememberCodeDownloader
+import app.rho.ui.components.widget.LocalWidgetWebViewPool
+import app.rho.ui.components.widget.WidgetWebViewPool
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatComposerOverlaySection
 import app.rho.ui.screens.chat.ChatComposerState
@@ -94,6 +98,8 @@ import app.rho.ui.screens.chat.ToolsSheetState
 import app.rho.ui.screens.chat.buildChatListItems
 import app.rho.ui.screens.chat.createTempImageUri
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -169,11 +175,53 @@ fun ChatScreen(
     }
     val currentListState by rememberUpdatedState(listState)
     val currentOnSaveScroll by rememberUpdatedState(actions.onSaveScrollPosition)
-    val downloadCode = rememberCodeDownloader(
-        defaultSaveDirUri = state.defaultSaveDirUri,
-        defaultSaveDirName = state.defaultSaveDirName,
-    ) { _, message ->
-        scope.launch { snackbarHostState.showSnackbar(message) }
+    val appContext = LocalContext.current.applicationContext
+    val widgetWebViewPool = remember(appContext) { WidgetWebViewPool(appContext) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var activityResumed by remember { mutableStateOf(true) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> activityResumed = true
+                Lifecycle.Event.ON_PAUSE -> activityResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(widgetWebViewPool, activityResumed, state.isForeground) {
+        widgetWebViewPool.setForeground(activityResumed && state.isForeground)
+    }
+
+    // Auto-activate visible widgets & animated SVGs once scrolling settles; zero work during scroll.
+    LaunchedEffect(listState, activeConvId, widgetWebViewPool, state.isForeground) {
+        if (!state.isForeground) return@LaunchedEffect
+        snapshotFlow {
+            widgetWebViewPool.candidateVersion
+            if (listState.isScrollInProgress) {
+                null
+            } else {
+                listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                    val key = info.key as? String ?: return@mapNotNull null
+                    if (widgetWebViewPool.isRegisteredCandidate(key)) key else null
+                }
+            }
+        }
+            .distinctUntilChanged()
+            .collectLatest { visibleWidgetKeys ->
+                if (visibleWidgetKeys == null) return@collectLatest
+                delay(80L)
+                widgetWebViewPool.syncVisibleWidgets(visibleWidgetKeys)
+            }
+    }
+
+    DisposableEffect(widgetWebViewPool) {
+        onDispose {
+            widgetWebViewPool.release()
+        }
     }
 
     DisposableEffect(activeConvId) {
@@ -489,6 +537,10 @@ fun ChatScreen(
                                 keyboard?.show()
                             }
                         },
+                        onRetryUserMessage = { msg ->
+                            composerState.clearEditing()
+                            actions.onRetryFromUserMessage(msg.id)
+                        },
                         onSwitchBranch = { targetId ->
                             composerState.clearEditing()
                             actions.onSwitchBranch(targetId)
@@ -496,20 +548,25 @@ fun ChatScreen(
                         onRegenerateMessage = actions.onRegenerateMessage,
                         onRetryCurrentRound = actions.onRetryCurrentRound,
                         onPreviewHtml = actions.onPreviewHtml,
+                        onOpenHtmlCode = actions.onOpenHtmlCode,
+                        onPreviewWidget = actions.onPreviewWidget,
+                        onOpenWidgetCode = actions.onOpenWidgetCode,
                         onOpenCodeViewer = actions.onOpenCodeViewer,
-                        onDownloadCode = downloadCode,
                     )
 
                     ProvideRhoMarkdownEnvironment(
                         isStreaming = isStreaming,
                         onPreviewHtml = actions.onPreviewHtml,
+                        onOpenHtmlCode = actions.onOpenHtmlCode,
                         onOpenCodeViewer = actions.onOpenCodeViewer,
-                        onDownloadCode = downloadCode,
                     ) {
                         ProvideQuoteTextContextMenu(
                             interceptingClipboard = interceptingClipboard,
                         ) {
-                            CompositionLocalProvider(LocalTextToolbar provides quoteToolbar) {
+                            CompositionLocalProvider(
+                                LocalTextToolbar provides quoteToolbar,
+                                LocalWidgetWebViewPool provides widgetWebViewPool,
+                            ) {
                             LazyColumn(
                                 state = listState,
                                 contentPadding = PaddingValues(

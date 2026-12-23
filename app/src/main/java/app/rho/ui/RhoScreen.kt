@@ -17,7 +17,13 @@ sealed interface RhoScreen {
     data class ConnectorDetail(val connectorId: ConnectorId) : RhoScreen
     data class ConnectorLogin(val connectorId: ConnectorId) : RhoScreen
     data object QuickJsSettings : RhoScreen
-    data class HtmlPreview(val html: String, val title: String = "HTML 预览") : RhoScreen
+    data object SystemPromptSettings : RhoScreen
+    data class HtmlPreview(
+        val html: String,
+        val title: String = "HTML 预览",
+        val isWidget: Boolean = false,
+        val startInCode: Boolean = false,
+    ) : RhoScreen
     data class CodeViewer(val code: String, val language: String = "") : RhoScreen
     data object About : RhoScreen
 }

@@ -164,8 +164,8 @@ fun ProvideRhoMarkdownEnvironment(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     isStreaming: Boolean = false,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onOpenHtmlCode: ((html: String, title: String) -> Unit)? = null,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
-    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -260,8 +260,8 @@ fun ProvideRhoMarkdownEnvironment(
         isStreaming,
         openLink,
         onPreviewHtml,
+        onOpenHtmlCode,
         onOpenCodeViewer,
-        onDownloadCode,
     ) {
         markdownComponents(
             codeFence = { model ->
@@ -287,7 +287,6 @@ fun ProvideRhoMarkdownEnvironment(
                                 headerColor = codeHeaderBg,
                                 bodyColor = codeBg,
                                 onOpenCodeViewer = onOpenCodeViewer,
-                                onDownloadCode = onDownloadCode,
                             )
                         }
                     } else {
@@ -301,7 +300,6 @@ fun ProvideRhoMarkdownEnvironment(
                                     headerColor = codeHeaderBg,
                                     bodyColor = codeBg,
                                     onOpenCodeViewer = onOpenCodeViewer,
-                                    onDownloadCode = onDownloadCode,
                                 )
                             } else {
                                 CodeBlockCard(
@@ -311,8 +309,8 @@ fun ProvideRhoMarkdownEnvironment(
                                     headerColor = codeHeaderBg,
                                     bodyColor = codeBg,
                                     onPreviewHtml = onPreviewHtml,
+                                    onOpenHtmlCode = onOpenHtmlCode,
                                     onOpenCodeViewer = onOpenCodeViewer,
-                                    onDownloadCode = onDownloadCode,
                                 )
                             }
                         }
@@ -334,8 +332,8 @@ fun ProvideRhoMarkdownEnvironment(
                             headerColor = codeHeaderBg,
                             bodyColor = codeBg,
                             onPreviewHtml = onPreviewHtml,
+                            onOpenHtmlCode = onOpenHtmlCode,
                             onOpenCodeViewer = onOpenCodeViewer,
-                            onDownloadCode = onDownloadCode,
                         )
                     }
                 }
@@ -511,8 +509,8 @@ fun MarkdownText(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     isStreaming: Boolean = false,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
+    onOpenHtmlCode: ((html: String, title: String) -> Unit)? = null,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
-    onDownloadCode: ((code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit)? = null,
 ) {
     val processed = remember(markdown) { preprocessLatexForMarkdown(markdown) }
     val lastSuccessHolder = remember { LastSuccessHolder() }
@@ -653,8 +651,8 @@ fun MarkdownText(
         isStreaming,
         openLink,
         onPreviewHtml,
+        onOpenHtmlCode,
         onOpenCodeViewer,
-        onDownloadCode,
     ) {
         markdownComponents(
             codeFence = { model ->
@@ -680,7 +678,6 @@ fun MarkdownText(
                                 headerColor = codeHeaderBg,
                                 bodyColor = codeBg,
                                 onOpenCodeViewer = onOpenCodeViewer,
-                                onDownloadCode = onDownloadCode,
                             )
                         }
                     } else {
@@ -694,7 +691,6 @@ fun MarkdownText(
                                     headerColor = codeHeaderBg,
                                     bodyColor = codeBg,
                                     onOpenCodeViewer = onOpenCodeViewer,
-                                    onDownloadCode = onDownloadCode,
                                 )
                             } else {
                                 CodeBlockCard(
@@ -704,8 +700,8 @@ fun MarkdownText(
                                     headerColor = codeHeaderBg,
                                     bodyColor = codeBg,
                                     onPreviewHtml = onPreviewHtml,
+                                    onOpenHtmlCode = onOpenHtmlCode,
                                     onOpenCodeViewer = onOpenCodeViewer,
-                                    onDownloadCode = onDownloadCode,
                                 )
                             }
                         }
@@ -727,8 +723,8 @@ fun MarkdownText(
                             headerColor = codeHeaderBg,
                             bodyColor = codeBg,
                             onPreviewHtml = onPreviewHtml,
+                            onOpenHtmlCode = onOpenHtmlCode,
                             onOpenCodeViewer = onOpenCodeViewer,
-                            onDownloadCode = onDownloadCode,
                         )
                     }
                 }

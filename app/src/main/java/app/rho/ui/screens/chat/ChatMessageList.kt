@@ -45,6 +45,7 @@ import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.LatexBlockCard
 import app.rho.ui.components.markdown.SvgCodeBlockCard
+import app.rho.ui.components.widget.RhoWidgetCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,12 +114,15 @@ internal data class ChatItemRenderCallbacks(
     val onStickyHeaderChange: (groupId: String, state: StickyThinkingHeader?) -> Unit,
     val onCollapseScrollToHeader: (headerTopY: Float) -> Unit,
     val onEditUserMessage: (ChatMessage) -> Unit,
+    val onRetryUserMessage: (ChatMessage) -> Unit = {},
     val onSwitchBranch: (String) -> Unit,
     val onRegenerateMessage: (String) -> Unit,
     val onRetryCurrentRound: (String) -> Unit,
     val onPreviewHtml: (html: String, title: String) -> Unit,
+    val onOpenHtmlCode: (html: String, title: String) -> Unit,
+    val onPreviewWidget: (code: String, title: String) -> Unit,
+    val onOpenWidgetCode: (code: String, title: String) -> Unit,
     val onOpenCodeViewer: ((code: String, language: String) -> Unit)?,
-    val onDownloadCode: (code: String, language: String, onDone: ((Boolean) -> Unit)?) -> Unit,
 )
 
 @Composable
@@ -133,6 +137,7 @@ internal fun ChatListItemContent(
             branchSwitchEnabled = !callbacks.isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
             onClick = { callbacks.onEditUserMessage(item.message) },
+            onRetry = { callbacks.onRetryUserMessage(item.message) },
         )
 
         is ChatListItem.AssistantHeader -> AssistantHeaderRow(
@@ -164,16 +169,27 @@ internal fun ChatListItemContent(
             headerColor = callbacks.codeHeaderBg,
             bodyColor = callbacks.codeBg,
             onOpenCodeViewer = callbacks.onOpenCodeViewer,
-            onDownloadCode = callbacks.onDownloadCode,
         )
 
         is ChatListItem.AssistantSvg -> SvgCodeBlockCard(
             code = item.code,
+            svgKey = item.key,
             isStreaming = item.isStreaming,
             headerColor = callbacks.codeHeaderBg,
             bodyColor = callbacks.codeBg,
             onOpenCodeViewer = callbacks.onOpenCodeViewer,
-            onDownloadCode = callbacks.onDownloadCode,
+        )
+
+        is ChatListItem.AssistantWidget -> RhoWidgetCard(
+            widgetKey = item.key,
+            code = item.code,
+            title = item.title,
+            heightHintDp = item.heightHintDp,
+            isStreaming = item.isStreaming,
+            headerColor = callbacks.codeHeaderBg,
+            bodyColor = callbacks.codeBg,
+            onPreviewFullscreen = callbacks.onPreviewWidget,
+            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
         )
 
         is ChatListItem.AssistantCode -> CodeBlockCard(
@@ -183,8 +199,8 @@ internal fun ChatListItemContent(
             headerColor = callbacks.codeHeaderBg,
             bodyColor = callbacks.codeBg,
             onPreviewHtml = callbacks.onPreviewHtml,
+            onOpenHtmlCode = callbacks.onOpenHtmlCode,
             onOpenCodeViewer = callbacks.onOpenCodeViewer,
-            onDownloadCode = callbacks.onDownloadCode,
         )
 
         is ChatListItem.AssistantStatus -> Text(

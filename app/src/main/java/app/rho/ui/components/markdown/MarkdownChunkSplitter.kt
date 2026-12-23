@@ -1,5 +1,8 @@
 package app.rho.ui.components.markdown
 
+import app.rho.core.protocol.WIDGET_FENCE_LANGUAGE
+import app.rho.core.protocol.parseWidgetFenceMeta
+
 private val REF_LINK_DEF_RE = Regex("""^\s{0,3}\[[^\]\r\n]+\]:\s+\S+.*$""")
 
 internal sealed interface MarkdownRenderChunk {
@@ -11,6 +14,12 @@ internal sealed interface MarkdownRenderChunk {
     ) : MarkdownRenderChunk
     data class SvgBlock(
         val code: String,
+        val isClosed: Boolean,
+    ) : MarkdownRenderChunk
+    data class WidgetBlock(
+        val code: String,
+        val title: String,
+        val heightHintDp: Int?,
         val isClosed: Boolean,
     ) : MarkdownRenderChunk
     data class CodeBlock(
@@ -91,7 +100,7 @@ internal fun splitMarkdownIntoRenderChunks(
                     i++
                 }
                 val code = codeLines.joinToString("\n")
-                chunks.add(classifyCodeFenceChunk(rawLang, langLower, code, isClosed))
+                chunks.add(classifyCodeFenceChunk(info, rawLang, langLower, code, isClosed))
                 continue
             }
         }
@@ -196,11 +205,22 @@ internal fun splitMarkdownIntoRenderChunks(
 }
 
 private fun classifyCodeFenceChunk(
+    info: String,
     rawLang: String,
     langLower: String,
     code: String,
     isClosed: Boolean,
 ): MarkdownRenderChunk = when {
+    langLower == WIDGET_FENCE_LANGUAGE -> {
+        val meta = parseWidgetFenceMeta(info)
+        MarkdownRenderChunk.WidgetBlock(
+            code = code,
+            title = meta.title,
+            heightHintDp = meta.heightHintDp,
+            isClosed = isClosed,
+        )
+    }
+
     langLower == MATH_FENCE_LANGUAGE ||
         langLower == "latex" ||
         langLower == "tex" ||

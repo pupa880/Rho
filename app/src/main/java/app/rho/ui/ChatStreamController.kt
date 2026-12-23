@@ -211,6 +211,7 @@ internal class ChatStreamController(
                             enabledTools = enabledTools,
                             activeProvider = activeWeb,
                             quickJsConfig = repository.settings.value.quickJsConfig,
+                            enabledConnectors = enabledConnectors,
                         )
                     )
                     if (enabledConnectors.isNotEmpty()) {
@@ -220,26 +221,12 @@ internal class ChatStreamController(
             } else {
                 emptyList()
             }
-            val connectorPrompt = if (enabledConnectors.isNotEmpty()) {
-                repository.buildConnectorSystemPrompt(enabledConnectors)
-            } else {
-                ""
-            }
-            val quickJsPrompt = if (modelSupportsTools) {
-                repository.buildQuickJsSystemPrompt(
-                    enabledTools = enabledTools,
-                    enabledConnectors = enabledConnectors,
-                )
-            } else {
-                ""
-            }
-            val effectiveSystemPrompt = listOf(
-                requestConv.systemPrompt.trim(),
-                connectorPrompt.trim(),
-                quickJsPrompt.trim(),
+            val effectiveSystemPrompt = repository.composeEffectiveSystemPrompt(
+                conversationSystemPrompt = requestConv.systemPrompt,
+                enabledTools = enabledTools,
+                enabledConnectors = enabledConnectors,
+                includeToolsPrompts = modelSupportsTools,
             )
-                .filter { it.isNotEmpty() }
-                .joinToString("\n\n")
             val toolExchanges = initialToolExchanges.toMutableList()
             var roundPrevResponseId: String? = null
             var forceStatelessRound = forceInitialStateless

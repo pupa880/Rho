@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.rho.core.data.ModelTestResult
+import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
@@ -162,10 +163,21 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.updateSettings { it.copy(themeMode = mode) }
     }
 
-    fun setDefaultSaveDir(uri: String?, displayName: String?) {
-        repository.updateSettings {
-            it.copy(defaultSaveDirUri = uri, defaultSaveDirName = displayName)
-        }
+    fun setWidgetVisualizationEnabled(enabled: Boolean) {
+        repository.updateSettings { it.copy(widgetVisualizationEnabled = enabled) }
+    }
+
+    fun setSystemPrompt(prompt: String) {
+        repository.updateSettings { it.copy(systemPrompt = prompt) }
+    }
+
+    fun systemPromptPreviewSections(): List<InjectedSystemPromptSection> {
+        val current = repository.settings.value
+        return repository.buildInjectedSystemPromptSections(
+            enabledTools = current.defaultEnabledTools,
+            enabledConnectors = current.defaultEnabledConnectors,
+            includeToolsPrompts = true,
+        )
     }
 
     fun quoteTextFromViewer(text: String) {
@@ -486,11 +498,28 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun retryFromUserMessage(userMessageId: String) {
+        val conv = activeConversation.value ?: return
+        val userMsg = conv.nodes[userMessageId] ?: return
+        if (userMsg.role != MessageRole.USER) return
+        editAndResendMessage(
+            messageId = userMsg.id,
+            blocks = userMsg.blocks,
+            attachments = userMsg.attachments,
+        )
+    }
+
     fun regenerateAssistantMessage(assistantMessageId: String) {
         val conv = activeConversation.value ?: return
         val target = conv.nodes[assistantMessageId] ?: return
-        val replyParentId = target.parentId
+        launchReplyFromParent(conv, replyParentId = target.parentId)
+    }
 
+    private fun launchReplyFromParent(
+        conv: Conversation,
+        replyParentId: String?,
+        scrollToUserMsgId: String? = null,
+    ) {
         val pair = selectedProviderAndModel()
         if (pair == null) {
             _statusBanner.value = "请先配置提供商和模型"
@@ -507,6 +536,9 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         )
         savedScrollPositions.remove(preparedConv.id)
         _pendingJumpToLastUserTurn.value = false
+        if (scrollToUserMsgId != null) {
+            _scrollToUserMessageId.value = scrollToUserMsgId
+        }
         streamController.launchStream(
             requestConv = preparedConv,
             requestMessages = requestMessages,

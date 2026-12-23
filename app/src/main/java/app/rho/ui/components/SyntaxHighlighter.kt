@@ -27,7 +27,7 @@ object SyntaxHighlighter {
     private val PLAIN_OR_UNSUPPORTED_LANGS = setOf(
         "text", "txt", "plain", "plaintext", "log", "csv", "tsv",
         "latex", "tex", "math", "markdown", "md",
-        "xml", "html", "svg", "xhtml", "json", "jsonc", "yaml", "yml", "sql", "css", "toml", "ini",
+        "xml", "html", "svg", "xhtml", "rho-widget", "json", "jsonc", "yaml", "yml", "sql", "css", "toml", "ini",
     )
 
     fun getCached(code: String, language: String, isDark: Boolean): AnnotatedString? {

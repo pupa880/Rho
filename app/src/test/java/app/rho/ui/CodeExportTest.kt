@@ -1,11 +1,7 @@
 package app.rho.ui
 
-import app.rho.ui.components.buildCodeFileName
 import app.rho.ui.components.extractHtmlTitle
-import app.rho.ui.components.fileExtensionForLanguage
-import app.rho.ui.components.formatSaveDirLabel
 import app.rho.ui.components.isHtmlCodeBlock
-import app.rho.ui.components.mimeTypeForExtension
 import app.rho.ui.components.prepareHtmlForPreview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,27 +46,5 @@ class CodeExportTest {
         assertTrue(wrapped.contains("<!DOCTYPE html>"))
         assertTrue(wrapped.contains("name=\"viewport\""))
         assertTrue(wrapped.contains(snippet))
-    }
-
-    @Test
-    fun mapsExtensionsMimeTypesAndFileNames() {
-        assertEquals("html", fileExtensionForLanguage("HTML"))
-        assertEquals("kt", fileExtensionForLanguage("kotlin"))
-        assertEquals("py", fileExtensionForLanguage("python"))
-        assertEquals("svg", fileExtensionForLanguage("svg"))
-        assertEquals("txt", fileExtensionForLanguage(""))
-        assertEquals("js", fileExtensionForLanguage("javascript file.js"))
-
-        assertEquals("text/html", mimeTypeForExtension("html"))
-        assertEquals("image/svg+xml", mimeTypeForExtension("svg"))
-        assertEquals("application/json", mimeTypeForExtension("json"))
-        assertEquals("text/plain", mimeTypeForExtension("kt"))
-
-        val fileName = buildCodeFileName("html", timestampMillis = 1700000000000L)
-        assertTrue(fileName.startsWith("rho_") && fileName.endsWith(".html"))
-
-        assertEquals("下载", formatSaveDirLabel(null))
-        assertEquals("下载", formatSaveDirLabel("   "))
-        assertEquals("MyCode", formatSaveDirLabel(" MyCode "))
     }
 }

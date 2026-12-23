@@ -1,0 +1,669 @@
+package app.rho.ui.components.widget
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
+import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
+import app.rho.ui.components.copyPlainText
+import app.rho.ui.components.previewFadeThroughEnter
+import app.rho.ui.components.previewFadeThroughExit
+import app.rho.ui.components.previewIconFadeThroughTransform
+import app.rho.ui.components.previewToolbarActionEnter
+import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.components.markdown.CODE_BLOCK_DARK_BG
+import app.rho.ui.components.markdown.CODE_BLOCK_DARK_MUTED
+import app.rho.ui.components.markdown.CodeStreamingBadge
+import app.rho.ui.components.markdown.ScrollableCodeBody
+import kotlinx.coroutines.delay
+
+private const val DEFAULT_WIDGET_HEIGHT_DP = 240
+private const val MIN_WIDGET_HEIGHT_DP = 110
+private const val MAX_WIDGET_HEIGHT_DP = 960
+
+private class BoundWebViewHolder {
+    var webView: WidgetTouchWebView? = null
+    var slotId: Int = -1
+    var bindGeneration: Int = 0
+}
+
+@Composable
+internal fun RhoWidgetCard(
+    widgetKey: String,
+    code: String,
+    title: String = "",
+    heightHintDp: Int? = null,
+    isStreaming: Boolean = false,
+    headerColor: Color,
+    bodyColor: Color,
+    onPreviewFullscreen: ((code: String, title: String) -> Unit)? = null,
+    onOpenCodeFullscreen: ((code: String, title: String) -> Unit)? = null,
+) {
+    val pool = LocalWidgetWebViewPool.current
+    val clipboard = LocalClipboard.current
+    val chatSurface = MaterialTheme.colorScheme.surface
+    val themeTokens = rememberWidgetThemeTokens(bgOverride = chatSurface)
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val snapshotKey = remember(code, themeTokens.isDark, screenWidthDp) {
+        buildWidgetSnapshotKey(code = code, isDark = themeTokens.isDark, widthDp = screenWidthDp)
+    }
+    val displayTitle = remember(code, title) { extractWidgetTitle(code, fenceTitle = title) }
+    val lineCount = remember(code, isStreaming) { if (isStreaming) countLines(code) else 0 }
+
+    var copied by remember { mutableStateOf(false) }
+    var showSource by remember { mutableStateOf(false) }
+    var wasStreaming by remember { mutableStateOf(isStreaming) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var scriptError by remember(code, reloadNonce) { mutableStateOf<String?>(null) }
+    var diskSnapshot by remember(snapshotKey) { mutableStateOf<CachedWidgetSnapshot?>(null) }
+    var diskLookupDone by remember(snapshotKey) { mutableStateOf(false) }
+    var contentHeightDp by remember(widgetKey, heightHintDp) {
+        mutableIntStateOf((heightHintDp ?: DEFAULT_WIDGET_HEIGHT_DP).coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP))
+    }
+
+    val isActive by remember(pool, widgetKey) {
+        derivedStateOf { pool == null || pool.isWidgetActive(widgetKey) }
+    }
+    val snapshot = remember(pool?.snapshotVersion, snapshotKey, diskSnapshot) {
+        pool?.getSnapshot(snapshotKey) ?: diskSnapshot
+    }
+
+    LaunchedEffect(snapshot) {
+        val snap = snapshot ?: return@LaunchedEffect
+        val clamped = snap.contentHeightDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
+        if (clamped != contentHeightDp && !isActive) {
+            contentHeightDp = clamped
+        }
+    }
+
+    // Register as an auto-activatable viewport candidate whenever interactive preview is shown.
+    DisposableEffect(pool, widgetKey, isStreaming, showSource) {
+        if (pool != null && !isStreaming && !showSource) {
+            pool.registerCandidate(widgetKey, keepLive = true)
+        }
+        onDispose {
+            pool?.unregisterCandidate(widgetKey)
+        }
+    }
+
+    // Load persisted WebP snapshot off the main thread for instant zero-jank scroll placeholders;
+    // immediately activate when a widget finishes streaming.
+    LaunchedEffect(isStreaming, widgetKey, snapshotKey) {
+        val finishedNow = wasStreaming && !isStreaming
+        wasStreaming = isStreaming
+        if (isStreaming || pool == null) return@LaunchedEffect
+
+        if (finishedNow && !showSource) {
+            pool.requestActivate(widgetKey)
+            return@LaunchedEffect
+        }
+
+        val cached = pool.loadDiskSnapshotIfMissing(snapshotKey)
+        if (cached != null && diskSnapshot == null) {
+            diskSnapshot = cached
+        }
+        diskLookupDone = true
+    }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    val modeState = when {
+        isStreaming -> "streaming"
+        showSource -> "source"
+        isActive -> "live"
+        snapshot != null -> "snapshot"
+        else -> "idle"
+    }
+
+    val isNativeFlow = modeState == "live" || modeState == "snapshot" || modeState == "idle"
+    val isDarkSource = modeState == "source"
+    val targetOuterContainerColor = when {
+        isNativeFlow -> Color.Transparent
+        isDarkSource -> CODE_BLOCK_DARK_BG
+        else -> bodyColor
+    }
+    val targetToolbarBgColor = if (isNativeFlow || isDarkSource) Color.Transparent else headerColor
+    val targetToolbarIconTint = when {
+        isDarkSource -> CODE_BLOCK_DARK_MUTED
+        isNativeFlow -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val outerContainerColor by animateColorAsState(
+        targetValue = targetOuterContainerColor,
+        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        label = "widget_container_color",
+    )
+    val toolbarBgColor by animateColorAsState(
+        targetValue = targetToolbarBgColor,
+        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        label = "widget_toolbar_bg_color",
+    )
+    val toolbarIconTint by animateColorAsState(
+        targetValue = targetToolbarIconTint,
+        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        label = "widget_toolbar_tint",
+    )
+
+    // Keep the captured preview snapshot briefly underneath while source overlay fades in,
+    // avoiding a blank flash after detaching the live WebView.
+    var keepSnapshotUnderlay by remember(widgetKey) { mutableStateOf(false) }
+    LaunchedEffect(showSource) {
+        if (showSource) {
+            keepSnapshotUnderlay = true
+            delay(PREVIEW_UNDERLAY_HOLD_MS)
+            keepSnapshotUnderlay = false
+        } else {
+            keepSnapshotUnderlay = false
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = outerContainerColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (isNativeFlow) 28.dp else 36.dp)
+                    .background(toolbarBgColor)
+                    .padding(
+                        start = if (isNativeFlow) 2.dp else 12.dp,
+                        end = if (isNativeFlow) 0.dp else 4.dp,
+                        top = if (isNativeFlow) 0.dp else 2.dp,
+                        bottom = if (isNativeFlow) 2.dp else 2.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Widgets,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = toolbarIconTint,
+                    )
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = toolbarIconTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (isStreaming) {
+                    CodeStreamingBadge(lineCount = lineCount)
+                } else {
+                    val btnSize = if (isNativeFlow) 28.dp else 32.dp
+                    val iconSize = if (isNativeFlow) 15.dp else 16.dp
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AnimatedVisibility(
+                            visible = isActive && !showSource,
+                            enter = previewToolbarActionEnter(),
+                            exit = previewToolbarActionExit(),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    pool?.clearState(widgetKey)
+                                    pool?.invalidateSnapshot(snapshotKey)
+                                    diskSnapshot = null
+                                    reloadNonce++
+                                },
+                                modifier = Modifier.size(btnSize),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "重新加载",
+                                    modifier = Modifier.size(iconSize),
+                                    tint = toolbarIconTint,
+                                )
+                            }
+                        }
+                        if (onPreviewFullscreen != null) {
+                            IconButton(
+                                onClick = {
+                                    if (showSource && onOpenCodeFullscreen != null) {
+                                        onOpenCodeFullscreen(code, displayTitle)
+                                    } else {
+                                        onPreviewFullscreen(code, displayTitle)
+                                    }
+                                },
+                                modifier = Modifier.size(btnSize),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Fullscreen,
+                                    contentDescription = if (showSource) "全屏查看源码" else "全屏交互",
+                                    modifier = Modifier.size(iconSize + 1.dp),
+                                    tint = toolbarIconTint,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (!showSource) {
+                                    pool?.captureCurrentSnapshot(widgetKey, snapshotKey)
+                                }
+                                showSource = !showSource
+                            },
+                            modifier = Modifier.size(btnSize),
+                        ) {
+                            AnimatedContent(
+                                targetState = showSource,
+                                transitionSpec = { previewIconFadeThroughTransform() },
+                                label = "widget_toggle_icon",
+                            ) { inSource ->
+                                Icon(
+                                    imageVector = if (inSource) Icons.Outlined.Widgets else Icons.Outlined.Code,
+                                    contentDescription = if (inSource) "返回视图" else "查看源码",
+                                    modifier = Modifier.size(iconSize),
+                                    tint = toolbarIconTint,
+                                )
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = showSource,
+                            enter = previewToolbarActionEnter(),
+                            exit = previewToolbarActionExit(),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    clipboard.copyPlainText(code)
+                                    copied = true
+                                },
+                                modifier = Modifier.size(btnSize),
+                            ) {
+                                AnimatedContent(
+                                    targetState = copied,
+                                    transitionSpec = { previewIconFadeThroughTransform() },
+                                    label = "widget_copy_icon",
+                                ) { isCopied ->
+                                    Icon(
+                                        imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                        contentDescription = "复制源码",
+                                        modifier = Modifier.size(iconSize),
+                                        tint = toolbarIconTint,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Keep AndroidView out of Crossfade/AnimatedContent to avoid Compose "LayoutNode should be attached"
+            // crashes when detaching a WebView mid-transition; fade-through the source overlay smoothly instead.
+            Box(modifier = Modifier.fillMaxWidth()) {
+                when {
+                    isStreaming -> WidgetPlaceholderBox(
+                        heightDp = (heightHintDp ?: 168).coerceIn(132, 320),
+                        label = "正在生成交互演示…",
+                        loading = true,
+                    )
+
+                    !showSource && isActive && pool != null -> LiveWidgetWebViewHost(
+                        widgetKey = widgetKey,
+                        snapshotKey = snapshotKey,
+                        code = code,
+                        reloadNonce = reloadNonce,
+                        themeTokens = themeTokens,
+                        bodyColor = chatSurface,
+                        heightDp = contentHeightDp,
+                        fallbackSnapshot = snapshot,
+                        pool = pool,
+                        onHeightDpChanged = { nextDp ->
+                            val clamped = nextDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
+                            if (clamped != contentHeightDp) {
+                                contentHeightDp = clamped
+                            }
+                        },
+                        onScriptError = { err -> scriptError = err },
+                    )
+
+                    !showSource && snapshot != null -> {
+                        val snap = snapshot
+                        val snapHeight = snap.contentHeightDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(snapHeight.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { pool?.requestActivate(widgetKey) },
+                        ) {
+                            Image(
+                                bitmap = snap.imageBitmap,
+                                contentDescription = displayTitle,
+                                contentScale = ContentScale.FillWidth,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    !showSource -> {
+                        val idleHeight = (heightHintDp ?: 156).coerceIn(120, 260)
+                        WidgetPlaceholderBox(
+                            heightDp = idleHeight,
+                            label = if (diskLookupDone) "正在准备视图…" else "正在读取缓存…",
+                            loading = true,
+                            onClick = { pool?.requestActivate(widgetKey) },
+                        )
+                    }
+
+                    keepSnapshotUnderlay && snapshot != null -> {
+                        Image(
+                            bitmap = snapshot.imageBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillWidth,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isStreaming && showSource,
+                    enter = previewFadeThroughEnter(),
+                    exit = previewFadeThroughExit(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CODE_BLOCK_DARK_BG),
+                    ) {
+                        ScrollableCodeBody(
+                            code = code,
+                            language = "rho-widget",
+                            isDark = true,
+                            isStreaming = false,
+                            fadeColor = CODE_BLOCK_DARK_BG,
+                            topPadding = 4.dp,
+                        )
+                    }
+                }
+            }
+
+            if (!isStreaming && !showSource && scriptError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "脚本异常：${scriptError.orEmpty()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        pool?.invalidateSnapshot(snapshotKey)
+                        diskSnapshot = null
+                        reloadNonce++
+                    }) {
+                        Text("重试", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LiveWidgetWebViewHost(
+    widgetKey: String,
+    snapshotKey: String,
+    code: String,
+    reloadNonce: Int,
+    themeTokens: WidgetThemeTokens,
+    bodyColor: Color,
+    heightDp: Int,
+    fallbackSnapshot: CachedWidgetSnapshot?,
+    pool: WidgetWebViewPool,
+    onHeightDpChanged: (Int) -> Unit,
+    onScriptError: (String) -> Unit,
+) {
+    val preparedHtml = remember(code, reloadNonce) {
+        val initialState = if (reloadNonce == 0) pool.getState(widgetKey) else null
+        prepareWidgetHtml(
+            rawContent = code,
+            theme = themeTokens,
+            isInline = true,
+            initialStateJson = initialState,
+        )
+    }
+    val loadKey = "$reloadNonce|${code.hashCode()}"
+    val surfaceArgb = bodyColor.toArgb()
+    val currentOnHeightDpChanged by rememberUpdatedState(onHeightDpChanged)
+    val currentOnScriptError by rememberUpdatedState(onScriptError)
+    val currentWidgetKey by rememberUpdatedState(widgetKey)
+    val holder = remember(widgetKey) { BoundWebViewHolder() }
+    var pageReady by remember(widgetKey) { mutableStateOf(false) }
+
+    val callbacks = remember(widgetKey, pool) {
+        object : WidgetWebViewCallbacks {
+            override fun onHeightCssPx(heightCssPx: Int) {
+                currentOnHeightDpChanged(heightCssPx)
+            }
+
+            override fun onScriptError(message: String) {
+                currentOnScriptError(message)
+            }
+
+            override fun onStateJson(stateJson: String) {
+                pool.saveState(currentWidgetKey, stateJson)
+            }
+
+            override fun onPageReady() {
+                pageReady = true
+            }
+
+            override fun onSnapshotCaptured() = Unit
+        }
+    }
+
+    // Apply live theme changes in-place without reloading the WebView (including after warm re-attach).
+    LaunchedEffect(themeTokens, pageReady) {
+        if (!pageReady) return@LaunchedEffect
+        val wv = holder.webView ?: return@LaunchedEffect
+        wv.setBackgroundColor(surfaceArgb)
+        wv.evaluateJavascript(buildThemeUpdateScript(themeTokens), null)
+    }
+
+    DisposableEffect(widgetKey) {
+        onDispose {
+            holder.webView?.let { wv ->
+                pool.detachWebView(holder.slotId, holder.bindGeneration, widgetKey, wv)
+            }
+            holder.webView = null
+            holder.slotId = -1
+            holder.bindGeneration = 0
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp),
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val acquired = pool.acquireWebView(
+                    context = ctx,
+                    widgetKey = widgetKey,
+                    snapshotKey = snapshotKey,
+                    heightDp = heightDp,
+                    surfaceArgb = surfaceArgb,
+                    preparedHtml = preparedHtml,
+                    loadKey = loadKey,
+                    callbacks = callbacks,
+                )
+                holder.webView = acquired.webView
+                holder.slotId = acquired.slotId
+                holder.bindGeneration = acquired.bindGeneration
+                if (acquired.alreadyLoaded) {
+                    pageReady = true
+                }
+                acquired.webView
+            },
+            update = { _ ->
+                pool.updateBoundState(
+                    slotId = holder.slotId,
+                    bindGeneration = holder.bindGeneration,
+                    snapshotKey = snapshotKey,
+                    heightDp = heightDp,
+                    surfaceArgb = surfaceArgb,
+                    loadKey = loadKey,
+                    widgetKey = widgetKey,
+                    preparedHtml = preparedHtml,
+                    callbacks = callbacks,
+                    onReloadStarted = { pageReady = false },
+                )
+            },
+            onRelease = { wv ->
+                pool.detachWebView(holder.slotId, holder.bindGeneration, widgetKey, wv)
+                if (holder.webView === wv) {
+                    holder.webView = null
+                    holder.slotId = -1
+                    holder.bindGeneration = 0
+                }
+            },
+        )
+
+        if (!pageReady) {
+            if (reloadNonce == 0 && fallbackSnapshot != null) {
+                Image(
+                    bitmap = fallbackSnapshot.imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(bodyColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetPlaceholderBox(
+    heightDp: Int,
+    label: String,
+    loading: Boolean,
+    onClick: (() -> Unit)? = null,
+) {
+    val clickableModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .then(clickableModifier)
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun countLines(text: String): Int {
+    if (text.isEmpty()) return 0
+    var count = 1
+    for (ch in text) {
+        if (ch == '\n') count++
+    }
+    return count
+}

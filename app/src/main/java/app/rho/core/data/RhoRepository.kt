@@ -43,6 +43,7 @@ import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.WebToolClient
+import app.rho.core.protocol.buildWidgetSystemPromptSection
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,6 +71,14 @@ data class ExecutedToolResult(
     val protocolResult: ToolCallExecutionResult,
     val isError: Boolean,
     val displayResult: String,
+)
+
+data class InjectedSystemPromptSection(
+    val id: String,
+    val title: String,
+    val sourceHint: String,
+    val enabled: Boolean,
+    val content: String,
 )
 
 data class StreamReplyOptions(
@@ -324,6 +333,84 @@ class RhoRepository(
             contextFor = ::connectorContextFor,
         )
 
+    /**
+     * Returns the fixed read-only host-injected system prompt sections in injection order,
+     * shared by both request assembly and the Settings read-only preview.
+     */
+    fun buildInjectedSystemPromptSections(
+        enabledTools: Set<BuiltInToolId>,
+        enabledConnectors: Set<ConnectorId>,
+        includeToolsPrompts: Boolean = true,
+    ): List<InjectedSystemPromptSection> {
+        val connectorsEnabled = includeToolsPrompts && enabledConnectors.isNotEmpty()
+        val previewConnectors = if (connectorsEnabled) enabledConnectors else ConnectorId.entries.toSet()
+        val connectorContent = buildConnectorSystemPrompt(previewConnectors).trim()
+
+        val quickJsEnabled = includeToolsPrompts && BuiltInToolId.RUN_JS in enabledTools
+        val activeWeb = activeWebProvider()
+        val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
+            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsSearch
+        val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
+            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsFetch
+        val quickJsContent = QuickJsRunner.buildSystemPromptSection(
+            config = _settings.value.quickJsConfig,
+            enabledConnectors = enabledConnectors,
+            webSearchEnabled = webSearchEnabled,
+            webFetchEnabled = webFetchEnabled,
+        ).trim()
+
+        val widgetEnabled = _settings.value.widgetVisualizationEnabled
+        val widgetContent = buildWidgetSystemPromptSection().trim()
+
+        val connectorNames = previewConnectors
+            .sortedBy { it.ordinal }
+            .joinToString("、") { it.label }
+        return listOf(
+            InjectedSystemPromptSection(
+                id = "connectors",
+                title = if (connectorsEnabled) "连接器（$connectorNames）" else "连接器",
+                sourceHint = "如需移除，请在工具开关中关闭对应连接器",
+                enabled = connectorsEnabled && connectorContent.isNotEmpty(),
+                content = connectorContent,
+            ),
+            InjectedSystemPromptSection(
+                id = "quickjs",
+                title = "脚本执行（QuickJS）",
+                sourceHint = "如需移除，请在工具开关中关闭「脚本执行」",
+                enabled = quickJsEnabled && quickJsContent.isNotEmpty(),
+                content = quickJsContent,
+            ),
+            InjectedSystemPromptSection(
+                id = "widget",
+                title = "交互可视化（rho-widget）",
+                sourceHint = "如需移除，请关闭「设置 → 交互可视化」",
+                enabled = widgetEnabled && widgetContent.isNotEmpty(),
+                content = widgetContent,
+            ),
+        )
+    }
+
+    /** Composes the final system prompt with fixed host sections appended after the user prompt. */
+    fun composeEffectiveSystemPrompt(
+        conversationSystemPrompt: String,
+        enabledTools: Set<BuiltInToolId>,
+        enabledConnectors: Set<ConnectorId>,
+        includeToolsPrompts: Boolean = true,
+    ): String {
+        val userPrompt = conversationSystemPrompt.trim()
+            .ifEmpty { _settings.value.systemPrompt.trim() }
+        val injected = buildInjectedSystemPromptSections(
+            enabledTools = enabledTools,
+            enabledConnectors = enabledConnectors,
+            includeToolsPrompts = includeToolsPrompts,
+        )
+            .filter { it.enabled && it.content.isNotEmpty() }
+            .map { it.content }
+        return (listOf(userPrompt) + injected)
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
+    }
+
     fun toggleConnectorPermission(id: ConnectorId, permissionId: String) {
         val available = permissionsForConnector(id)
         updateConnectorConfig(id) { current ->
@@ -508,11 +595,7 @@ class RhoRepository(
                 cfg.copy(isLoggedIn = false, accountLabel = null)
             },
             conversations = _conversations.value.filter { !it.isEmpty },
-            settings = _settings.value.copy(
-                // SAF tree URIs are device- and permission-grant-specific; omit from portable export.
-                defaultSaveDirUri = null,
-                defaultSaveDirName = null,
-            ),
+            settings = _settings.value,
         )
         return JsonStore.PrettyJson.encodeToString(RhoBackupData.serializer(), snapshot)
     }
@@ -588,8 +671,6 @@ class RhoRepository(
             ?: if (mode == BackupImportMode.MERGE) localSettings.activeWebProviderId?.takeIf { it in validWebIds } else null
         val nextSettings = rawSettings.copy(
             onboardingCompleted = localSettings.onboardingCompleted || rawSettings.onboardingCompleted || nextProviders.isNotEmpty(),
-            defaultSaveDirUri = localSettings.defaultSaveDirUri,
-            defaultSaveDirName = localSettings.defaultSaveDirName,
             activeWebProviderId = resolvedActiveWebId,
             quickJsConfig = rawSettings.quickJsConfig.normalized(),
         )

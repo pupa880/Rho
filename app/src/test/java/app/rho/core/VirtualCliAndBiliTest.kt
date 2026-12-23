@@ -12,6 +12,7 @@ import app.rho.core.protocol.CliErrorCode
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.ParsedCliArgs
 import app.rho.core.protocol.VirtualCliRouter
+import app.rho.core.protocol.VirtualCliToolDefinition
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -114,9 +115,16 @@ class VirtualCliAndBiliTest {
 
         val prompt = router.buildSystemPromptSection(setOf(ConnectorId.BILIBILI)) { ctx }
         assertTrue(prompt.contains("run_command"))
+        assertTrue(prompt.contains("**Overview**"))
+        assertTrue(prompt.contains("**Command syntax**"))
+        assertTrue(prompt.contains("**Common examples**"))
         assertTrue(prompt.contains("bili search"))
         assertTrue(prompt.contains("bili me"))
         assertFalse(prompt.contains("bili user"))
+        assertFalse(prompt.contains("-h"))
+        assertFalse(VirtualCliToolDefinition.RUN_COMMAND.description.contains("bili"))
+        assertFalse(VirtualCliToolDefinition.RUN_COMMAND.parametersJson.contains("bili"))
+        assertFalse(VirtualCliToolDefinition.RUN_COMMAND.description.contains("-h"))
         assertEquals("", router.buildSystemPromptSection(emptySet()) { ctx })
     }
 }

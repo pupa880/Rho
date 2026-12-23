@@ -348,10 +348,10 @@ data class AppSettings(
     val lastProviderId: String? = null,
     val lastModelId: String? = null,
     val registryUpdatedAt: Long = 0L,
-    /** Optional SAF tree URI string for saving exported code files; null uses system Downloads. */
-    val defaultSaveDirUri: String? = null,
-    /** Human-readable label for [defaultSaveDirUri] shown in dialogs and settings. */
-    val defaultSaveDirName: String? = null,
+    /** User-defined global system prompt prepended before host-injected sections. */
+    val systemPrompt: String = "",
+    /** Whether the LLM is instructed to output inline interactive `rho-widget` blocks. */
+    val widgetVisualizationEnabled: Boolean = true,
     /** Globally single-selected web search/fetch provider ID. */
     val activeWebProviderId: String? = null,
     /** Default enabled tools inherited by new conversations. */
