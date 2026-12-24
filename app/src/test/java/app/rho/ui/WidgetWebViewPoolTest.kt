@@ -3,10 +3,31 @@ package app.rho.ui
 import app.rho.ui.components.widget.WidgetWebViewPool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetWebViewPoolTest {
+    @Test
+    fun restoredHeightBelongsOnlyToTheLoadedWidgetAndItsCurrentLayout() {
+        val pool = WidgetWebViewPool(maxSlots = 1)
+        pool.registerCandidate("one")
+        pool.registerCandidate("two")
+        pool.syncVisibleWidgets(listOf("one"))
+        val slot = pool.slots.single()
+        slot.snapshotKey = "portrait"
+        slot.heightDp = 542
+        assertNull(pool.restoredHeightDp("one", "portrait"))
+        slot.pageLoadedOnce = true
+        pool.syncVisibleWidgets(emptyList())
+        assertEquals(542, pool.restoredHeightDp("one", "portrait"))
+        assertNull(pool.restoredHeightDp("one", "landscape"))
+        pool.syncVisibleWidgets(listOf("two"))
+        assertNull(pool.restoredHeightDp("one", "portrait"))
+        assertNull(pool.restoredHeightDp("two", "portrait"))
+        pool.release()
+    }
+
 
     @Test
     fun activatesMultipleVisibleWidgetsSimultaneouslyUpToThreeSlots() {

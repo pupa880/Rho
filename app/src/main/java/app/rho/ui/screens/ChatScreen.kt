@@ -226,6 +226,7 @@ fun ChatScreen(
         }
             .distinctUntilChanged()
             .collectLatest { visibleWidgetKeys ->
+                widgetWebViewPool.setScrolling(visibleWidgetKeys == null)
                 if (visibleWidgetKeys == null) return@collectLatest
                 delay(80L)
                 widgetWebViewPool.syncVisibleWidgets(visibleWidgetKeys)

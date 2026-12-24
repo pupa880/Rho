@@ -624,9 +624,6 @@ internal fun SvgCodeBlockCard(
                         if (!renderFailed) {
                             IconButton(
                                 onClick = {
-                                    if (!showSource && webViewFallback != null && svgSnapshotKey.isNotEmpty()) {
-                                        pool?.captureCurrentSnapshot(svgKey, svgSnapshotKey)
-                                    }
                                     showSource = !showSource
                                 },
                                 modifier = Modifier.size(if (isNativePreview) 28.dp else 32.dp),
@@ -830,7 +827,9 @@ private fun SvgWebViewPreview(
 ) {
     var diskSnapshot by remember(snapshotKey) { mutableStateOf<CachedWidgetSnapshot?>(null) }
     var diskLookupDone by remember(snapshotKey) { mutableStateOf(false) }
-    var contentHeightDp by remember(svgKey) { mutableIntStateOf(200) }
+    var contentHeightDp by remember(svgKey, snapshotKey) {
+        mutableIntStateOf((pool.restoredHeightDp(svgKey, snapshotKey) ?: 200).coerceIn(80, MAX_SVG_WEBVIEW_HEIGHT_DP))
+    }
     var loadFailed by remember(svgKey) { mutableStateOf(false) }
 
     val isActive by remember(pool, svgKey) {

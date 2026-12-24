@@ -108,6 +108,10 @@ fun isAllowedWidgetRequestUrl(url: String?): Boolean {
 fun buildThemeUpdateScript(theme: WidgetThemeTokens): String =
     "window.__rhoApplyTheme && window.__rhoApplyTheme(${theme.toJsonObject()}, ${theme.isDark});"
 
+internal data class WidgetPage(val code: String, val theme: WidgetThemeTokens, val state: String?) {
+    fun prepare() = prepareWidgetHtml(code, theme, initialStateJson = state)
+}
+
 /**
  * Wraps a model-emitted `rho-widget` HTML fragment (or injects into a full HTML document)
  * with strict offline CSP, M3-inspired pre-styled form controls & layout helpers,
@@ -609,6 +613,9 @@ if (window.preact && window.preactHooks && window.htm) {
     if (!root) return;
     root.setAttribute('data-theme', isDark ? 'dark' : 'light');
     root.style.colorScheme = isDark ? 'dark' : 'light';
+    // The host reapplies the theme when a pooled WebView is attached to a new card.
+    lastHeight = 0;
+    scheduleHeight();
     if (vars && typeof vars === 'object') {
       Object.keys(vars).forEach(function(k) { root.style.setProperty(k, vars[k]); });
     }

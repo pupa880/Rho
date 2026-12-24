@@ -2,6 +2,9 @@ package app.rho.ui.components.widget
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -108,8 +111,9 @@ internal fun RhoWidgetCard(
     var scriptError by remember(code, reloadNonce) { mutableStateOf<String?>(null) }
     var diskSnapshot by remember(snapshotKey) { mutableStateOf<CachedWidgetSnapshot?>(null) }
     var diskLookupDone by remember(snapshotKey) { mutableStateOf(false) }
-    var contentHeightDp by remember(widgetKey, heightHintDp) {
-        mutableIntStateOf((heightHintDp ?: DEFAULT_WIDGET_HEIGHT_DP).coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP))
+    var contentHeightDp by remember(widgetKey, heightHintDp, snapshotKey) {
+        val initial = pool?.restoredHeightDp(widgetKey, snapshotKey) ?: heightHintDp ?: DEFAULT_WIDGET_HEIGHT_DP
+        mutableIntStateOf(initial.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP))
     }
     var isHeightClipped by remember(widgetKey, reloadNonce) { mutableStateOf(false) }
 
@@ -306,9 +310,6 @@ internal fun RhoWidgetCard(
                         }
                         IconButton(
                             onClick = {
-                                if (!showSource) {
-                                    pool?.captureCurrentSnapshot(widgetKey, snapshotKey)
-                                }
                                 showSource = !showSource
                             },
                             modifier = Modifier.size(btnSize),
@@ -524,14 +525,8 @@ internal fun LiveWidgetWebViewHost(
     onHeightDpChanged: (Int) -> Unit,
     onScriptError: (String) -> Unit,
 ) {
-    val preparedHtml = remember(code, reloadNonce) {
-        val initialState = if (reloadNonce == 0) pool.getState(widgetKey) else null
-        prepareWidgetHtml(
-            rawContent = code,
-            theme = themeTokens,
-            isInline = true,
-            initialStateJson = initialState,
-        )
+    val page = remember(widgetKey, code, reloadNonce, themeTokens) {
+        WidgetPage(code, themeTokens, if (reloadNonce == 0) pool.getState(widgetKey) else null)
     }
     val loadKey = "$reloadNonce|${code.hashCode()}"
     val surfaceArgb = bodyColor.toArgb()
@@ -558,8 +553,6 @@ internal fun LiveWidgetWebViewHost(
             override fun onPageReady() {
                 pageReady = true
             }
-
-            override fun onSnapshotCaptured() = Unit
         }
     }
 
@@ -574,7 +567,7 @@ internal fun LiveWidgetWebViewHost(
     DisposableEffect(widgetKey) {
         onDispose {
             holder.webView?.let { wv ->
-                pool.detachWebView(holder.slotId, holder.bindGeneration, widgetKey, wv)
+                pool.detachWebView(holder.slotId, holder.bindGeneration, wv)
             }
             holder.webView = null
             holder.slotId = -1
@@ -596,16 +589,13 @@ internal fun LiveWidgetWebViewHost(
                     snapshotKey = snapshotKey,
                     heightDp = heightDp,
                     surfaceArgb = surfaceArgb,
-                    preparedHtml = preparedHtml,
+                    page = page,
                     loadKey = loadKey,
                     callbacks = callbacks,
                 )
                 holder.webView = acquired.webView
                 holder.slotId = acquired.slotId
                 holder.bindGeneration = acquired.bindGeneration
-                if (acquired.alreadyLoaded) {
-                    pageReady = true
-                }
                 acquired.webView
             },
             update = { _ ->
@@ -617,13 +607,13 @@ internal fun LiveWidgetWebViewHost(
                     surfaceArgb = surfaceArgb,
                     loadKey = loadKey,
                     widgetKey = widgetKey,
-                    preparedHtml = preparedHtml,
+                    page = page,
                     callbacks = callbacks,
                     onReloadStarted = { pageReady = false },
                 )
             },
             onRelease = { wv ->
-                pool.detachWebView(holder.slotId, holder.bindGeneration, widgetKey, wv)
+                pool.detachWebView(holder.slotId, holder.bindGeneration, wv)
                 if (holder.webView === wv) {
                     holder.webView = null
                     holder.slotId = -1
@@ -632,14 +622,18 @@ internal fun LiveWidgetWebViewHost(
             },
         )
 
-        if (!pageReady) {
+        AnimatedVisibility(
+            visible = !pageReady,
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(100)),
+        ) {
             if (reloadNonce == 0 && fallbackSnapshot != null) {
                 Image(
                     bitmap = fallbackSnapshot.imageBitmap,
                     contentDescription = null,
                     contentScale = ContentScale.FillWidth,
                     alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().background(bodyColor),
                 )
             } else {
                 Box(

@@ -16,7 +16,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /** Bump whenever host CSS/template layout changes so stale snapshots auto-invalidate. */
-internal const val WIDGET_TEMPLATE_VERSION: String = "v2"
+internal const val WIDGET_TEMPLATE_VERSION: String = "v3"
 private const val DISK_CACHE_DIR_NAME = "widget_snapshots"
 private const val DISK_CACHE_MAX_BYTES = 32L * 1024L * 1024L // 32 MiB
 private const val WEBP_QUALITY = 88
