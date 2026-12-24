@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +13,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,6 +57,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -71,14 +74,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.Conversation
-import app.rho.core.model.MessageRole
-import app.rho.ui.components.ProvideRhoMarkdownEnvironment
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
+import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.ProvideQuoteTextContextMenu
+import app.rho.ui.components.ProvideRhoMarkdownEnvironment
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
+import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
@@ -103,8 +107,11 @@ import app.rho.ui.screens.chat.RenameConversationDialog
 import app.rho.ui.screens.chat.ToolsQuickSheet
 import app.rho.ui.screens.chat.ToolsSheetActions
 import app.rho.ui.screens.chat.ToolsSheetState
-import app.rho.ui.screens.chat.buildChatListItems
 import app.rho.ui.screens.chat.createTempImageUri
+import app.rho.ui.screens.chat.onChatBackgroundTap
+import app.rho.ui.screens.chat.rememberWidgetImeHeight
+import app.rho.ui.screens.chat.rememberChatPreparation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -129,49 +136,21 @@ fun ChatScreen(
 
     val activeConversation = state.activeConversation
     val activeConvId = activeConversation?.id
-    val messages = remember(activeConversation) { activeConversation?.activeMessages().orEmpty() }
-    val branchInfoMap = remember(activeConversation, messages) {
-        activeConversation?.branchInfoMap(messages).orEmpty()
-    }
-    val lastAssistantIndex = remember(messages) { messages.indexOfLast { it.role == MessageRole.ASSISTANT } }
-    val chatItems = remember(
-        messages,
-        state.providers,
-        branchInfoMap,
-        state.streamingMessageId,
-        lastAssistantIndex,
-        actions.lookupCapabilities,
-        actions.resolveMessagePricing,
-        state.usageConvertToCny,
-        state.usageUsdToCnyRate,
-    ) {
-        buildChatListItems(
-            messages = messages,
-            providers = state.providers,
-            branchInfoMap = branchInfoMap,
-            streamingMessageId = state.streamingMessageId,
-            lastAssistantIndex = lastAssistantIndex,
-            lookupCapabilities = actions.lookupCapabilities,
-            resolveMessagePricing = actions.resolveMessagePricing,
-            usageConvertToCny = state.usageConvertToCny,
-            usageUsdToCnyRate = state.usageUsdToCnyRate,
-        )
-    }
-    val lastUserItemIndex = remember(chatItems) {
-        chatItems.indexOfLast { it is ChatListItem.UserMessage }
-    }
-    val lastTurnItemKeys = remember(chatItems, lastUserItemIndex) {
-        if (lastUserItemIndex >= 0) {
-            chatItems.subList(lastUserItemIndex, chatItems.size).map { it.key }.toSet()
-        } else {
-            emptySet()
-        }
-    }
+    var initialChat by remember { mutableStateOf(activeConvId != null) }
+    val preparation = rememberChatPreparation(state, actions)
+    val prepared = preparation.content
+    val waitingForChat = activeConvId != null && prepared == null
+    LaunchedEffect(waitingForChat) { if (!waitingForChat) initialChat = false }
+    val hasMessages = prepared?.hasMessages == true
+    val chatItems = prepared?.items.orEmpty()
+    val lastUserItemIndex = prepared?.lastUserIndex ?: -1
+    val lastTurnItemKeys = prepared?.lastTurnKeys.orEmpty()
+    val listAlpha = animateFloatAsState(if (waitingForChat) 0f else 1f, tween(140), label = "chat_ready")
 
     val messageStartSpacingPx = with(density) { 18.dp.roundToPx() }
     val lastUserTopSpacingDp = if (lastUserItemIndex > 0) 18.dp else 0.dp
     val lastUserTopSpacingPx = if (lastUserItemIndex > 0) messageStartSpacingPx else 0
-    val listState = remember(activeConvId) {
+    val listState = remember(activeConvId, waitingForChat) {
         val initialIndex = when {
             state.pendingJumpToLastUserTurn && lastUserItemIndex >= 0 -> lastUserItemIndex
             !state.pendingJumpToLastUserTurn -> state.savedScrollPosition?.first ?: 0
@@ -187,7 +166,6 @@ fun ChatScreen(
             firstVisibleItemScrollOffset = initialOffset,
         )
     }
-    val currentListState by rememberUpdatedState(listState)
     val currentOnSaveScroll by rememberUpdatedState(actions.onSaveScrollPosition)
     val appContext = LocalContext.current.applicationContext
     val widgetWebViewPool = remember(appContext) { WidgetWebViewPool(appContext) }
@@ -239,20 +217,21 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(activeConvId) {
+    DisposableEffect(activeConvId, listState) {
         onDispose {
-            if (activeConvId != null) {
+            if (activeConvId != null && !waitingForChat) {
                 currentOnSaveScroll(
                     activeConvId,
-                    currentListState.firstVisibleItemIndex,
-                    currentListState.firstVisibleItemScrollOffset,
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset,
                 )
             }
         }
     }
 
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
-    val bottomOverlayHeightDp = with(density) { bottomOverlayHeightPx.toDp() }
+    val widgetImeHeight = rememberWidgetImeHeight(listState, widgetWebViewPool, state.isForeground)
+    val bottomOverlayHeightDp = maxOf(with(density) { bottomOverlayHeightPx.toDp() }, widgetImeHeight)
     var listViewportTopInWindow by remember { mutableFloatStateOf(Float.NaN) }
     val listTopPaddingPx = with(density) { 12.dp.toPx() }
     var stickyThinkingHeader by remember(activeConvId) { mutableStateOf<StickyThinkingHeader?>(null) }
@@ -296,16 +275,24 @@ fun ChatScreen(
     }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    fun handleImportResult(result: AttachmentImportResult, recentSourceUri: String? = null) {
-        when (result) {
-            is AttachmentImportResult.Success -> {
-                if (recentSourceUri != null) {
-                    composerState.registerRecentPhotoAttachment(recentSourceUri, result.attachment)
+    suspend fun importAttachment(uri: Uri, fromCamera: Boolean = false, recent: Boolean = false) {
+        val source = uri.toString()
+        composerState.trackAttachmentImport(source) {
+            val result = try {
+                actions.onResolveAttachment(uri, fromCamera)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                AttachmentImportResult.Unsupported("附件导入失败", "无法读取附件，请重试或重新选择。")
+            }
+            when (result) {
+                is AttachmentImportResult.Success -> if (recent) {
+                    composerState.registerRecentPhotoAttachment(source, result.attachment)
                 } else {
                     composerState.addAttachmentIfAbsent(result.attachment)
                 }
+                is AttachmentImportResult.Unsupported -> unsupportedAttachmentDialog = result
             }
-            is AttachmentImportResult.Unsupported -> unsupportedAttachmentDialog = result
         }
     }
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -313,7 +300,7 @@ fun ChatScreen(
     ) { uris ->
         scope.launch {
             uris.forEach { uri ->
-                handleImportResult(actions.onResolveAttachment(uri, false))
+                importAttachment(uri)
             }
         }
     }
@@ -322,7 +309,7 @@ fun ChatScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            handleImportResult(actions.onResolveAttachment(uri, false))
+            importAttachment(uri)
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -331,7 +318,7 @@ fun ChatScreen(
         val uri = pendingCameraUri
         if (success && uri != null) {
             scope.launch {
-                handleImportResult(actions.onResolveAttachment(uri, true))
+                importAttachment(uri, fromCamera = true)
             }
         }
         pendingCameraUri = null
@@ -358,7 +345,7 @@ fun ChatScreen(
                 listState.scrollToItem(index = lastUserItemIndex, scrollOffset = targetOffset)
             }
             actions.onAcknowledgeJumpToLastUserTurn()
-        } else if (messages.isNotEmpty()) {
+        } else if (hasMessages) {
             actions.onAcknowledgeJumpToLastUserTurn()
         }
     }
@@ -368,7 +355,8 @@ fun ChatScreen(
         derivedStateOf { imeInsets.getBottom(density) > 0 }
     }
     val currentChatItems by rememberUpdatedState(chatItems)
-    LaunchedEffect(state.scrollToUserMessageId) {
+    LaunchedEffect(state.scrollToUserMessageId, listState) {
+        if (waitingForChat) return@LaunchedEffect
         val targetId = state.scrollToUserMessageId ?: return@LaunchedEffect
         try {
             val idx = snapshotFlow {
@@ -406,6 +394,14 @@ fun ChatScreen(
                 (view.findFocus() as? WidgetTouchWebView)?.clearFocus()
             }
             wasVisible = visible
+        }
+    }
+    val composerFocused by inputInteractionSource.collectIsFocusedAsState()
+    val chatBackground = Modifier.fillMaxSize().onChatBackgroundTap {
+        composerState.showAttachmentPanel = false
+        if (composerFocused || view.findFocus() is WidgetTouchWebView) {
+            keyboard?.hide()
+            focusManager.clearFocus()
         }
     }
     val currentOnQuoteText by rememberUpdatedState<(String) -> Unit> { quoted ->
@@ -453,7 +449,7 @@ fun ChatScreen(
     }
 
     val currentOnDismissEmptyState by rememberUpdatedState(actions.onDismissEmptyState)
-    val currentMessagesEmpty by rememberUpdatedState(messages.isEmpty())
+    val currentMessagesEmpty by rememberUpdatedState(!hasMessages && !waitingForChat)
     val hasProviders = remember(state.providers) { state.providers.any { it.enabled && it.models.isNotEmpty() } }
     val currentHasProviders by rememberUpdatedState(hasProviders)
     LaunchedEffect(inputInteractionSource) {
@@ -528,7 +524,14 @@ fun ChatScreen(
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
                 val viewportHeight = maxHeight
-                if (messages.isEmpty()) {
+                if (!hasMessages) {
+                    Box(modifier = chatBackground)
+                }
+                if (preparation.failed) {
+                    RetryFeedback("会话加载失败", preparation::retry, Modifier.align(Alignment.Center))
+                } else if (waitingForChat) {
+                    LoadingFeedback("正在加载会话…", Modifier.align(Alignment.Center), immediate = initialChat)
+                } else if (!hasMessages) {
                     AnimatedVisibility(
                         visible = !state.emptyStateDismissed || !hasProviders,
                         enter = fadeIn(tween(150)),
@@ -626,8 +629,8 @@ fun ChatScreen(
                                     bottom = bottomOverlayHeightDp + 16.dp,
                                 ),
                                 verticalArrangement = Arrangement.Top,
-                                modifier = Modifier
-                                    .fillMaxSize()
+                                modifier = chatBackground
+                                    .graphicsLayer { alpha = listAlpha.value }
                                     .onGloballyPositioned { coords ->
                                         listViewportTopInWindow = coords.positionInWindow().y
                                     },
@@ -682,7 +685,7 @@ fun ChatScreen(
                 }
 
                 stickyThinkingHeader?.let { pinned ->
-                    if (messages.isNotEmpty()) {
+                    if (hasMessages) {
                         StickyThinkingHeaderBar(
                             state = pinned,
                             modifier = Modifier.align(Alignment.TopCenter),
@@ -727,10 +730,7 @@ fun ChatScreen(
                         val source = photo.uri.toString()
                         if (!composerState.removeRecentPhoto(source)) {
                             scope.launch {
-                                handleImportResult(
-                                    result = actions.onResolveAttachment(photo.uri, false),
-                                    recentSourceUri = source,
-                                )
+                                importAttachment(photo.uri, recent = true)
                             }
                         }
                     },

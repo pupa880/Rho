@@ -291,6 +291,9 @@ internal fun ToolCallDetailBottomSheet(
                                         uri = ref.path,
                                         title = ref.sourceLabel.ifBlank { "图片" },
                                         subtitle = formatToolImageMeta(ref),
+                                        originalUrl = if (toolId == BuiltInToolId.READ_IMAGE && tool.images.size == 1) {
+                                            parsedArgs?.str("url")
+                                        } else null,
                                     )
                                 },
                                 initialIndex = index,

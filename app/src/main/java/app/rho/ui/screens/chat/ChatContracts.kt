@@ -39,6 +39,8 @@ data class ChatUiState(
     val isForeground: Boolean = true,
     val usageConvertToCny: Boolean = false,
     val usageUsdToCnyRate: Double = 7.2,
+    val registryReady: Boolean = true,
+    val registryUpdatedAt: Long = 0L,
 )
 
 @Immutable

@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Functions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -46,25 +46,25 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
-import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
-import app.rho.ui.components.copyPlainText
-import app.rho.ui.components.previewFadeThroughContentTransform
-import app.rho.ui.components.previewIconFadeThroughTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
+import app.rho.ui.components.copyPlainText
+import app.rho.ui.components.previewFadeThroughContentTransform
+import app.rho.ui.components.previewIconFadeThroughTransform
 import app.rho.ui.theme.LocalRhoIsDark
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
-import kotlin.math.roundToInt
 
 private const val LATEX_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap
 private const val LATEX_MAX_BMP_WIDTH = 3072
@@ -123,7 +123,7 @@ private fun stripOuterMathDelimiters(raw: String): String {
 private sealed interface LatexRenderState {
     data object Rendering : LatexRenderState
     data class Ready(val image: CachedLatexImage) : LatexRenderState
-    data object Failed : LatexRenderState
+    data class Failed(val message: String, val fallback: String? = null) : LatexRenderState
 }
 
 /**
@@ -161,38 +161,37 @@ internal fun LatexBlockCard(
         if (!isStreaming && cleanedLatex.isNotEmpty()) LATEX_IMAGE_CACHE.get(cacheKey) else null
     }
 
-    val renderResult: LatexRenderState = if (cachedImmediately != null) {
-        LatexRenderState.Ready(cachedImmediately)
-    } else {
-        val asyncResult by produceState<LatexRenderState>(
-            initialValue = LatexRenderState.Rendering,
-            key1 = cacheKey,
-            key2 = isStreaming,
-        ) {
-            if (isStreaming || cleanedLatex.isEmpty()) {
-                value = LatexRenderState.Rendering
-                return@produceState
+    val renderResult: LatexRenderState = when {
+        isStreaming -> LatexRenderState.Rendering
+        cleanedLatex.isEmpty() -> LatexRenderState.Failed("公式内容为空")
+        cachedImmediately != null -> LatexRenderState.Ready(cachedImmediately)
+        else -> key(cacheKey) {
+            val asyncResult by produceState<LatexRenderState>(
+                initialValue = LatexRenderState.Rendering,
+            ) {
+                LATEX_IMAGE_CACHE.get(cacheKey)?.let {
+                    value = LatexRenderState.Ready(it)
+                    return@produceState
+                }
+                value = withContext(LATEX_RENDER_DISPATCHER) {
+                    val rendered = LATEX_IMAGE_CACHE.get(cacheKey) ?: renderLatexToCachedImage(
+                        context = context,
+                        latex = cleanedLatex,
+                        textSizePx = textSizePx,
+                        colorArgb = textColorArgb,
+                        paddingPx = paddingPx,
+                    )?.also { LATEX_IMAGE_CACHE.put(cacheKey, it) }
+                    if (rendered != null) {
+                        LatexRenderState.Ready(rendered)
+                    } else {
+                        val fallback = renderLatexToUnicode(cleanedLatex).takeIf { it.isNotBlank() && it != cleanedLatex }
+                        if (fallback == null) LatexRenderState.Failed("无法排版公式，请检查源码")
+                        else LatexRenderState.Failed("公式排版失败，已显示简排结果", fallback)
+                    }
+                }
             }
-            LATEX_IMAGE_CACHE.get(cacheKey)?.let {
-                value = LatexRenderState.Ready(it)
-                return@produceState
-            }
-            val rendered = withContext(LATEX_RENDER_DISPATCHER) {
-                LATEX_IMAGE_CACHE.get(cacheKey) ?: renderLatexToCachedImage(
-                    context = context,
-                    latex = cleanedLatex,
-                    textSizePx = textSizePx,
-                    colorArgb = textColorArgb,
-                    paddingPx = paddingPx,
-                )?.also { LATEX_IMAGE_CACHE.put(cacheKey, it) }
-            }
-            value = if (rendered != null) {
-                LatexRenderState.Ready(rendered)
-            } else {
-                LatexRenderState.Failed
-            }
+            asyncResult
         }
-        asyncResult
     }
 
     val renderedImage = (renderResult as? LatexRenderState.Ready)?.image
@@ -206,7 +205,7 @@ internal fun LatexBlockCard(
     }
 
     val modeState = when {
-        isStreaming || showSource -> "source"
+        showSource -> "source"
         renderedImage != null -> "preview"
         renderFailed -> "fallback"
         else -> "rendering"
@@ -249,9 +248,8 @@ internal fun LatexBlockCard(
                         languageLabel
                     } else {
                         when (modeState) {
-                            "preview" -> languageLabel
+                            "preview", "fallback" -> languageLabel
                             "rendering" -> "$languageLabel · 渲染中"
-                            "fallback" -> "$languageLabel · 简排"
                             else -> "$languageLabel · 源码"
                         }
                     },
@@ -350,42 +348,33 @@ internal fun LatexBlockCard(
                                 .padding(vertical = 18.dp, horizontal = 16.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = "正在排版公式…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            LoadingFeedback(if (isStreaming) "正在生成公式…" else "正在排版公式…")
                         }
                     }
 
                     "fallback" -> {
-                        val pretty = remember(cleanedLatex) { renderLatexToUnicode(cleanedLatex) }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
+                        val failure = renderResult as? LatexRenderState.Failed ?: return@AnimatedContent
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = pretty,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontFamily = FontFamily.Serif,
-                                    fontStyle = FontStyle.Italic,
-                                    lineHeight = 26.sp,
-                                ),
-                                color = textColor,
+                                text = failure.message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
+                            failure.fallback?.let { pretty ->
+                                Text(
+                                    text = pretty,
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontFamily = FontFamily.Serif,
+                                        fontStyle = FontStyle.Italic,
+                                        lineHeight = 26.sp,
+                                    ),
+                                    color = textColor,
+                                )
+                            }
                         }
                     }
 

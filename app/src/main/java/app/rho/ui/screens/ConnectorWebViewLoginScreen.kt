@@ -1,11 +1,17 @@
 package app.rho.ui.screens
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,10 +47,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.RetryFeedback
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class ConnectorWebViewLoginConfig(
@@ -113,6 +127,9 @@ fun ConnectorWebViewLoginScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(true) }
+    var pageFailed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isVerifying by remember { mutableStateOf(false) }
     var loginCompleted by remember { mutableStateOf(false) }
@@ -121,6 +138,42 @@ fun ConnectorWebViewLoginScreen(
     var isError by remember { mutableStateOf(false) }
     var lastFailedCookie by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun retryPage() {
+        if (isVerifying || loginCompleted) return
+        pageFailed = false
+        preparing = true
+        loadProgress = 0
+        attempt++
+    }
+
+    LaunchedEffect(webViewRef, attempt) {
+        val browser = webViewRef ?: return@LaunchedEffect
+        try {
+            if (!cookiesCleared) {
+                val manager = CookieManager.getInstance()
+                suspendCancellableCoroutine { continuation ->
+                    manager.removeAllCookies { continuation.resume(Unit) }
+                }
+                withContext(Dispatchers.IO) { manager.flush() }
+                cookiesCleared = true
+            }
+            if (!pageFailed) browser.loadUrl(config.loginUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            pageFailed = true
+        }
+    }
+    LaunchedEffect(attempt, preparing, pageFailed) {
+        if (!preparing || pageFailed) return@LaunchedEffect
+        delay(30_000)
+        pageFailed = true
+        webViewRef?.stopLoading()
+    }
+    val pageAlpha = animateFloatAsState(
+        if (preparing || pageFailed) 0f else 1f, tween(160), label = "login_page",
+    )
 
     fun collectCookieMap(): LinkedHashMap<String, String> {
         val cm = CookieManager.getInstance()
@@ -157,8 +210,14 @@ fun ConnectorWebViewLoginScreen(
         isError = false
         statusText = "检测到登录态，正在验证并加密保存…"
         scope.launch {
-            CookieManager.getInstance().flush()
-            val res = onSaveCookie(mergedCookie)
+            val res = try {
+                withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
+                onSaveCookie(mergedCookie)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
             isVerifying = false
             res.fold(
                 onSuccess = {
@@ -203,14 +262,16 @@ fun ConnectorWebViewLoginScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { webViewRef?.reload() },
-                        enabled = !isVerifying && !loginCompleted,
+                        onClick = {
+                            if (pageFailed) retryPage() else webViewRef?.reload()
+                        },
+                        enabled = !isVerifying && !loginCompleted && (!preparing || pageFailed),
                     ) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
                     }
                     TextButton(
                         onClick = { tryVerifyAndSave(manual = true) },
-                        enabled = !isVerifying && !loginCompleted,
+                        enabled = !isVerifying && !loginCompleted && !preparing && !pageFailed,
                     ) {
                         if (isVerifying) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -229,12 +290,6 @@ fun ConnectorWebViewLoginScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (loadProgress in 1..99) {
-                LinearProgressIndicator(
-                    progress = { loadProgress / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
             Surface(
                 color = if (isError) {
                     MaterialTheme.colorScheme.errorContainer
@@ -258,61 +313,90 @@ fun ConnectorWebViewLoginScreen(
                     )
                 }
             }
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        val cm = CookieManager.getInstance()
-                        cm.setAcceptCookie(true)
-                        cm.setAcceptThirdPartyCookies(this, true)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        settings.textZoom = 100
-                        settings.setSupportZoom(false)
-                        settings.userAgentString = settings.userAgentString.replace("; wv", "")
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                loadProgress = newProgress
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha.value },
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            val cm = CookieManager.getInstance()
+                            cm.setAcceptCookie(true)
+                            cm.setAcceptThirdPartyCookies(this, true)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.textZoom = 100
+                            settings.setSupportZoom(false)
+                            settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = newProgress
+                                }
                             }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                            ): Boolean {
-                                val scheme = request?.url?.scheme?.lowercase()
-                                // Keep login inside WebView; block native app deep-link schemes.
-                                return scheme != null && scheme != "http" && scheme != "https"
-                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                    loadProgress = 0
+                                }
 
-                            override fun doUpdateVisitedHistory(
-                                view: WebView?,
-                                url: String?,
-                                isReload: Boolean,
-                            ) {
-                                super.doUpdateVisitedHistory(view, url, isReload)
-                                tryVerifyAndSave(manual = false)
-                            }
+                                override fun onReceivedError(
+                                    view: WebView, request: WebResourceRequest, error: WebResourceError,
+                                ) {
+                                    if (request.isForMainFrame) pageFailed = true
+                                }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                tryVerifyAndSave(manual = false)
+                                override fun onReceivedHttpError(
+                                    view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse,
+                                ) {
+                                    if (request.isForMainFrame) pageFailed = true
+                                }
+
+                                override fun onPageCommitVisible(view: WebView, url: String?) {
+                                    if (!pageFailed && cookiesCleared) preparing = false
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val scheme = request?.url?.scheme?.lowercase()
+                                    // Keep login inside WebView; block native app deep-link schemes.
+                                    return scheme != null && scheme != "http" && scheme != "https"
+                                }
+
+                                override fun doUpdateVisitedHistory(
+                                    view: WebView?,
+                                    url: String?,
+                                    isReload: Boolean,
+                                ) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    tryVerifyAndSave(manual = false)
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    if (!pageFailed && cookiesCleared && url == view?.url) preparing = false
+                                    tryVerifyAndSave(manual = false)
+                                }
                             }
+                            webViewRef = this
                         }
-                        webViewRef = this
-                        // Clear previous session cookies before loading so re-login / account switch starts clean.
-                        cm.removeAllCookies {
-                            cm.flush()
-                            cookiesCleared = true
-                            loadUrl(config.loginUrl)
+                    },
+                )
+                if (preparing || pageFailed) {
+                    Surface(Modifier.matchParentSize()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (pageFailed) RetryFeedback("登录页面加载失败", ::retryPage)
+                            else LoadingFeedback(if (cookiesCleared) "正在加载登录页…" else "正在准备登录环境…")
                         }
                     }
-                },
-            )
+                }
+                if (!pageFailed && loadProgress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { loadProgress / 100f },
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                    )
+                }
+            }
         }
     }
 }

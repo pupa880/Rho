@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -56,6 +55,7 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
+import app.rho.ui.components.scrollableForm
 import app.rho.ui.screens.provider.EditModelCapabilitiesDialog
 import app.rho.ui.screens.provider.ModelCapabilityListItem
 import app.rho.ui.screens.provider.ModelPickerSheet
@@ -97,8 +97,7 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+                .scrollableForm(innerPadding)
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

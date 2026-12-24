@@ -23,6 +23,7 @@ import app.rho.ui.components.markdown.MATH_FENCE_LANGUAGE
 import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.MarkdownTableCard
 import app.rho.ui.components.markdown.RHO_MARKDOWN_PARSER
+import app.rho.ui.components.markdown.RhoMarkdownParagraph
 import app.rho.ui.components.markdown.SafeMarkdownImageTransformer
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.markdown.TableColumnAlign as MarkdownTableColumnAlign
@@ -46,7 +47,6 @@ import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.compose.extendedspans.ExtendedSpans
-import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.DefaultMarkdownAnimation
@@ -360,6 +360,9 @@ fun ProvideRhoMarkdownEnvironment(
                     )
                 }
             },
+            paragraph = { model -> RhoMarkdownParagraph(model) },
+            // The sizing probe also draws inline images so Coil only needs one painter.
+            inlineImage = {},
             image = { model ->
                 val refHandler = LocalReferenceLinkHandler.current
                 val target = remember(model.content, model.node, refHandler) {
@@ -453,7 +456,11 @@ fun MarkdownProseChunk(
         asyncState
     }
 
-    val ast = effectiveAst ?: return
+    if (effectiveAst == null) {
+        LoadingFeedback("正在排版…", modifier)
+        return
+    }
+    val ast = effectiveAst
     val components = LocalMarkdownComponents.current
     if (ast.hasRefLinks) {
         CompositionLocalProvider(LocalReferenceLinkHandler provides ast.state.referenceLinkHandler) {
@@ -528,274 +535,15 @@ fun MarkdownText(
     onOpenHtmlCode: ((html: String, title: String) -> Unit)? = null,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
 ) {
-    val processed = remember(markdown) { preprocessLatexForMarkdown(markdown) }
-    val lastSuccessHolder = remember { LastSuccessHolder() }
-
-    val syncState: State.Success? = remember(processed) {
-        val cached = synchronized(MARKDOWN_AST_CACHE) { MARKDOWN_AST_CACHE[processed] }
-        if (cached != null) {
-            lastSuccessHolder.value = cached
-            cached.state
-        } else if (processed.length <= SYNC_PARSE_CHAR_THRESHOLD) {
-            val parsed = parseMarkdownToCachedAst(processed)
-            lastSuccessHolder.value = parsed
-            if (!isStreaming) {
-                synchronized(MARKDOWN_AST_CACHE) {
-                    MARKDOWN_AST_CACHE[processed] = parsed
-                }
-            }
-            parsed.state
-        } else {
-            null
-        }
-    }
-
-    val effectiveState: State = if (syncState != null) {
-        syncState
-    } else {
-        val asyncState by produceState<State>(
-            initialValue = lastSuccessHolder.value?.state ?: State.Loading(ReferenceLinkHandlerImpl()),
-            key1 = processed,
-        ) {
-            val cached = synchronized(MARKDOWN_AST_CACHE) { MARKDOWN_AST_CACHE[processed] }
-            if (cached != null) {
-                lastSuccessHolder.value = cached
-                value = cached.state
-                return@produceState
-            }
-            val parsed = withContext(Dispatchers.Default) {
-                parseMarkdownToCachedAst(processed)
-            }
-            lastSuccessHolder.value = parsed
-            if (!isStreaming) {
-                synchronized(MARKDOWN_AST_CACHE) {
-                    MARKDOWN_AST_CACHE[processed] = parsed
-                }
-            }
-            value = parsed.state
-        }
-        asyncState
-    }
-
-    val colorScheme = MaterialTheme.colorScheme
-    val appTypography = MaterialTheme.typography
-    val codeBg = colorScheme.surfaceContainerHighest
-    val codeHeaderBg = colorScheme.surfaceContainerHigh
-    val mathBg = colorScheme.surfaceContainerLow
-    val quoteBarColor = colorScheme.outlineVariant
-    val primaryColor = colorScheme.primary
-    val mutedColor = colorScheme.onSurfaceVariant
-    val uriHandler = LocalUriHandler.current
-    val openLink: (String) -> Unit = remember(uriHandler) {
-        { url ->
-            try {
-                uriHandler.openUri(url)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    val colors = markdownColor(
-        codeBackground = codeBg,
-        inlineCodeBackground = codeBg,
-        dividerColor = quoteBarColor,
-        tableBackground = mathBg,
-    )
-    val rememberedColors = remember(colorScheme) { colors }
-
-    val typography = markdownTypography(
-        h1 = appTypography.titleLarge.copy(fontWeight = FontWeight.Bold, color = textColor),
-        h2 = appTypography.titleMedium.copy(fontWeight = FontWeight.Bold, color = textColor),
-        h3 = appTypography.titleSmall.copy(fontWeight = FontWeight.SemiBold, color = textColor),
-        h4 = appTypography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, color = textColor),
-        h5 = appTypography.bodyLarge.copy(fontWeight = FontWeight.Medium, color = textColor),
-        h6 = appTypography.bodyMedium.copy(fontWeight = FontWeight.Medium, color = textColor),
-        text = appTypography.bodyLarge.copy(lineHeight = 25.sp, color = textColor),
-        paragraph = appTypography.bodyLarge.copy(lineHeight = 25.sp, color = textColor),
-        ordered = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
-        bullet = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
-        list = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
-        // mikepenz 0.46.0 turns every blockquote EOL token into Spacer(quote.lineHeight);
-        // a blank `>` line emits two EOLs, so 5.sp gives a balanced ~18dp paragraph gap
-        // while keeping inner paragraph text at `paragraph.lineHeight` (25.sp).
-        quote = appTypography.bodyLarge.copy(
-            lineHeight = 5.sp,
-            color = mutedColor,
-        ),
-        code = appTypography.bodyMedium.copy(
-            fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
-            color = textColor,
-        ),
-        inlineCode = appTypography.bodyMedium.copy(
-            fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
-            color = textColor,
-        ),
-        textLink = TextLinkStyles(
-            style = SpanStyle(
-                color = primaryColor,
-                textDecoration = TextDecoration.Underline,
-            ),
-        ),
-        table = appTypography.bodyMedium.copy(color = textColor),
-    )
-    val rememberedTypography = remember(appTypography, textColor, mutedColor, primaryColor) { typography }
-
-    val padding = markdownPadding(
-        block = 6.dp,
-        list = 4.dp,
-        listItemTop = 3.dp,
-        listItemBottom = 3.dp,
-    )
-    val rememberedPadding = remember { padding }
-    val rememberedAnnotator = remember(rememberedTypography, codeBg) {
-        createRhoMarkdownAnnotator(
-            codeSpanStyle = rememberedTypography.inlineCode.toSpanStyle().copy(background = codeBg),
-        )
-    }
-
-    val components = remember(
-        codeBg,
-        codeHeaderBg,
-        mathBg,
-        quoteBarColor,
-        primaryColor,
-        mutedColor,
-        textColor,
-        isStreaming,
-        openLink,
-        onPreviewHtml,
-        onOpenHtmlCode,
-        onOpenCodeViewer,
+    ProvideRhoMarkdownEnvironment(
+        textColor = textColor,
+        isStreaming = isStreaming,
+        onPreviewHtml = onPreviewHtml,
+        onOpenHtmlCode = onOpenHtmlCode,
+        onOpenCodeViewer = onOpenCodeViewer,
     ) {
-        markdownComponents(
-            codeFence = { model ->
-                val isClosed = model.node.children.any { it.type == MarkdownTokenTypes.CODE_FENCE_END }
-                val isCodeStreaming = isStreaming && !isClosed
-                MarkdownCodeFence(
-                    content = model.content,
-                    node = model.node,
-                    style = model.typography.code,
-                ) { code, rawLanguage, _ ->
-                    val language = rawLanguage.orEmpty()
-                    val langLower = language.trim().lowercase()
-                    val isLatex = langLower == MATH_FENCE_LANGUAGE ||
-                        langLower == "latex" ||
-                        langLower == "tex" ||
-                        langLower == "math"
-                    if (isLatex) {
-                        DisableSelection {
-                            LatexBlockCard(
-                                code = code,
-                                languageLabel = if (langLower == MATH_FENCE_LANGUAGE) "latex" else langLower,
-                                isStreaming = isCodeStreaming,
-                                headerColor = codeHeaderBg,
-                                bodyColor = codeBg,
-                                onOpenCodeViewer = onOpenCodeViewer,
-                            )
-                        }
-                    } else {
-                        val isSvg = language.equals("svg", ignoreCase = true) ||
-                            (language.equals("xml", ignoreCase = true) && code.trimStart().startsWith("<svg", ignoreCase = true))
-                        DisableSelection {
-                            if (isSvg) {
-                                SvgCodeBlockCard(
-                                    code = code,
-                                    isStreaming = isCodeStreaming,
-                                    headerColor = codeHeaderBg,
-                                    bodyColor = codeBg,
-                                    onOpenCodeViewer = onOpenCodeViewer,
-                                )
-                            } else {
-                                CodeBlockCard(
-                                    language = language,
-                                    code = code,
-                                    isStreaming = isCodeStreaming,
-                                    headerColor = codeHeaderBg,
-                                    bodyColor = codeBg,
-                                    onPreviewHtml = onPreviewHtml,
-                                    onOpenHtmlCode = onOpenHtmlCode,
-                                    onOpenCodeViewer = onOpenCodeViewer,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            codeBlock = { model ->
-                MarkdownCodeBlock(
-                    content = model.content,
-                    node = model.node,
-                    style = model.typography.code,
-                ) { code, rawLanguage, _ ->
-                    val language = rawLanguage.orEmpty()
-                    DisableSelection {
-                        CodeBlockCard(
-                            language = language,
-                            code = code,
-                            isStreaming = false,
-                            headerColor = codeHeaderBg,
-                            bodyColor = codeBg,
-                            onPreviewHtml = onPreviewHtml,
-                            onOpenHtmlCode = onOpenHtmlCode,
-                            onOpenCodeViewer = onOpenCodeViewer,
-                        )
-                    }
-                }
-            },
-            table = { model ->
-                val rawTable = model.content.substring(
-                    model.node.startOffset.coerceIn(0, model.content.length),
-                    model.node.endOffset.coerceIn(0, model.content.length),
-                )
-                val parsed = remember(rawTable) { parseRawTableForCard(rawTable) }
-                if (parsed != null) {
-                    MarkdownTableCard(
-                        rows = parsed.first,
-                        alignments = parsed.second,
-                        codeBg = codeBg,
-                        primaryColor = primaryColor,
-                        mutedColor = mutedColor,
-                        textColor = textColor,
-                        headerBg = codeHeaderBg,
-                        bodyBg = mathBg,
-                        borderColor = quoteBarColor,
-                        onLinkClick = openLink,
-                    )
-                }
-            },
-            image = { model ->
-                val refHandler = LocalReferenceLinkHandler.current
-                val target = remember(model.content, model.node, refHandler) {
-                    extractMarkdownImageTarget(model.content, model.node, refHandler)
-                }
-                if (target != null) {
-                    DisableSelection {
-                        MarkdownImageCard(
-                            url = target.url,
-                            alt = target.alt,
-                            isStreaming = isStreaming,
-                        )
-                    }
-                }
-            },
-        )
+        MarkdownProseChunk(markdown, modifier, isStreaming)
     }
-
-    Markdown(
-        state = effectiveState,
-        colors = rememberedColors,
-        typography = rememberedTypography,
-        padding = rememberedPadding,
-        imageTransformer = SafeMarkdownImageTransformer,
-        annotator = rememberedAnnotator,
-        extendedSpans = SHARED_EXTENDED_SPANS,
-        animations = NO_OP_MARKDOWN_ANIMATIONS,
-        components = components,
-        modifier = modifier,
-    )
 }
 
 internal typealias TableColumnAlign = MarkdownTableColumnAlign

@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -33,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -104,7 +105,7 @@ fun AttachmentPanel(
     }
 
     var hasMediaPermission by remember { mutableStateOf(checkMediaGranted()) }
-    var recentPhotos by remember { mutableStateOf<List<RecentPhoto>>(emptyList()) }
+    var recentPhotos by remember(supportsVision, hasMediaPermission) { mutableStateOf<List<RecentPhoto>?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -158,12 +159,16 @@ fun AttachmentPanel(
                             Text("授权")
                         }
                     }
-                } else if (recentPhotos.isNotEmpty()) {
+                } else if (recentPhotos == null) {
+                    Box(Modifier.fillMaxWidth().height(92.dp), contentAlignment = Alignment.Center) {
+                        LoadingFeedback("正在加载最近照片…")
+                    }
+                } else if (!recentPhotos.isNullOrEmpty()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(recentPhotos, key = { it.uri.toString() }) { photo ->
+                        items(recentPhotos.orEmpty(), key = { it.uri.toString() }) { photo ->
                             val photoUriStr = photo.uri.toString()
                             val isSelected = isRecentPhotoSelected?.invoke(photoUriStr)
                                 ?: selectedAttachments.any { it.uri == photoUriStr }
@@ -266,12 +271,12 @@ private fun RecentPhotoTile(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(photo.uri) { mutableStateOf<Bitmap?>(null) }
+    var thumbnail by remember(photo.uri) { mutableStateOf<Result<ImageBitmap>?>(null) }
 
     LaunchedEffect(photo.uri) {
-        bitmap = withContext(Dispatchers.IO) {
+        thumbnail = withContext(Dispatchers.IO) {
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     context.contentResolver.loadThumbnail(photo.uri, Size(240, 240), null)
                 } else {
                     context.contentResolver.openInputStream(photo.uri)?.use { stream ->
@@ -279,7 +284,8 @@ private fun RecentPhotoTile(
                         BitmapFactory.decodeStream(stream, null, opts)
                     }
                 }
-            }.getOrNull()
+                requireNotNull(bitmap).asImageBitmap()
+            }
         }
     }
 
@@ -290,9 +296,17 @@ private fun RecentPhotoTile(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
     ) {
-        bitmap?.let { bmp ->
-            Image(
-                bitmap = bmp.asImageBitmap(),
+        val result = thumbnail
+        when {
+            result == null -> LoadingFeedback("正在加载缩略图", Modifier.align(Alignment.Center), compact = true)
+            result.isFailure -> Icon(
+                Icons.Outlined.BrokenImage,
+                "缩略图加载失败",
+                Modifier.align(Alignment.Center),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> Image(
+                bitmap = result.getOrThrow(),
                 contentDescription = photo.displayName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

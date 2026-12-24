@@ -27,12 +27,12 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.UploadFile
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,10 +77,12 @@ import app.rho.core.model.ThemeMode
 import app.rho.core.model.ToolCategory
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
-import kotlinx.coroutines.launch
+import app.rho.ui.components.LoadingFeedback
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Immutable
 data class SettingsUiState(
@@ -146,17 +148,18 @@ fun SettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             backupBusy = true
-            try {
-                val res = onExportBackup(uri)
-                snackbarHostState.showSnackbar(
-                    res.fold(
-                        onSuccess = { it },
-                        onFailure = { "导出失败：${it.message ?: "未知错误"}" },
-                    )
-                )
+            val result = try {
+                onExportBackup(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
             } finally {
                 backupBusy = false
             }
+            snackbarHostState.showSnackbar(
+                result.fold({ it }, { "导出失败：${it.message ?: "请重试"}" })
+            )
         }
     }
 
@@ -166,15 +169,17 @@ fun SettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             backupBusy = true
-            try {
-                val res = onParseBackup(uri)
-                res.onSuccess { parsed -> pendingImportBackup = parsed }
-                    .onFailure { err ->
-                        snackbarHostState.showSnackbar("解析备份失败：${err.message ?: "文件格式无效"}")
-                    }
+            val result = try {
+                onParseBackup(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
             } finally {
                 backupBusy = false
             }
+            result.onSuccess { pendingImportBackup = it }
+                .onFailure { snackbarHostState.showSnackbar("解析备份失败：${it.message ?: "文件格式无效"}") }
         }
     }
 
@@ -318,6 +323,7 @@ fun SettingsScreen(
     }
 
     pendingImportBackup?.let { staged ->
+        var importError by remember(staged) { mutableStateOf<String?>(null) }
         val backup = staged.data
         val exportedDate = if (backup.exportedAt > 0L) {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(backup.exportedAt))
@@ -334,26 +340,33 @@ fun SettingsScreen(
         }
         val applyImport: (BackupImportMode, String) -> Unit = { mode, verb ->
             if (!backupBusy) {
+                backupBusy = true
+                importError = null
                 scope.launch {
-                    backupBusy = true
-                    try {
-                        val summary = onApplyBackup(staged, mode)
-                        pendingImportBackup = null
-                        val mediaMsg = if (summary.mediaFileCount > 0) "、${summary.mediaFileCount} 个附件" else ""
-                        snackbarHostState.showSnackbar(
-                            "$verb：${summary.providerCount} 个提供商、${summary.conversationCount} 条会话$mediaMsg"
-                        )
+                    val summary = try {
+                        onApplyBackup(staged, mode)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        snackbarHostState.showSnackbar("导入失败：${e.message ?: "未知错误"}")
+                        importError = "导入失败：${e.message ?: "请重试"}"
+                        return@launch
                     } finally {
                         backupBusy = false
                     }
+                    pendingImportBackup = null
+                    val mediaMsg = if (summary.mediaFileCount > 0) "、${summary.mediaFileCount} 个附件" else ""
+                    snackbarHostState.showSnackbar(
+                        "$verb：${summary.providerCount} 个提供商、${summary.conversationCount} 条会话$mediaMsg"
+                    )
                 }
             }
         }
         AlertDialog(
             onDismissRequest = dismissImport,
-            title = { Text("确认导入备份") },
+            title = {
+                if (backupBusy) LoadingFeedback("正在导入备份…", immediate = true)
+                else Text("确认导入备份")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -366,6 +379,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    importError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(
                         onClick = { applyImport(BackupImportMode.MERGE, "已合并导入") },
                         enabled = !backupBusy,

@@ -118,6 +118,7 @@ internal interface WidgetWebViewCallbacks {
 private class SlotWidgetBridge(
     private val mainHandler: Handler,
     private val onTouchLock: (Boolean) -> Unit,
+    private val onEditorFocused: () -> Unit,
     private val callbacksProvider: () -> WidgetWebViewCallbacks?,
 ) {
     @JavascriptInterface
@@ -129,6 +130,11 @@ private class SlotWidgetBridge(
     @JavascriptInterface
     fun onTouchLock(locked: Boolean) {
         mainHandler.post { onTouchLock(locked) }
+    }
+
+    @JavascriptInterface
+    fun onEditorFocus() {
+        mainHandler.post { onEditorFocused() }
     }
 
     @JavascriptInterface
@@ -194,6 +200,10 @@ class WidgetWebViewPool(
 
     /** Incremented when candidate cards mount/unmount so viewport sync re-evaluates immediately. */
     var candidateVersion by mutableIntStateOf(0)
+        private set
+
+    // The IME can stay open when focus moves between fields in the same WebView.
+    internal var editorFocusVersion by mutableIntStateOf(0)
         private set
 
     internal val slots = mutableListOf<WebViewSlot>()
@@ -630,6 +640,7 @@ class WidgetWebViewPool(
                 SlotWidgetBridge(
                     mainHandler = handler,
                     onTouchLock = { locked -> setJsTouchLock(locked) },
+                    onEditorFocused = { if (slot.attached && hasFocus()) editorFocusVersion++ },
                     callbacksProvider = { slot.callbacks },
                 ),
                 WIDGET_JS_BRIDGE_NAME,

@@ -76,7 +76,12 @@ import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.formatCacheBytes
 import app.rho.core.model.groupConnectorPermissions
 import app.rho.ui.components.ConnectorIcon
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.RetryFeedback
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private enum class CacheRead { LOADING, READY, FAILED }
 
 data class ConnectorCacheUiState(
     val enabled: Boolean,
@@ -90,7 +95,7 @@ fun ConnectorsSettingsScreen(
     permissionsFor: (ConnectorId) -> List<ConnectorPermission>,
     cacheState: ConnectorCacheUiState,
     onToggleCacheEnabled: (Boolean) -> Unit,
-    onRefreshCacheStats: () -> Unit,
+    onRefreshCacheStats: suspend () -> Unit,
     onClearCache: suspend () -> Unit,
     onOpenConnector: (ConnectorId) -> Unit,
     onBack: () -> Unit,
@@ -100,8 +105,17 @@ fun ConnectorsSettingsScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var isClearingCache by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        onRefreshCacheStats()
+    var cacheRead by remember { mutableStateOf(CacheRead.LOADING) }
+    LaunchedEffect(cacheRead) {
+        if (cacheRead != CacheRead.LOADING) return@LaunchedEffect
+        cacheRead = try {
+            onRefreshCacheStats()
+            CacheRead.READY
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            CacheRead.FAILED
+        }
     }
 
     Scaffold(
@@ -156,6 +170,8 @@ fun ConnectorsSettingsScreen(
                 ConnectorCacheSettingsSection(
                     cacheEnabled = cacheState.enabled,
                     cacheStats = cacheState.stats,
+                    cacheRead = cacheRead,
+                    onRetry = { cacheRead = CacheRead.LOADING },
                     isClearing = isClearingCache,
                     onToggleCacheEnabled = onToggleCacheEnabled,
                     onRequestClear = { showClearDialog = true },
@@ -181,12 +197,17 @@ fun ConnectorsSettingsScreen(
                         showClearDialog = false
                         isClearingCache = true
                         scope.launch {
-                            try {
+                            val message = try {
                                 onClearCache()
-                                snackbarHostState.showSnackbar("已清空连接器缓存")
+                                "已清空连接器缓存"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                "缓存清空失败，请重试"
                             } finally {
                                 isClearingCache = false
                             }
+                            snackbarHostState.showSnackbar(message)
                         }
                     },
                 ) {
@@ -209,6 +230,8 @@ fun ConnectorsSettingsScreen(
 private fun ConnectorCacheSettingsSection(
     cacheEnabled: Boolean,
     cacheStats: ConnectorCacheStats,
+    cacheRead: CacheRead,
+    onRetry: () -> Unit,
     isClearing: Boolean,
     onToggleCacheEnabled: (Boolean) -> Unit,
     onRequestClear: () -> Unit,
@@ -274,15 +297,24 @@ private fun ConnectorCacheSettingsSection(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        val usageText = if (cacheStats.entryCount > 0) {
-                            "已使用 ${formatCacheBytes(cacheStats.totalBytes)} / ${formatCacheBytes(cacheStats.maxBytes)} · ${cacheStats.entryCount} 条"
-                        } else {
-                            "暂无缓存 · 上限 ${formatCacheBytes(cacheStats.maxBytes)}"
+                        AnimatedContent(
+                            targetState = cacheRead,
+                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
+                            label = "cache_read",
+                        ) { read ->
+                            when (read) {
+                                CacheRead.LOADING -> LoadingFeedback("正在读取缓存…", Modifier.height(22.dp))
+                                CacheRead.FAILED -> RetryFeedback("读取失败", onRetry)
+                                CacheRead.READY -> Text(
+                                    text = if (cacheStats.entryCount > 0) {
+                                        "已使用 ${formatCacheBytes(cacheStats.totalBytes)} / ${formatCacheBytes(cacheStats.maxBytes)} · ${cacheStats.entryCount} 条"
+                                    } else {
+                                        "暂无缓存 · 上限 ${formatCacheBytes(cacheStats.maxBytes)}"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                         }
-                        Text(
-                            text = usageText,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
                         AnimatedContent(
                             targetState = cacheEnabled,
                             transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
@@ -302,7 +334,7 @@ private fun ConnectorCacheSettingsSection(
                     }
                     OutlinedButton(
                         onClick = onRequestClear,
-                        enabled = !isClearing && (cacheStats.entryCount > 0 || cacheStats.totalBytes > 0L),
+                        enabled = cacheRead == CacheRead.READY && !isClearing && (cacheStats.entryCount > 0 || cacheStats.totalBytes > 0L),
                     ) {
                         if (isClearing) {
                             CircularProgressIndicator(

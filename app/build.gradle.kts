@@ -66,7 +66,6 @@ dependencies {
     implementation(libs.jlatexmath)
     implementation(libs.markdown.renderer.m3)
     implementation(libs.markdown.renderer.code)
-    implementation(libs.markdown.renderer.coil3)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.gif)

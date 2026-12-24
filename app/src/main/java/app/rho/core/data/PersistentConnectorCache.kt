@@ -91,7 +91,7 @@ class PersistentConnectorCache(
     suspend fun refreshStats(nowMs: Long = System.currentTimeMillis()): ConnectorCacheStats =
         withContext(serializedIo) {
             mutex.withLock {
-                ensureLoadedLocked(nowMs)
+                check(ensureLoadedLocked(nowMs)) { "Cannot read connector cache index" }
                 if (purgeExpiredLocked(nowMs)) {
                     persistIndexLocked()
                 }
@@ -103,7 +103,7 @@ class PersistentConnectorCache(
     override suspend fun get(key: String, nowMs: Long): CachedCliEntry? =
         withContext(serializedIo) {
             mutex.withLock {
-                ensureLoadedLocked(nowMs)
+                if (!ensureLoadedLocked(nowMs)) return@withLock null
                 val meta = indexByKey[key] ?: return@withLock null
                 if (meta.expiresAtMs <= nowMs) {
                     removeEntryLocked(key)
@@ -146,7 +146,7 @@ class PersistentConnectorCache(
         if (entry.expiresAtMs <= nowMs || maxBytes <= 0L) return
         withContext(serializedIo) {
             mutex.withLock {
-                ensureLoadedLocked(nowMs)
+                if (!ensureLoadedLocked(nowMs)) return@withLock
 
                 val payload = CachedEntryPayload(
                     output = entry.output,
@@ -213,7 +213,7 @@ class PersistentConnectorCache(
     override suspend fun invalidateConnector(connectorId: ConnectorId) {
         withContext(serializedIo) {
             mutex.withLock {
-                ensureLoadedLocked(System.currentTimeMillis())
+                if (!ensureLoadedLocked(System.currentTimeMillis())) return@withLock
                 val targets = indexByKey.values
                     .filter { it.connectorId == connectorId }
                     .map { it.key }
@@ -242,30 +242,36 @@ class PersistentConnectorCache(
         }
     }
 
-    private fun ensureLoadedLocked(nowMs: Long) {
-        if (loaded) return
+    private fun ensureLoadedLocked(nowMs: Long): Boolean {
+        if (loaded) return true
+        // A temporary read failure must not erase the index or be mistaken for an empty cache.
+        val raw = try {
+            if (indexFile.exists()) indexFile.readText() else null
+        } catch (_: java.io.IOException) {
+            return false
+        }
         loaded = true
         indexByKey.clear()
         totalBytes = 0L
         hotPayloads.clear()
         hotBytes = 0L
 
-        if (!indexFile.exists()) {
+        if (raw == null) {
             // Clean up any stale files if the index was deleted externally.
             deleteAllEntriesQuietly()
             publishStatsLocked()
-            return
+            return true
         }
 
         val parsed = runCatching {
-            json.decodeFromString(CacheIndexFile.serializer(), indexFile.readText())
+            json.decodeFromString(CacheIndexFile.serializer(), raw)
         }.getOrNull()
 
         if (parsed == null || parsed.version != INDEX_VERSION) {
             deleteAllEntriesQuietly()
             deleteQuietly(indexFile)
             publishStatsLocked()
-            return
+            return true
         }
 
         var dirty = false
@@ -309,6 +315,7 @@ class PersistentConnectorCache(
             persistIndexLocked()
         }
         publishStatsLocked()
+        return true
     }
 
     private fun purgeExpiredLocked(nowMs: Long): Boolean {

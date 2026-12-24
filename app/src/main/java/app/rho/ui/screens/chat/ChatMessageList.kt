@@ -14,7 +14,6 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -41,6 +40,7 @@ import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.Conversation
 import app.rho.ui.components.ActivityGroupCard
+import app.rho.ui.components.FormDialog
 import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.markdown.CodeBlockCard
@@ -313,7 +313,7 @@ internal fun RenameConversationDialog(
     onDismiss: () -> Unit,
 ) {
     var text by remember(target.id) { mutableStateOf(target.title) }
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text("重命名会话") },
         text = {

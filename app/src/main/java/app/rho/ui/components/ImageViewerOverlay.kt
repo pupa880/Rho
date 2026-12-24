@@ -95,6 +95,8 @@ data class ImageViewerItem(
     val uri: String,
     val title: String = "",
     val subtitle: String? = null,
+    /** The original remote URL when the viewer displays a cached local tool image. */
+    val originalUrl: String? = null,
 )
 
 @Immutable
@@ -102,6 +104,10 @@ data class ImageViewerRequest(
     val items: List<ImageViewerItem>,
     val initialIndex: Int = 0,
 )
+
+private class ViewerPageState(val item: ImageViewerItem) {
+    var imageReady by mutableStateOf(false)
+}
 
 @Composable
 fun ImageViewerDialog(
@@ -119,8 +125,11 @@ fun ImageViewerDialog(
     var showChrome by remember { mutableStateOf(true) }
     var activeScale by remember { mutableFloatStateOf(1f) }
     var resetSignal by remember { mutableIntStateOf(0) }
+    var copySignal by remember { mutableIntStateOf(0) }
     var dragDismissProgress by remember { mutableFloatStateOf(0f) }
 
+    val saveAction = rememberViewerSaveAction()
+    val pages = remember(request.items) { request.items.map(::ViewerPageState) }
     val pagerState = rememberPagerState(
         initialPage = safeInitial,
         pageCount = { request.items.size },
@@ -184,10 +193,9 @@ fun ImageViewerDialog(
                         scaleY = enterScale
                     },
             ) { page ->
-                val item = request.items[page]
                 val isCurrentPage = page == pagerState.currentPage
                 ZoomableImagePage(
-                    item = item,
+                    pageState = pages[page],
                     isActivePage = isCurrentPage,
                     resetSignal = if (isCurrentPage) resetSignal else 0,
                     dismissDistancePx = dismissDistancePx,
@@ -240,6 +248,14 @@ fun ImageViewerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    ViewerLinkButton(currentItem) { copySignal++ }
+                    AnimatedVisibility(
+                        visible = pages.getOrNull(pagerState.currentPage)?.imageReady == true,
+                        enter = fadeIn(tween(120)),
+                        exit = fadeOut(tween(100)),
+                    ) {
+                        ViewerSaveButton(saveAction, currentItem.uri)
+                    }
                     if (isZoomed) {
                         Surface(
                             color = Color.White.copy(alpha = 0.18f),
@@ -269,6 +285,8 @@ fun ImageViewerDialog(
                     }
                 }
             }
+
+            ViewerCopyToast(copySignal, Modifier.align(Alignment.TopCenter))
 
             AnimatedVisibility(
                 visible = showChrome && hasCaption && dragDismissProgress < 0.15f &&
@@ -315,7 +333,7 @@ fun ImageViewerDialog(
 
 @Composable
 private fun ZoomableImagePage(
-    item: ImageViewerItem,
+    pageState: ViewerPageState,
     isActivePage: Boolean,
     resetSignal: Int,
     dismissDistancePx: Float,
@@ -326,6 +344,7 @@ private fun ZoomableImagePage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val item = pageState.item
     val request = remember(context, item.uri) {
         ImageRequest.Builder(context)
             .data(toCoilImageModel(item.uri))
@@ -334,7 +353,7 @@ private fun ZoomableImagePage(
     }
 
     var loadedSize by remember(item.uri) { mutableStateOf(IntSize.Zero) }
-    var imageReady by remember(item.uri) { mutableStateOf(false) }
+    val imageReady = pageState.imageReady
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     val scaleAnim = remember(item.uri) { Animatable(MIN_ZOOM_SCALE) }
     val offsetAnim = remember(item.uri) { Animatable(Offset.Zero, Offset.VectorConverter) }
@@ -511,9 +530,10 @@ private fun ZoomableImagePage(
                 if (img.width > 0 && img.height > 0) {
                     loadedSize = IntSize(img.width, img.height)
                 }
-                imageReady = true
+                pageState.imageReady = true
             },
-            onError = { imageReady = false },
+            onLoading = { pageState.imageReady = false },
+            onError = { pageState.imageReady = false },
             loading = {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(

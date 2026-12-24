@@ -33,6 +33,7 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.badgeLabel
+import app.rho.ui.components.rememberFormSheetState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,7 +51,7 @@ fun ModelPickerSheet(
         if (query.isBlank()) fetched else fetched.filter { it.id.contains(query, ignoreCase = true) }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFormSheetState()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

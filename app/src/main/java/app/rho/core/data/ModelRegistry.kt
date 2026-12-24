@@ -17,6 +17,8 @@ import app.rho.core.model.writeTextAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -59,11 +61,24 @@ class ModelRegistry(
     private val cacheFile: File? = null,
     private val httpClient: OkHttpClient? = null,
     private val json: Json = CoreJson.Default,
+    deferCache: Boolean = false,
 ) {
     private val cacheLock = Any()
 
     @Volatile
-    private var cache: RegistryCacheFile = loadCache()
+    private var cache = if (deferCache) RegistryCacheFile() else loadCache()
+    private val loaded = MutableStateFlow(!deferCache)
+    val cacheReady = loaded.asStateFlow()
+
+    /** Only called by initialization / pricing workers. Lookups never wait for disk. */
+    internal fun ensureCacheLoaded() {
+        if (loaded.value) return
+        synchronized(cacheLock) {
+            if (loaded.value) return
+            cache = loadCache()
+            loaded.value = true
+        }
+    }
 
     fun needsAutoRefresh(
         nowMs: Long = System.currentTimeMillis(),
@@ -165,6 +180,7 @@ class ModelRegistry(
                     )
                     synchronized(cacheLock) {
                         cache = updated
+                        loaded.value = true
                         saveCache(updated)
                     }
                     Result.success(parsed.entries.size)

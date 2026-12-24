@@ -50,8 +50,6 @@ import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.data.AndroidAttachmentHelper
-import app.rho.ui.data.AndroidImageCompressor
-import app.rho.ui.data.AndroidKeystoreCredentialStore
 import app.rho.ui.data.AttachmentImportResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,16 +62,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class RhoViewModel(application: Application) : AndroidViewModel(application) {
+class RhoViewModel(application: Application, private val repository: RhoRepository) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
-    val repository = RhoRepository(
-        dataDir = File(appContext.filesDir, "rho"),
-        credentialStore = AndroidKeystoreCredentialStore(appContext),
-        persistDispatcher = Dispatchers.IO,
-        imageCompressor = AndroidImageCompressor,
-        cacheDir = File(appContext.cacheDir, "connector_cache"),
-    )
 
+    val modelCacheReady = repository.modelRegistry.cacheReady
     val providers: StateFlow<List<ProviderConfig>> = repository.providers
     val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
@@ -100,7 +92,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         _activeConversationId,
     ) { list, id ->
         if (id == null) null else list.firstOrNull { it.id == id }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, repository.conversations.value.firstOrNull())
 
     /** Kept only in memory while on the blank draft screen so repeated "New chat" taps never add empty items. */
     private val _draftReasoningEffort = MutableStateFlow(ReasoningEffort.AUTO)
@@ -165,6 +157,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            repository.modelRegistry.ensureCacheLoaded()
             if (repository.shouldAutoRefreshModelRegistry()) {
                 repository.refreshModelRegistry()
             }
@@ -421,10 +414,8 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.setConnectorCacheEnabled(enabled)
     }
 
-    fun refreshConnectorCacheStats() {
-        viewModelScope.launch {
-            repository.refreshConnectorCacheStats()
-        }
+    suspend fun refreshConnectorCacheStats() {
+        repository.refreshConnectorCacheStats()
     }
 
     suspend fun clearConnectorCache() {

@@ -1,5 +1,7 @@
 package app.rho.ui.screens.usage
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,13 +39,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,8 +68,16 @@ import app.rho.core.model.UsageTimeRange
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.RefreshProgress
+import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.WebProviderIcon
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class UsageStatsUiState(
@@ -98,14 +113,37 @@ fun UsageStatsScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    val overview = remember(state.events, state.conversations, selectedRange, state.usdToCnyRate) {
-        UsageAggregator.aggregate(
-            events = state.events,
-            conversations = state.conversations,
-            range = selectedRange,
-            usdToCnyRate = state.usdToCnyRate,
-        )
+    var previous by remember { mutableStateOf<UsageOverview?>(null, referentialEqualityPolicy()) }
+    var refreshing by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val conversations by rememberUpdatedState(state.conversations)
+    LaunchedEffect(state.events, selectedRange, state.usdToCnyRate, attempt) {
+        val range = selectedRange
+        // A streaming answer changes the conversation, but not the title used by the ledger.
+        snapshotFlow { conversations }
+            .distinctUntilChangedBy { list -> list.associate { it.id to it.title } }
+            .flowOn(Dispatchers.Default)
+            .collect { list ->
+                refreshing = true
+                failed = false
+                try {
+                    previous = withContext(Dispatchers.Default) {
+                        UsageAggregator.aggregate(state.events, list, range, usdToCnyRate = state.usdToCnyRate)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed = true
+                }
+                refreshing = false
+            }
     }
+    val overview = previous
+    val opacity = animateFloatAsState(
+        if (overview == null) 0f else if (refreshing || failed) 0.65f else 1f,
+        tween(140), label = "usage_refresh",
+    )
     val webKindById = remember(state.webProviders) {
         state.webProviders.associate { it.id to it.kind }
     }
@@ -162,111 +200,127 @@ fun UsageStatsScreen(
             )
         },
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "range_selector") {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    UsageTimeRange.entries.forEachIndexed { idx, range ->
-                        SegmentedButton(
-                            selected = selectedRange == range,
-                            onClick = { selectedRange = range },
-                            shape = SegmentedButtonDefaults.itemShape(idx, UsageTimeRange.entries.size),
-                        ) {
-                            Text(range.label, maxLines = 1)
+        Box(Modifier.fillMaxSize().padding(innerPadding)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "range_selector") {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        UsageTimeRange.entries.forEachIndexed { idx, range ->
+                            SegmentedButton(
+                                selected = selectedRange == range,
+                                onClick = { selectedRange = range },
+                                shape = SegmentedButtonDefaults.itemShape(idx, UsageTimeRange.entries.size),
+                            ) {
+                                Text(range.label, maxLines = 1)
+                            }
                         }
                     }
                 }
-            }
 
-            item(key = "overview_card") {
-                UsageOverviewCard(
-                    overview = overview,
-                    convertToCny = state.convertToCny,
-                    usdToCnyRate = state.usdToCnyRate,
-                    onConfigurePricing = { showPricingSheet = true },
-                )
-            }
-
-            if (overview.trendBuckets.isNotEmpty()) {
-                item(key = "trend_chart") {
-                    UsageTrendChartCard(
-                        buckets = overview.trendBuckets,
-                        range = selectedRange,
-                    )
+                if (failed) {
+                    item(key = "retry") {
+                        RetryFeedback("统计更新失败", { attempt++ })
+                    }
                 }
-            }
-
-            item(key = "detail_tabs") {
-                PrimaryTabRow(selectedTabIndex = selectedTab) {
-                    val tabs = listOf(
-                        "会话 (${overview.byConversation.size})",
-                        "模型 (${overview.byModel.size})",
-                        "搜索 (${overview.byWebProvider.size})",
-                    )
-                    tabs.forEachIndexed { idx, label ->
-                        Tab(
-                            selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
-                            text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                if (overview == null) {
+                    if (!failed) item(key = "loading") {
+                        Box(Modifier.fillParentMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                            LoadingFeedback("正在计算用量…")
+                        }
+                    }
+                    return@LazyColumn
+                }
+                item(key = "overview_card") {
+                    Box(Modifier.graphicsLayer { alpha = opacity.value }) {
+                        UsageOverviewCard(
+                            overview = overview,
+                            convertToCny = state.convertToCny,
+                            usdToCnyRate = state.usdToCnyRate,
+                            onConfigurePricing = { showPricingSheet = true },
                         )
                     }
                 }
+
+                if (overview.trendBuckets.isNotEmpty()) {
+                    item(key = "trend_chart") {
+                        UsageTrendChartCard(
+                            buckets = overview.trendBuckets,
+                            range = overview.range,
+                        )
+                    }
+                }
+
+                item(key = "detail_tabs") {
+                    PrimaryTabRow(selectedTabIndex = selectedTab) {
+                        val tabs = listOf(
+                            "会话 (${overview.byConversation.size})",
+                            "模型 (${overview.byModel.size})",
+                            "搜索 (${overview.byWebProvider.size})",
+                        )
+                        tabs.forEachIndexed { idx, label ->
+                            Tab(
+                                selected = selectedTab == idx,
+                                onClick = { selectedTab = idx },
+                                text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                }
+
+                when (selectedTab) {
+                    0 -> {
+                        if (overview.byConversation.isEmpty()) {
+                            item(key = "empty_conv") { EmptyUsageHint("该时间段暂无会话消耗记录") }
+                        } else {
+                            items(overview.byConversation, key = { "c_${it.conversationId}" }) { item ->
+                                ConversationUsageRow(
+                                    summary = item,
+                                    convertToCny = state.convertToCny,
+                                    usdToCnyRate = state.usdToCnyRate,
+                                    onClick = if (!item.isDeleted) {
+                                        { actions.onOpenConversation(item.conversationId) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        if (overview.byModel.isEmpty()) {
+                            item(key = "empty_model") { EmptyUsageHint("该时间段暂无模型调用记录") }
+                        } else {
+                            items(overview.byModel, key = { "m_${it.key}" }) { item ->
+                                ModelUsageRow(
+                                    summary = item,
+                                    convertToCny = state.convertToCny,
+                                    usdToCnyRate = state.usdToCnyRate,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        if (overview.byWebProvider.isEmpty()) {
+                            item(key = "empty_web") { EmptyUsageHint("该时间段暂无搜索或网页抓取记录") }
+                        } else {
+                            items(overview.byWebProvider, key = { "w_${it.key}" }) { item ->
+                                WebUsageRow(
+                                    summary = item,
+                                    kind = item.providerId?.let { webKindById[it] },
+                                    convertToCny = state.convertToCny,
+                                    usdToCnyRate = state.usdToCnyRate,
+                                )
+                            }
+                        }
+                    }
+                }
             }
-
-            when (selectedTab) {
-                0 -> {
-                    if (overview.byConversation.isEmpty()) {
-                        item(key = "empty_conv") { EmptyUsageHint("该时间段暂无会话消耗记录") }
-                    } else {
-                        items(overview.byConversation, key = { "c_${it.conversationId}" }) { item ->
-                            ConversationUsageRow(
-                                summary = item,
-                                convertToCny = state.convertToCny,
-                                usdToCnyRate = state.usdToCnyRate,
-                                onClick = if (!item.isDeleted) {
-                                    { actions.onOpenConversation(item.conversationId) }
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-                    }
-                }
-
-                1 -> {
-                    if (overview.byModel.isEmpty()) {
-                        item(key = "empty_model") { EmptyUsageHint("该时间段暂无模型调用记录") }
-                    } else {
-                        items(overview.byModel, key = { "m_${it.key}" }) { item ->
-                            ModelUsageRow(
-                                summary = item,
-                                convertToCny = state.convertToCny,
-                                usdToCnyRate = state.usdToCnyRate,
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    if (overview.byWebProvider.isEmpty()) {
-                        item(key = "empty_web") { EmptyUsageHint("该时间段暂无搜索或网页抓取记录") }
-                    } else {
-                        items(overview.byWebProvider, key = { "w_${it.key}" }) { item ->
-                            WebUsageRow(
-                                summary = item,
-                                kind = item.providerId?.let { webKindById[it] },
-                                convertToCny = state.convertToCny,
-                                usdToCnyRate = state.usdToCnyRate,
-                            )
-                        }
-                    }
-                }
-            }
+            RefreshProgress(refreshing && overview != null, Modifier.align(Alignment.TopCenter))
         }
     }
 

@@ -486,6 +486,9 @@ internal class ChatStreamController(
 
                     roundUsage?.let {
                         usage = mergeUsage(usage, it)
+                        if (!repository.modelRegistry.cacheReady.value) {
+                            withContext(Dispatchers.IO) { repository.modelRegistry.ensureCacheLoaded() }
+                        }
                         repository.recordLlmUsage(
                             conversationId = convId,
                             conversationTitle = requestConv.title,

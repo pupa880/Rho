@@ -690,6 +690,11 @@ if (window.preact && window.preactHooks && window.htm) {
   }, { passive: true, capture: true });
   document.addEventListener('pointerup', function() { setTouchLock(false); }, { passive: true, capture: true });
   document.addEventListener('pointercancel', function() { setTouchLock(false); }, { passive: true, capture: true });
+  document.addEventListener('focusin', function(e) {
+    if (bridge && bridge.onEditorFocus && (e.target.matches('input, textarea') || e.target.isContentEditable)) {
+      bridge.onEditorFocus();
+    }
+  }, true);
   document.addEventListener('input', scheduleSaveState, { passive: true, capture: true });
   document.addEventListener('change', scheduleSaveState, { passive: true, capture: true });
 

@@ -172,7 +172,12 @@ class UsageLedgerAndAggregatorTest {
         store.saveSettings(store.loadSettings().copy(usageBackfilled = false))
         store.saveUsageLedger(emptyList())
 
-        val upgradedRepo = RhoRepository(dataDir = dir)
+        dir.resolve("models_dev_cache.json").writeText(
+            """{"pricingEntries":{"gpt-4o":{"inputPerMillion":1.0,"outputPerMillion":2.0}}}"""
+        )
+        val upgradedRepo = RhoRepository(dataDir = dir, deferModelCache = true)
+        assertTrue(upgradedRepo.modelRegistry.cacheReady.value)
+        assertEquals(0.0018, upgradedRepo.usageEvents.value.first { it.modelId == "gpt-4o" }.costAmount!!, 1e-9)
         assertEquals(2, upgradedRepo.usageEvents.value.size)
         assertTrue(upgradedRepo.usageEvents.value.all { it.isBackfilled })
         assertFalse(upgradedRepo.usageEvents.value.isEmpty())

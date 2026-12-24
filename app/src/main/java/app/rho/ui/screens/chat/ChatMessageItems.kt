@@ -90,6 +90,8 @@ import app.rho.ui.components.markdown.MarkdownRenderChunk
 import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks
 import app.rho.ui.components.quoteHighlights
 import java.util.Locale
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 @Immutable
 internal sealed interface ChatListItem {
@@ -223,7 +225,7 @@ internal sealed interface ChatListItem {
     }
 }
 
-internal fun buildChatListItems(
+internal suspend fun buildChatListItems(
     messages: List<ChatMessage>,
     providers: List<ProviderConfig>,
     branchInfoMap: Map<String, BranchInfo>,
@@ -238,6 +240,7 @@ internal fun buildChatListItems(
     val providersById = providers.associateBy { it.id }
 
     messages.forEachIndexed { index, msg ->
+        currentCoroutineContext().ensureActive()
         when (msg.role) {
             MessageRole.USER -> {
                 result.add(

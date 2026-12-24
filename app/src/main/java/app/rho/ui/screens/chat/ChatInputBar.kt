@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.AttachmentThumbnailImage
+import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.QUOTE_PLACEHOLDER_CHAR
 import app.rho.ui.components.QuoteComposer
 import app.rho.ui.components.QuoteOutputTransformation
@@ -134,7 +135,7 @@ internal fun ChatInputOverlay(
     val onSendOrStop = {
         if (isStreaming && composerState.editingMessage == null) {
             actions.onStopStreaming()
-        } else {
+        } else if (!composerState.importingAttachments) {
             val blocks = QuoteComposer.toContentBlocks(
                 composerState.inputState.text.toString(),
                 composerState.composerQuotes,
@@ -216,6 +217,10 @@ internal fun ChatInputOverlay(
                             }
                         }
                     }
+                }
+
+                if (composerState.importingAttachments) {
+                    LoadingFeedback("正在导入附件…", Modifier.padding(start = 6.dp, bottom = 8.dp))
                 }
 
                 if (selectedAttachments.isNotEmpty()) {
@@ -491,7 +496,7 @@ internal fun ChatInputOverlay(
                     val showStop = isStreaming && editingMessage == null
                     FilledIconButton(
                         onClick = onSendOrStop,
-                        enabled = showStop || canSend,
+                        enabled = showStop || (canSend && !composerState.importingAttachments),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,

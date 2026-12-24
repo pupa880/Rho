@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -41,6 +40,7 @@ import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.FormDialog
 import app.rho.ui.components.badgeLabel
 import app.rho.ui.components.menuLabel
 
@@ -55,7 +55,7 @@ internal fun ManualAddModelDialog(
         if (modelId.isBlank()) null else lookupCapabilities(modelId.trim())
     }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text("手动添加模型") },
         text = {
@@ -194,7 +194,7 @@ fun EditModelCapabilitiesDialog(
     }
     var contextText by remember(model.id) { mutableStateOf(model.capabilities.contextWindow?.toString().orEmpty()) }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text(model.id, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {

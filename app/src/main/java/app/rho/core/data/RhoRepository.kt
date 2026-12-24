@@ -149,6 +149,7 @@ class RhoRepository(
     persistDispatcher: CoroutineDispatcher? = null,
     imageCompressor: ImageCompressor? = null,
     cacheDir: File = File(dataDir, "connector_cache"),
+    deferModelCache: Boolean = false,
 ) {
     private val store = JsonStore(dataDir)
     private val serializedPersistDispatcher: CoroutineDispatcher? = persistDispatcher?.limitedParallelism(1)
@@ -164,6 +165,7 @@ class RhoRepository(
 
     val modelRegistry = ModelRegistry(
         cacheFile = File(dataDir, "models_dev_cache.json"),
+        deferCache = deferModelCache,
         httpClient = standardHttpClient,
     )
     private val modelsFetcher = ModelsFetcher(standardHttpClient)
@@ -1327,6 +1329,8 @@ class RhoRepository(
         if (_settings.value.usageBackfilled) return
         val existing = _usageEvents.value
         val backfilled = if (existing.isEmpty() && _conversations.value.isNotEmpty()) {
+            // Backfilled prices are persisted once, so they must use the on-disk registry.
+            modelRegistry.ensureCacheLoaded()
             UsageLedgerSupport.buildBackfillEvents(
                 conversations = _conversations.value,
                 providers = _providers.value,

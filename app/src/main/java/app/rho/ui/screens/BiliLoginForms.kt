@@ -67,6 +67,7 @@ import app.rho.core.protocol.BiliPasswordLoginOutcome
 import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
+import app.rho.ui.components.FormDialog
 import app.rho.ui.components.GeetestCaptchaDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -549,7 +550,7 @@ private fun BiliRiskVerifyDialog(
         }
     }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = { if (!isVerifying) onDismiss() },
         title = { Text("安全验证") },
         text = {

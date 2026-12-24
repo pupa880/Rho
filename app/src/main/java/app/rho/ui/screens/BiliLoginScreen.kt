@@ -53,7 +53,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -76,6 +75,7 @@ import app.rho.core.protocol.BiliQrPollResult
 import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
+import app.rho.ui.components.imeAwareContent
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -133,7 +133,7 @@ fun BiliLoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .imeAwareContent(innerPadding)
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -212,10 +212,7 @@ private fun QrLoginTab(
     var isExpired by remember { mutableStateOf(false) }
     var isCompleted by remember { mutableStateOf(false) }
 
-    val qrBitmap by produceState<ImageBitmap?>(initialValue = null, session?.url) {
-        val url = session?.url
-        value = if (url.isNullOrBlank()) null else generateQrBitmap(url, sizePx = 640)
-    }
+    var qrBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(refreshNonce) {
         isLoadingQr = true
@@ -226,18 +223,25 @@ private fun QrLoginTab(
         leftSeconds = QR_VALID_SECONDS
         statusText = "正在获取登录二维码…"
         session = null
+        qrBitmap = null
         val res = onGenerateQr()
-        isLoadingQr = false
         res.fold(
             onSuccess = { qr ->
-                session = qr
-                statusText = "请使用 B 站 App 扫码，或点击下方按钮直接打开确认"
+                qrBitmap = if (qr.url.isBlank()) null else generateQrBitmap(qr.url, sizePx = 640)
+                if (qrBitmap == null) {
+                    isError = true
+                    statusText = "二维码生成失败，请点击刷新"
+                } else {
+                    session = qr
+                    statusText = "请使用 B 站 App 扫码，或点击下方按钮直接打开确认"
+                }
             },
             onFailure = { err ->
                 isError = true
                 statusText = err.message ?: "获取二维码失败，请重试"
             },
         )
+        isLoadingQr = false
     }
 
     LaunchedEffect(session?.qrcodeKey) {
@@ -327,7 +331,7 @@ private fun QrLoginTab(
                     .padding(14.dp),
             ) {
                 when {
-                    isLoadingQr || (session != null && qrBitmap == null) -> {
+                    isLoadingQr -> {
                         CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
                     }
                     qrBitmap != null -> {

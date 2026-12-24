@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -36,6 +37,18 @@ internal class ChatComposerState {
     var savedDraftBeforeEdit: Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>? = null
     var showAttachmentPanel by mutableStateOf(false)
     val selectedAttachments = mutableStateListOf<Attachment>()
+    private val pendingImports = mutableStateSetOf<String>()
+    val importingAttachments: Boolean get() = pendingImports.isNotEmpty()
+
+    suspend fun trackAttachmentImport(source: String, block: suspend () -> Unit) {
+        if (!pendingImports.add(source)) return
+        try {
+            block()
+        } finally {
+            pendingImports.remove(source)
+        }
+    }
+
     /** Maps gallery `content://` URIs to imported private-storage [Attachment.id] values. */
     val recentPhotoAttachmentIds = mutableStateMapOf<String, String>()
 
@@ -43,7 +56,7 @@ internal class ChatComposerState {
         get() = editingMessage == null &&
             inputState.text.isEmpty() &&
             composerQuotes.isEmpty() &&
-            selectedAttachments.isEmpty()
+            selectedAttachments.isEmpty() && !importingAttachments
 
     private fun currentValue(): TextFieldValue =
         TextFieldValue(text = inputState.text.toString(), selection = inputState.selection)

@@ -41,12 +41,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ToolCategory
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
+import app.rho.ui.StartupScreen
+import app.rho.ui.StartupState
+import app.rho.ui.StartupViewModel
 import app.rho.ui.screens.AboutScreen
 import app.rho.ui.screens.BiliLoginActions
 import app.rho.ui.screens.BiliLoginScreen
@@ -58,7 +64,6 @@ import app.rho.ui.screens.ConnectorWebViewLoginConfigs
 import app.rho.ui.screens.ConnectorWebViewLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
 import app.rho.ui.screens.CurlSettingsScreen
-import app.rho.ui.components.installRhoImageLoader
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.McpSettingsScreen
 import app.rho.ui.screens.OnboardingScreen
@@ -72,11 +77,11 @@ import app.rho.ui.screens.SystemPromptSettingsScreen
 import app.rho.ui.screens.ToolsSettingsScreen
 import app.rho.ui.screens.WebProviderEditorScreen
 import app.rho.ui.screens.WebToolsSettingsScreen
+import app.rho.ui.screens.chat.ChatActions
+import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.usage.UsageStatsActions
 import app.rho.ui.screens.usage.UsageStatsScreen
 import app.rho.ui.screens.usage.UsageStatsUiState
-import app.rho.ui.screens.chat.ChatActions
-import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.theme.RhoTheme
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -86,17 +91,27 @@ private const val NAV_PUSH_MS = 300
 private const val NAV_POP_MS = 280
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: RhoViewModel by viewModels()
+    private val startup: StartupViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        installRhoImageLoader(userAgentProvider = { viewModel.settings.value.defaultUserAgent })
+        val startupState = startup.state
         enableEdgeToEdge()
         // Removing a focused AndroidView makes Android synchronously refocus the window.
         // Let the stable content frame take that request before Compose can remeasure a
         // LazyColumn in the middle of applying its changes. Direct child requests still work.
         findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
         setContent {
+            val boot by startupState.collectAsState()
+            val ready = boot as? StartupState.Ready
+            if (ready == null) {
+                StartupScreen(boot == StartupState.Failed, startup::retry)
+                return@setContent
+            }
+            val factory = remember(ready) {
+                viewModelFactory { initializer { RhoViewModel(application, ready.repository) } }
+            }
+            val viewModel: RhoViewModel = viewModel(factory = factory)
             // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
             val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }
             val themeMode by themeModeFlow.collectAsState(initial = viewModel.settings.value.themeMode)
@@ -346,7 +361,10 @@ private fun ChatRootHost(
     val selectedPair = remember(providers, activeConversation, settings) {
         viewModel.selectedProviderAndModel()
     }
+    val registryReady by viewModel.modelCacheReady.collectAsState()
     val chatState = ChatUiState(
+        registryReady = registryReady,
+        registryUpdatedAt = settings.registryUpdatedAt,
         providers = providers,
         conversations = conversations,
         activeConversation = activeConversation,

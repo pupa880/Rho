@@ -1,16 +1,16 @@
 package app.rho.ui.components.markdown
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -48,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -63,12 +63,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
-import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -77,9 +74,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
+import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.SyntaxHighlighter
+import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
 import app.rho.ui.components.previewFadeThroughContentTransform
@@ -93,19 +93,16 @@ import app.rho.ui.components.widget.LiveWidgetWebViewHost
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.buildWidgetSnapshotKey
 import app.rho.ui.components.widget.rememberWidgetThemeTokens
-import com.caverock.androidsvg.SVG
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 private const val CODE_FONT_SIZE_SP = 13
 private const val CODE_LINE_HEIGHT_SP = 19
 private const val CODE_MAX_VISIBLE_LINES = 10
 private val CODE_BODY_PADDING = 12.dp
 private val CODE_UNIFIED_TOP_PADDING = 4.dp
-private const val SVG_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap
-private const val MAX_SVG_HEIGHT_DP = 600
 private const val MAX_SVG_WEBVIEW_HEIGHT_DP = MAX_SVG_HEIGHT_DP + 40
 
 // Unified Atom One Dark surface for all inline fenced code blocks regardless of app theme.
@@ -185,19 +182,13 @@ internal fun ScrollableCodeBody(
     val cachedHighlight = remember(code, language, isDark) {
         SyntaxHighlighter.getCached(code, language, isDark)
     }
-    val highlighted by produceState(
-        initialValue = cachedHighlight ?: AnnotatedString(code),
-        key1 = code,
-        key2 = language,
-        key3 = isDark,
-    ) {
-        if (cachedHighlight != null) {
-            value = cachedHighlight
-            return@produceState
+    val plain = remember(code) { AnnotatedString(code) }
+    // Reset only the highlight producer. Scroll and text selection stay attached to the body.
+    val highlighted = cachedHighlight ?: key(code, language, isDark) {
+        val result by produceState<AnnotatedString?>(null) {
+            value = withContext(Dispatchers.Default) { SyntaxHighlighter.highlight(code, language, isDark) }
         }
-        value = withContext(Dispatchers.Default) {
-            SyntaxHighlighter.highlight(code, language, isDark)
-        }
+        result
     }
     val density = LocalDensity.current
     val fallbackMaxViewportHeight = remember(density) {
@@ -274,20 +265,27 @@ internal fun ScrollableCodeBody(
         ) {
             if (isStreaming) {
                 CodeBodyText(
-                    highlighted = highlighted,
+                    highlighted = highlighted ?: plain,
                     textColor = textColor,
                     onMeasuredPeekHeightPx = updatePeekHeight,
                 )
             } else {
                 SelectionContainer {
-                    CodeBodyText(
-                        highlighted = highlighted,
-                        textColor = textColor,
-                        onMeasuredPeekHeightPx = updatePeekHeight,
-                    )
+                    Crossfade(
+                        targetState = highlighted != null,
+                        animationSpec = tween(140),
+                        label = "code_highlight",
+                    ) { ready ->
+                        CodeBodyText(
+                            highlighted = if (ready) highlighted ?: plain else plain,
+                            textColor = textColor,
+                            onMeasuredPeekHeightPx = updatePeekHeight,
+                        )
+                    }
                 }
             }
         }
+        if (!isStreaming) RefreshProgress(highlighted == null, Modifier.align(Alignment.TopCenter))
         if (fadeColor != null && isOverflowing && vScroll.value < vScroll.maxValue) {
             Box(
                 modifier = Modifier
@@ -470,49 +468,10 @@ internal fun SvgCodeBlockCard(
     var showSource by remember { mutableStateOf(false) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
 
-    val isCompleteSvg = remember(code) {
-        val trimmed = code.trim()
-        trimmed.contains("<svg", ignoreCase = true) && trimmed.contains("</svg>", ignoreCase = true)
-    }
-    val animated = remember(code, isCompleteSvg) { isCompleteSvg && isAnimatedSvg(code) }
-
-    val cachedImmediately = remember(code, isCompleteSvg, animated) {
-        if (isCompleteSvg && !animated) SVG_IMAGE_CACHE.get(code) else null
-    }
-    val renderResult by produceState<SvgRenderState>(
-        initialValue = when {
-            !isCompleteSvg -> SvgRenderState.Streaming
-            animated -> if (pool != null) SvgRenderState.WebViewFallback(animated = true) else SvgRenderState.Failed
-            cachedImmediately != null -> SvgRenderState.Ready(cachedImmediately)
-            else -> SvgRenderState.Streaming
-        },
-        key1 = code,
-        key2 = isCompleteSvg,
-        key3 = animated,
-    ) {
-        if (!isCompleteSvg) {
-            value = SvgRenderState.Streaming
-            return@produceState
-        }
-        if (animated) {
-            value = if (pool != null) SvgRenderState.WebViewFallback(animated = true) else SvgRenderState.Failed
-            return@produceState
-        }
-        SVG_IMAGE_CACHE.get(code)?.let {
-            value = SvgRenderState.Ready(it)
-            return@produceState
-        }
-        val rendered = withContext(Dispatchers.Default) { renderSvgToCachedImage(code) }
-        if (rendered != null) {
-            SVG_IMAGE_CACHE.put(code, rendered)
-            value = SvgRenderState.Ready(rendered)
-        } else {
-            value = if (pool != null) SvgRenderState.WebViewFallback(animated = false) else SvgRenderState.Failed
-        }
-    }
+    val renderResult = rememberSvgRenderState(code, isStreaming, allowWebView = pool != null)
     val renderedImage = (renderResult as? SvgRenderState.Ready)?.image
     val webViewFallback = renderResult as? SvgRenderState.WebViewFallback
-    val renderFailed = renderResult is SvgRenderState.Failed
+    val renderFailed = renderResult is SvgRenderState.Failed || renderResult is SvgRenderState.Empty
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -522,7 +481,8 @@ internal fun SvgCodeBlockCard(
     }
 
     val modeState = when {
-        showSource || renderFailed -> "source"
+        showSource -> "source"
+        renderFailed -> "failed"
         webViewFallback != null -> "webview"
         renderedImage != null -> "preview"
         else -> "rendering"
@@ -609,9 +569,9 @@ internal fun SvgCodeBlockCard(
                         "svg"
                     } else {
                         when (modeState) {
-                            "preview", "webview" -> "SVG"
+                            "preview", "webview", "failed" -> "SVG"
                             "rendering" -> "svg · 绘制中"
-                            else -> if (renderFailed) "svg · 源码" else "svg"
+                            else -> "svg · 源码"
                         }
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -621,7 +581,7 @@ internal fun SvgCodeBlockCard(
                     CodeStreamingBadge(lineCount = lineCount)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!renderFailed) {
+                        if (code.isNotBlank()) {
                             IconButton(
                                 onClick = {
                                     showSource = !showSource
@@ -771,6 +731,12 @@ internal fun SvgCodeBlockCard(
                             }
                         }
 
+                        "failed" -> Text(
+                            text = if (renderResult == SvgRenderState.Empty) "SVG 没有可绘制的内容" else "无法绘制 SVG，请检查源码",
+                            color = if (renderResult == SvgRenderState.Empty) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(16.dp),
+                        )
                         "rendering" -> {
                             Box(
                                 modifier = Modifier
@@ -779,21 +745,7 @@ internal fun SvgCodeBlockCard(
                                     .padding(16.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.2.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = "正在绘制 SVG…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                LoadingFeedback(if (isStreaming) "正在生成 SVG…" else "正在绘制 SVG…")
                             }
                         }
 
@@ -932,94 +884,3 @@ private fun SvgWebViewPreview(
         }
     }
 }
-
-private data class CachedSvgImage(
-    val imageBitmap: ImageBitmap,
-    val widthPx: Int,
-    val heightPx: Int,
-    val byteCount: Int,
-)
-
-private sealed interface SvgRenderState {
-    data object Streaming : SvgRenderState
-    data class Ready(val image: CachedSvgImage) : SvgRenderState
-    data class WebViewFallback(val animated: Boolean) : SvgRenderState
-    data object Failed : SvgRenderState
-}
-
-private val SVG_IMAGE_CACHE = object : LruCache<String, CachedSvgImage>(SVG_CACHE_MAX_BYTES) {
-    override fun sizeOf(key: String, value: CachedSvgImage): Int = value.byteCount.coerceAtLeast(1)
-}
-
-private val SVG_ORIENT_AUTO_REVERSE_RE = Regex(
-    """\borient\s*=\s*(["'])auto-start-reverse\1""",
-    RegexOption.IGNORE_CASE,
-)
-private val SVG_ANIMATION_RE = Regex(
-    """<\s*(animate|animateTransform|animateMotion|set)\b|@keyframes\b|\banimation(?:-name)?\s*:""",
-    RegexOption.IGNORE_CASE,
-)
-private val SVG_SCRIPT_TAG_RE = Regex(
-    """<\s*script\b[^>]*>[\s\S]*?<\s*/\s*script\s*>""",
-    RegexOption.IGNORE_CASE,
-)
-
-internal fun isAnimatedSvg(svgSource: String): Boolean = SVG_ANIMATION_RE.containsMatchIn(svgSource)
-
-internal fun wrapSvgForWebView(svgSource: String): String {
-    val sanitized = SVG_SCRIPT_TAG_RE.replace(svgSource, "")
-    return """
-        <style>
-        .rho-svg-card {
-          background: #ffffff;
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          padding: 12px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .rho-svg-card > svg {
-          width: 100%;
-          height: auto;
-          max-height: ${MAX_SVG_HEIGHT_DP}px;
-          display: block;
-        }
-        </style>
-        <div class="rho-svg-card">$sanitized</div>
-    """.trimIndent()
-}
-
-private fun normalizeSvgForAndroidSvg(svgSource: String): String =
-    SVG_ORIENT_AUTO_REVERSE_RE.replace(svgSource, """orient="auto"""")
-
-private fun renderSvgToCachedImage(svgSource: String, maxSizePx: Int = 960): CachedSvgImage? = runCatching {
-    val svg = SVG.getFromString(normalizeSvgForAndroidSvg(svgSource))
-    val vb = svg.documentViewBox
-    val natW = when {
-        svg.documentWidth > 0f -> svg.documentWidth
-        vb != null && vb.width() > 0f -> vb.width()
-        else -> 320f
-    }
-    val natH = when {
-        svg.documentHeight > 0f -> svg.documentHeight
-        vb != null && vb.height() > 0f -> vb.height()
-        else -> 320f
-    }
-    val scale = (maxSizePx / maxOf(natW, natH)).coerceIn(0.5f, 16f)
-    val width = (natW * scale).toInt().coerceIn(64, maxSizePx)
-    val height = (natH * scale).toInt().coerceIn(64, maxSizePx)
-
-    svg.setDocumentWidth(width.toFloat())
-    svg.setDocumentHeight(height.toFloat())
-
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    svg.renderToCanvas(canvas)
-    CachedSvgImage(
-        imageBitmap = bitmap.asImageBitmap(),
-        widthPx = width,
-        heightPx = height,
-        byteCount = bitmap.allocationByteCount,
-    )
-}.getOrNull()

@@ -5,12 +5,17 @@ import android.os.Build
 import app.rho.core.model.AppSettings
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
+import coil3.network.CacheStrategy
+import coil3.network.NetworkRequest
+import coil3.network.NetworkResponse
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.Options
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import okhttp3.OkHttpClient
@@ -33,6 +38,21 @@ fun installRhoImageLoader(
     }
 }
 
+// Coil's default strategy can serve a cached 404 indefinitely, including on explicit retry.
+@OptIn(ExperimentalCoilApi::class)
+private object ImageCacheStrategy : CacheStrategy by CacheStrategy.DEFAULT {
+    override suspend fun read(
+        cacheResponse: NetworkResponse,
+        networkRequest: NetworkRequest,
+        options: Options,
+    ): CacheStrategy.ReadResult = if (cacheResponse.code in 200..299) {
+        CacheStrategy.ReadResult(cacheResponse)
+    } else {
+        CacheStrategy.ReadResult(networkRequest)
+    }
+}
+
+@OptIn(ExperimentalCoilApi::class)
 private fun buildRhoImageLoader(
     context: Context,
     userAgentProvider: () -> String,
@@ -55,7 +75,7 @@ private fun buildRhoImageLoader(
 
     return ImageLoader.Builder(context)
         .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+            add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }, cacheStrategy = { ImageCacheStrategy }))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 add(AnimatedImageDecoder.Factory())
             } else {

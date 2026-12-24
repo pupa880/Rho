@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +43,9 @@ import app.rho.core.model.UsageCurrency
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.FormDialog
 import app.rho.ui.components.WebProviderIcon
+import app.rho.ui.components.rememberFormSheetState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,7 +64,7 @@ internal fun UsagePricingBottomSheet(
     var editingModelTarget by remember { mutableStateOf<Pair<ProviderConfig, ModelConfig>?>(null) }
     var editingWebTarget by remember { mutableStateOf<WebProviderConfig?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFormSheetState()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -289,7 +290,7 @@ private fun EditModelPricingDialog(
     var outputText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.outputPerMillion)) }
     var cacheReadText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.cacheReadPerMillion)) }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
@@ -372,7 +373,7 @@ private fun EditWebPricingDialog(
     var searchText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.searchPerThousand)) }
     var fetchText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.fetchPerThousand)) }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text(provider.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {

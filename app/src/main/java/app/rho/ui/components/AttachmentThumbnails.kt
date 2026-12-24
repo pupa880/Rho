@@ -68,6 +68,11 @@ internal fun AttachmentThumbnailImage(
                     aspectRatio = img.width.toFloat() / img.height.toFloat()
                 }
             },
+            loading = {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    LoadingFeedback("正在加载缩略图", compact = true)
+                }
+            },
             error = {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -75,7 +80,7 @@ internal fun AttachmentThumbnailImage(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.BrokenImage,
-                        contentDescription = attachment.displayName,
+                        contentDescription = "缩略图加载失败",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
