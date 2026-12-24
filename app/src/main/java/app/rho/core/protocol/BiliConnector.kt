@@ -14,6 +14,8 @@ class BiliConnector(
     private val apiClient: BiliApiClient,
 ) : VirtualCliConnector {
 
+    private val followingsCommand = BiliFollowingsCommand(apiClient)
+
     override val id: ConnectorId = ConnectorId.BILIBILI
 
     override val permissions: List<ConnectorPermission> = listOf(
@@ -124,7 +126,7 @@ class BiliConnector(
             groupLabel = "个人账号",
             requiresAuth = true,
         ),
-    )
+    ) + followingsCommand.permissions
 
     override fun howItWorksText(): String = buildString {
         appendLine("B 站连接器通过统一的虚拟 CLI 工具 `run_command`（命令前缀：`bili`）按需调用 B 站接口，不会运行系统 shell。")
@@ -132,7 +134,7 @@ class BiliConnector(
         appendLine("命令分组：")
         appendLine("• bili search / bili recommend / bili popular（搜索、推荐与热门）")
         appendLine("• bili video info | related | subtitle | comments | danmaku")
-        appendLine("• bili user info | videos | search | dynamics")
+        appendLine("• bili user info | videos | search | dynamics | followings")
         appendLine("• bili dynamic detail <动态ID|链接>")
         appendLine("• bili me info | timeline | history | favorites")
         appendLine()
@@ -144,7 +146,7 @@ class BiliConnector(
         val authStatus = if (context.isLoggedIn) "signed in" else "signed out"
         val hasVideo = listOf(PERM_VIDEO_INFO, PERM_RECOMMEND, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU)
             .any { context.hasPermission(it) }
-        val hasUser = listOf(PERM_USER_INFO, PERM_USER_VIDEOS, PERM_USER_DYNAMICS).any { context.hasPermission(it) }
+        val hasUser = listOf(PERM_USER_INFO, PERM_USER_VIDEOS, PERM_USER_DYNAMICS, PERM_USER_FOLLOWINGS).any { context.hasPermission(it) }
         val hasMe = listOf(PERM_ME_INFO, PERM_ME_TIMELINE, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }
 
         val syntaxLines = buildList {
@@ -173,6 +175,7 @@ class BiliConnector(
                     if (context.hasPermission(PERM_USER_INFO)) add("info")
                     if (context.hasPermission(PERM_USER_VIDEOS)) add("videos|search")
                     if (context.hasPermission(PERM_USER_DYNAMICS)) add("dynamics")
+                    if (context.hasPermission(PERM_USER_FOLLOWINGS)) add("followings")
                 }.joinToString("|")
                 add("- bili user $subs <UID|url> [query]")
             }
@@ -488,12 +491,13 @@ class BiliConnector(
             return CliResult.ok(formatUserHelp(context))
         }
         return when (val action = args.first().lowercase()) {
+            "followings" -> followingsCommand.execute(listOf("user", "followings") + args.drop(1), context)
             "info" -> handleUserInfo(args.drop(1), context)
             "videos", "video" -> handleUserVideos(args.drop(1), context)
             "search" -> handleUserSearch(args.drop(1), context)
             "dynamics", "dynamic", "dyn" -> handleUserDynamics(args.drop(1), context)
             else -> {
-                val hint = suggestClosestCommand(action, listOf("info", "videos", "search", "dynamics"))
+                val hint = suggestClosestCommand(action, listOf("info", "videos", "search", "dynamics", "followings"))
                 val suggestion = if (hint != null) " Did you mean: $hint?" else ""
                 CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "Unknown subcommand \"bili user $action\".$suggestion\nRun `bili user -h` for help.")
             }
@@ -932,6 +936,7 @@ class BiliConnector(
             appendLine("  user videos      Creator videos [${stateTag(context, PERM_USER_VIDEOS)}]")
             appendLine("  user search      Search creator videos [${stateTag(context, PERM_USER_VIDEOS)}]")
             appendLine("  user dynamics    Creator dynamics & images [${stateTag(context, PERM_USER_DYNAMICS)}]")
+            appendLine("  user followings  User following list (subject to privacy) [${stateTag(context, PERM_USER_FOLLOWINGS)}]")
             appendLine("  dynamic detail   Dynamic detail & images [${stateTag(context, PERM_USER_DYNAMICS)}]")
             appendLine("Account (bili me -h):")
             appendLine("  me info          Signed-in account info [${stateTag(context, PERM_ME_INFO, authNote = true)}]")
@@ -958,6 +963,7 @@ class BiliConnector(
         appendLine("  info <mid|url> [--json]                          [${stateTag(context, PERM_USER_INFO)}] Creator profile and follower count")
         appendLine("  videos <mid|url> [--keyword q] [--sort pubdate]  [${stateTag(context, PERM_USER_VIDEOS)}] Creator video list")
         appendLine("  search <mid|url> \"<query>\" [--sort pubdate]      [${stateTag(context, PERM_USER_VIDEOS)}] Search creator videos")
+        appendLine("  followings <mid|url> [--page 1] [--limit 10]    [${stateTag(context, PERM_USER_FOLLOWINGS)}] Following list; respects user privacy")
         append("  dynamics <mid|url> [--offset c] [--limit 10]     [${stateTag(context, PERM_USER_DYNAMICS)}] Creator dynamics and image URLs")
     }
 
@@ -990,6 +996,7 @@ class BiliConnector(
         const val PERM_USER_INFO = "user.info"
         const val PERM_USER_VIDEOS = "user.videos"
         const val PERM_USER_DYNAMICS = "user.dynamics"
+        const val PERM_USER_FOLLOWINGS = "user.followings"
         const val PERM_ME_INFO = "me.info"
         const val PERM_ME_TIMELINE = "me.timeline"
         const val PERM_ME_HISTORY = "me.history"

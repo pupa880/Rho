@@ -185,6 +185,7 @@ internal object ConnectorCachePolicies {
         val action = args.first().lowercase()
         val rest = args.drop(1)
         return when (action) {
+            "followings" -> null // Always check current server privacy; never serve an older public list.
             "info" -> {
                 if (!context.hasPermission(BiliConnector.PERM_USER_INFO)) return null
                 val parsed = ParsedCliArgs.parse(rest, emptySet(), booleanFlags = setOf("help", "h", "json"))

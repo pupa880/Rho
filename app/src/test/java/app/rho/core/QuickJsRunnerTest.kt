@@ -13,6 +13,10 @@ import app.rho.core.protocol.CliErrorCode
 import app.rho.core.protocol.CliResult
 import app.rho.core.protocol.QuickJsBridgeContext
 import app.rho.core.protocol.QuickJsRunner
+import app.rho.core.protocol.CoolapkVerificationGate
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -192,6 +196,49 @@ class QuickJsRunnerTest {
         assertFalse(truncRes.output, truncRes.isError)
         assertTrue(truncRes.output.contains("Output truncated"))
         assertTrue(truncRes.output.length < 4500)
+    }
+
+    @Test(timeout = 15000)
+    fun `human verification does not exhaust script timeout`() = runBlocking {
+        val gate = CoolapkVerificationGate()
+        val execution = async {
+            runner.execute(
+                code = "return (await cli('coolapk feed 123')).output;",
+                config = QuickJsConfig(defaultTimeoutSeconds = 5, maxTimeoutSeconds = 5),
+                bridge = QuickJsBridgeContext(
+                    enabledConnectors = setOf(ConnectorId.COOLAPK),
+                    cliExecutor = {
+                        if (gate.awaitVerification()) CliResult.ok("Resumed original query")
+                        else CliResult.error(CliErrorCode.UPSTREAM_ERROR, "Verification cancelled")
+                    },
+                ),
+            )
+        }
+        gate.requested.first { it }
+        gate.begin()
+        delay(5500)
+        assertFalse(execution.isCompleted)
+        gate.succeed()
+        val result = execution.await()
+        assertFalse(result.output, result.isError)
+        assertTrue(result.output.contains("Resumed original query"))
+    }
+
+    @Test(timeout = 10000)
+    fun `stopping script cancels its pending verification`() = runBlocking {
+        val gate = CoolapkVerificationGate()
+        val execution = async {
+            runner.execute(
+                code = "await cli('coolapk feed 123');",
+                bridge = QuickJsBridgeContext(
+                    enabledConnectors = setOf(ConnectorId.COOLAPK),
+                    cliExecutor = { gate.awaitVerification(); CliResult.ok("done") },
+                ),
+            )
+        }
+        gate.requested.first { it }
+        execution.cancelAndJoin()
+        assertFalse(gate.requested.value)
     }
 
     @Test

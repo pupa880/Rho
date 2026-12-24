@@ -27,6 +27,11 @@ class BiliApiClient(
     private val apiBaseUrl: String = "https://api.bilibili.com",
     private val authClient: BiliAuthClient = BiliAuthClient(httpClient, json, apiBaseUrl = apiBaseUrl),
 ) {
+    private val followings = BiliFollowingsApiClient(httpClient, apiBaseUrl)
+
+    suspend fun getUserFollowings(target: String, page: Int, limit: Int, cookie: String?, userAgent: String): Result<BiliUserFollowingsResult> =
+        followings.get(target, page, limit, cookie, userAgent)
+
     private data class WbiKeys(val imgKey: String, val subKey: String, val fetchedAtMs: Long)
 
     @Volatile

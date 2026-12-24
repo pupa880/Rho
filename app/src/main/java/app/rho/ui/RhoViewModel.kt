@@ -71,6 +71,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
     val connectorCacheStats: StateFlow<ConnectorCacheStats> = repository.connectorCacheStats
     val coolapkVerificationRequested = repository.coolapkVerificationRequested
+    fun beginCoolapkVerification() = repository.beginCoolapkVerification()
     fun dismissCoolapkVerificationRequest() = repository.dismissCoolapkVerificationRequest()
     fun finishCoolapkVerification() = repository.finishCoolapkVerification()
     val mcpServers: StateFlow<List<McpServerConfig>> = repository.mcpServers

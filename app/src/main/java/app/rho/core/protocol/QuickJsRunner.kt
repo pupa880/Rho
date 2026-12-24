@@ -9,14 +9,14 @@ import com.dokar.quickjs.QuickJsException
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -136,6 +136,7 @@ class QuickJsRunner {
             }
         }
 
+        val verificationBudget = VerificationWaitBudget()
         val externalCallCounter = AtomicInteger(0)
         val throttleMutex = Mutex()
         var lastExternalCallAtMs = 0L
@@ -162,6 +163,7 @@ class QuickJsRunner {
         }
 
         val quickJs = QuickJs.create(jobDispatcher = Dispatchers.Default)
+        val cliExecutionJob = SupervisorJob(coroutineContext[Job])
         try {
             quickJs.memoryLimit = norm.memoryLimitMb.toLong() * 1024L * 1024L
             quickJs.maxStackSize = 1024L * 1024L
@@ -212,7 +214,7 @@ class QuickJsRunner {
                         JsCliResponseDto(ok = false, output = "ERR [QUOTA_EXCEEDED]: $quotaErr", errorCode = "QUOTA_EXCEEDED")
                     )
                 }
-                val result = executor(command)
+                val result = withContext(cliExecutionJob + verificationBudget) { executor(command) }
                 BRIDGE_JSON.encodeToString(
                     JsCliResponseDto(
                         ok = !result.isError,
@@ -337,7 +339,7 @@ class QuickJsRunner {
             }
 
             val wrappedScript = buildWrappedScript(trimmedCode)
-            withTimeout(effectiveTimeoutSec * 1000L) {
+            verificationBudget.run(effectiveTimeoutSec * 1000L) {
                 quickJs.evaluate<Any?>(wrappedScript, filename = "rho_script.js")
             }
 
@@ -379,7 +381,7 @@ class QuickJsRunner {
                 externalCalls = calls,
                 durationMs = durationMs,
             )
-        } catch (_: TimeoutCancellationException) {
+        } catch (_: ScriptExecutionTimeout) {
             val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
             val calls = externalCallCounter.get()
             val partial = synchronized(logLock) { logBuffer.toString() }
@@ -419,6 +421,7 @@ class QuickJsRunner {
                 durationMs = durationMs,
             )
         } finally {
+            cliExecutionJob.cancel()
             try {
                 quickJs.close()
             } catch (_: Throwable) {

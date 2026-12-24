@@ -59,7 +59,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                 if (repo != null && intent.getBooleanExtra("prompt_check", false)) {
                     val requested by repo.coolapkVerificationRequested.collectAsState()
                     if (requested) CoolapkVerificationPrompt(
-                        onVerify = { repo.dismissCoolapkVerificationRequest(); login = ConnectorId.COOLAPK },
+                        onVerify = { repo.beginCoolapkVerification(); login = ConnectorId.COOLAPK },
                         onDismiss = {
                             repo.dismissCoolapkVerificationRequest()
                             report = "已选择暂不验证，正在检查连续调用不会重复弹窗…"
@@ -82,7 +82,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                     }
                     if (id == ConnectorId.COOLAPK) CoolapkAccessScreen(
                         CoolapkAccessActions(repo::saveCoolapkCookie, repo::prepareCoolapkVerification, repo::completeCoolapkVerification, repo::finishCoolapkVerification),
-                        onSuccess = { login = null; check() }, onBack = { finish() },
+                        onSuccess = { login = null; if (!intent.getBooleanExtra("prompt_check", false)) check() }, onBack = { if (intent.getBooleanExtra("prompt_check", false)) login = null else finish() },
                         startWithVerification = intent.getBooleanExtra("verify", false) || intent.getBooleanExtra("prompt_check", false),
                     ) else ConnectorWebViewLoginScreen(config, onSaveCookie = { cookie ->
                         when (id) {
@@ -104,10 +104,12 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                     persistDispatcher = Dispatchers.IO, deferModelCache = true)
             }
             if (intent.getBooleanExtra("prompt_check", false)) {
+                report = "正在查询酷安；如需验证，本次工具将等待验证完成后自动继续…"
                 val result = withContext(Dispatchers.IO) {
                     repository!!.cliRouter.execute("coolapk feed 75777647 --no-cache", setOf(ConnectorId.COOLAPK), repository!!::connectorContextFor)
                 }
-                report = if (result.isError) "接口返回受限，已触发访问验证提示" else "当前接口访问正常，无需验证"
+                report = if (result.isError) "原查询已结束：${result.output}" else "原查询已自动完成：\n${result.output}"
+                withContext(Dispatchers.IO) { File(filesDir, "coolapk-prompt-result.txt").writeText(if (result.isError) "FAIL" else "PASS: original query completed") }
             } else if (intent.getBooleanExtra("diagnose_coolapk_session", false)) diagnoseCoolapkSession()
             else if (intent.getBooleanExtra("diagnose_zhihu_search", false)) diagnoseZhihuSearch()
             else if (intent.getBooleanExtra("repair_douban", false)) {

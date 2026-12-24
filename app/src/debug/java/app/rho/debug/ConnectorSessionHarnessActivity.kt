@@ -53,6 +53,9 @@ class ConnectorSessionHarnessActivity : ComponentActivity() {
                         persistDispatcher = Dispatchers.IO,
                         deferModelCache = true,
                     )
+                    if (intent.getBooleanExtra("bili_followings", false)) {
+                        return@withContext checkBiliFollowings(repository).also { File(filesDir, "bili-followings-check.txt").writeText(it) }
+                    }
                     if (!repairCookie.isNullOrBlank()) {
                         val repaired = repository.saveWeiboCookie(repairCookie)
                         repository.flushPersistence()

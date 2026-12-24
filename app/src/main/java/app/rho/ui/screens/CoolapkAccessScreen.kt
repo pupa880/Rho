@@ -87,6 +87,7 @@ private fun CoolapkVerificationScreen(actions: CoolapkAccessActions, onSuccess: 
     LaunchedEffect(attempt) {
         busy = true; challenge = null; status = "正在检查访问状态…"
         actions.prepareVerification().fold(onSuccess = {
+            if (it == null) onSuccess()
             challenge = it
             status = if (it == null) "当前访问正常，无需验证" else "请按下方提示完成人机验证"
         }, onFailure = { status = if (it is ReadApiException) "暂时无法检查访问状态，请稍后重试" else it.message ?: "检查失败，请重试" })

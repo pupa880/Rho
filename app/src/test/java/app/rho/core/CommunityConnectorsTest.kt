@@ -7,6 +7,8 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
@@ -161,7 +163,7 @@ class CommunityConnectorsTest {
         }) { base ->
             val api = CoolapkApiClient(client, { credential }, { cookie, sessions -> if (cookie == credential.cookie) credential = credential.copy(apiCookies = sessions) }, base)
             val gate = CoolapkVerificationGate()
-            val connector = CoolapkConnector(api, gate::request); val ctx = context(connector, true, cookie = credential.cookie)
+            val connector = CoolapkConnector(api, gate::awaitVerification); val ctx = context(connector, true, cookie = credential.cookie)
             assertFalse(connector.execute(listOf("search", "q"), ctx).isError)
             assertTrue(credential.apiCookies.any { it.contains("session-one") })
             val limited = obj(connector.execute(listOf("search", "q", "--limit", "1", "--json"), ctx).output)
@@ -174,10 +176,12 @@ class CommunityConnectorsTest {
             assertEquals("456", json["lastId"]!!.jsonPrimitive.content)
             // A different account/anonymous request must never reuse the previous account's API cookie.
             assertFalse(connector.execute(listOf("search", "q"), context(connector)).isError)
-            val error = connector.execute(listOf("user", "999"), ctx)
-            assertTrue(error.output.contains("verification")); assertFalse(error.output.contains("sensitive upstream"))
-            assertTrue(gate.requested.value)
+            val waiting = async { connector.execute(listOf("user", "999"), ctx) }
+            gate.requested.first { it }
+            assertFalse(waiting.isCompleted)
             gate.dismiss()
+            val error = waiting.await()
+            assertTrue(error.output.contains("verification")); assertFalse(error.output.contains("sensitive upstream"))
             connector.execute(listOf("user", "999"), ctx)
             assertFalse(gate.requested.value)
         }

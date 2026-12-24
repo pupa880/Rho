@@ -5,7 +5,7 @@ import app.rho.core.model.ConnectorPermission
 
 internal class CoolapkConnector(
     private val api: CoolapkApiClient,
-    private val onVerificationRequired: () -> Unit = {},
+    private val onVerificationRequired: suspend () -> Boolean = { false },
 ) : ReadOnlyConnector() {
     override val id = ConnectorId.COOLAPK
     override val permissions = listOf(
@@ -27,11 +27,18 @@ internal class CoolapkConnector(
         ReadCommand("app", "app.read", "package|url", CoolapkIdParser::app, schema = ITEM),
         ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0),
     )
-    override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput = try {
-        readContent(call, context)
-    } catch (e: CoolapkVerificationRequired) {
-        onVerificationRequired()
-        throw e
+    override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {
+        val cookie = context.readCookie()
+        return try {
+            readContent(call, context)
+        } catch (e: CoolapkVerificationRequired) {
+            if (!onVerificationRequired()) throw ReadApiException(CliErrorCode.UPSTREAM_ERROR,
+                "Coolapk verification was declined, closed, or timed out. Ask the user before trying again.")
+            if (context.readCookie() != cookie) throw ReadApiException(CliErrorCode.AUTH_REQUIRED,
+                "Coolapk account changed during verification. Run the query again for the current account.")
+            // Retry the original read once; a repeated challenge must not start an endless prompt loop.
+            readContent(call, context)
+        }
     }
 
     private suspend fun readContent(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {

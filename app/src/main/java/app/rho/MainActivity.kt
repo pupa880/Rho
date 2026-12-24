@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
                 if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
                     CoolapkVerificationPrompt(
                         onVerify = {
-                            viewModel.dismissCoolapkVerificationRequest()
+                            viewModel.beginCoolapkVerification()
                             viewModel.navigateTo(RhoScreen.CoolapkVerification)
                         },
                         onDismiss = viewModel::dismissCoolapkVerificationRequest,

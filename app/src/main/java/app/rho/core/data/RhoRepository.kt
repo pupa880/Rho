@@ -187,6 +187,7 @@ class RhoRepository(
     private val weiboConnector = WeiboConnector(weiboApiClient)
     private val communityConnectors = CommunityConnectorServices(standardHttpClient, credentialStore) { _settings.value.defaultUserAgent }
     val coolapkVerificationRequested = communityConnectors.verificationGate.requested
+    fun beginCoolapkVerification() = communityConnectors.verificationGate.begin()
     fun dismissCoolapkVerificationRequest() = communityConnectors.verificationGate.dismiss()
     fun finishCoolapkVerification() = communityConnectors.verificationGate.finish()
     private val mcpClient = McpClient(standardHttpClient)

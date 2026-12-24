@@ -18,7 +18,7 @@ internal class CommunityConnectorServices(
         persistValidation = { cookie, proof -> updateCoolapk(cookie) { it.copy(validation = proof) } },
     )
     val verificationGate = CoolapkVerificationGate()
-    val connectors: List<VirtualCliConnector> = listOf(ZhihuConnector(zhihu), TiebaConnector(tieba), CoolapkConnector(coolapk, verificationGate::request))
+    val connectors: List<VirtualCliConnector> = listOf(ZhihuConnector(zhihu), TiebaConnector(tieba), CoolapkConnector(coolapk, verificationGate::awaitVerification))
 
     fun cookieFor(id: ConnectorId): String? = if (id == ConnectorId.COOLAPK) {
         CoolapkCredential.decode(credentials.getSecret(id))?.cookie?.takeIf { it.isNotBlank() }
@@ -42,6 +42,7 @@ internal class CommunityConnectorServices(
             else -> error("Unsupported connector")
         }.ifBlank { id.label + "账号" }
         if (id == ConnectorId.COOLAPK) synchronized(credentialLock) {
+            if (coolapkCredential().cookie != cookie) verificationGate.finish()
             credentials.saveSecret(id, coolapk.credentialFor(cookie).encode())
         } else credentials.saveSecret(id, cookie)
         return label
@@ -49,12 +50,13 @@ internal class CommunityConnectorServices(
 
     suspend fun prepareVerification(): Result<CoolapkAccessChallenge?> {
         verificationGate.begin()
-        return coolapk.prepareVerification(userAgent())
+        return coolapk.prepareVerification(userAgent()).onSuccess { if (it == null) verificationGate.succeed() }
     }
-    suspend fun completeVerification(challenge: CoolapkAccessChallenge, validate: String) = coolapk.completeVerification(challenge, validate, userAgent())
+    suspend fun completeVerification(challenge: CoolapkAccessChallenge, validate: String) = coolapk.completeVerification(challenge, validate, userAgent()).onSuccess { verificationGate.succeed() }
 
     fun logoutCoolapk() = synchronized(credentialLock) {
         val current = CoolapkCredential.decode(credentials.getSecret(ConnectorId.COOLAPK))
+        verificationGate.finish()
         coolapk.clearSessions()
         // Keep the install's synthetic device stable across account changes; remove all account/session data.
         if (current == null) credentials.clearSecret(ConnectorId.COOLAPK)
