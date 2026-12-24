@@ -253,11 +253,9 @@ class QuickJsRunnerTest {
         )
         assertEquals(1, tools.size)
         assertEquals("run_js", tools.first().name)
-        assertFalse(tools.first().description.contains("cli("))
-        assertFalse(tools.first().description.contains("web_search"))
-        assertFalse(tools.first().description.contains("web_fetch"))
+        assertFalse(tools.first().description.contains("bridged APIs"))
         assertTrue(tools.first().parametersJson.contains("timeout_seconds"))
-        assertTrue(tools.first().parametersJson.contains("default 60"))
+        assertTrue(tools.first().parametersJson.contains("default 60s"))
 
         val toolsWithBili = BuiltInToolDefinitions.forEnabledTools(
             enabledTools = setOf(BuiltInToolId.RUN_JS),
@@ -265,10 +263,9 @@ class QuickJsRunnerTest {
             quickJsConfig = QuickJsConfig(defaultTimeoutSeconds = 60, maxTimeoutSeconds = 180),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
         )
-        assertTrue(toolsWithBili.first().description.contains("await cli(command)"))
-        assertTrue(toolsWithBili.first().description.contains("`bili`"))
-        assertFalse(toolsWithBili.first().description.contains("web_search"))
-        assertFalse(toolsWithBili.first().description.contains("web_fetch"))
+        assertTrue(toolsWithBili.first().description.contains("bridged APIs"))
+        assertFalse(toolsWithBili.first().description.contains("await cli(command)"))
+        assertFalse(toolsWithBili.first().description.contains("`bili`"))
 
         val prompt = QuickJsRunner.buildSystemPromptSection(
             config = QuickJsConfig(defaultTimeoutSeconds = 90, maxExternalCalls = 150),

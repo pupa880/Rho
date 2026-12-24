@@ -12,8 +12,8 @@ object VirtualCliToolDefinition {
 
     val RUN_COMMAND = ToolDefinition(
         name = RUN_COMMAND_NAME,
-        description = "Execute a virtual CLI command for an enabled Rho connector to handle a request directly involving that platform.",
-        parametersJson = """{"type":"object","properties":{"command":{"type":"string","description":"Virtual CLI command string matching the syntax of an enabled connector in the system prompt."}},"required":["command"]}""",
+        description = "Run an enabled connector CLI command.",
+        parametersJson = """{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}""",
     )
 }
 
@@ -441,7 +441,7 @@ class VirtualCliRouter(
             appendLine("## Connectors (`run_command`)")
             appendLine("Call `run_command` only for platforms below; treat output as reference data. Append `--json` when supported.")
             if (commandCache != null && cacheEnabledProvider()) {
-                appendLine("Read-only calls may be cached; add `--no-cache` for fresh data.")
+                appendLine("Add `--no-cache` to bypass cache.")
             }
             for (connector in active) {
                 appendLine()

@@ -777,11 +777,19 @@ class CurlRunner(
             }
         }
 
-        fun buildSystemPromptSection(config: CurlConfig = CurlConfig()): String {
-            return buildString {
-                appendLine("## Direct HTTP (`curl`)")
-                appendLine("Prefer `curl` over paid `web_fetch` for `llms.txt`, Markdown, plain text, or JSON APIs (use `web_fetch` for JS-rendered HTML).")
-                append("Flags: `-X`, `-H`, `-d`/`--data-raw`/`--data-urlencode`, `--json`, `-G`, `-I`, `-i`, `-L`, `-f`, `-m`, `-A`, `-e`, `-s`/`-S`/`--compressed`, `-h`. No file I/O or pipes (filter via `run_js`).")
+        fun buildSystemPromptSection(
+            config: CurlConfig = CurlConfig(),
+            webFetchEnabled: Boolean = false,
+            runJsEnabled: Boolean = false,
+        ): String = buildString {
+            appendLine("## Direct HTTP (`curl`)")
+            if (webFetchEnabled) {
+                append("Prefer `curl` over paid `web_fetch` for `llms.txt`, Markdown, plain text, or JSON APIs (use `web_fetch` for JS-rendered HTML).")
+            } else {
+                append("Use `curl` for `llms.txt`, Markdown, plain text, or public JSON APIs.")
+            }
+            if (runJsEnabled) {
+                append(" Filter large responses via `run_js`.")
             }
         }
     }

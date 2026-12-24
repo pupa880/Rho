@@ -502,14 +502,17 @@ class RhoRepository(
         }
 
         val curlEnabled = includeToolsPrompts && BuiltInToolId.CURL in enabledTools
-        val curlContent = CurlRunner.buildSystemPromptSection(_settings.value.curlConfig).trim()
-
         val quickJsEnabled = includeToolsPrompts && BuiltInToolId.RUN_JS in enabledTools
         val activeWeb = activeWebProvider()
         val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
             activeWeb != null && activeWeb.isConfigured && activeWeb.supportsSearch
         val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
             activeWeb != null && activeWeb.isConfigured && activeWeb.supportsFetch
+        val curlContent = CurlRunner.buildSystemPromptSection(
+            config = _settings.value.curlConfig,
+            webFetchEnabled = webFetchEnabled,
+            runJsEnabled = quickJsEnabled,
+        ).trim()
         val quickJsContent = QuickJsRunner.buildSystemPromptSection(
             config = _settings.value.quickJsConfig,
             enabledConnectors = enabledConnectors,

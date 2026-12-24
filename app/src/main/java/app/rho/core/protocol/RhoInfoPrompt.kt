@@ -6,9 +6,8 @@ package app.rho.core.protocol
  */
 fun buildRhoInfoSystemPromptSection(): String = """
 ## Host: Rho (Android portrait)
-GFM rendering capabilities:
-- **Images**: `![alt](url)` supports `http(s)://` (GIF/WebP/SVG) and `data:image/...;base64,...`; `file://` and `content://` are blocked.
-- **SVG**: ```` ```svg ```` blocks (or ```` ```xml ```` starting with `<svg`) render inline on a light card; static and animated SVGs (SMIL, CSS `@keyframes`) supported, `<script>` stripped.
-- **Math**: LaTeX inline (`${'$'}...${'$'}`, `\(...\)`) and display (`${'$'}${'$'}...${'$'}${'$'}`, `\[...\]`, `latex`/`tex`/`math` fences).
-- **HTML & layout**: Complete `html` fences have in-app preview. Prefer concise, vertically friendly mobile formatting.
+- Images: `![alt](url)` supports `http(s)` (GIF/WebP/SVG) & `data:image/...`; `file://`/`content://` blocked.
+- SVG: ```` ```svg ```` (or `<svg` `xml`) renders inline on light card; static & animated SVGs (SMIL/CSS) ok, `<script>` stripped.
+- Math: LaTeX `${'$'}...${'$'}`, `\(...\)`, `${'$'}${'$'}...${'$'}${'$'}`, `\[...\]`, `latex`/`tex`/`math` fences.
+- Complete `html` fences have preview. Keep mobile layout concise & vertical.
 """.trimIndent()

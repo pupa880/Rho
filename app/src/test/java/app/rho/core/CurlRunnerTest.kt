@@ -249,7 +249,13 @@ class CurlRunnerTest {
             curlConfig = CurlConfig(allowWriteMethods = false),
         )
         assertEquals(listOf("curl", "run_js"), defs.map { it.name })
-        assertTrue(defs.first { it.name == "run_js" }.description.contains("curl(command)"))
+        assertTrue(defs.first { it.name == "run_js" }.description.contains("bridged APIs"))
+        val curlOnlyPrompt = CurlRunner.buildSystemPromptSection(webFetchEnabled = false, runJsEnabled = false)
+        assertFalse(curlOnlyPrompt.contains("web_fetch"))
+        assertFalse(curlOnlyPrompt.contains("run_js"))
+        val curlComboPrompt = CurlRunner.buildSystemPromptSection(webFetchEnabled = true, runJsEnabled = true)
+        assertTrue(curlComboPrompt.contains("web_fetch"))
+        assertTrue(curlComboPrompt.contains("run_js"))
         assertEquals(
             listOf(BuiltInToolId.CURL),
             effectiveEnabledToolsInCategory(ToolCategory.NETWORK, setOf(BuiltInToolId.CURL), null),

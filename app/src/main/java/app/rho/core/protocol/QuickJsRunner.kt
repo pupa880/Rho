@@ -539,11 +539,11 @@ async function web_fetch(url) {
                     val cliSummary = enabledConnectors
                         .sortedBy { it.ordinal }
                         .joinToString(", ") { "`${it.commandName}`" }
-                    add("- `await cli(command)` -> `{ok,output,errorCode}` ($cliSummary; add `--json` when supported)")
+                    add("- `await cli(command)` -> `{ok,output,errorCode}` ($cliSummary)")
                     add("- `await cliJson(command)` -> `{ok,data,output,errorCode}`")
                 }
                 if (curlEnabled) {
-                    add("- `await curl(command)` -> `{ok,output,statusCode,finalUrl,contentType,truncated,errorCode}` (add `-L` for redirects)")
+                    add("- `await curl(command)` -> `{ok,output,statusCode,finalUrl,contentType,truncated,errorCode}`")
                 }
                 if (webSearchEnabled) {
                     add("- `await web_search(query, count?)` -> `{ok,data:{query,results:[{title,url,snippet,content,publishedAt,siteName}]},error}`")
@@ -553,17 +553,17 @@ async function web_fetch(url) {
                 }
             }
             val hasBridgedApis = bridgedApiLines.isNotEmpty()
-            val intervalNote = if (norm.callIntervalMs > 0) ", >=${norm.callIntervalMs}ms interval" else ""
-            val externalLimitNote = if (hasBridgedApis) "; max ${norm.maxExternalCalls} external calls$intervalNote" else ""
+            val intervalNote = if (norm.callIntervalMs > 0) ", >=${norm.callIntervalMs}ms" else ""
+            val externalLimitNote = if (hasBridgedApis) "max ${norm.maxExternalCalls} external calls$intervalNote; " else ""
 
             return buildString {
                 appendLine("## Scripting (`run_js` · QuickJS)")
-                appendLine("Use for exact math, batch scanning, regex filtering, or aggregation (ordinary Q&A directly). Return concise results.")
+                appendLine("Use for exact math, batch scanning, filtering, or aggregation. Return concise results.")
                 if (hasBridgedApis) {
                     appendLine("Bridged APIs (errors -> `{ok:false,...}`):")
                     bridgedApiLines.forEach { appendLine(it) }
                 }
-                append("Limits: timeout ${norm.defaultTimeoutSeconds}s (${QuickJsConfig.MIN_TIMEOUT_SECONDS}–${norm.maxTimeoutSeconds}s)$externalLimitNote; mem ${norm.memoryLimitMb} MB; out ${norm.maxOutputKb} KB.")
+                append("Limits: ${externalLimitNote}mem ${norm.memoryLimitMb} MB; out ${norm.maxOutputKb} KB.")
             }
         }
     }

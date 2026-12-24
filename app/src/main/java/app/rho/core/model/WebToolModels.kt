@@ -406,21 +406,20 @@ data class ToolDefinition(
 object BuiltInToolDefinitions {
     val WEB_SEARCH = ToolDefinition(
         name = BuiltInToolId.WEB_SEARCH.apiName,
-        description = "Search the web for up-to-date information, news, documentation, or facts. Returns a list of relevant web pages with titles, URLs, and snippets.",
-        parametersJson = """{"type":"object","properties":{"query":{"type":"string","description":"The search query string."},"count":{"type":"integer","description":"Optional number of results to return (1-20)."}},"required":["query"]}""",
+        description = "Search the web; returns titles, URLs, snippets.",
+        parametersJson = """{"type":"object","properties":{"query":{"type":"string"},"count":{"type":"integer","description":"1-20"}},"required":["query"]}""",
     )
 
     val WEB_FETCH = ToolDefinition(
         name = BuiltInToolId.WEB_FETCH.apiName,
-        description = "Fetch and extract the main readable text content (Markdown/plain text) of a specific HTTP/HTTPS web page URL.",
-        parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"The HTTP or HTTPS URL of the page to read."}},"required":["url"]}""",
+        description = "Fetch readable text of an HTTP(S) URL.",
+        parametersJson = """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}""",
     )
 
     val READ_IMAGE = ToolDefinition(
         name = BuiltInToolId.READ_IMAGE.apiName,
-        description = "Download and inspect a single image from an HTTP/HTTPS URL (preferred) or a small `data:image/...;base64,...` URI so you can view it directly. " +
-            "Images are resized (long edge <= 1280px) and compressed on-device. Avoid copying very large base64 strings directly into tool arguments.",
-        parametersJson = """{"type":"object","properties":{"url":{"type":"string","description":"An HTTP/HTTPS image URL, or a small data:image/...;base64,... URI."},"referer":{"type":"string","description":"Optional HTTP Referer header (useful for hotlink-protected CDNs)."},"detail":{"type":"string","enum":["auto","low","high"],"description":"Optional vision detail hint (default: auto)."}},"required":["url"]}""",
+        description = "Fetch and inspect an image via HTTP(S) URL or small data:image URI.",
+        parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string","description":"Optional Referer"},"detail":{"type":"string","enum":["auto","low","high"]}},"required":["url"]}""",
     )
 
     fun curl(config: CurlConfig = CurlConfig()): ToolDefinition {
@@ -429,7 +428,7 @@ object BuiltInToolDefinitions {
         val net = if (norm.allowPrivateNetwork) "private/local allowed" else "private/local blocked"
         return ToolDefinition(
             name = BuiltInToolId.CURL.apiName,
-            description = "Virtual curl HTTP/HTTPS request (no shell/file I/O). Pass -L for redirects (max ${norm.maxRedirects}). Methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s); cap ${norm.maxResponseKb} KB.",
+            description = "Virtual curl HTTP/HTTPS request (no shell/file I/O/pipes). Pass -L for redirects (max ${norm.maxRedirects}). Methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s); cap ${norm.maxResponseKb} KB.",
             parametersJson = """{"type":"object","properties":{"command":{"type":"string","description":"curl args (leading `curl` optional), e.g. `-sL https://example.com/llms.txt`."}},"required":["command"]}""",
         )
     }
@@ -442,30 +441,12 @@ object BuiltInToolDefinitions {
         curlEnabled: Boolean = false,
     ): ToolDefinition {
         val norm = config.normalized()
-        val bridged = buildList {
-            if (enabledConnectors.isNotEmpty()) {
-                val names = enabledConnectors.sortedBy { it.ordinal }.joinToString(", ") { "`${it.commandName}`" }
-                add("`await cli(command)`/`cliJson` ($names)")
-            }
-            if (curlEnabled) {
-                add("`await curl(command)`")
-            }
-            if (webSearchEnabled) {
-                add("`await web_search(query, count?)`")
-            }
-            if (webFetchEnabled) {
-                add("`await web_fetch(url)`")
-            }
-        }
-        val bridgeClause = if (bridged.isNotEmpty()) {
-            " Bridged: ${bridged.joinToString("; ")}."
-        } else {
-            ""
-        }
+        val hasBridged = enabledConnectors.isNotEmpty() || curlEnabled || webSearchEnabled || webFetchEnabled
+        val bridgeHint = if (hasBridged) " See system prompt for bridged APIs." else ""
         return ToolDefinition(
             name = BuiltInToolId.RUN_JS.apiName,
-            description = "On-device ES2020+ QuickJS sandbox (top-level await) for computation, batching, and filtering.$bridgeClause Output via console.log() or return.",
-            parametersJson = """{"type":"object","properties":{"code":{"type":"string","description":"JS code (top-level await supported)."},"timeout_seconds":{"type":"integer","description":"Timeout in seconds (${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}, default ${norm.defaultTimeoutSeconds})."}},"required":["code"]}""",
+            description = "Run ES2020+ JS in QuickJS sandbox (top-level await).$bridgeHint Output via console.log() or return.",
+            parametersJson = """{"type":"object","properties":{"code":{"type":"string"},"timeout_seconds":{"type":"integer","description":"${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}s, default ${norm.defaultTimeoutSeconds}s"}},"required":["code"]}""",
         )
     }
 
