@@ -62,8 +62,9 @@ Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器�
   - `ConnectorConfig.enabledPermissions == null` 表示默认启用所有 `defaultEnabled = true` 的权限。
 - **`quickPrompt(context)`**：
   - 仅在该连接器于当前会话启用时注入系统提示词；
-  - 必须按 `context.hasPermission(...)` 动态裁剪，只列出当前已授权的命令语法和极简示例；
-  - 保持紧凑（`**Overview**` / `**Command syntax**` / `**Common examples**`），不要堆砌大段参数文档。
+  - 必须按 `context.hasPermission(...)` 动态裁剪，只列出当前已授权的紧凑命令骨架；
+  - 统一使用 `### \`<cmd>\` (<authStatus>)` 标题加精简 `- <cmd> ...` 行格式，不要重复写 `Common examples`、冗余 `Overview` 或每行重复的 `[--json]`（公共 `--json` / `--no-cache` 说明已上提到 `VirtualCli.buildSystemPromptSection` 顶部）；
+  - 不要在 `quickPrompt` 或 `VirtualCli.buildSystemPromptSection` 中写入 `-h`，避免模型无谓多跑一轮帮助查询。
 - **`-h` / `--help` / `help` 分级帮助规范**：
   - 根命令无参、`-h`、`--help`、`help` 必须返回完整命令索引，并实时标注每项授权状态：`[allowed]` / `[denied]` / `[auth required]`；
   - 有分组的连接器（如 `bili video -h`、`bili user -h`）支持分组级帮助，所有叶子命令支持 `<cmd> -h`；
