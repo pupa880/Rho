@@ -495,8 +495,11 @@ class RhoRepository(
         includeToolsPrompts: Boolean = true,
     ): List<InjectedSystemPromptSection> {
         val connectorsEnabled = includeToolsPrompts && enabledConnectors.isNotEmpty()
-        val previewConnectors = if (connectorsEnabled) enabledConnectors else ConnectorId.entries.toSet()
-        val connectorContent = buildConnectorSystemPrompt(previewConnectors).trim()
+        val connectorContent = if (connectorsEnabled) {
+            buildConnectorSystemPrompt(enabledConnectors).trim()
+        } else {
+            ""
+        }
 
         val curlEnabled = includeToolsPrompts && BuiltInToolId.CURL in enabledTools
         val curlContent = CurlRunner.buildSystemPromptSection(_settings.value.curlConfig).trim()
@@ -519,9 +522,13 @@ class RhoRepository(
         val widgetEnabled = _settings.value.widgetVisualizationEnabled
         val widgetContent = buildWidgetSystemPromptSection().trim()
 
-        val connectorNames = previewConnectors
-            .sortedBy { it.ordinal }
-            .joinToString("、") { it.label }
+        val connectorNames = if (connectorsEnabled) {
+            enabledConnectors
+                .sortedBy { it.ordinal }
+                .joinToString("、") { it.label }
+        } else {
+            ""
+        }
         return listOf(
             InjectedSystemPromptSection(
                 id = "rho_info",
@@ -541,7 +548,11 @@ class RhoRepository(
             InjectedSystemPromptSection(
                 id = "connectors",
                 title = if (connectorsEnabled) "连接器（$connectorNames）" else "连接器",
-                sourceHint = "如需移除，请在工具开关中关闭对应连接器",
+                sourceHint = if (connectorsEnabled) {
+                    "如需移除，请在工具开关中关闭对应连接器"
+                } else {
+                    "未启用连接器；在工具开关中启用后自动注入"
+                },
                 enabled = connectorsEnabled && connectorContent.isNotEmpty(),
                 content = connectorContent,
             ),

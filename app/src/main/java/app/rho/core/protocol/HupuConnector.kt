@@ -82,38 +82,32 @@ class HupuConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val status = if (context.isLoggedIn) "signed in" else "anonymous (public read available)"
+        val status = if (context.isLoggedIn) "signed in" else "anon"
         val lines = buildList {
             if (context.hasPermission(PERM_HOT)) {
-                add("hupu hot [--limit N] [--json] | hupu topic <tagId> [--page N] [--limit N] [--json]")
+                add("hupu hot [--limit N] | topic <tagId> [--page N] [--limit N]")
             }
-            if (context.hasPermission(PERM_HOME)) {
-                add("hupu home [--limit N] [--json]")
-            }
-            if (context.hasPermission(PERM_SEARCH)) {
-                add("hupu search <query> [--page N] [--limit N] [--json]")
-            }
+            if (context.hasPermission(PERM_HOME)) add("hupu home [--limit N]")
+            if (context.hasPermission(PERM_SEARCH)) add("hupu search <query> [--page N] [--limit N]")
             if (context.hasPermission(PERM_ZONES)) {
-                add("hupu zones [--json] | hupu zone <topicId> [--sort reply|post|hot] [--page N] [--cursor C] [--limit N]")
+                add("hupu zones | zone <topicId> [--sort reply|post|hot] [--page N] [--cursor C] [--limit N]")
             }
-            if (context.hasPermission(PERM_POST_INFO)) {
-                add("hupu post <tid> [--json]")
-            }
+            if (context.hasPermission(PERM_POST_INFO)) add("hupu post <tid>")
             if (context.hasPermission(PERM_COMMENTS)) {
-                add("hupu comments <tid> [--page N] [--limit N] [--json] | hupu replies <tid> <pid> [--limit N]")
+                add("hupu comments <tid> [--page N] [--limit N] | replies <tid> <pid> [--limit N]")
             }
-            if (context.hasPermission(PERM_ME) && context.isLoggedIn) {
-                add("hupu me info [--json]")
-            }
+            if (context.hasPermission(PERM_ME) && context.isLoggedIn) add("hupu me info")
         }
         return buildString {
-            appendLine("### Hupu (`hupu`) — $status")
+            appendLine("### `hupu` ($status)")
             if (lines.isEmpty()) {
-                appendLine("All Hupu permissions are currently disabled.")
+                append("No permissions enabled.")
             } else {
-                lines.forEach { appendLine("- $it") }
+                lines.forEachIndexed { idx, line ->
+                    if (idx > 0) appendLine()
+                    append("- $line")
+                }
             }
-            append("Help: `hupu -h`")
         }
     }
 

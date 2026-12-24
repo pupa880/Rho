@@ -314,6 +314,17 @@ data class BiliDynamicFeedResult(
     val hitScanLimit: Boolean = false,
 )
 
+@Serializable
+data class BiliFollowingTimelineResult(
+    val type: String = "all",
+    val offset: String = "",
+    val hasMore: Boolean = false,
+    val items: List<BiliDynamicItem> = emptyList(),
+    val pagesScanned: Int = 1,
+    val scannedCount: Int = items.size,
+    val hitScanLimit: Boolean = false,
+)
+
 class BiliApiException(
     val apiCode: Int?,
     val requiresLoginHint: Boolean = false,

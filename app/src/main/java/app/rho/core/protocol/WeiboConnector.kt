@@ -101,44 +101,41 @@ class WeiboConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val status = if (context.isLoggedIn) "signed in" else "anonymous (hot/post/comments available; sign in for search/user/feed)"
+        val status = if (context.isLoggedIn) "signed in" else "anon: hot/post/comments"
         val lines = buildList {
-            if (context.hasPermission(PERM_HOT)) {
-                add("weibo hot [--limit N] [--json]")
-            }
+            if (context.hasPermission(PERM_HOT)) add("weibo hot [--limit N]")
             if (context.hasPermission(PERM_SEARCH) && context.isLoggedIn) {
-                add("weibo search <query> [--type all|realtime|hot|user] [--page N] [--limit N] [--json]")
+                add("weibo search <query> [--type all|realtime|hot|user] [--page N] [--limit N]")
             }
             if (context.hasPermission(PERM_FEED) && context.isLoggedIn) {
-                add("weibo feed [--page N] [--limit N] [--json]")
+                add("weibo feed [--page N] [--limit N]")
             }
-            if (context.hasPermission(PERM_POST_INFO)) {
-                add("weibo post <id|bid|url> [--json]")
-            }
+            if (context.hasPermission(PERM_POST_INFO)) add("weibo post <id|bid|url>")
             if (context.hasPermission(PERM_COMMENTS)) {
-                add("weibo comments <id|bid|url> [--cursor C] [--max-id-type T] [--limit N] [--json] | weibo replies <cid> [--cursor C] [--limit N]")
+                add("weibo comments <id|bid|url> [--cursor C] [--max-id-type T] [--limit N] | replies <cid> [--cursor C] [--limit N]")
             }
-            if (context.hasPermission(PERM_USER_INFO) && context.isLoggedIn) {
-                add("weibo user info <uid|url> [--json]")
+            val userSubs = buildList {
+                if (context.hasPermission(PERM_USER_INFO) && context.isLoggedIn) add("info")
+                if (context.hasPermission(PERM_USER_POSTS) && context.isLoggedIn) add("posts")
             }
-            if (context.hasPermission(PERM_USER_POSTS) && context.isLoggedIn) {
-                add("weibo user posts <uid|url> [--page N] [--limit N] [--json]")
+            if (userSubs.isNotEmpty()) {
+                add("weibo user ${userSubs.joinToString("|")} <uid|url> [--page N] [--limit N]")
             }
-            if (context.hasPermission(PERM_ME_INFO) && context.isLoggedIn) {
-                add("weibo me info [--json]")
-            }
+            if (context.hasPermission(PERM_ME_INFO) && context.isLoggedIn) add("weibo me info")
             if (context.hasPermission(PERM_ME_TIMELINE) && context.isLoggedIn) {
-                add("weibo me timeline [--cursor C] [--limit N] [--json]")
+                add("weibo me timeline [--cursor C] [--limit N]")
             }
         }
         return buildString {
-            appendLine("### Weibo (`weibo`) — $status")
+            appendLine("### `weibo` ($status)")
             if (lines.isEmpty()) {
-                appendLine("All available Weibo permissions are currently disabled or require sign-in.")
+                append("No permissions enabled or sign-in required.")
             } else {
-                lines.forEach { appendLine("- $it") }
+                lines.forEachIndexed { idx, line ->
+                    if (idx > 0) appendLine()
+                    append("- $line")
+                }
             }
-            append("Help: `weibo -h`")
         }
     }
 

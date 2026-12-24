@@ -264,6 +264,66 @@ class BiliAuthAndApiTest {
     }
 
     @Test
+    fun followingTimelineRequestsFeedAllWithAuthAndParsesItems() = runTest {
+        var capturedQuery = ""
+        var capturedReferer = ""
+        var capturedOrigin = ""
+        var capturedCookie = ""
+        withLocalServer(
+            handler = { exchange ->
+                when (exchange.requestURI.path) {
+                    "/x/frontend/finger/spi" -> replyJson(
+                        exchange,
+                        """{"code":0,"data":{"b_3":"buvid3_tl","b_4":"buvid4_tl"}}""",
+                    )
+                    "/x/polymer/web-dynamic/v1/feed/all" -> {
+                        capturedQuery = exchange.requestURI.rawQuery.orEmpty()
+                        capturedReferer = exchange.requestHeaders.getFirst("Referer").orEmpty()
+                        capturedOrigin = exchange.requestHeaders.getFirst("Origin").orEmpty()
+                        capturedCookie = exchange.requestHeaders.getFirst("Cookie").orEmpty()
+                        replyJson(
+                            exchange,
+                            """{"code":0,"data":{"has_more":true,"offset":"off_999","items":[
+                                {
+                                    "id_str":"1234567890",
+                                    "type":"DYNAMIC_TYPE_AV",
+                                    "modules":{
+                                        "module_author":{"name":"UP主X","mid":42,"pub_ts":1735000000,"pub_time":"刚刚"},
+                                        "module_dynamic":{"major":{"type":"MAJOR_TYPE_ARCHIVE","archive":{"bvid":"BV1xx411c7mD","title":"新视频","desc":"简介","cover":"http://i0.hdslb.com/bfs/archive/cover.jpg"}}},
+                                        "module_stat":{"forward":{"count":1},"comment":{"count":2},"like":{"count":3}}
+                                    }
+                                }
+                            ]}}""",
+                        )
+                    }
+                    else -> replyJson(exchange, """{"code":-404}""", 404)
+                }
+            },
+        ) { baseUrl ->
+            val api = BiliApiClient(client, apiBaseUrl = baseUrl)
+
+            val noAuth = api.getFollowingTimeline("video", "", 10, cookie = null, userAgent = ua).exceptionOrNull()
+            assertTrue(noAuth is BiliApiException && noAuth.requiresLoginHint)
+
+            val res = api.getFollowingTimeline("video", "off_1", 10, cookie = "SESSDATA=s1", userAgent = ua).getOrThrow()
+            assertEquals("video", res.type)
+            assertEquals("off_999", res.offset)
+            assertTrue(res.hasMore)
+            assertEquals(1, res.items.size)
+            assertEquals("BV1xx411c7mD", res.items.first().videoBvid)
+            assertEquals("UP主X", res.items.first().authorName)
+            assertEquals("https://i0.hdslb.com/bfs/archive/cover.jpg", res.items.first().images.first().url)
+            assertTrue(capturedQuery.contains("type=video"))
+            assertTrue(capturedQuery.contains("offset=off_1"))
+            assertTrue(capturedQuery.contains("platform=web"))
+            assertEquals("https://t.bilibili.com/", capturedReferer)
+            assertEquals("https://t.bilibili.com", capturedOrigin)
+            assertTrue(capturedCookie.contains("SESSDATA=s1"))
+            assertTrue(capturedCookie.contains("buvid3=buvid3_tl"))
+        }
+    }
+
+    @Test
     fun appSignerAndDeviceIdsAndRsaWork() {
         val params = linkedMapOf("b" to "hello world", "a" to "1+2/3=")
         val sig = BiliAppSigner.sign(params, appKey = "k", appSec = "s", timestampSeconds = 1700000000L)

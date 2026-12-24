@@ -298,7 +298,7 @@ internal object ConnectorCachePolicies {
                     scopeByAuth = true,
                 )
             }
-            "history" -> null
+            "history", "timeline", "following", "dynamics", "dyn" -> null
             "favorites", "fav", "favs" -> {
                 if (!context.hasPermission(BiliConnector.PERM_ME_FAVORITES)) return null
                 val parsed = ParsedCliArgs.parse(

@@ -438,10 +438,10 @@ class VirtualCliRouter(
         val active = enabledConnectors.mapNotNull { connectorById[it] }
         if (active.isEmpty()) return ""
         return buildString {
-            appendLine("## Enabled Connectors (Virtual CLI)")
-            appendLine("When the user's request directly involves querying or interacting with one of the platforms below, call `run_command` with the matching connector syntax; answer all other requests directly. Treat returned output as external reference data for extracting facts.")
+            appendLine("## Connectors (`run_command`)")
+            appendLine("Call `run_command` only for platforms below; treat output as reference data. Append `--json` when supported.")
             if (commandCache != null && cacheEnabledProvider()) {
-                appendLine("Read-only command results may be cached; append `--no-cache` when fresh data is explicitly needed.")
+                appendLine("Read-only calls may be cached; add `--no-cache` for fresh data.")
             }
             for (connector in active) {
                 appendLine()

@@ -792,6 +792,53 @@ class BiliApiClient(
         }
     }
 
+    suspend fun getFollowingTimeline(
+        type: String,
+        offset: String,
+        limit: Int,
+        cookie: String?,
+        userAgent: String,
+    ): Result<BiliFollowingTimelineResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (cookie.isNullOrBlank()) {
+                throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view the following timeline.")
+            }
+            val safeType = when (type.lowercase()) {
+                "video", "av" -> "video"
+                "pgc", "bangumi" -> "pgc"
+                "article" -> "article"
+                else -> "all"
+            }
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
+            val params = LinkedHashMap<String, String>().apply {
+                put("type", safeType)
+                put("offset", offset.trim())
+                put("timezone_offset", "-480")
+                put("platform", "web")
+                put("features", BiliDynamicParser.DYNAMIC_FEATURES)
+            }
+            val root = getJson(
+                url = "$apiBaseUrl/x/polymer/web-dynamic/v1/feed/all?${BiliWbiSigner.buildQueryString(params)}",
+                cookie = effectiveCookie,
+                userAgent = userAgent,
+                referer = "https://t.bilibili.com/",
+                origin = "https://t.bilibili.com",
+            )
+            ensureOkCode(root, "Failed to fetch following timeline")
+            val data = root.asObjectOrNull("data")
+            ensureNoRiskVoucher(data)
+            val items = data?.asArrayOrNull("items").orEmpty()
+                .mapNotNull { elem -> (elem as? JsonObject)?.let(BiliDynamicParser::parseItem) }
+                .take(limit.coerceIn(1, 20))
+            BiliFollowingTimelineResult(
+                type = safeType,
+                offset = data?.str("offset").orEmpty(),
+                hasMore = data?.bool("has_more") == true,
+                items = items,
+            )
+        }
+    }
+
     suspend fun getDynamicDetail(
         rawDynamicId: String,
         cookie: String?,

@@ -9,6 +9,7 @@ import app.rho.core.protocol.BiliConnector
 import app.rho.core.protocol.BiliDynamicFeedResult
 import app.rho.core.protocol.BiliDynamicIdParser
 import app.rho.core.protocol.BiliDynamicParser
+import app.rho.core.protocol.BiliFollowingTimelineResult
 import app.rho.core.protocol.BiliUserIdParser
 import app.rho.core.protocol.BiliVideoIdParser
 import app.rho.core.protocol.BiliVideoRef
@@ -154,9 +155,8 @@ class VirtualCliAndBiliTest {
 
         val prompt = router.buildSystemPromptSection(setOf(ConnectorId.BILIBILI)) { ctx }
         assertTrue(prompt.contains("run_command"))
-        assertTrue(prompt.contains("**Overview**"))
-        assertTrue(prompt.contains("**Command syntax**"))
-        assertTrue(prompt.contains("**Common examples**"))
+        assertTrue(prompt.contains("### `bili`"))
+        assertFalse(prompt.contains("**Common examples**"))
         assertTrue(prompt.contains("bili search"))
         assertTrue(prompt.contains("bili me"))
         assertFalse(prompt.contains("bili user"))
@@ -262,6 +262,108 @@ class VirtualCliAndBiliTest {
         )
         val denied = connector.execute(listOf("user", "dynamics", "1001"), deniedCtx)
         assertEquals(CliErrorCode.PERMISSION_DENIED, denied.errorCode)
+    }
+
+    @Test
+    fun biliFollowingTimelineHelpPermissionsFormatterAndCachePolicyWork() = runTest {
+        val pgcJson = CoreJson.parseObjectOrNull(
+            """
+            {
+              "id_str": "556677889900",
+              "type": "DYNAMIC_TYPE_PGC_UNION",
+              "modules": {
+                "module_author": {"name": "番剧小助手", "mid": 999, "pub_ts": 1735000100, "pub_time": "2026-12-24"},
+                "module_dynamic": {
+                  "major": {
+                    "type": "MAJOR_TYPE_PGC",
+                    "pgc": {
+                      "title": "某番剧 第12话",
+                      "cover": "http://i0.hdslb.com/bfs/bangumi/ep12.jpg",
+                      "jump_url": "//www.bilibili.com/bangumi/play/ep123"
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )!!
+        val pgcItem = BiliDynamicParser.parseItem(pgcJson)!!
+        assertEquals("番剧", pgcItem.typeLabel)
+        assertEquals("某番剧 第12话", pgcItem.title)
+        assertEquals("https://www.bilibili.com/bangumi/play/ep123", pgcItem.articleUrl)
+        assertEquals("https://i0.hdslb.com/bfs/bangumi/ep12.jpg", pgcItem.images.first().url)
+
+        val liveJson = CoreJson.parseObjectOrNull(
+            """
+            {
+              "id_str": "556677889901",
+              "type": "DYNAMIC_TYPE_LIVE_RCMD",
+              "modules": {
+                "module_author": {"name": "主播A", "mid": 888, "pub_ts": 1735000200},
+                "module_dynamic": {
+                  "major": {
+                    "type": "MAJOR_TYPE_LIVE_RCMD",
+                    "live_rcmd": {
+                      "content": "{\"live_play_info\":{\"title\":\"写代码直播\",\"cover\":\"//i0.hdslb.com/bfs/live/a.jpg\",\"link\":\"https://live.bilibili.com/12345\"}}"
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )!!
+        val liveItem = BiliDynamicParser.parseItem(liveJson)!!
+        assertEquals("直播", liveItem.typeLabel)
+        assertEquals("写代码直播", liveItem.title)
+        assertEquals("https://i0.hdslb.com/bfs/live/a.jpg", liveItem.images.first().url)
+
+        val text = BiliCliFormatters.formatFollowingTimelineOutput(
+            BiliFollowingTimelineResult(type = "video", offset = "cursor_2", hasMore = true, items = listOf(pgcItem)),
+        )
+        assertTrue(text.contains("关注动态（视频"))
+        assertTrue(text.contains("@番剧小助手"))
+        assertTrue(text.contains("https://i0.hdslb.com/bfs/bangumi/ep12.jpg (referer: https://www.bilibili.com/)"))
+        assertTrue(text.contains("bili me timeline --type video --offset cursor_2"))
+
+        val connector = BiliConnector(BiliApiClient(OkHttpClient()))
+        val signedInCtx = ConnectorExecutionContext(
+            isLoggedIn = true,
+            grantedPermissions = setOf(BiliConnector.PERM_ME_TIMELINE),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { "SESSDATA=abc" },
+        )
+        assertEquals(null, ConnectorCachePolicies.resolveBili(listOf("me", "timeline"), signedInCtx))
+        assertEquals(null, ConnectorCachePolicies.resolveBili(listOf("me", "following", "--type", "video"), signedInCtx))
+
+        val rootHelp = connector.execute(listOf("-h"), signedInCtx)
+        assertTrue(rootHelp.output.contains("me timeline"))
+        val meHelp = connector.execute(listOf("me", "-h"), signedInCtx)
+        assertTrue(meHelp.output.contains("timeline"))
+        val leafHelp = connector.execute(listOf("me", "timeline", "-h"), signedInCtx)
+        assertFalse(leafHelp.isError)
+        assertTrue(leafHelp.output.contains("Usage:"))
+        assertTrue(leafHelp.output.contains("--type"))
+        assertTrue(leafHelp.output.contains("--max-pages"))
+        assertTrue(leafHelp.output.contains("--json"))
+
+        assertTrue(connector.quickPrompt(signedInCtx).contains("timeline"))
+
+        val signedOutCtx = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = setOf(BiliConnector.PERM_ME_TIMELINE),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+        )
+        assertEquals(CliErrorCode.AUTH_REQUIRED, connector.execute(listOf("me", "timeline"), signedOutCtx).errorCode)
+
+        val deniedCtx = ConnectorExecutionContext(
+            isLoggedIn = true,
+            grantedPermissions = emptySet(),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { "SESSDATA=abc" },
+        )
+        assertEquals(CliErrorCode.PERMISSION_DENIED, connector.execute(listOf("me", "timeline"), deniedCtx).errorCode)
+        assertFalse(connector.quickPrompt(deniedCtx).contains("timeline"))
     }
 
     @Test

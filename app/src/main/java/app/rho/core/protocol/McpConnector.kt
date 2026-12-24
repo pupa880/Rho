@@ -56,18 +56,18 @@ class McpConnector(
     override fun quickPrompt(context: ConnectorExecutionContext): String {
         val enabledServers = serversProvider().filter { it.enabled }
         return buildString {
-            appendLine("### MCP (`mcp`) — ${enabledServers.size} server(s) enabled")
+            appendLine("### `mcp` (${enabledServers.size} server(s))")
             if (enabledServers.isEmpty()) {
-                append("No MCP servers configured yet. Ask the user to add one in Settings → Connectors → MCP.")
+                append("None configured.")
             } else {
-                appendLine("Configured servers: ${enabledServers.joinToString(", ") { "`${it.alias}` (${it.name})" }}")
+                appendLine("Servers: ${enabledServers.joinToString(", ") { "`${it.alias}` (${it.name})" }}")
                 if (context.hasPermission(PERM_LIST)) {
-                    appendLine("- `mcp list` | `mcp <alias> list [--refresh]` | `mcp <alias> schema <tool>`")
+                    appendLine("- mcp list | <alias> list [--refresh] | <alias> schema <tool>")
                 }
                 if (context.hasPermission(PERM_CALL)) {
-                    appendLine("- `mcp <alias> call <tool> '<json_args>'`")
+                    appendLine("- mcp <alias> call <tool> '<json>'")
                 }
-                append("Always inspect `<alias> list` / `schema <tool>` before calling an unfamiliar tool. Help: `mcp -h`")
+                append("Inspect `list`/`schema` before calling unfamiliar tools.")
             }
         }
     }

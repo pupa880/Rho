@@ -82,38 +82,49 @@ class DoubanConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val status = if (context.isLoggedIn) "signed in" else "anonymous (public read available)"
+        val status = if (context.isLoggedIn) "signed in" else "anon"
         val lines = buildList {
             if (context.hasPermission(PERM_SEARCH)) {
-                add("douban search <query> [--type movie|book${if (context.isLoggedIn) "|all" else ""}] [--start N] [--count N] [--json] | douban suggest <query>")
+                add("douban search <query> [--type movie|book${if (context.isLoggedIn) "|all" else ""}] [--start N] [--count N] | suggest <query>")
             }
             if (context.hasPermission(PERM_CHART)) {
-                add("douban chart [movie_top250|movie_hot|tv_hot|book_top250|book_hot|<collectionId>] [--start N] [--count N] [--json]")
+                add("douban chart [movie_top250|movie_hot|tv_hot|book_top250|book_hot|<collectionId>] [--start N] [--count N]")
             }
-            if (context.hasPermission(PERM_SUBJECT_INFO)) {
-                add("douban info [movie|tv|book|music] <id> [--json] | douban rating [movie|tv|book|music] <id> [--json]")
+            val typeSubs = buildList {
+                if (context.hasPermission(PERM_SUBJECT_INFO)) {
+                    add("info")
+                    add("rating")
+                }
+                if (context.hasPermission(PERM_COMMENTS)) add("comments")
+                if (context.hasPermission(PERM_REVIEWS)) add("reviews")
             }
-            if (context.hasPermission(PERM_COMMENTS)) {
-                add("douban comments [movie|tv|book|music] <id> [--sort hot|latest] [--start N] [--count N] [--json]")
-            }
-            if (context.hasPermission(PERM_REVIEWS)) {
-                add("douban reviews [movie|tv|book|music] <id> [--start N] [--count N] [--json]")
+            if (typeSubs.isNotEmpty()) {
+                val extraFlags = buildList {
+                    if (context.hasPermission(PERM_COMMENTS)) add("[--sort hot|latest]")
+                    if (context.hasPermission(PERM_COMMENTS) || context.hasPermission(PERM_REVIEWS)) {
+                        add("[--start N] [--count N]")
+                    }
+                }.joinToString(" ")
+                val suffix = if (extraFlags.isNotEmpty()) " $extraFlags" else ""
+                add("douban ${typeSubs.joinToString("|")} [movie|tv|book|music] <id>$suffix")
             }
             if (context.hasPermission(PERM_USER_INFO)) {
-                add("douban user info <userId> | interests <userId> [--type movie|tv|book|music] [--status mark|doing|done] | reviews <userId>")
+                add("douban user info|reviews <uid> | interests <uid> [--type movie|tv|book|music] [--status mark|doing|done]")
             }
             if (context.hasPermission(PERM_ME) && context.isLoggedIn) {
-                add("douban me info | douban me interest [movie|tv|book|music] <id>")
+                add("douban me info | interest [movie|tv|book|music] <id>")
             }
         }
         return buildString {
-            appendLine("### Douban (`douban`) — $status")
+            appendLine("### `douban` ($status)")
             if (lines.isEmpty()) {
-                appendLine("All Douban permissions are currently disabled.")
+                append("No permissions enabled.")
             } else {
-                lines.forEach { appendLine("- $it") }
+                lines.forEachIndexed { idx, line ->
+                    if (idx > 0) appendLine()
+                    append("- $line")
+                }
             }
-            append("Help: `douban -h`")
         }
     }
 

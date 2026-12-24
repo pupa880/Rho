@@ -425,23 +425,12 @@ object BuiltInToolDefinitions {
 
     fun curl(config: CurlConfig = CurlConfig()): ToolDefinition {
         val norm = config.normalized()
-        val methodsClause = if (norm.allowWriteMethods) {
-            "Allowed methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS."
-        } else {
-            "Allowed methods: GET, HEAD only (write methods disabled by user)."
-        }
-        val netClause = if (norm.allowPrivateNetwork) {
-            "Private/local network access enabled."
-        } else {
-            "Private/loopback hosts blocked."
-        }
+        val methods = if (norm.allowWriteMethods) "GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS" else "GET/HEAD only"
+        val net = if (norm.allowPrivateNetwork) "private/local allowed" else "private/local blocked"
         return ToolDefinition(
             name = BuiltInToolId.CURL.apiName,
-            description = "Execute a virtual `curl`-like HTTP/HTTPS request directly from the device (no shell, no file I/O). " +
-                "Prefer this for `llms.txt`, Markdown docs, plain text, and JSON APIs to avoid paid `web_fetch` calls. " +
-                "Redirects are NOT followed by default; pass `-L` to follow redirects. " +
-                "$methodsClause $netClause Default timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s), response cap ${norm.maxResponseKb} KB.",
-            parametersJson = """{"type":"object","properties":{"command":{"type":"string","description":"curl-style command arguments (leading `curl` optional), e.g. `-sL -H \"Accept: text/markdown\" https://example.com/llms.txt` or `-sI https://example.com/llms.txt`."}},"required":["command"]}""",
+            description = "Virtual curl HTTP/HTTPS request (no shell/file I/O). Pass -L for redirects (max ${norm.maxRedirects}). Methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s); cap ${norm.maxResponseKb} KB.",
+            parametersJson = """{"type":"object","properties":{"command":{"type":"string","description":"curl args (leading `curl` optional), e.g. `-sL https://example.com/llms.txt`."}},"required":["command"]}""",
         )
     }
 
@@ -456,29 +445,27 @@ object BuiltInToolDefinitions {
         val bridged = buildList {
             if (enabledConnectors.isNotEmpty()) {
                 val names = enabledConnectors.sortedBy { it.ordinal }.joinToString(", ") { "`${it.commandName}`" }
-                add("`await cli(command)` / `await cliJson(command)` for enabled connectors ($names)")
+                add("`await cli(command)`/`cliJson` ($names)")
             }
             if (curlEnabled) {
-                add("`await curl(command)` for direct HTTP/HTTPS requests")
+                add("`await curl(command)`")
             }
             if (webSearchEnabled) {
-                add("`await web_search(query, count?)` for web search")
+                add("`await web_search(query, count?)`")
             }
             if (webFetchEnabled) {
-                add("`await web_fetch(url)` for reading web pages")
+                add("`await web_fetch(url)`")
             }
         }
         val bridgeClause = if (bridged.isNotEmpty()) {
-            " Available bridged async interfaces: ${bridged.joinToString("; ")}."
+            " Bridged: ${bridged.joinToString("; ")}."
         } else {
             ""
         }
         return ToolDefinition(
             name = BuiltInToolId.RUN_JS.apiName,
-            description = "Execute sandboxed ES2020+ JavaScript (QuickJS, top-level `await`) on-device for exact computation, batch processing, and local filtering." +
-                bridgeClause +
-                " Emit concise results via `console.log(...)` or `return <value>`.",
-            parametersJson = """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript code to execute in the QuickJS sandbox. Top-level await is supported; emit output with console.log(...) or return."},"timeout_seconds":{"type":"integer","description":"Optional execution timeout in seconds (${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}, default ${norm.defaultTimeoutSeconds})."}},"required":["code"]}""",
+            description = "On-device ES2020+ QuickJS sandbox (top-level await) for computation, batching, and filtering.$bridgeClause Output via console.log() or return.",
+            parametersJson = """{"type":"object","properties":{"code":{"type":"string","description":"JS code (top-level await supported)."},"timeout_seconds":{"type":"integer","description":"Timeout in seconds (${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}, default ${norm.defaultTimeoutSeconds})."}},"required":["code"]}""",
         )
     }
 

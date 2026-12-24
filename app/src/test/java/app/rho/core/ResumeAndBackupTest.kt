@@ -233,8 +233,19 @@ class ResumeAndBackupTest {
         assertFalse(noTools.contains(sections[3].content))
         assertTrue(noTools.contains(sections[4].content))
 
-        // Turning off widget visualization removes the widget section while keeping rho_info always on.
+        // Turning off widget visualization removes the widget section while keeping rho_info always on,
+        // and disabled connectors expose an empty read-only preview section.
         repo.updateSettings { it.copy(widgetVisualizationEnabled = false) }
+        val disabledSections = repo.buildInjectedSystemPromptSections(
+            enabledTools = emptySet(),
+            enabledConnectors = emptySet(),
+            includeToolsPrompts = true,
+        )
+        val disabledConnectorsSection = disabledSections.first { it.id == "connectors" }
+        assertFalse(disabledConnectorsSection.enabled)
+        assertEquals("", disabledConnectorsSection.content)
+        assertEquals("连接器", disabledConnectorsSection.title)
+
         val widgetOff = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
             enabledTools = emptySet(),

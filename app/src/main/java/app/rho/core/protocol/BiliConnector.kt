@@ -109,6 +109,14 @@ class BiliConnector(
             requiresAuth = true,
         ),
         ConnectorPermission(
+            id = PERM_ME_TIMELINE,
+            label = "关注动态",
+            description = "读取当前账号关注的人发布的最新动态、视频与番剧更新",
+            groupId = GROUP_ME,
+            groupLabel = "个人账号",
+            requiresAuth = true,
+        ),
+        ConnectorPermission(
             id = PERM_ME_FAVORITES,
             label = "收藏夹",
             description = "查看收藏夹列表及夹内视频",
@@ -126,7 +134,7 @@ class BiliConnector(
         appendLine("• bili video info | related | subtitle | comments | danmaku")
         appendLine("• bili user info | videos | search | dynamics")
         appendLine("• bili dynamic detail <动态ID|链接>")
-        appendLine("• bili me info | history | favorites")
+        appendLine("• bili me info | timeline | history | favorites")
         appendLine()
         appendLine("模型可通过 `bili -h` 查看当前实时授权状态与参数用法；关闭某项权限后，即使模型尝试调用也会在本地被拦截。")
         append("登录态（含刷新令牌）使用 Android Keystore 在本地加密保存，并自动按 B 站风控周期续期，不会发送给模型。")
@@ -137,26 +145,18 @@ class BiliConnector(
         val hasVideo = listOf(PERM_VIDEO_INFO, PERM_RECOMMEND, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU)
             .any { context.hasPermission(it) }
         val hasUser = listOf(PERM_USER_INFO, PERM_USER_VIDEOS, PERM_USER_DYNAMICS).any { context.hasPermission(it) }
-        val hasMe = listOf(PERM_ME_INFO, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }
-        val groups = buildList {
-            if (context.hasPermission(PERM_SEARCH)) add("search")
-            if (context.hasPermission(PERM_RECOMMEND)) add("recommend")
-            if (context.hasPermission(PERM_POPULAR)) add("popular")
-            if (hasVideo) add("video")
-            if (hasUser) add("user")
-            if (context.hasPermission(PERM_USER_DYNAMICS)) add("dynamic")
-            if (hasMe) add("me")
-        }.joinToString(" | ").ifEmpty { "none" }
+        val hasMe = listOf(PERM_ME_INFO, PERM_ME_TIMELINE, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }
 
         val syntaxLines = buildList {
             if (context.hasPermission(PERM_SEARCH)) {
-                add("""- `bili search "<query>" [--type video|user] [--page 1] [--limit 10]`""")
+                add("- bili search <query> [--type video|user] [--page N] [--limit N]")
             }
-            if (context.hasPermission(PERM_RECOMMEND)) {
-                add("- `bili recommend [--page 1] [--limit 15]`")
+            val feedSubs = buildList {
+                if (context.hasPermission(PERM_RECOMMEND)) add("recommend")
+                if (context.hasPermission(PERM_POPULAR)) add("popular")
             }
-            if (context.hasPermission(PERM_POPULAR)) {
-                add("- `bili popular [--page 1] [--limit 15]`")
+            if (feedSubs.isNotEmpty()) {
+                add("- bili ${feedSubs.joinToString("|")} [--page N] [--limit N]")
             }
             if (hasVideo) {
                 val subs = buildList {
@@ -166,7 +166,7 @@ class BiliConnector(
                     if (context.hasPermission(PERM_VIDEO_COMMENTS)) add("comments")
                     if (context.hasPermission(PERM_VIDEO_DANMAKU)) add("danmaku")
                 }.joinToString("|")
-                add("- `bili video $subs <BV|av|url>`")
+                add("- bili video $subs <BV|av|url>")
             }
             if (hasUser) {
                 val subs = buildList {
@@ -174,72 +174,34 @@ class BiliConnector(
                     if (context.hasPermission(PERM_USER_VIDEOS)) add("videos|search")
                     if (context.hasPermission(PERM_USER_DYNAMICS)) add("dynamics")
                 }.joinToString("|")
-                add("- `bili user $subs <UID|profile_url> [query]`")
+                add("- bili user $subs <UID|url> [query]")
             }
             if (context.hasPermission(PERM_USER_DYNAMICS)) {
-                add("- `bili dynamic detail <dynamic_id|url>`")
+                add("- bili dynamic detail <id|url>")
             }
             if (hasMe) {
                 val subs = buildList {
                     if (context.hasPermission(PERM_ME_INFO)) add("info")
+                    if (context.hasPermission(PERM_ME_TIMELINE)) add("timeline")
                     if (context.hasPermission(PERM_ME_HISTORY)) add("history")
                     if (context.hasPermission(PERM_ME_FAVORITES)) add("favorites")
                 }.joinToString("|")
                 val suffix = if (context.hasPermission(PERM_ME_FAVORITES)) " [folder_id]" else ""
-                add("- `bili me $subs$suffix`")
-            }
-        }
-
-        val exampleLines = buildList {
-            if (context.hasPermission(PERM_SEARCH)) {
-                add("""- Search videos: `bili search "Kotlin coroutines" --limit 5`""")
-            }
-            if (context.hasPermission(PERM_RECOMMEND)) {
-                add("- Recommended feed: `bili recommend --limit 10`")
-            }
-            if (context.hasPermission(PERM_POPULAR)) {
-                add("- Popular feed: `bili popular --limit 10`")
-            }
-            if (context.hasPermission(PERM_VIDEO_INFO) || context.hasPermission(PERM_VIDEO_SUBTITLE)) {
-                val videoExamples = buildList {
-                    if (context.hasPermission(PERM_VIDEO_INFO)) add("`bili video info BV1xx411c7mD`")
-                    if (context.hasPermission(PERM_RECOMMEND)) add("`bili video related BV1xx411c7mD`")
-                    if (context.hasPermission(PERM_VIDEO_SUBTITLE)) add("`bili video subtitle BV1xx411c7mD`")
-                }.joinToString(", ")
-                add("- Inspect a video: $videoExamples")
-            }
-            if (context.hasPermission(PERM_USER_INFO) || context.hasPermission(PERM_USER_VIDEOS) || context.hasPermission(PERM_USER_DYNAMICS)) {
-                val userExamples = buildList {
-                    if (context.hasPermission(PERM_USER_INFO)) add("`bili user info <UID>`")
-                    if (context.hasPermission(PERM_USER_VIDEOS)) add("`bili user videos <UID>`")
-                    if (context.hasPermission(PERM_USER_VIDEOS)) add("""`bili user search <UID> "<query>"`""")
-                    if (context.hasPermission(PERM_USER_DYNAMICS)) add("`bili user dynamics <UID>`")
-                    if (context.hasPermission(PERM_USER_DYNAMICS)) add("`bili dynamic detail <dynamic_id>`")
-                }.joinToString(", ")
-                add("- Inspect a creator: $userExamples")
-            }
-            if (context.hasPermission(PERM_ME_INFO) || context.hasPermission(PERM_ME_HISTORY) || context.hasPermission(PERM_ME_FAVORITES)) {
-                val meExamples = buildList {
-                    if (context.hasPermission(PERM_ME_INFO)) add("`bili me info`")
-                    if (context.hasPermission(PERM_ME_HISTORY)) add("`bili me history`")
-                    if (context.hasPermission(PERM_ME_FAVORITES)) add("`bili me favorites`")
-                }.joinToString(", ")
-                add("- Account records: $meExamples")
+                add("- bili me $subs$suffix")
             }
         }
 
         return buildString {
-            appendLine("### `bili` — Bilibili Connector")
-            appendLine("**Overview**: Query Bilibili public videos, creators, and personal account records (status: $authStatus; enabled groups: $groups).")
-            if (syntaxLines.isNotEmpty()) {
-                appendLine("**Command syntax**:")
-                syntaxLines.forEach { appendLine(it) }
+            appendLine("### `bili` ($authStatus)")
+            if (syntaxLines.isEmpty()) {
+                append("No permissions enabled.")
+            } else {
+                syntaxLines.forEachIndexed { idx, line ->
+                    if (idx > 0) appendLine()
+                    append(line)
+                }
             }
-            if (exampleLines.isNotEmpty()) {
-                appendLine("**Common examples**:")
-                exampleLines.forEach { appendLine(it) }
-            }
-        }.trimEnd()
+        }
     }
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
@@ -653,15 +615,7 @@ class BiliConnector(
                 isPinnedOf = { it.isTop },
                 matchesExtra = { item ->
                     val typeOk = scanParams.typeFilter.isEmpty() || matchesDynamicType(item, scanParams.typeFilter)
-                    val kwOk = kwLower.isEmpty() ||
-                        item.text.lowercase().contains(kwLower) ||
-                        item.title.lowercase().contains(kwLower) ||
-                        item.videoTitle.lowercase().contains(kwLower) ||
-                        item.articleTitle.lowercase().contains(kwLower) ||
-                        (item.origin?.let { o ->
-                            o.text.lowercase().contains(kwLower) || o.title.lowercase().contains(kwLower)
-                        } == true)
-                    typeOk && kwOk
+                    typeOk && dynamicMatchesKeyword(item, kwLower)
                 },
                 fetchPage = { cursor ->
                     apiClient.getUserDynamics(mid.toString(), cursor, 20, cookie, ua).map { page ->
@@ -691,13 +645,29 @@ class BiliConnector(
     }
 
     private fun matchesDynamicType(item: BiliDynamicItem, filter: String): Boolean = when (filter) {
+        "all" -> true
         "word", "text" -> item.type == "DYNAMIC_TYPE_WORD"
         "draw", "image", "pic", "opus" -> item.type == "DYNAMIC_TYPE_DRAW" || item.images.isNotEmpty()
         "av", "video" -> item.type == "DYNAMIC_TYPE_AV"
+        "pgc", "bangumi" -> item.type == "DYNAMIC_TYPE_PGC" || item.type == "DYNAMIC_TYPE_PGC_UNION"
         "forward", "repost" -> item.type == "DYNAMIC_TYPE_FORWARD"
         "article" -> item.type == "DYNAMIC_TYPE_ARTICLE"
         else -> item.type.contains(filter, ignoreCase = true) || item.typeLabel.contains(filter)
     }
+
+    private fun dynamicMatchesKeyword(item: BiliDynamicItem, kwLower: String): Boolean =
+        kwLower.isEmpty() ||
+            item.authorName.lowercase().contains(kwLower) ||
+            item.text.lowercase().contains(kwLower) ||
+            item.title.lowercase().contains(kwLower) ||
+            item.videoTitle.lowercase().contains(kwLower) ||
+            item.articleTitle.lowercase().contains(kwLower) ||
+            (item.origin?.let { o ->
+                o.authorName.lowercase().contains(kwLower) ||
+                    o.text.lowercase().contains(kwLower) ||
+                    o.title.lowercase().contains(kwLower) ||
+                    o.videoTitle.lowercase().contains(kwLower)
+            } == true)
 
     private suspend fun handleDynamic(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
@@ -727,14 +697,87 @@ class BiliConnector(
         }
         return when (val action = args.first().lowercase()) {
             "info" -> handleMeInfo(args.drop(1), context)
+            "timeline", "following", "dynamics", "dyn" -> handleMeTimeline(args.drop(1), context)
             "history" -> handleMeHistory(args.drop(1), context)
             "favorites", "fav", "favs" -> handleMeFavorites(args.drop(1), context)
             else -> {
-                val hint = suggestClosestCommand(action, listOf("info", "history", "favorites"))
+                val hint = suggestClosestCommand(action, listOf("info", "timeline", "history", "favorites"))
                 val suggestion = if (hint != null) " Did you mean: $hint?" else ""
                 CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "Unknown subcommand \"bili me $action\".$suggestion\nRun `bili me -h` for help.")
             }
         }
+    }
+
+    private suspend fun handleMeTimeline(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        val parsed = ParsedCliArgs.parse(
+            args = args,
+            valueFlags = setOf("type", "offset", "limit", "since", "until", "keyword", "max-pages"),
+            shortAliases = mapOf("t" to "type", "o" to "offset", "n" to "limit", "k" to "keyword"),
+            booleanFlags = setOf("help", "h", "json"),
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_ME_TIMELINE)
+        if (!context.hasPermission(PERM_ME_TIMELINE)) return denyPermission(PERM_ME_TIMELINE)
+        val cookie = context.readCookie()
+            ?: return CliResult.error(CliErrorCode.AUTH_REQUIRED, "Bilibili sign-in is required to view the following timeline. Ask the user to sign in under Settings -> Tools -> Connectors -> Bilibili.")
+
+        val offset = parsed.stringFlag("offset").orEmpty()
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val scanParams = parseCursorScanParams(parsed, supportsType = true)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE") }
+
+        val rawType = scanParams.typeFilter
+        val upstreamType = when (rawType) {
+            "video", "av" -> "video"
+            "pgc", "bangumi" -> "pgc"
+            "article" -> "article"
+            else -> "all"
+        }
+        val needsClientTypeFilter = rawType.isNotEmpty() && rawType != "all" && upstreamType == "all"
+        val hasClientFilter = scanParams.sinceSec != null || scanParams.untilSec != null || scanParams.keyword.isNotEmpty() || needsClientTypeFilter
+        val effectiveMaxPages = if (parsed.stringFlag("max-pages") != null) scanParams.maxPages else if (hasClientFilter) DEFAULT_FILTERED_SCAN_PAGES else 1
+
+        val ua = context.defaultUserAgent
+        val result = if (!hasClientFilter && effectiveMaxPages <= 1) {
+            apiClient.getFollowingTimeline(upstreamType, offset, limit, cookie, ua)
+        } else {
+            val kwLower = scanParams.keyword.lowercase()
+            val effectiveParams = scanParams.copy(maxPages = effectiveMaxPages)
+            scanCursorStream(
+                initialCursor = offset,
+                limit = limit,
+                params = effectiveParams,
+                timestampSecOf = { it.pubTs.takeIf { ts -> ts > 0L } },
+                isPinnedOf = { it.isTop },
+                matchesExtra = { item ->
+                    val typeOk = !needsClientTypeFilter || matchesDynamicType(item, rawType)
+                    typeOk && dynamicMatchesKeyword(item, kwLower)
+                },
+                fetchPage = { cursor ->
+                    apiClient.getFollowingTimeline(upstreamType, cursor, 20, cookie, ua).map { page ->
+                        CursorScanBatch(items = page.items, nextCursor = page.offset, hasMore = page.hasMore)
+                    }
+                },
+            ).map { out ->
+                BiliFollowingTimelineResult(
+                    type = rawType.ifEmpty { upstreamType },
+                    offset = out.nextCursor.orEmpty(),
+                    hasMore = out.hasMore,
+                    items = out.items,
+                    pagesScanned = out.pagesScanned,
+                    scannedCount = out.scannedCount,
+                    hitScanLimit = out.hitScanLimit,
+                )
+            }
+        }
+
+        return result.fold(
+            onSuccess = { res ->
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                else CliResult.ok(BiliCliFormatters.formatFollowingTimelineOutput(res))
+            },
+            onFailure = { mapApiError(it, "Failed to fetch following timeline") },
+        )
     }
 
     private suspend fun handleMeInfo(args: List<String>, context: ConnectorExecutionContext): CliResult {
@@ -892,6 +935,7 @@ class BiliConnector(
             appendLine("  dynamic detail   Dynamic detail & images [${stateTag(context, PERM_USER_DYNAMICS)}]")
             appendLine("Account (bili me -h):")
             appendLine("  me info          Signed-in account info [${stateTag(context, PERM_ME_INFO, authNote = true)}]")
+            appendLine("  me timeline      Following timeline (dynamics/videos) [${stateTag(context, PERM_ME_TIMELINE, authNote = true)}]")
             appendLine("  me history       Watch history [${stateTag(context, PERM_ME_HISTORY, authNote = true)}]")
             appendLine("  me favorites     Favorite folders and items [${stateTag(context, PERM_ME_FAVORITES, authNote = true)}]")
             appendLine()
@@ -925,6 +969,7 @@ class BiliConnector(
     private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("bili me — Account commands (sign-in required)")
         appendLine("  info [--json]                                    [${stateTag(context, PERM_ME_INFO, true)}] Signed-in account info")
+        appendLine("  timeline [--type all|video|pgc|article] [flags]  [${stateTag(context, PERM_ME_TIMELINE, true)}] Following timeline")
         appendLine("  history [--limit 15] [--json]                    [${stateTag(context, PERM_ME_HISTORY, true)}] Watch history")
         append("  favorites [folder_id] [--page 1] [--json]        [${stateTag(context, PERM_ME_FAVORITES, true)}] Favorite folders / items")
     }
@@ -946,6 +991,7 @@ class BiliConnector(
         const val PERM_USER_VIDEOS = "user.videos"
         const val PERM_USER_DYNAMICS = "user.dynamics"
         const val PERM_ME_INFO = "me.info"
+        const val PERM_ME_TIMELINE = "me.timeline"
         const val PERM_ME_HISTORY = "me.history"
         const val PERM_ME_FAVORITES = "me.favorites"
 
@@ -962,6 +1008,18 @@ class BiliConnector(
         private const val USAGE_USER_SEARCH = "bili user search <UID|space_url> \"<query>\" [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
         private const val USAGE_USER_DYNAMICS = "bili user dynamics <UID|space_url> [--offset <cursor>] [--limit 10] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--type word|draw|av|forward|article] [--max-pages 5] [--json]"
         private const val USAGE_DYNAMIC_DETAIL = "bili dynamic detail <dynamic_id|url> [--json]"
+        private const val USAGE_ME_TIMELINE = "bili me timeline [--type all|video|pgc|article|word|draw|forward] [--offset <cursor>] [--limit 10] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--max-pages 5] [--json]"
+
+        private const val HELP_ME_TIMELINE = """Usage: $USAGE_ME_TIMELINE
+Flags:
+  --type, -t      all (default) | video | pgc | article (server-side) | word | draw | forward (client-side)
+  --offset, -o    Pagination cursor returned by previous call
+  --limit, -n     Max matched items to return (1-20, default 10)
+  --since         Include items on/after date (YYYY-MM-DD)
+  --until         Include items on/before date (YYYY-MM-DD)
+  --keyword, -k   Client-side keyword filter across author/text/title/origin
+  --max-pages     Scan budget in pages (1-10; default 1 unfiltered, 5 client-filtered)
+  --json          Return {type, offset, hasMore, pagesScanned, scannedCount, hitScanLimit, items: [...]}"""
 
         private const val HELP_USER_DYNAMICS = """Usage: $USAGE_USER_DYNAMICS
 Flags:

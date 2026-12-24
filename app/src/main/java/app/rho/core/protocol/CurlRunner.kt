@@ -778,14 +778,10 @@ class CurlRunner(
         }
 
         fun buildSystemPromptSection(config: CurlConfig = CurlConfig()): String {
-            val norm = config.normalized()
-            val methods = if (norm.allowWriteMethods) "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS" else "GET, HEAD only"
-            val netNote = if (norm.allowPrivateNetwork) "private/local hosts allowed" else "private/loopback hosts blocked"
             return buildString {
                 appendLine("## Direct HTTP (`curl`)")
-                appendLine("When fetching `llms.txt`, Markdown docs, plain text, or public JSON APIs, prefer `curl` directly before using paid `web_fetch` (use `web_fetch` for JS-rendered HTML pages or when `curl` returns unusable HTML).")
-                appendLine("Redirects are NOT followed by default — pass `-L` when redirects should be followed. Supported flags: `-X`, `-H`, `-d`/`--data-raw`/`--data-urlencode`, `--json`, `-G`, `-I`, `-i`, `-L`, `-f`, `-m`, `-A`, `-e`, `-s`/`-S`/`--compressed`, `-h`. No file I/O or shell pipes (use `run_js` to filter/transform responses).")
-                append("Limits: methods [$methods]; $netNote; default timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s); response cap ${norm.maxResponseKb} KB; max redirects ${norm.maxRedirects}.")
+                appendLine("Prefer `curl` over paid `web_fetch` for `llms.txt`, Markdown, plain text, or JSON APIs (use `web_fetch` for JS-rendered HTML).")
+                append("Flags: `-X`, `-H`, `-d`/`--data-raw`/`--data-urlencode`, `--json`, `-G`, `-I`, `-i`, `-L`, `-f`, `-m`, `-A`, `-e`, `-s`/`-S`/`--compressed`, `-h`. No file I/O or pipes (filter via `run_js`).")
             }
         }
     }

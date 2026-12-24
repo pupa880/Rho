@@ -1,5 +1,6 @@
 package app.rho.core.protocol
 
+import app.rho.core.model.CoreJson
 import app.rho.core.model.asArrayOrNull
 import app.rho.core.model.asObjectOrNull
 import app.rho.core.model.int
@@ -83,6 +84,25 @@ internal object BiliDynamicParser {
                     images.add(BiliDynamicImage(url = coverUrl))
                 }
             }
+
+            "MAJOR_TYPE_PGC" -> {
+                val pgc = major?.asObjectOrNull("pgc")
+                title = pgc?.str("title")?.trim().orEmpty()
+                articleUrl = normalizeHttpsUrl(pgc?.str("jump_url")).orEmpty()
+                normalizeHttpsUrl(pgc?.str("cover"))?.let { coverUrl ->
+                    images.add(BiliDynamicImage(url = coverUrl))
+                }
+            }
+
+            "MAJOR_TYPE_LIVE_RCMD" -> {
+                val rawContent = major?.asObjectOrNull("live_rcmd")?.str("content")
+                val liveInfo = rawContent?.let { CoreJson.parseObjectOrNull(it) }?.asObjectOrNull("live_play_info")
+                title = liveInfo?.str("title")?.trim().orEmpty()
+                articleUrl = normalizeHttpsUrl(liveInfo?.str("link")).orEmpty()
+                normalizeHttpsUrl(liveInfo?.str("cover"))?.let { coverUrl ->
+                    images.add(BiliDynamicImage(url = coverUrl))
+                }
+            }
         }
 
         val origin = if (includeOrigin) {
@@ -153,6 +173,7 @@ internal object BiliDynamicParser {
         "DYNAMIC_TYPE_AV" -> "视频"
         "DYNAMIC_TYPE_FORWARD" -> "转发"
         "DYNAMIC_TYPE_ARTICLE" -> "专栏"
+        "DYNAMIC_TYPE_PGC", "DYNAMIC_TYPE_PGC_UNION" -> "番剧"
         "DYNAMIC_TYPE_LIVE_RCMD" -> "直播"
         "DYNAMIC_TYPE_COMMON_SQUARE" -> "卡片"
         "DYNAMIC_TYPE_MUSIC" -> "音频"
