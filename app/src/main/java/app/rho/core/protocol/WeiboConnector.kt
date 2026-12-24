@@ -146,7 +146,7 @@ class WeiboConnector(
         ConnectorCachePolicies.resolveWeibo(args, context)
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
+        if (isCliHelpInvocation(args)) {
             return CliResult.ok(formatHelp(context), displaySummary = "查看微博命令帮助")
         }
 
@@ -171,11 +171,12 @@ class WeiboConnector(
     }
 
     private suspend fun handleHot(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_HOT)) return denied(PERM_HOT)
         val parsed = ParsedCliArgs.parse(args, valueFlags = setOf("limit"), shortAliases = mapOf("n" to "limit"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_HOT") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_HOT)
+        if (!context.hasPermission(PERM_HOT)) return denied(PERM_HOT)
         val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_HOT")
         }
         return apiClient.fetchHot(limit).fold(
             onSuccess = { list ->
@@ -187,23 +188,24 @@ class WeiboConnector(
     }
 
     private suspend fun handleSearch(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
-        val cookie = requireAuthCookie(context) ?: return authRequired()
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("type", "page", "limit"),
             shortAliases = mapOf("t" to "type", "p" to "page", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_SEARCH)
+        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
+        val cookie = requireAuthCookie(context) ?: return authRequired()
         val query = parsed.positionals.joinToString(" ").trim()
         if (query.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo search <query> [--type all|realtime|hot|user] [--page N] [--limit N]")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing search query.\nUsage: $USAGE_SEARCH")
         }
         val type = (parsed.stringFlag("type") ?: "all").lowercase()
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH")
         }
         val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH")
         }
         if (type == "user" || type == "users") {
             return apiClient.searchUsers(query, page, limit, cookie).fold(
@@ -234,18 +236,19 @@ class WeiboConnector(
     }
 
     private suspend fun handleFeed(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_FEED)) return denied(PERM_FEED)
-        val cookie = requireAuthCookie(context) ?: return authRequired()
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("page", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_FEED") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_FEED)
+        if (!context.hasPermission(PERM_FEED)) return denied(PERM_FEED)
+        val cookie = requireAuthCookie(context) ?: return authRequired()
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_FEED")
         }
         val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_FEED")
         }
         return apiClient.fetchHotFeed(page, limit, cookie).fold(
             onSuccess = { res ->
@@ -262,12 +265,13 @@ class WeiboConnector(
     }
 
     private suspend fun handlePost(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_POST_INFO)) return denied(PERM_POST_INFO)
         val parsed = ParsedCliArgs.parse(args, valueFlags = emptySet()).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_POST")
         }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_POST)
+        if (!context.hasPermission(PERM_POST_INFO)) return denied(PERM_POST_INFO)
         val ref = parsed.positionals.firstOrNull()?.trim()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo post <id|bid|url> [--json]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing post id or URL.\nUsage: $USAGE_POST")
         return apiClient.fetchStatusDetail(ref, context.readCookie()).fold(
             onSuccess = { status ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(status) else WeiboCliFormatters.formatStatusDetail(status)
@@ -278,20 +282,21 @@ class WeiboConnector(
     }
 
     private suspend fun handleComments(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("cursor", "max-id-type", "limit"),
             shortAliases = mapOf("c" to "cursor", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_COMMENTS)
+        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val ref = parsed.positionals.firstOrNull()?.trim()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo comments <id|bid|url> [--cursor C] [--max-id-type T] [--limit N]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing post id or URL.\nUsage: $USAGE_COMMENTS")
         val cursor = parsed.stringFlag("cursor")?.toLongOrNull() ?: 0L
         val maxIdType = parsed.intFlag("max-id-type", default = 0, min = 0, max = 10).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --max-id-type")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS")
         }
         val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS")
         }
         return apiClient.fetchComments(ref, cursor, maxIdType, limit, context.readCookie()).fold(
             onSuccess = { page ->
@@ -303,20 +308,21 @@ class WeiboConnector(
     }
 
     private suspend fun handleReplies(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("cursor", "max-id-type", "limit"),
             shortAliases = mapOf("c" to "cursor", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_REPLIES)
+        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val cid = parsed.positionals.firstOrNull()?.trim()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo replies <cid> [--cursor C] [--max-id-type T] [--limit N]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing comment cid.\nUsage: $USAGE_REPLIES")
         val cursor = parsed.stringFlag("cursor")?.toLongOrNull() ?: 0L
         val maxIdType = parsed.intFlag("max-id-type", default = 0, min = 0, max = 10).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --max-id-type")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES")
         }
         val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES")
         }
         return apiClient.fetchChildComments(cid, cursor, maxIdType, limit, context.readCookie()).fold(
             onSuccess = { page ->
@@ -328,18 +334,21 @@ class WeiboConnector(
     }
 
     private suspend fun handleUser(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        val action = args.firstOrNull()?.lowercase()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo user <info|posts> <uid|url> [--page N] [--limit N]")
+        if (isCliHelpInvocation(args)) {
+            return CliResult.ok(formatUserHelp(context))
+        }
+        val action = args.first().lowercase()
         val rest = args.drop(1)
         return when (action) {
             "info", "profile" -> {
+                val parsed = ParsedCliArgs.parse(rest, valueFlags = emptySet()).getOrElse {
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_INFO")
+                }
+                if (parsed.wantsHelp) return CliResult.ok(HELP_USER_INFO)
                 if (!context.hasPermission(PERM_USER_INFO)) return denied(PERM_USER_INFO)
                 val cookie = requireAuthCookie(context) ?: return authRequired()
-                val parsed = ParsedCliArgs.parse(rest, valueFlags = emptySet()).getOrElse {
-                    return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
-                }
                 val uid = parsed.positionals.firstOrNull()?.trim()
-                    ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo user info <uid|url> [--json]")
+                    ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing user uid or URL.\nUsage: $USAGE_USER_INFO")
                 apiClient.fetchUser(uid, cookie).fold(
                     onSuccess = { u ->
                         val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(u) else WeiboCliFormatters.formatUser(u)
@@ -349,24 +358,65 @@ class WeiboConnector(
                 )
             }
             "posts", "statuses", "weibo" -> {
-                if (!context.hasPermission(PERM_USER_POSTS)) return denied(PERM_USER_POSTS)
-                val cookie = requireAuthCookie(context) ?: return authRequired()
                 val parsed = ParsedCliArgs.parse(
                     args = rest,
-                    valueFlags = setOf("page", "limit"),
-                    shortAliases = mapOf("p" to "page", "n" to "limit"),
-                ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+                    valueFlags = setOf("page", "limit", "since", "until", "keyword", "max-pages"),
+                    shortAliases = mapOf("p" to "page", "n" to "limit", "k" to "keyword"),
+                ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_POSTS") }
+                if (parsed.wantsHelp) return CliResult.ok(HELP_USER_POSTS)
+                if (!context.hasPermission(PERM_USER_POSTS)) return denied(PERM_USER_POSTS)
+                val cookie = requireAuthCookie(context) ?: return authRequired()
                 val uid = parsed.positionals.firstOrNull()?.trim()
-                    ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: weibo user posts <uid|url> [--page N] [--limit N]")
+                    ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing user uid or URL.\nUsage: $USAGE_USER_POSTS")
                 val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
-                    return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_POSTS")
                 }
                 val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
-                    return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_POSTS")
                 }
-                apiClient.fetchUserPosts(uid, page, limit, cookie).fold(
+                val scanParams = parseCursorScanParams(parsed).getOrElse {
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_POSTS")
+                }
+                val result = if (!scanParams.hasFilter && scanParams.maxPages <= 1) {
+                    apiClient.fetchUserPosts(uid, page, limit, cookie)
+                } else {
+                    val kwLower = scanParams.keyword.lowercase()
+                    var title = "用户微博"
+                    scanCursorStream(
+                        initialCursor = page,
+                        limit = limit,
+                        params = scanParams,
+                        timestampSecOf = { parseLooseTimestampSec(it.createdAt) },
+                        matchesExtra = { s ->
+                            kwLower.isEmpty() ||
+                                s.text.lowercase().contains(kwLower) ||
+                                (s.retweeted?.text?.lowercase()?.contains(kwLower) == true)
+                        },
+                        fetchPage = { curPage ->
+                            apiClient.fetchUserPosts(uid, curPage, 30, cookie).map { batch ->
+                                if (batch.title.isNotBlank()) title = batch.title
+                                CursorScanBatch(
+                                    items = batch.statuses,
+                                    nextCursor = if (batch.hasMore) curPage + 1 else null,
+                                    hasMore = batch.hasMore,
+                                )
+                            }
+                        },
+                    ).map { out ->
+                        WeiboStatusPage(
+                            title = title,
+                            page = out.nextCursor ?: page,
+                            hasMore = out.hasMore,
+                            statuses = out.items,
+                            pagesScanned = out.pagesScanned,
+                            scannedCount = out.scannedCount,
+                            hitScanLimit = out.hitScanLimit,
+                        )
+                    }
+                }
+                result.fold(
                     onSuccess = { res ->
-                        val nextHint = if (res.hasMore) "weibo user posts $uid --page ${res.page + 1}" else null
+                        val nextHint = if (res.hasMore) "weibo user posts $uid --page ${if (res.pagesScanned > 1) res.page else res.page + 1}" else null
                         val out = if (parsed.wantsJson) {
                             CoreJson.Default.encodeToString(res)
                         } else {
@@ -379,38 +429,45 @@ class WeiboConnector(
             }
             else -> CliResult.error(
                 CliErrorCode.INVALID_ARGS,
-                "Unknown `weibo user` action \"$action\". Supported: info, posts",
+                "Unknown `weibo user` action \"$action\". Supported: info, posts\n${formatUserHelp(context)}",
             )
         }
     }
 
     private suspend fun handleMe(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        if (args.isNotEmpty() && isCliHelpInvocation(args)) {
+            return CliResult.ok(formatMeHelp(context))
+        }
         val action = args.firstOrNull()?.lowercase() ?: "info"
         val rest = args.drop(1)
         return when (action) {
             "info", "profile" -> {
+                val parsed = ParsedCliArgs.parse(rest, valueFlags = emptySet()).getOrElse {
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_INFO")
+                }
+                if (parsed.wantsHelp) return CliResult.ok(HELP_ME_INFO)
                 if (!context.hasPermission(PERM_ME_INFO)) return denied(PERM_ME_INFO)
                 val cookie = requireAuthCookie(context) ?: return authRequired()
-                val wantJson = rest.any { it == "--json" }
                 apiClient.fetchMe(cookie).fold(
                     onSuccess = { u ->
-                        val out = if (wantJson) CoreJson.Default.encodeToString(u) else WeiboCliFormatters.formatUser(u, isMe = true)
+                        val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(u) else WeiboCliFormatters.formatUser(u, isMe = true)
                         CliResult.ok(out, displaySummary = "微博当前账号：${u.screenName}")
                     },
                     onFailure = ::mapError,
                 )
             }
             "timeline", "friends", "home" -> {
-                if (!context.hasPermission(PERM_ME_TIMELINE)) return denied(PERM_ME_TIMELINE)
-                val cookie = requireAuthCookie(context) ?: return authRequired()
                 val parsed = ParsedCliArgs.parse(
                     args = rest,
                     valueFlags = setOf("cursor", "limit"),
                     shortAliases = mapOf("c" to "cursor", "n" to "limit"),
-                ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+                ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE") }
+                if (parsed.wantsHelp) return CliResult.ok(HELP_ME_TIMELINE)
+                if (!context.hasPermission(PERM_ME_TIMELINE)) return denied(PERM_ME_TIMELINE)
+                val cookie = requireAuthCookie(context) ?: return authRequired()
                 val cursor = parsed.stringFlag("cursor")
                 val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
-                    return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE")
                 }
                 apiClient.fetchFriendsTimeline(cursor, limit, cookie).fold(
                     onSuccess = { res ->
@@ -427,7 +484,7 @@ class WeiboConnector(
             }
             else -> CliResult.error(
                 CliErrorCode.INVALID_ARGS,
-                "Unknown `weibo me` action \"$action\". Supported: info, timeline",
+                "Unknown `weibo me` action \"$action\". Supported: info, timeline\n${formatMeHelp(context)}",
             )
         }
     }
@@ -458,18 +515,36 @@ class WeiboConnector(
     }
 
     private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("Weibo virtual CLI (`weibo`) — ${if (context.isLoggedIn) "signed in" else "anonymous"}")
-        appendLine("Commands:")
-        appendLine("  weibo hot [--limit N] [--json]")
-        appendLine("  weibo search <query> [--type all|realtime|hot|user] [--page N] [--limit N] [--json]  (requires login)")
-        appendLine("  weibo feed [--page N] [--limit N] [--json]  (requires login)")
-        appendLine("  weibo post <id|bid|url> [--json]")
-        appendLine("  weibo comments <id|bid|url> [--cursor C] [--max-id-type T] [--limit N] [--json]")
-        appendLine("  weibo replies <cid> [--cursor C] [--max-id-type T] [--limit N] [--json]")
-        appendLine("  weibo user info <uid|url> [--json]  (requires login)")
-        appendLine("  weibo user posts <uid|url> [--page N] [--limit N] [--json]  (requires login)")
-        appendLine("  weibo me info [--json]  (requires login)")
-        append("  weibo me timeline [--cursor C] [--limit N] [--json]  (requires login)")
+        appendLine("weibo — Weibo connector (status: ${if (context.isLoggedIn) "signed in" else "signed out"})")
+        appendLine()
+        appendLine("Discover:")
+        appendLine("  hot              Hot search list [${cliPermissionTag(context, PERM_HOT)}]")
+        appendLine("  search           Search posts or users [${cliPermissionTag(context, PERM_SEARCH, true)}]")
+        appendLine("  feed             Hot feed [${cliPermissionTag(context, PERM_FEED, true)}]")
+        appendLine("Post:")
+        appendLine("  post             Post detail and images [${cliPermissionTag(context, PERM_POST_INFO)}]")
+        appendLine("  comments         Post comments [${cliPermissionTag(context, PERM_COMMENTS)}]")
+        appendLine("  replies          Comment thread replies [${cliPermissionTag(context, PERM_COMMENTS)}]")
+        appendLine("User (weibo user -h):")
+        appendLine("  user info        User profile [${cliPermissionTag(context, PERM_USER_INFO, true)}]")
+        appendLine("  user posts       User timeline with filters [${cliPermissionTag(context, PERM_USER_POSTS, true)}]")
+        appendLine("Account (weibo me -h):")
+        appendLine("  me info          Signed-in account [${cliPermissionTag(context, PERM_ME_INFO, true)}]")
+        appendLine("  me timeline      Following timeline [${cliPermissionTag(context, PERM_ME_TIMELINE, true)}]")
+        appendLine()
+        append("Subcommand help: weibo <cmd> -h")
+    }
+
+    private fun formatUserHelp(context: ConnectorExecutionContext): String = buildString {
+        appendLine("weibo user — User commands")
+        appendLine("  info <uid|url> [--json]                  [${cliPermissionTag(context, PERM_USER_INFO, true)}] User profile")
+        append("  posts <uid|url> [flags] [--json]         [${cliPermissionTag(context, PERM_USER_POSTS, true)}] User posts (supports --since/--until/--keyword/--max-pages)")
+    }
+
+    private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
+        appendLine("weibo me — Account commands (sign-in required)")
+        appendLine("  info [--json]                            [${cliPermissionTag(context, PERM_ME_INFO, true)}] Signed-in account")
+        append("  timeline [--cursor C] [--limit N]        [${cliPermissionTag(context, PERM_ME_TIMELINE, true)}] Following timeline")
     }
 
     companion object {
@@ -491,5 +566,27 @@ class WeiboConnector(
         private val ALL_COMMANDS = listOf(
             "hot", "search", "feed", "post", "comments", "replies", "user", "me",
         )
+
+        private const val USAGE_HOT = "weibo hot [--limit 20] [--json]"
+        private const val USAGE_SEARCH = "weibo search <query> [--type all|realtime|hot|user] [--page 1] [--limit 15] [--json]"
+        private const val USAGE_FEED = "weibo feed [--page 1] [--limit 15] [--json]"
+        private const val USAGE_POST = "weibo post <id|bid|url> [--json]"
+        private const val USAGE_COMMENTS = "weibo comments <id|bid|url> [--cursor 0] [--max-id-type 0] [--limit 20] [--json]"
+        private const val USAGE_REPLIES = "weibo replies <cid> [--cursor 0] [--max-id-type 0] [--limit 20] [--json]"
+        private const val USAGE_USER_INFO = "weibo user info <uid|url> [--json]"
+        private const val USAGE_USER_POSTS = "weibo user posts <uid|url> [--page 1] [--limit 15] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--max-pages 5] [--json]"
+        private const val USAGE_ME_INFO = "weibo me info [--json]"
+        private const val USAGE_ME_TIMELINE = "weibo me timeline [--cursor C] [--limit 15] [--json]"
+
+        private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{rank, word, note, heat, category, label}]"
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   all (default) | realtime | hot | user\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, hasMore, statuses|users}"
+        private const val HELP_FEED = "Usage: $USAGE_FEED\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, nextCursor, hasMore, statuses}"
+        private const val HELP_POST = "Usage: $USAGE_POST\n  --json       Return {id, bid, authorName, text, picUrls, retweeted, ...}"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}"
+        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, maxId, maxIdType, comments}"
+        private const val HELP_USER_INFO = "Usage: $USAGE_USER_INFO\n  --json       Return {id, screenName, description, followersCount, followCount, statusesCount}"
+        private const val HELP_USER_POSTS = "Usage: $USAGE_USER_POSTS\nFlags:\n  --page, -p     Start page (1-50, default 1)\n  --limit, -n    Max matched items (1-30, default 15)\n  --since        Include posts on/after YYYY-MM-DD\n  --until        Include posts on/before YYYY-MM-DD\n  --keyword, -k  Client-side keyword filter\n  --max-pages    Scan budget in pages (1-10; default 1 unfiltered, 5 filtered)\n  --json         Return {title, page, hasMore, pagesScanned, scannedCount, hitScanLimit, statuses}"
+        private const val HELP_ME_INFO = "Usage: $USAGE_ME_INFO\n  --json       Return {id, screenName, description, followersCount, followCount}"
+        private const val HELP_ME_TIMELINE = "Usage: $USAGE_ME_TIMELINE\nFlags:\n  --cursor, -c   Pagination cursor\n  --limit, -n    Items (1-30, default 15)\n  --json         Return {title, nextCursor, hasMore, statuses}"
     }
 }

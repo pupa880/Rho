@@ -54,6 +54,21 @@ object BiliUserIdParser {
     }
 }
 
+object BiliDynamicIdParser {
+    private val DYNAMIC_URL_RE = Regex("""(?:t\.bilibili\.com|bilibili\.com/opus)/(\d+)""", RegexOption.IGNORE_CASE)
+    private val ID_PREFIX_RE = Regex("""^(?:dyn|dynamic|id)[:=]?(\d+)$""", RegexOption.IGNORE_CASE)
+    private val PURE_DIGITS_RE = Regex("""^\d{5,25}$""")
+
+    fun parse(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        DYNAMIC_URL_RE.find(trimmed)?.groupValues?.get(1)?.let { return it }
+        ID_PREFIX_RE.find(trimmed)?.groupValues?.get(1)?.let { return it }
+        if (PURE_DIGITS_RE.matches(trimmed)) return trimmed
+        return null
+    }
+}
+
 @Serializable
 data class BiliNavInfo(
     val isLogin: Boolean,
@@ -256,6 +271,47 @@ data class BiliFavoriteItemsResult(
     val page: Int,
     val totalCount: Int,
     val items: List<BiliFavoriteVideoItem>,
+)
+
+@Serializable
+data class BiliDynamicImage(
+    val url: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Serializable
+data class BiliDynamicItem(
+    val id: String,
+    val type: String,
+    val typeLabel: String,
+    val authorName: String = "",
+    val authorMid: Long = 0L,
+    val pubTs: Long = 0L,
+    val pubTime: String = "",
+    val title: String = "",
+    val text: String = "",
+    val images: List<BiliDynamicImage> = emptyList(),
+    val videoBvid: String = "",
+    val videoTitle: String = "",
+    val articleTitle: String = "",
+    val articleUrl: String = "",
+    val forwardCount: Long = 0L,
+    val commentCount: Long = 0L,
+    val likeCount: Long = 0L,
+    val isTop: Boolean = false,
+    val origin: BiliDynamicItem? = null,
+)
+
+@Serializable
+data class BiliDynamicFeedResult(
+    val mid: Long,
+    val offset: String = "",
+    val hasMore: Boolean = false,
+    val items: List<BiliDynamicItem> = emptyList(),
+    val pagesScanned: Int = 1,
+    val scannedCount: Int = items.size,
+    val hitScanLimit: Boolean = false,
 )
 
 class BiliApiException(

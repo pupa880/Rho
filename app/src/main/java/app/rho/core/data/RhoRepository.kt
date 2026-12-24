@@ -1,6 +1,8 @@
 package app.rho.core.data
 
 import app.rho.core.model.AppSettings
+import app.rho.core.model.Attachment
+import app.rho.core.model.BackupExportStats
 import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.BuiltInToolId
@@ -16,6 +18,7 @@ import app.rho.core.model.McpServerConfig
 import app.rho.core.model.McpServerSecret
 import app.rho.core.model.McpToolInfo
 import app.rho.core.model.MessageRole
+import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ModelPricing
@@ -23,6 +26,7 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.RhoBackupData
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolDefinition
+import app.rho.core.model.ToolImageRef
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.UsageEventKind
 import app.rho.core.model.WebFetchResponse
@@ -30,6 +34,8 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.AttachmentDataUrlResolver
+import app.rho.core.protocol.AttachmentTextResolver
+import app.rho.core.protocol.ToolImageResolver
 import app.rho.core.protocol.BiliApiClient
 import app.rho.core.protocol.BiliAppLoginClient
 import app.rho.core.protocol.BiliAuthClient
@@ -69,9 +75,11 @@ import app.rho.core.protocol.CurlRunner
 import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
+import app.rho.core.protocol.ToolImageAttachment
 import app.rho.core.protocol.ToolLoopExchange
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.WebToolClient
+import app.rho.core.protocol.buildRhoInfoSystemPromptSection
 import app.rho.core.protocol.buildWidgetSystemPromptSection
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +97,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -104,6 +114,7 @@ data class ExecutedToolResult(
     val protocolResult: ToolCallExecutionResult,
     val isError: Boolean,
     val displayResult: String,
+    val persistedImages: List<ToolImageRef> = emptyList(),
 )
 
 data class InjectedSystemPromptSection(
@@ -112,10 +123,13 @@ data class InjectedSystemPromptSection(
     val sourceHint: String,
     val enabled: Boolean,
     val content: String,
+    val locked: Boolean = false,
 )
 
 data class StreamReplyOptions(
     val attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
+    val attachmentTextResolver: AttachmentTextResolver = { null },
+    val toolImageResolver: ToolImageResolver? = null,
     val tools: List<ToolDefinition> = emptyList(),
     val toolExchanges: List<ToolLoopExchange> = emptyList(),
     val systemPromptOverride: String? = null,
@@ -177,6 +191,10 @@ class RhoRepository(
     private val biliRefreshMutex = Mutex()
     private val curlRunner = CurlRunner(standardHttpClient)
     private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
+    private val toolImagesDir = File(dataDir, "tool_images")
+    private val userAttachmentsDir = File(dataDir, "attachments")
+    private val toolImageStorage = ToolImageStorage(toolImagesDir)
+    private val userAttachmentStorage = UserAttachmentStorage(userAttachmentsDir)
     private val connectorCommandCache = PersistentConnectorCache(
         cacheDir = cacheDir,
         ioDispatcher = persistDispatcher ?: Dispatchers.IO,
@@ -192,6 +210,7 @@ class RhoRepository(
         cliRouter = cliRouter,
         curlRunner = curlRunner,
         imageReader = imageReader,
+        toolImageStorage = toolImageStorage,
     )
     private val connectivityTester = ModelConnectivityTester()
 
@@ -204,11 +223,8 @@ class RhoRepository(
     private val _connectorConfigs = MutableStateFlow(loadNormalizedConnectorConfigs())
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = _connectorConfigs.asStateFlow()
 
-    private val _conversations = MutableStateFlow(
-        store.loadConversations()
-            .filter { !it.isEmpty }
-            .sortedByDescending { it.updatedAt }
-    )
+    private val initialConversationsResult = loadNormalizedConversations()
+    private val _conversations = MutableStateFlow(initialConversationsResult.first)
     val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
 
     private val _settings = MutableStateFlow(store.loadSettings())
@@ -218,7 +234,33 @@ class RhoRepository(
     val usageEvents: StateFlow<List<UsageEvent>> = _usageEvents.asStateFlow()
 
     init {
+        if (initialConversationsResult.second) {
+            schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
+        }
         backfillUsageIfNeeded()
+    }
+
+    private fun loadNormalizedConversations(): Pair<List<Conversation>, Boolean> {
+        val loaded = store.loadConversations()
+            .filter { !it.isEmpty }
+            .sortedByDescending { it.updatedAt }
+        var changed = false
+        val normalized = loaded.map { conv ->
+            var convChanged = false
+            val nextNodes = LinkedHashMap<String, ChatMessage>(conv.nodes.size)
+            conv.nodes.forEach { (id, msg) ->
+                val fixed = msg.finalizeStaleStreamingState()
+                if (fixed !== msg) convChanged = true
+                nextNodes[id] = fixed
+            }
+            if (convChanged) {
+                changed = true
+                conv.copy(nodes = nextNodes)
+            } else {
+                conv
+            }
+        }
+        return normalized to changed
     }
 
     private fun adapterFor(protocol: LlmProtocolType): LlmProtocolAdapter = when (protocol) {
@@ -349,6 +391,7 @@ class RhoRepository(
             connectorContextFor = ::connectorContextFor,
             quickJsConfig = _settings.value.quickJsConfig,
             curlConfig = _settings.value.curlConfig,
+            conversationId = conversationId,
             onProgress = onProgress,
             onWebUsageRecorded = { kind, webProvider, source ->
                 recordWebUsage(
@@ -472,6 +515,7 @@ class RhoRepository(
             curlEnabled = BuiltInToolId.CURL in enabledTools,
         ).trim()
 
+        val rhoInfoContent = buildRhoInfoSystemPromptSection().trim()
         val widgetEnabled = _settings.value.widgetVisualizationEnabled
         val widgetContent = buildWidgetSystemPromptSection().trim()
 
@@ -479,6 +523,14 @@ class RhoRepository(
             .sortedBy { it.ordinal }
             .joinToString("、") { it.label }
         return listOf(
+            InjectedSystemPromptSection(
+                id = "rho_info",
+                title = "Rho 信息注入",
+                sourceHint = "默认开启且不可关闭，向模型说明 Rho 运行环境与渲染能力",
+                enabled = true,
+                content = rhoInfoContent,
+                locked = true,
+            ),
             InjectedSystemPromptSection(
                 id = "curl",
                 title = "网络请求（curl）",
@@ -889,11 +941,44 @@ class RhoRepository(
         }
     }
 
+    fun loadToolImageAttachment(ref: ToolImageRef): ToolImageAttachment? =
+        toolImageStorage.loadAsAttachment(ref)
+
+    fun saveUserAttachmentBytes(
+        scopeId: String?,
+        bytes: ByteArray,
+        modality: Modality,
+        displayName: String,
+        mimeType: String,
+    ): Attachment? = userAttachmentStorage.saveBytes(
+        scopeId = scopeId,
+        bytes = bytes,
+        modality = modality,
+        displayName = displayName,
+        mimeType = mimeType,
+    )
+
+    fun promoteDraftAttachments(conversationId: String, attachments: List<Attachment>): List<Attachment> =
+        userAttachmentStorage.promoteDraftAttachments(conversationId, attachments)
+
+    fun readStoredAttachmentBytes(path: String): ByteArray? =
+        userAttachmentStorage.readLocalBytes(path)
+
+    fun readStoredAttachmentText(path: String): String? =
+        userAttachmentStorage.readLocalText(path)
+
     fun deleteConversation(conversationId: String) {
         _conversations.update { list ->
             list.filterNot { it.id == conversationId }
         }
         schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
+        persistScope?.launch {
+            toolImageStorage.deleteConversationImages(conversationId)
+            userAttachmentStorage.deleteConversationAttachments(conversationId)
+        } ?: run {
+            toolImageStorage.deleteConversationImages(conversationId)
+            userAttachmentStorage.deleteConversationAttachments(conversationId)
+        }
     }
 
     fun lookupCapabilities(
@@ -934,20 +1019,67 @@ class RhoRepository(
         return provider to model
     }
 
-    fun exportBackupJson(): String {
-        val snapshot = RhoBackupData(
-            version = RhoBackupData.CURRENT_VERSION,
-            exportedAt = System.currentTimeMillis(),
-            providers = _providers.value,
-            webProviders = _webProviders.value,
-            connectors = _connectorConfigs.value.values.map { cfg ->
-                // Strip account login flags in portable export since cookies live in hardware Keystore.
-                cfg.copy(isLoggedIn = false, accountLabel = null)
-            },
-            conversations = _conversations.value.filter { !it.isEmpty },
-            settings = _settings.value,
+    private fun buildBackupSnapshot(): RhoBackupData = RhoBackupData(
+        version = RhoBackupData.CURRENT_VERSION,
+        exportedAt = System.currentTimeMillis(),
+        providers = _providers.value,
+        webProviders = _webProviders.value,
+        connectors = _connectorConfigs.value.values.map { cfg ->
+            // Strip account login flags in portable export since cookies live in hardware Keystore.
+            cfg.copy(isLoggedIn = false, accountLabel = null)
+        },
+        conversations = _conversations.value.filter { !it.isEmpty },
+        settings = _settings.value,
+    )
+
+    fun exportBackupJson(): String =
+        JsonStore.PrettyJson.encodeToString(RhoBackupData.serializer(), buildBackupSnapshot())
+
+    fun exportBackupArchive(outputStream: OutputStream): BackupExportStats =
+        BackupArchiveSupport.exportArchive(
+            snapshot = buildBackupSnapshot(),
+            outputStream = outputStream,
         )
-        return JsonStore.PrettyJson.encodeToString(RhoBackupData.serializer(), snapshot)
+
+    fun stageImportBackup(inputStream: InputStream, stageDir: File): Result<StagedBackup> =
+        BackupArchiveSupport.stageImport(
+            inputStream = inputStream,
+            stageDir = stageDir,
+            parseJson = ::parseBackupJson,
+        )
+
+    fun discardStagedBackup(staged: StagedBackup?) {
+        BackupArchiveSupport.discardStageDir(staged?.stageDir)
+    }
+
+    fun applyStagedBackup(
+        staged: StagedBackup,
+        mode: BackupImportMode = BackupImportMode.MERGE,
+    ): BackupImportSummary {
+        return try {
+            val (rewritten, restoredMediaCount) = BackupArchiveSupport.commitStagedMedia(
+                backup = staged.data,
+                stageDir = staged.stageDir,
+                attachmentsRoot = userAttachmentsDir,
+                toolImagesRoot = toolImagesDir,
+            )
+            val summary = importBackup(rewritten, mode)
+            if (mode == BackupImportMode.REPLACE) {
+                val keepIds = _conversations.value.map { it.id }.toSet()
+                BackupArchiveSupport.pruneOrphanConversationDirs(
+                    rootDir = userAttachmentsDir,
+                    keepConversationIds = keepIds,
+                    preserveDirName = UserAttachmentStorage.DRAFT_DIR,
+                )
+                BackupArchiveSupport.pruneOrphanConversationDirs(
+                    rootDir = toolImagesDir,
+                    keepConversationIds = keepIds,
+                )
+            }
+            summary.copy(mediaFileCount = restoredMediaCount)
+        } finally {
+            BackupArchiveSupport.discardStageDir(staged.stageDir)
+        }
     }
 
     fun parseBackupJson(rawJson: String): Result<RhoBackupData> = runCatching {
@@ -1068,6 +1200,8 @@ class RhoRepository(
             previousResponseId = previousResponseId,
             defaultUserAgent = _settings.value.defaultUserAgent,
             attachmentDataUrlResolver = options.attachmentDataUrlResolver,
+            attachmentTextResolver = options.attachmentTextResolver,
+            toolImageResolver = options.toolImageResolver ?: ::loadToolImageAttachment,
             tools = options.tools,
             toolExchanges = options.toolExchanges,
         )

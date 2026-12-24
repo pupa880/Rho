@@ -121,7 +121,7 @@ class DoubanConnector(
         ConnectorCachePolicies.resolveDouban(args, context)
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
+        if (isCliHelpInvocation(args)) {
             return CliResult.ok(formatHelp(context), displaySummary = "查看豆瓣命令帮助")
         }
 
@@ -152,18 +152,16 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("type", "start", "count", "limit"),
             shortAliases = mapOf("t" to "type", "n" to "count"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
-        if (parsed.wantsHelp) {
-            return CliResult.ok("Usage: douban search <query> [--type movie|book|all] [--start N] [--count N] [--json]")
-        }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_SEARCH)
+        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
         val query = parsed.positionals.joinToString(" ").trim()
         if (query.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing search query. Usage: douban search <query> [--type movie|book|all]")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing search query.\nUsage: $USAGE_SEARCH")
         }
         val category = parsed.stringFlag("type")?.lowercase() ?: "movie"
         if (category == "all" && (!context.isLoggedIn || token.isNullOrBlank())) {
@@ -189,13 +187,14 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
         val parsed = ParsedCliArgs.parse(args, valueFlags = emptySet()).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SUGGEST")
         }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_SUGGEST)
+        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
         val query = parsed.positionals.joinToString(" ").trim()
         if (query.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: douban suggest <query> [--json]")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing query.\nUsage: $USAGE_SUGGEST")
         }
         return apiClient.searchSuggestions(query, accessToken = token).fold(
             onSuccess = { list ->
@@ -211,12 +210,13 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_CHART)) return denied(PERM_CHART)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("start", "count", "limit"),
             shortAliases = mapOf("n" to "count"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_CHART") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_CHART)
+        if (!context.hasPermission(PERM_CHART)) return denied(PERM_CHART)
         val colId = parsed.positionals.firstOrNull()?.takeIf { it.isNotBlank() } ?: "movie_top250"
         val start = parsed.intFlag("start", default = 0, min = 0, max = 5000).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --start")
@@ -238,12 +238,13 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_SUBJECT_INFO)) return denied(PERM_SUBJECT_INFO)
         val parsed = ParsedCliArgs.parse(args, valueFlags = emptySet()).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_INFO")
         }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_INFO)
+        if (!context.hasPermission(PERM_SUBJECT_INFO)) return denied(PERM_SUBJECT_INFO)
         val (type, subjectId) = resolveTypeAndId(parsed.positionals)
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: douban info [movie|tv|book|music] <id> [--json]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing subject id.\nUsage: $USAGE_INFO")
         return apiClient.fetchSubject(type, subjectId, accessToken = token).fold(
             onSuccess = { detail ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(detail) else DoubanCliFormatters.formatSubjectDetail(detail)
@@ -258,12 +259,13 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_SUBJECT_INFO)) return denied(PERM_SUBJECT_INFO)
         val parsed = ParsedCliArgs.parse(args, valueFlags = emptySet()).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_RATING")
         }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_RATING)
+        if (!context.hasPermission(PERM_SUBJECT_INFO)) return denied(PERM_SUBJECT_INFO)
         val (type, subjectId) = resolveTypeAndId(parsed.positionals)
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: douban rating [movie|tv|book|music] <id> [--json]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing subject id.\nUsage: $USAGE_RATING")
         return apiClient.fetchRating(type, subjectId, accessToken = token).fold(
             onSuccess = { rating ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(rating) else DoubanCliFormatters.formatRatingDistribution(rating)
@@ -278,14 +280,15 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("sort", "start", "count", "limit"),
             shortAliases = mapOf("n" to "count"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_COMMENTS)
+        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val (type, subjectId) = resolveTypeAndId(parsed.positionals)
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: douban comments [movie|tv|book|music] <id> [--sort hot|latest] [--start N] [--count N]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing subject id.\nUsage: $USAGE_COMMENTS")
         val sort = parsed.stringFlag("sort")?.lowercase() ?: "hot"
         val start = parsed.intFlag("start", default = 0, min = 0, max = 5000).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --start")
@@ -307,14 +310,15 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_REVIEWS)) return denied(PERM_REVIEWS)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("start", "count", "limit"),
             shortAliases = mapOf("n" to "count"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REVIEWS") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_REVIEWS)
+        if (!context.hasPermission(PERM_REVIEWS)) return denied(PERM_REVIEWS)
         val (type, subjectId) = resolveTypeAndId(parsed.positionals)
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: douban reviews [movie|tv|book|music] <id> [--start N] [--count N]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing subject id.\nUsage: $USAGE_REVIEWS")
         val start = parsed.intFlag("start", default = 0, min = 0, max = 5000).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --start")
         }
@@ -335,17 +339,20 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
-        if (!context.hasPermission(PERM_USER_INFO)) return denied(PERM_USER_INFO)
-        val action = args.firstOrNull()?.lowercase()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: douban user <info|interests|reviews> <userId>")
+        if (isCliHelpInvocation(args)) {
+            return CliResult.ok(formatUserHelp(context))
+        }
+        val action = args.first().lowercase()
         val rest = args.drop(1)
         val parsed = ParsedCliArgs.parse(
             args = rest,
             valueFlags = setOf("type", "status", "start", "count", "limit"),
             shortAliases = mapOf("t" to "type", "n" to "count"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${formatUserHelp(context)}") }
+        if (parsed.wantsHelp) return CliResult.ok(formatUserHelp(context))
+        if (!context.hasPermission(PERM_USER_INFO)) return denied(PERM_USER_INFO)
         val userId = parsed.positionals.firstOrNull()?.takeIf { it.isNotBlank() }
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing <userId>.")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing <userId>.\n${formatUserHelp(context)}")
         return when (action) {
             "info" -> apiClient.fetchUser(userId, accessToken = token).fold(
                 onSuccess = { u ->
@@ -396,12 +403,18 @@ class DoubanConnector(
         token: String?,
         context: ConnectorExecutionContext,
     ): CliResult {
+        if (args.isNotEmpty() && isCliHelpInvocation(args)) {
+            return CliResult.ok(formatMeHelp(context))
+        }
+        val action = args.firstOrNull()?.lowercase() ?: "info"
+        val rest = args.drop(1)
+        if (rest.any { it == "-h" || it == "--help" }) {
+            return CliResult.ok(formatMeHelp(context))
+        }
         if (!context.hasPermission(PERM_ME)) return denied(PERM_ME)
         if (!context.isLoggedIn || token.isNullOrBlank()) {
             return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录豆瓣账号，请先在「设置 → 连接器 → 豆瓣」中登录。")
         }
-        val action = args.firstOrNull()?.lowercase() ?: "info"
-        val rest = args.drop(1)
         return when (action) {
             "info" -> apiClient.fetchMe(token).fold(
                 onSuccess = { u ->
@@ -466,17 +479,39 @@ class DoubanConnector(
     }
 
     private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("Douban virtual CLI (`douban`) — ${if (context.isLoggedIn) "signed in" else "anonymous"}")
-        appendLine("Commands:")
-        appendLine("  douban search <query> [--type movie|book|all] [--start N] [--count N] [--json]")
-        appendLine("  douban suggest <query> [--json]")
-        appendLine("  douban chart [movie_top250|movie_hot|tv_hot|book_top250|book_hot|<id>] [--start N] [--count N]")
-        appendLine("  douban info [movie|tv|book|music] <id> [--json]")
-        appendLine("  douban rating [movie|tv|book|music] <id> [--json]")
-        appendLine("  douban comments [movie|tv|book|music] <id> [--sort hot|latest] [--start N] [--count N]")
-        appendLine("  douban reviews [movie|tv|book|music] <id> [--start N] [--count N]")
-        appendLine("  douban user <info|interests|reviews> <userId> [--type ...] [--status mark|doing|done]")
-        append("  douban me <info|interest [type] <id>>  (requires login)")
+        appendLine("douban — Douban connector (status: ${if (context.isLoggedIn) "signed in" else "signed out"})")
+        appendLine()
+        appendLine("Discover:")
+        appendLine("  search           Search movie/book/all [${cliPermissionTag(context, PERM_SEARCH)}]")
+        appendLine("  suggest          Search suggestions [${cliPermissionTag(context, PERM_SEARCH)}]")
+        appendLine("  chart            Top/hot charts [${cliPermissionTag(context, PERM_CHART)}]")
+        appendLine("Subject:")
+        appendLine("  info             Subject detail [${cliPermissionTag(context, PERM_SUBJECT_INFO)}]")
+        appendLine("  rating           Rating distribution [${cliPermissionTag(context, PERM_SUBJECT_INFO)}]")
+        appendLine("  comments         Short comments [${cliPermissionTag(context, PERM_COMMENTS)}]")
+        appendLine("  reviews          Long reviews [${cliPermissionTag(context, PERM_REVIEWS)}]")
+        appendLine("User (douban user -h):")
+        appendLine("  user info        User profile [${cliPermissionTag(context, PERM_USER_INFO)}]")
+        appendLine("  user interests   User marks [${cliPermissionTag(context, PERM_USER_INFO)}]")
+        appendLine("  user reviews     User reviews [${cliPermissionTag(context, PERM_USER_INFO)}]")
+        appendLine("Account (douban me -h):")
+        appendLine("  me info          Signed-in account [${cliPermissionTag(context, PERM_ME, true)}]")
+        appendLine("  me interest      My mark for a subject [${cliPermissionTag(context, PERM_ME, true)}]")
+        appendLine()
+        append("Subcommand help: douban <cmd> -h")
+    }
+
+    private fun formatUserHelp(context: ConnectorExecutionContext): String = buildString {
+        appendLine("douban user — User commands [${cliPermissionTag(context, PERM_USER_INFO)}]")
+        appendLine("  info <userId> [--json]")
+        appendLine("  interests <userId> [--type movie|tv|book|music] [--status mark|doing|done] [--start 0] [--count 15] [--json]")
+        append("  reviews <userId> [--type movie|tv|book|music] [--start 0] [--count 10] [--json]")
+    }
+
+    private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
+        appendLine("douban me — Account commands [${cliPermissionTag(context, PERM_ME, true)}]")
+        appendLine("  info [--json]")
+        append("  interest [movie|tv|book|music] <id>")
     }
 
     companion object {
@@ -496,5 +531,21 @@ class DoubanConnector(
         private val ALL_COMMANDS = listOf(
             "search", "suggest", "chart", "info", "rating", "comments", "reviews", "user", "me",
         )
+
+        private const val USAGE_SEARCH = "douban search <query> [--type movie|book|all] [--start 0] [--count 10] [--json]"
+        private const val USAGE_SUGGEST = "douban suggest <query> [--json]"
+        private const val USAGE_CHART = "douban chart [movie_top250|movie_hot|tv_hot|book_top250|book_hot|<id>] [--start 0] [--count 15] [--json]"
+        private const val USAGE_INFO = "douban info [movie|tv|book|music] <id> [--json]"
+        private const val USAGE_RATING = "douban rating [movie|tv|book|music] <id> [--json]"
+        private const val USAGE_COMMENTS = "douban comments [movie|tv|book|music] <id> [--sort hot|latest] [--start 0] [--count 15] [--json]"
+        private const val USAGE_REVIEWS = "douban reviews [movie|tv|book|music] <id> [--start 0] [--count 10] [--json]"
+
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   movie (default) | book | all (requires login)\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {query, category, total, start, items}"
+        private const val HELP_SUGGEST = "Usage: $USAGE_SUGGEST\n  --json       Return [{id, type, title, year, subTitle}]"
+        private const val HELP_CHART = "Usage: $USAGE_CHART\nFlags:\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {collectionId, title, total, start, items}"
+        private const val HELP_INFO = "Usage: $USAGE_INFO\n  --json       Return {id, type, title, rating, year, directors, casts, intro, ...}"
+        private const val HELP_RATING = "Usage: $USAGE_RATING\n  --json       Return {id, type, value, count, stats}"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --sort       hot (default) | latest\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {id, type, total, start, items}"
+        private const val HELP_REVIEWS = "Usage: $USAGE_REVIEWS\nFlags:\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {id, type, total, start, items}"
     }
 }

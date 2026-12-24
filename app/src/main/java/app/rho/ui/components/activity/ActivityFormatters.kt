@@ -57,6 +57,7 @@ internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
         BuiltInToolId.READ_IMAGE -> {
             val url = argsObj?.str("url")?.trim()
             when {
+                tool.images.size > 1 -> "读取了 ${tool.images.size} 张图片"
                 url.isNullOrEmpty() -> "读取图片"
                 url.startsWith("data:", ignoreCase = true) -> "读取 Base64 图片"
                 else -> "读取图片 ${url.removePrefix("https://").removePrefix("http://").take(36)}"

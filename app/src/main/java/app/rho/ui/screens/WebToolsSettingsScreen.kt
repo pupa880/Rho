@@ -1,5 +1,6 @@
 package app.rho.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -85,6 +86,7 @@ import app.rho.core.model.WebProviderKind
 import app.rho.core.model.WebProviderPreset
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.findMatchingLlmProviderForWebPreset
+import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.WebProviderIcon
 import kotlinx.coroutines.launch
 
@@ -283,6 +285,35 @@ fun WebProviderEditorScreen(
     var testingFetch by remember { mutableStateOf(false) }
     var testResultText by remember { mutableStateOf<String?>(null) }
     var testIsError by remember { mutableStateOf(false) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
+
+    val initialApiKey = remember(existing?.id) { existing?.apiKey?.trim().orEmpty() }
+    val initialBaseUrl = remember(existing?.id, preset.baseUrl) { (existing?.baseUrl ?: preset.baseUrl).trim() }
+    val initialSetActive = remember(existing?.id, isCurrentlyActive) {
+        if (existing == null) true else isCurrentlyActive
+    }
+    val initialSearchCount = remember(existing?.id) { existing?.searchCount ?: 5 }
+    val initialIncludeContent = remember(existing?.id) { existing?.includeContent ?: false }
+    val initialZhipuEngine = remember(existing?.id) { existing?.zhipuSearchEngine ?: "search_std" }
+    val initialUseDefaultUa = remember(existing?.id) { existing?.useDefaultUserAgent ?: true }
+    val initialHeaders = remember(existing?.id) {
+        existing?.customHeaders
+            ?.filter { it.key.isNotBlank() }
+            ?.entries
+            ?.associate { it.key.trim() to it.value.trim() }
+            .orEmpty()
+    }
+    val currentHeadersMap = headers
+        .filter { it.first.isNotBlank() }
+        .associate { it.first.trim() to it.second.trim() }
+    val hasUnsavedChanges = apiKeyText.trim() != initialApiKey ||
+        baseUrl.trim() != initialBaseUrl ||
+        setActive != initialSetActive ||
+        searchCount != initialSearchCount ||
+        includeContent != initialIncludeContent ||
+        zhipuEngine != initialZhipuEngine ||
+        useDefaultUa != initialUseDefaultUa ||
+        currentHeadersMap != initialHeaders
 
     fun buildDraft(): WebProviderConfig = WebProviderConfig(
         id = existing?.id ?: preset.defaultId,
@@ -290,19 +321,27 @@ fun WebProviderEditorScreen(
         name = preset.name,
         baseUrl = baseUrl.trim().ifEmpty { preset.baseUrl },
         apiKey = apiKeyText.trim(),
-        customHeaders = headers.filter { it.first.isNotBlank() }.associate { it.first.trim() to it.second.trim() },
+        customHeaders = currentHeadersMap,
         useDefaultUserAgent = useDefaultUa,
         searchCount = searchCount.coerceIn(1, 20),
         includeContent = includeContent,
         zhipuSearchEngine = zhipuEngine,
     )
 
+    fun requestBack() {
+        if (hasUnsavedChanges) showUnsavedDialog = true else onBack()
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        showUnsavedDialog = true
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(preset.name) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -668,5 +707,23 @@ fun WebProviderEditorScreen(
                 }
             }
         }
+    }
+
+    if (showUnsavedDialog) {
+        UnsavedChangesDialog(
+            message = "离开前是否保存对「${preset.name}」配置的更改？",
+            canSave = baseUrl.isNotBlank(),
+            saveBlockedHint = "请先填写 Base URL 才能保存",
+            onSaveAndExit = {
+                showUnsavedDialog = false
+                val draft = buildDraft()
+                onSave(draft, setActive && draft.isConfigured)
+            },
+            onDiscardAndExit = {
+                showUnsavedDialog = false
+                onBack()
+            },
+            onDismiss = { showUnsavedDialog = false },
+        )
     }
 }

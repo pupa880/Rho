@@ -1,5 +1,6 @@
 package app.rho.ui
 
+import app.rho.core.protocol.buildRhoInfoSystemPromptSection
 import app.rho.core.protocol.buildWidgetSystemPromptSection
 import app.rho.core.protocol.parseWidgetFenceMeta
 import app.rho.ui.components.markdown.MarkdownRenderChunk
@@ -13,6 +14,7 @@ import app.rho.ui.components.widget.WidgetThemeTokens
 import app.rho.ui.components.widget.buildThemeUpdateScript
 import app.rho.ui.components.widget.extractWidgetTitle
 import app.rho.ui.components.widget.isAllowedWidgetRequestUrl
+import app.rho.ui.components.widget.isExternalWidgetLinkUrl
 import app.rho.ui.components.widget.prepareWidgetHtml
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -163,6 +165,33 @@ class WidgetProtocolAndTemplateTest {
         assertFalse(isAllowedWidgetRequestUrl("file:///etc/passwd"))
         assertFalse(isAllowedWidgetRequestUrl(null))
         assertFalse(isAllowedWidgetRequestUrl(""))
+    }
+
+    @Test
+    fun validatesExternalWidgetLinkUrls() {
+        assertTrue(isExternalWidgetLinkUrl("https://example.com"))
+        assertTrue(isExternalWidgetLinkUrl("http://example.com/path?a=1#b"))
+        assertTrue(isExternalWidgetLinkUrl("mailto:test@example.com"))
+
+        assertFalse(isExternalWidgetLinkUrl("javascript:alert(1)"))
+        assertFalse(isExternalWidgetLinkUrl("file:///etc/passwd"))
+        assertFalse(isExternalWidgetLinkUrl("content://media/external/images/1"))
+        assertFalse(isExternalWidgetLinkUrl("intent://scan/#Intent;end"))
+        assertFalse(isExternalWidgetLinkUrl("https://"))
+        assertFalse(isExternalWidgetLinkUrl("https://example .com"))
+        assertFalse(isExternalWidgetLinkUrl("mailto:"))
+        assertFalse(isExternalWidgetLinkUrl(null))
+        assertFalse(isExternalWidgetLinkUrl(""))
+    }
+
+    @Test
+    fun buildsRhoInfoPromptDescribingImageAndAnimatedSvgSupport() {
+        val prompt = buildRhoInfoSystemPromptSection()
+        assertTrue(prompt.contains("Rho"))
+        assertTrue(prompt.contains("![alt](url)"))
+        assertTrue(prompt.contains("```svg"))
+        assertTrue(prompt.contains("animated SVGs"))
+        assertTrue(prompt.contains("data:image/"))
     }
 
     @Test

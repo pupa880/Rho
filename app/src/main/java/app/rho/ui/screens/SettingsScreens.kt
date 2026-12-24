@@ -68,11 +68,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.core.data.StagedBackup
 import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.ProviderConfig
-import app.rho.core.model.RhoBackupData
 import app.rho.core.model.ThemeMode
 import app.rho.core.model.ToolCategory
 import app.rho.ui.BrandIcon
@@ -96,8 +96,9 @@ data class SettingsActions(
     val onThemeModeChange: (ThemeMode) -> Unit,
     val onWidgetVisualizationChange: (Boolean) -> Unit = {},
     val onExportBackup: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
-    val onParseBackup: suspend (Uri) -> Result<RhoBackupData> = { Result.failure(UnsupportedOperationException()) },
-    val onApplyBackup: (RhoBackupData, BackupImportMode) -> BackupImportSummary = { _, _ -> BackupImportSummary(0, 0, 0, 0) },
+    val onParseBackup: suspend (Uri) -> Result<StagedBackup> = { Result.failure(UnsupportedOperationException()) },
+    val onApplyBackup: suspend (StagedBackup, BackupImportMode) -> BackupImportSummary = { _, _ -> BackupImportSummary(0, 0, 0, 0) },
+    val onDiscardBackup: (StagedBackup?) -> Unit = {},
     val onOpenProviders: () -> Unit,
     val onOpenWebTools: () -> Unit,
     val onOpenSystemPrompt: () -> Unit = {},
@@ -121,6 +122,7 @@ fun SettingsScreen(
     val onExportBackup = actions.onExportBackup
     val onParseBackup = actions.onParseBackup
     val onApplyBackup = actions.onApplyBackup
+    val onDiscardBackup = actions.onDiscardBackup
     val onOpenProviders = actions.onOpenProviders
     val onOpenWebTools = actions.onOpenWebTools
     val onOpenSystemPrompt = actions.onOpenSystemPrompt
@@ -131,7 +133,7 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var backupBusy by remember { mutableStateOf(false) }
-    var pendingImportBackup by remember { mutableStateOf<RhoBackupData?>(null) }
+    var pendingImportBackup by remember { mutableStateOf<StagedBackup?>(null) }
     val themeLabel = when (themeMode) {
         ThemeMode.SYSTEM -> "跟随系统"
         ThemeMode.LIGHT -> "浅色模式"
@@ -139,7 +141,7 @@ fun SettingsScreen(
     }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -278,7 +280,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "备份包含：会话记录、LLM 提供商与模型、联网工具提供商、连接器权限与应用设置（含 API Key，请妥善保管；B 站等连接器登录态受系统加密保护，恢复后需重新登录）。",
+                        text = "完整备份 (ZIP) 包含：会话记录、已保存的图片与文本附件、工具读取的图片、LLM 提供商与模型、联网工具提供商、连接器权限与应用设置（含 API Key，请妥善保管；B 站等连接器登录态受系统加密保护，恢复后需重新登录）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -286,26 +288,26 @@ fun SettingsScreen(
                         onClick = {
                             showBackupDialog = false
                             val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                            exportBackupLauncher.launch("rho_backup_$stamp.json")
+                            exportBackupLauncher.launch("rho_backup_$stamp.zip")
                         },
                         enabled = !backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("导出备份 (JSON)")
+                        Text("导出完整备份 (ZIP)")
                     }
                     OutlinedButton(
                         onClick = {
                             showBackupDialog = false
-                            importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            importBackupLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "*/*"))
                         },
                         enabled = !backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("导入备份 (JSON)")
+                        Text("导入备份 (ZIP / JSON)")
                     }
                 }
             },
@@ -315,21 +317,48 @@ fun SettingsScreen(
         )
     }
 
-    pendingImportBackup?.let { backup ->
+    pendingImportBackup?.let { staged ->
+        val backup = staged.data
         val exportedDate = if (backup.exportedAt > 0L) {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(backup.exportedAt))
         } else {
             "未知时间"
         }
         val nonEmptyConvCount = backup.conversations.count { !it.isEmpty }
+        val mediaPart = if (staged.mediaFileCount > 0) " · ${staged.mediaFileCount} 个附件" else ""
+        val dismissImport: () -> Unit = {
+            if (!backupBusy) {
+                pendingImportBackup = null
+                onDiscardBackup(staged)
+            }
+        }
+        val applyImport: (BackupImportMode, String) -> Unit = { mode, verb ->
+            if (!backupBusy) {
+                scope.launch {
+                    backupBusy = true
+                    try {
+                        val summary = onApplyBackup(staged, mode)
+                        pendingImportBackup = null
+                        val mediaMsg = if (summary.mediaFileCount > 0) "、${summary.mediaFileCount} 个附件" else ""
+                        snackbarHostState.showSnackbar(
+                            "$verb：${summary.providerCount} 个提供商、${summary.conversationCount} 条会话$mediaMsg"
+                        )
+                    } catch (e: Exception) {
+                        snackbarHostState.showSnackbar("导入失败：${e.message ?: "未知错误"}")
+                    } finally {
+                        backupBusy = false
+                    }
+                }
+            }
+        }
         AlertDialog(
-            onDismissRequest = { pendingImportBackup = null },
+            onDismissRequest = dismissImport,
             title = { Text("确认导入备份") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "导出时间：$exportedDate\n" +
-                            "包含：${backup.providers.size} 个 LLM 提供商 · ${backup.webProviders.size} 个联网工具 · $nonEmptyConvCount 条会话 · ${backup.connectors.size} 项连接器配置",
+                            "包含：${backup.providers.size} 个 LLM 提供商 · ${backup.webProviders.size} 个联网工具 · $nonEmptyConvCount 条会话 · ${backup.connectors.size} 项连接器配置$mediaPart",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
@@ -338,29 +367,15 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
-                        onClick = {
-                            val summary = onApplyBackup(backup, BackupImportMode.MERGE)
-                            pendingImportBackup = null
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "已合并导入：${summary.providerCount} 个提供商、${summary.conversationCount} 条会话"
-                                )
-                            }
-                        },
+                        onClick = { applyImport(BackupImportMode.MERGE, "已合并导入") },
+                        enabled = !backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("合并导入（推荐）")
                     }
                     OutlinedButton(
-                        onClick = {
-                            val summary = onApplyBackup(backup, BackupImportMode.REPLACE)
-                            pendingImportBackup = null
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "已覆盖恢复：${summary.providerCount} 个提供商、${summary.conversationCount} 条会话"
-                                )
-                            }
-                        },
+                        onClick = { applyImport(BackupImportMode.REPLACE, "已覆盖恢复") },
+                        enabled = !backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("覆盖导入（替换全部本地数据）")
@@ -368,7 +383,10 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { pendingImportBackup = null }) { Text("取消") }
+                TextButton(
+                    onClick = dismissImport,
+                    enabled = !backupBusy,
+                ) { Text("取消") }
             },
         )
     }

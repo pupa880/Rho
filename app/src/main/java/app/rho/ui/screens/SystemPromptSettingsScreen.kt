@@ -1,5 +1,6 @@
 package app.rho.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.ui.components.UnsavedChangesDialog
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,16 +64,25 @@ fun SystemPromptSettingsScreen(
 ) {
     var draft by remember(systemPrompt) { mutableStateOf(systemPrompt) }
     var expandedIds by remember { mutableStateOf(emptySet<String>()) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val isDirty = draft != systemPrompt
+
+    fun requestBack() {
+        if (isDirty) showUnsavedDialog = true else onBack()
+    }
+
+    BackHandler(enabled = isDirty) {
+        showUnsavedDialog = true
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("系统提示词") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -157,7 +168,7 @@ fun SystemPromptSettingsScreen(
             }
 
             Text(
-                text = "以下内容默认注入在你的系统提示词末尾，不可直接修改；如需去掉，请关闭对应的功能开关。预览基于全局默认开关，具体会话以该会话工具栏为准。",
+                text = "以下内容自动注入在你的系统提示词末尾，不可直接修改；其中「Rho 信息注入」默认开启且不可关闭，其余项可通过对应功能开关控制。预览基于全局默认开关，具体会话以该会话工具栏为准。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -177,6 +188,22 @@ fun SystemPromptSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showUnsavedDialog) {
+        UnsavedChangesDialog(
+            message = "离开前是否保存对系统提示词的更改？",
+            onSaveAndExit = {
+                showUnsavedDialog = false
+                onSave(draft)
+                onBack()
+            },
+            onDiscardAndExit = {
+                showUnsavedDialog = false
+                onBack()
+            },
+            onDismiss = { showUnsavedDialog = false },
+        )
     }
 }
 
@@ -221,16 +248,33 @@ private fun InjectedPromptSectionCard(
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             },
                         ) {
-                            Text(
-                                text = if (section.enabled) "已启用" else "未启用",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (section.enabled) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
+                            ) {
+                                if (section.locked) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(11.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        section.locked -> "始终启用"
+                                        section.enabled -> "已启用"
+                                        else -> "未启用"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (section.enabled) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
                         }
                     }
                     Text(

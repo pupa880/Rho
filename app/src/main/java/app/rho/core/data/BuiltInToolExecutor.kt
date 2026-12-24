@@ -34,6 +34,7 @@ internal class BuiltInToolExecutor(
     private val quickJsRunner: QuickJsRunner = QuickJsRunner(),
     private val curlRunner: CurlRunner? = null,
     private val imageReader: ImageReader? = null,
+    private val toolImageStorage: ToolImageStorage? = null,
 ) {
     suspend fun execute(
         invocation: ToolCallInvocation,
@@ -44,6 +45,7 @@ internal class BuiltInToolExecutor(
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
         curlConfig: CurlConfig = CurlConfig(),
+        conversationId: String? = null,
         onProgress: ((String) -> Unit)? = null,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
     ): ExecutedToolResult {
@@ -84,6 +86,7 @@ internal class BuiltInToolExecutor(
                 invocation = invocation,
                 argsObj = argsObj,
                 defaultUserAgent = defaultUserAgent,
+                conversationId = conversationId,
             )
         }
 
@@ -125,6 +128,7 @@ internal class BuiltInToolExecutor(
         invocation: ToolCallInvocation,
         argsObj: JsonObject,
         defaultUserAgent: String,
+        conversationId: String?,
     ): ExecutedToolResult {
         val reader = imageReader ?: return ExecutedToolResult(
             protocolResult = ToolCallExecutionResult(
@@ -146,6 +150,13 @@ internal class BuiltInToolExecutor(
         )
         return result.fold(
             onSuccess = { loaded ->
+                val savedRef = toolImageStorage?.save(
+                    conversationId = conversationId,
+                    attachment = loaded.image,
+                    width = loaded.width,
+                    height = loaded.height,
+                    byteSize = loaded.byteSize,
+                )
                 val protocolText = "${loaded.summary}（${loaded.image.sourceLabel}）。图片内容已附在下一条消息中，请直接查看。"
                 ExecutedToolResult(
                     protocolResult = ToolCallExecutionResult(
@@ -156,6 +167,7 @@ internal class BuiltInToolExecutor(
                     ),
                     isError = false,
                     displayResult = "${loaded.summary}\n${loaded.image.sourceLabel}",
+                    persistedImages = listOfNotNull(savedRef),
                 )
             },
             onFailure = { err ->

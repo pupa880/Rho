@@ -63,6 +63,9 @@ data class WeiboStatusPage(
     val nextCursor: String? = null,
     val hasMore: Boolean = false,
     val statuses: List<WeiboStatus>,
+    val pagesScanned: Int = 1,
+    val scannedCount: Int = statuses.size,
+    val hitScanLimit: Boolean = false,
 )
 
 @Serializable

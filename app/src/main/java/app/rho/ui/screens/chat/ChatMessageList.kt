@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.Conversation
 import app.rho.ui.components.ActivityGroupCard
@@ -114,6 +115,7 @@ internal data class ChatItemRenderCallbacks(
     val onStickyHeaderChange: (groupId: String, state: StickyThinkingHeader?) -> Unit,
     val onCollapseScrollToHeader: (headerTopY: Float) -> Unit,
     val onEditUserMessage: (ChatMessage) -> Unit,
+    val onOpenImageViewer: (images: List<Attachment>, initialIndex: Int) -> Unit = { _, _ -> },
     val onRetryUserMessage: (ChatMessage) -> Unit = {},
     val onSwitchBranch: (String) -> Unit,
     val onRegenerateMessage: (String) -> Unit,
@@ -137,6 +139,7 @@ internal fun ChatListItemContent(
             branchSwitchEnabled = !callbacks.isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
             onClick = { callbacks.onEditUserMessage(item.message) },
+            onImageClick = callbacks.onOpenImageViewer,
             onRetry = { callbacks.onRetryUserMessage(item.message) },
         )
 

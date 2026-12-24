@@ -75,7 +75,6 @@ import app.rho.ui.components.badgeLabel
 import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
 import app.rho.ui.components.quoteHighlights
-import app.rho.ui.components.toAttachment
 
 @Composable
 internal fun ChatInputOverlay(
@@ -124,9 +123,7 @@ internal fun ChatInputOverlay(
         }
     }
     val onCancelEdit = composerState::cancelEdit
-    val onRemoveAttachment: (String) -> Unit = { id ->
-        composerState.selectedAttachments.removeAll { it.id == id }
-    }
+    val onRemoveAttachment: (String) -> Unit = composerState::removeAttachmentById
     val onToggleAttachmentPanel = {
         val next = !composerState.showAttachmentPanel
         if (next) {
@@ -514,10 +511,11 @@ internal fun ChatInputOverlay(
             AttachmentPanel(
                 supportsVision = supportsVision,
                 selectedAttachments = selectedAttachments,
-                onToggleRecentPhoto = { photo -> composerState.toggleAttachment(photo.toAttachment()) },
+                onToggleRecentPhoto = actions.onToggleRecentPhoto,
                 onTakePhoto = actions.onTakePhoto,
                 onPickFromGallery = actions.onPickFromGallery,
                 onPickFile = actions.onPickFile,
+                isRecentPhotoSelected = composerState::isRecentPhotoSelected,
             )
         }
     }

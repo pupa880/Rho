@@ -20,6 +20,7 @@ import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.extractToolLoopResumeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,6 +43,7 @@ internal class ChatStreamController(
     private val repository: RhoRepository,
     private val scope: CoroutineScope,
     private val encodeAttachmentToDataUrl: (Attachment) -> String?,
+    private val resolveAttachmentText: (Attachment) -> String? = { null },
     private val onStatusBanner: (String) -> Unit,
     private val onActiveStreamCountChanged: (Int) -> Unit = {},
 ) {
@@ -265,7 +268,18 @@ internal class ChatStreamController(
                 enabledConnectors = enabledConnectors,
                 includeToolsPrompts = modelSupportsTools,
             )
-            val toolExchanges = initialToolExchanges.toMutableList()
+            val toolExchanges = if (initialToolExchanges.isNotEmpty() &&
+                initialBlocks.any { it is ContentBlock.ToolCallBlock && it.images.isNotEmpty() }
+            ) {
+                withContext(Dispatchers.IO) {
+                    extractToolLoopResumeState(
+                        blocks = initialBlocks,
+                        imageResolver = repository::loadToolImageAttachment,
+                    ).toolExchanges
+                }
+            } else {
+                initialToolExchanges
+            }.toMutableList()
             var roundPrevResponseId: String? = null
             var forceStatelessRound = forceInitialStateless
 
@@ -333,6 +347,8 @@ internal class ChatStreamController(
                         messages = requestMessages,
                         options = StreamReplyOptions(
                             attachmentDataUrlResolver = encodeAttachmentToDataUrl,
+                            attachmentTextResolver = resolveAttachmentText,
+                            toolImageResolver = repository::loadToolImageAttachment,
                             tools = availableTools,
                             toolExchanges = toolExchanges.toList(),
                             systemPromptOverride = effectiveSystemPrompt,
@@ -551,6 +567,7 @@ internal class ChatStreamController(
                             list[idx] = blk.copy(
                                 result = executed.displayResult,
                                 protocolOutput = executed.protocolResult.output,
+                                images = executed.persistedImages,
                                 durationMs = (callEnd - callStart).coerceAtLeast(1L),
                                 status = if (executed.isError) ToolCallStatus.ERROR else ToolCallStatus.DONE,
                             )

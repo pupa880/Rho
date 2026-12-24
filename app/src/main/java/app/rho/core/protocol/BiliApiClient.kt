@@ -751,6 +751,78 @@ class BiliApiClient(
         }
     }
 
+    suspend fun getUserDynamics(
+        rawUser: String,
+        offset: String,
+        limit: Int,
+        cookie: String?,
+        userAgent: String,
+    ): Result<BiliDynamicFeedResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val mid = BiliUserIdParser.parse(rawUser)
+                ?: throw BiliApiException(null, message = "Unrecognized creator identifier \"$rawUser\". Expected a numeric UID or space.bilibili.com URL.")
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
+            val params = LinkedHashMap<String, String>().apply {
+                put("host_mid", mid.toString())
+                put("offset", offset.trim())
+                put("timezone_offset", "-480")
+                put("features", BiliDynamicParser.DYNAMIC_FEATURES)
+            }
+            val root = getWbiOrFallback(
+                wbiPath = "/x/polymer/web-dynamic/v1/feed/space",
+                fallbackPath = "/x/polymer/web-dynamic/v1/feed/space",
+                params = params,
+                cookie = effectiveCookie,
+                userAgent = userAgent,
+                referer = "https://space.bilibili.com/$mid/dynamic",
+                origin = "https://space.bilibili.com",
+            )
+            ensureOkCode(root, "Failed to fetch creator dynamics")
+            val data = root.asObjectOrNull("data")
+            ensureNoRiskVoucher(data)
+            val items = data?.asArrayOrNull("items").orEmpty()
+                .mapNotNull { elem -> (elem as? JsonObject)?.let(BiliDynamicParser::parseItem) }
+                .take(limit.coerceIn(1, 20))
+            BiliDynamicFeedResult(
+                mid = mid,
+                offset = data?.str("offset").orEmpty(),
+                hasMore = data?.bool("has_more") == true,
+                items = items,
+            )
+        }
+    }
+
+    suspend fun getDynamicDetail(
+        rawDynamicId: String,
+        cookie: String?,
+        userAgent: String,
+    ): Result<BiliDynamicItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dynId = BiliDynamicIdParser.parse(rawDynamicId)
+                ?: throw BiliApiException(null, message = "Unrecognized dynamic identifier \"$rawDynamicId\". Expected a numeric dynamic ID, t.bilibili.com/<id>, or bilibili.com/opus/<id>.")
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
+            val params = LinkedHashMap<String, String>().apply {
+                put("id", dynId)
+                put("timezone_offset", "-480")
+                put("features", BiliDynamicParser.DYNAMIC_FEATURES)
+            }
+            val root = getJson(
+                url = "$apiBaseUrl/x/polymer/web-dynamic/v1/feed/detail?${BiliWbiSigner.buildQueryString(params)}",
+                cookie = effectiveCookie,
+                userAgent = userAgent,
+                referer = "https://t.bilibili.com/$dynId",
+                origin = "https://t.bilibili.com",
+            )
+            ensureOkCode(root, "Failed to fetch dynamic detail")
+            val data = root.asObjectOrNull("data")
+            ensureNoRiskVoucher(data)
+            val itemObj = data?.asObjectOrNull("item")
+                ?: throw BiliApiException(null, message = "Dynamic item not found")
+            BiliDynamicParser.parseItem(itemObj)
+                ?: throw BiliApiException(null, message = "Failed to parse dynamic detail")
+        }
+    }
+
     private fun pickPage(info: BiliVideoInfo, part: Int): BiliVideoPage {
         if (info.pages.isEmpty()) {
             throw BiliApiException(null, message = "No page (part) info available for this video")

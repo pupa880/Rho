@@ -2,7 +2,6 @@ package app.rho.core.protocol
 
 import app.rho.core.model.CoreJson
 import app.rho.core.model.MessageRole
-import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.TokenUsage
@@ -18,6 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -181,20 +181,36 @@ class OpenAiChatAdapter(
                 }
             )
         }
+        val supportsVision = request.model.capabilities.supportsVision
         for (message in request.messages) {
+            if (message.role == MessageRole.ASSISTANT) {
+                val history = decomposeAssistantMessageForProtocol(
+                    blocks = message.blocks,
+                    includeImages = supportsVision,
+                    imageResolver = request.toolImageResolver,
+                )
+                for (exchange in history.toolExchanges) {
+                    appendToolExchange(exchange, supportsVision)
+                }
+                if (history.trailingText.isNotEmpty()) {
+                    add(
+                        buildJsonObject {
+                            put("role", "assistant")
+                            put("content", history.trailingText)
+                        }
+                    )
+                }
+                continue
+            }
+
             val role = when (message.role) {
                 MessageRole.SYSTEM -> "system"
                 MessageRole.USER -> "user"
-                MessageRole.ASSISTANT -> "assistant"
+                MessageRole.ASSISTANT -> error("Handled above")
             }
-            val text = message.plainText
-            val resolvedImageUrls = if (request.model.capabilities.supportsVision && message.role == MessageRole.USER) {
-                message.attachments
-                    .filter { it.modality == Modality.IMAGE }
-                    .mapNotNull { att -> request.attachmentDataUrlResolver(att) }
-            } else {
-                emptyList()
-            }
+            val resolved = ProtocolJson.resolveUserMessageParts(message, request)
+            val text = resolved.combinedText
+            val resolvedImageUrls = resolved.imageDataUrls
 
             if (resolvedImageUrls.isNotEmpty()) {
                 add(
@@ -233,94 +249,101 @@ class OpenAiChatAdapter(
             }
         }
         for (exchange in request.toolExchanges) {
-            add(
-                buildJsonObject {
-                    put("role", "assistant")
-                    if (exchange.assistantText.isNotEmpty()) {
-                        put("content", exchange.assistantText)
-                    } else {
-                        put("content", JsonNull)
-                    }
-                    if (!exchange.reasoningContent.isNullOrEmpty()) {
-                        put("reasoning_content", exchange.reasoningContent)
-                    }
-                    put(
-                        "tool_calls",
-                        buildJsonArray {
-                            for (call in exchange.calls) {
-                                add(
-                                    buildJsonObject {
-                                        put("id", call.id)
-                                        put("type", "function")
-                                        put(
-                                            "function",
-                                            buildJsonObject {
-                                                put("name", call.name)
-                                                put("arguments", call.arguments.ifBlank { "{}" })
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    )
+            appendToolExchange(exchange, supportsVision)
+        }
+    }
+
+    private fun JsonArrayBuilder.appendToolExchange(
+        exchange: ToolLoopExchange,
+        supportsVision: Boolean,
+    ) {
+        add(
+            buildJsonObject {
+                put("role", "assistant")
+                if (exchange.assistantText.isNotEmpty()) {
+                    put("content", exchange.assistantText)
+                } else {
+                    put("content", JsonNull)
                 }
-            )
-            for (result in exchange.results) {
-                add(
-                    buildJsonObject {
-                        put("role", "tool")
-                        put("tool_call_id", result.callId)
-                        put("content", result.output)
-                    }
-                )
-            }
-            if (request.model.capabilities.supportsVision) {
-                val attachedImages = exchange.results.flatMap { r ->
-                    r.images.map { img -> r.callId to img }
+                if (!exchange.reasoningContent.isNullOrEmpty()) {
+                    put("reasoning_content", exchange.reasoningContent)
                 }
-                if (attachedImages.isNotEmpty()) {
-                    add(
-                        buildJsonObject {
-                            put("role", "user")
-                            put(
-                                "content",
-                                buildJsonArray {
-                                    add(
+                put(
+                    "tool_calls",
+                    buildJsonArray {
+                        for (call in exchange.calls) {
+                            add(
+                                buildJsonObject {
+                                    put("id", call.id)
+                                    put("type", "function")
+                                    put(
+                                        "function",
                                         buildJsonObject {
-                                            put("type", "text")
-                                            val labels = attachedImages.mapNotNull { (_, img) ->
-                                                img.sourceLabel.takeIf { it.isNotBlank() }
-                                            }.distinct().joinToString(", ")
-                                            val note = if (labels.isNotEmpty()) {
-                                                "Attached image(s) from tool call(s) ($labels):"
-                                            } else {
-                                                "Attached image(s) from tool call(s):"
-                                            }
-                                            put("text", note)
+                                            put("name", call.name)
+                                            put("arguments", call.arguments.ifBlank { "{}" })
                                         }
                                     )
-                                    for ((_, img) in attachedImages) {
-                                        add(
-                                            buildJsonObject {
-                                                put("type", "image_url")
-                                                put(
-                                                    "image_url",
-                                                    buildJsonObject {
-                                                        put("url", img.dataUrl)
-                                                        if (img.detail in setOf("low", "high")) {
-                                                            put("detail", img.detail)
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                        )
-                                    }
                                 }
                             )
                         }
-                    )
+                    }
+                )
+            }
+        )
+        for (result in exchange.results) {
+            add(
+                buildJsonObject {
+                    put("role", "tool")
+                    put("tool_call_id", result.callId)
+                    put("content", result.output)
                 }
+            )
+        }
+        if (supportsVision) {
+            val attachedImages = exchange.results.flatMap { r ->
+                r.images.map { img -> r.callId to img }
+            }
+            if (attachedImages.isNotEmpty()) {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        put(
+                            "content",
+                            buildJsonArray {
+                                add(
+                                    buildJsonObject {
+                                        put("type", "text")
+                                        val labels = attachedImages.mapNotNull { (_, img) ->
+                                            img.sourceLabel.takeIf { it.isNotBlank() }
+                                        }.distinct().joinToString(", ")
+                                        val note = if (labels.isNotEmpty()) {
+                                            "Attached image(s) from tool call(s) ($labels):"
+                                        } else {
+                                            "Attached image(s) from tool call(s):"
+                                        }
+                                        put("text", note)
+                                    }
+                                )
+                                for ((_, img) in attachedImages) {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "image_url")
+                                            put(
+                                                "image_url",
+                                                buildJsonObject {
+                                                    put("url", img.dataUrl)
+                                                    if (img.detail in setOf("low", "high")) {
+                                                        put("detail", img.detail)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                )
             }
         }
     }

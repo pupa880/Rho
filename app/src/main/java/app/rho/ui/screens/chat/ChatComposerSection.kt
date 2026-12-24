@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -24,6 +25,7 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.ComposerQuote
 import app.rho.ui.components.QuoteComposer
+import app.rho.ui.components.RecentPhoto
 import java.io.File
 
 @Stable
@@ -34,6 +36,8 @@ internal class ChatComposerState {
     var savedDraftBeforeEdit: Triple<TextFieldValue, List<ComposerQuote>, List<Attachment>>? = null
     var showAttachmentPanel by mutableStateOf(false)
     val selectedAttachments = mutableStateListOf<Attachment>()
+    /** Maps gallery `content://` URIs to imported private-storage [Attachment.id] values. */
+    val recentPhotoAttachmentIds = mutableStateMapOf<String, String>()
 
     val isBlankIdle: Boolean
         get() = editingMessage == null &&
@@ -59,10 +63,28 @@ internal class ChatComposerState {
         }
     }
 
-    fun toggleAttachment(att: Attachment) {
-        val existing = selectedAttachments.indexOfFirst { it.uri == att.uri }
-        if (existing >= 0) selectedAttachments.removeAt(existing)
-        else selectedAttachments.add(att)
+    fun removeAttachmentById(id: String) {
+        selectedAttachments.removeAll { it.id == id }
+        val keysToRemove = recentPhotoAttachmentIds.entries.filter { it.value == id }.map { it.key }
+        keysToRemove.forEach { recentPhotoAttachmentIds.remove(it) }
+    }
+
+    fun isRecentPhotoSelected(sourceUri: String): Boolean {
+        val mappedId = recentPhotoAttachmentIds[sourceUri]
+        if (mappedId != null && selectedAttachments.any { it.id == mappedId }) return true
+        return selectedAttachments.any { it.uri == sourceUri }
+    }
+
+    fun registerRecentPhotoAttachment(sourceUri: String, att: Attachment) {
+        addAttachmentIfAbsent(att)
+        recentPhotoAttachmentIds[sourceUri] = att.id
+    }
+
+    fun removeRecentPhoto(sourceUri: String): Boolean {
+        val mappedId = recentPhotoAttachmentIds.remove(sourceUri)
+        val removedMapped = if (mappedId != null) selectedAttachments.removeAll { it.id == mappedId } else false
+        val removedDirect = selectedAttachments.removeAll { it.uri == sourceUri }
+        return removedMapped || removedDirect
     }
 
     fun insertQuote(quoted: String) {
@@ -119,6 +141,7 @@ internal class ChatComposerState {
         setValue(TextFieldValue(""))
         composerQuotes = emptyList()
         selectedAttachments.clear()
+        recentPhotoAttachmentIds.clear()
         showAttachmentPanel = false
     }
 }
@@ -145,6 +168,7 @@ internal data class ChatInputActions(
     val onTakePhoto: () -> Unit,
     val onPickFromGallery: () -> Unit,
     val onPickFile: () -> Unit,
+    val onToggleRecentPhoto: (RecentPhoto) -> Unit,
     val onInputFocused: () -> Unit,
     val onHideKeyboardAndClearFocus: () -> Unit,
     val onHideKeyboard: () -> Unit,

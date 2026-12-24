@@ -35,4 +35,11 @@ data class BackupImportSummary(
     val webProviderCount: Int,
     val connectorCount: Int,
     val conversationCount: Int,
+    val mediaFileCount: Int = 0,
+)
+
+data class BackupExportStats(
+    val conversationCount: Int,
+    val mediaFileCount: Int,
+    val skippedExternalCount: Int = 0,
 )

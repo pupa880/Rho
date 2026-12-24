@@ -14,6 +14,7 @@ import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.WebProviderConfig
+import app.rho.ui.data.AttachmentImportResult
 
 @Immutable
 data class ChatUiState(
@@ -79,5 +80,5 @@ data class ChatActions(
     val onPreviewWidget: (code: String, title: String) -> Unit = { code, title -> onPreviewHtml(code, title) },
     val onOpenWidgetCode: (code: String, title: String) -> Unit = { code, title -> onOpenHtmlCode(code, title) },
     val onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
-    val onResolveAttachment: suspend (Uri) -> Attachment?,
+    val onResolveAttachment: suspend (uri: Uri, deleteTempCacheFile: Boolean) -> AttachmentImportResult,
 )

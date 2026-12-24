@@ -84,6 +84,7 @@ fun AttachmentPanel(
     onPickFromGallery: () -> Unit,
     onPickFile: () -> Unit,
     modifier: Modifier = Modifier,
+    isRecentPhotoSelected: ((String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -163,7 +164,9 @@ fun AttachmentPanel(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(recentPhotos, key = { it.uri.toString() }) { photo ->
-                            val isSelected = selectedAttachments.any { it.uri == photo.uri.toString() }
+                            val photoUriStr = photo.uri.toString()
+                            val isSelected = isRecentPhotoSelected?.invoke(photoUriStr)
+                                ?: selectedAttachments.any { it.uri == photoUriStr }
                             RecentPhotoTile(
                                 photo = photo,
                                 selected = isSelected,

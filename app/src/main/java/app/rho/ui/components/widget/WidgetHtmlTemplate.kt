@@ -224,6 +224,7 @@ h4 { font-size: 13px; color: var(--text-muted); }
 p { margin: 0 0 8px; }
 p:last-child { margin-bottom: 0; }
 small, .muted { color: var(--text-muted); font-size: 12px; }
+a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 code, pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

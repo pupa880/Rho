@@ -1,18 +1,35 @@
 package app.rho.core
 
 import app.rho.core.model.ConnectorId
+import app.rho.core.model.CoreJson
 import app.rho.core.model.groupConnectorPermissions
 import app.rho.core.protocol.BiliApiClient
+import app.rho.core.protocol.BiliCliFormatters
 import app.rho.core.protocol.BiliConnector
+import app.rho.core.protocol.BiliDynamicFeedResult
+import app.rho.core.protocol.BiliDynamicIdParser
+import app.rho.core.protocol.BiliDynamicParser
 import app.rho.core.protocol.BiliUserIdParser
 import app.rho.core.protocol.BiliVideoIdParser
 import app.rho.core.protocol.BiliVideoRef
 import app.rho.core.protocol.CliArgvTokenizer
 import app.rho.core.protocol.CliErrorCode
+import app.rho.core.protocol.ConnectorCachePolicies
 import app.rho.core.protocol.ConnectorExecutionContext
+import app.rho.core.protocol.CursorScanBatch
+import app.rho.core.protocol.CursorScanParams
+import app.rho.core.protocol.DoubanApiClient
+import app.rho.core.protocol.DoubanConnector
+import app.rho.core.protocol.HupuApiClient
+import app.rho.core.protocol.HupuConnector
 import app.rho.core.protocol.ParsedCliArgs
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.VirtualCliToolDefinition
+import app.rho.core.protocol.WeiboApiClient
+import app.rho.core.protocol.WeiboConnector
+import app.rho.core.protocol.parseLooseTimestampSec
+import app.rho.core.protocol.scanCursorStream
+import java.time.ZoneId
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -148,5 +165,203 @@ class VirtualCliAndBiliTest {
         assertFalse(VirtualCliToolDefinition.RUN_COMMAND.parametersJson.contains("bili"))
         assertFalse(VirtualCliToolDefinition.RUN_COMMAND.description.contains("-h"))
         assertEquals("", router.buildSystemPromptSection(emptySet()) { ctx })
+    }
+
+    @Test
+    fun biliDynamicParserFormatterAndCachePoliciesWork() = runTest {
+        assertEquals("987654321012345678", BiliDynamicIdParser.parse("987654321012345678"))
+        assertEquals(
+            "987654321012345678",
+            BiliDynamicIdParser.parse("https://t.bilibili.com/987654321012345678?tab=2"),
+        )
+        assertEquals(
+            "987654321012345678",
+            BiliDynamicIdParser.parse("https://www.bilibili.com/opus/987654321012345678"),
+        )
+        assertEquals(null, BiliDynamicIdParser.parse("not-a-dynamic"))
+
+        val opusJson = CoreJson.parseObjectOrNull(
+            """
+            {
+              "id_str": "112233445566",
+              "type": "DYNAMIC_TYPE_FORWARD",
+              "modules": {
+                "module_author": {"name": "UP主A", "mid": 1001, "pub_ts": 1735000000, "pub_time": "2026-12-24"},
+                "module_dynamic": {
+                  "desc": {"text": "转发配图动态"}
+                },
+                "module_stat": {
+                  "forward": {"count": 12},
+                  "comment": {"count": 34},
+                  "like": {"count": 567}
+                }
+              },
+              "orig": {
+                "id_str": "998877665544",
+                "type": "DYNAMIC_TYPE_DRAW",
+                "modules": {
+                  "module_author": {"name": "原作者B", "mid": 2002},
+                  "module_dynamic": {
+                    "major": {
+                      "type": "MAJOR_TYPE_OPUS",
+                      "opus": {
+                        "title": "画廊标题",
+                        "summary": {"text": "今天拍的照片"},
+                        "pics": [
+                          {"url": "http://i0.hdslb.com/bfs/new_dyn/a.jpg", "width": 1920, "height": 1080},
+                          {"url": "//i1.hdslb.com/bfs/new_dyn/b.png", "width": 800, "height": 600}
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )!!
+
+        val parsed = BiliDynamicParser.parseItem(opusJson)!!
+        assertEquals("112233445566", parsed.id)
+        assertEquals("转发", parsed.typeLabel)
+        assertEquals("998877665544", parsed.origin?.id)
+        assertEquals(
+            listOf("https://i0.hdslb.com/bfs/new_dyn/a.jpg", "https://i1.hdslb.com/bfs/new_dyn/b.png"),
+            parsed.origin?.images?.map { it.url },
+        )
+
+        val detailText = BiliCliFormatters.formatDynamicDetailOutput(parsed)
+        assertTrue(detailText.contains("https://i0.hdslb.com/bfs/new_dyn/a.jpg (referer: https://www.bilibili.com/) 1920x1080"))
+        assertFalse(detailText.contains("建议传 referer"))
+
+        val feedText = BiliCliFormatters.formatUserDynamicsOutput(
+            BiliDynamicFeedResult(mid = 1001L, offset = "next_cursor", hasMore = true, items = listOf(parsed)),
+        )
+        assertTrue(feedText.contains("https://i0.hdslb.com/bfs/new_dyn/a.jpg (referer: https://www.bilibili.com/)"))
+        assertTrue(feedText.contains("--offset next_cursor"))
+
+        val ctx = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = setOf(BiliConnector.PERM_USER_DYNAMICS),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+        )
+        val p1 = ConnectorCachePolicies.resolveBili(listOf("dynamic", "detail", "987654321012345678"), ctx)
+        val p2 = ConnectorCachePolicies.resolveBili(listOf("dynamic", "https://t.bilibili.com/987654321012345678"), ctx)
+        assertEquals(p1?.canonicalKey, p2?.canonicalKey)
+        assertEquals(
+            "user.dynamics|u=1001|o=|n=10|s=null|un=null|k=|t=|mp=1|json=false",
+            ConnectorCachePolicies.resolveBili(listOf("user", "dynamics", "https://space.bilibili.com/1001"), ctx)?.canonicalKey,
+        )
+
+        val connector = BiliConnector(BiliApiClient(OkHttpClient()))
+        val deniedCtx = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = emptySet(),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+        )
+        val denied = connector.execute(listOf("user", "dynamics", "1001"), deniedCtx)
+        assertEquals(CliErrorCode.PERMISSION_DENIED, denied.errorCode)
+    }
+
+    @Test
+    fun cursorScanStreamRespectsBudgetAndIgnoresPinnedItemsForEarlyStop() = runTest {
+        data class FakeItem(val id: Int, val ts: Long, val text: String, val pinned: Boolean = false)
+
+        val pages = mapOf(
+            0 to listOf(
+                FakeItem(1, ts = 100L, text = "置顶旧帖 keyword", pinned = true),
+                FakeItem(2, ts = 900L, text = "最新普通帖"),
+                FakeItem(3, ts = 850L, text = "命中 keyword 一"),
+            ),
+            1 to listOf(
+                FakeItem(4, ts = 750L, text = "命中 keyword 二"),
+                FakeItem(5, ts = 500L, text = "早于 since 的普通帖 keyword"),
+            ),
+            2 to listOf(
+                FakeItem(6, ts = 400L, text = "不应被拉取"),
+            ),
+        )
+        var fetched = 0
+        val out = scanCursorStream(
+            initialCursor = 0,
+            limit = 10,
+            params = CursorScanParams(sinceSec = 700L, keyword = "keyword", maxPages = 5),
+            interPageDelayMs = 0L,
+            timestampSecOf = { it.ts },
+            isPinnedOf = { it.pinned },
+            matchesExtra = { it.text.contains("keyword") },
+            fetchPage = { page ->
+                fetched++
+                val items = pages[page].orEmpty()
+                Result.success(CursorScanBatch(items = items, nextCursor = page + 1, hasMore = page < 2))
+            },
+        ).getOrThrow()
+
+        // Pinned old post (ts=100) must NOT trigger early stop on page 0; page 1 stops early at ts=500.
+        assertEquals(2, fetched)
+        assertEquals(listOf(3, 4), out.items.map { it.id })
+        assertFalse(out.hasMore)
+        assertFalse(out.hitScanLimit)
+        assertEquals(5, out.scannedCount)
+
+        // With maxPages=1 and limit=10, hitScanLimit must be true.
+        val limited = scanCursorStream(
+            initialCursor = 0,
+            limit = 10,
+            params = CursorScanParams(keyword = "keyword", maxPages = 1),
+            interPageDelayMs = 0L,
+            timestampSecOf = { it.ts },
+            isPinnedOf = { it.pinned },
+            matchesExtra = { it.text.contains("keyword") },
+            fetchPage = { page ->
+                Result.success(CursorScanBatch(items = pages[page].orEmpty(), nextCursor = page + 1, hasMore = true))
+            },
+        ).getOrThrow()
+        assertTrue(limited.hitScanLimit)
+        assertEquals(1, limited.nextCursor)
+
+        // Weibo RFC timestamp parses cleanly; relative labels return null.
+        val ts = parseLooseTimestampSec("Sun Dec 20 12:00:00 +0800 2026", ZoneId.of("Asia/Shanghai"))
+        assertTrue(ts != null && ts > 0L)
+        assertEquals(null, parseLooseTimestampSec("3分钟前"))
+    }
+
+    @Test
+    fun weiboDoubanAndHupuProvideStandardizedRootAndLeafHelp() = runTest {
+        val client = OkHttpClient()
+        val anonDeniedCtx = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = emptySet(),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+        )
+
+        val weibo = WeiboConnector(WeiboApiClient(client))
+        val weiboRoot = weibo.execute(listOf("-h"), anonDeniedCtx)
+        assertFalse(weiboRoot.isError)
+        assertTrue(weiboRoot.output.contains("[denied]"))
+        val weiboLeaf = weibo.execute(listOf("user", "posts", "-h"), anonDeniedCtx)
+        assertFalse(weiboLeaf.isError)
+        assertTrue(weiboLeaf.output.contains("Usage:"))
+        assertTrue(weiboLeaf.output.contains("--max-pages"))
+
+        val douban = DoubanConnector(DoubanApiClient(client))
+        val doubanRoot = douban.execute(listOf("-h"), anonDeniedCtx)
+        assertFalse(doubanRoot.isError)
+        assertTrue(doubanRoot.output.contains("[denied]"))
+        val doubanLeaf = douban.execute(listOf("info", "-h"), anonDeniedCtx)
+        assertFalse(doubanLeaf.isError)
+        assertTrue(doubanLeaf.output.contains("Usage:"))
+        assertTrue(doubanLeaf.output.contains("--json"))
+
+        val hupu = HupuConnector(HupuApiClient(client))
+        val hupuRoot = hupu.execute(listOf("-h"), anonDeniedCtx)
+        assertFalse(hupuRoot.isError)
+        assertTrue(hupuRoot.output.contains("[denied]"))
+        val hupuLeaf = hupu.execute(listOf("search", "-h"), anonDeniedCtx)
+        assertFalse(hupuLeaf.isError)
+        assertTrue(hupuLeaf.output.contains("Usage:"))
+        assertTrue(hupuLeaf.output.contains("--json"))
     }
 }

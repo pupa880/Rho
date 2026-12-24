@@ -20,10 +20,13 @@ import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.InlineCodePillPainter
 import app.rho.ui.components.markdown.LatexBlockCard
 import app.rho.ui.components.markdown.MATH_FENCE_LANGUAGE
+import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.MarkdownTableCard
 import app.rho.ui.components.markdown.RHO_MARKDOWN_PARSER
+import app.rho.ui.components.markdown.SafeMarkdownImageTransformer
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.markdown.TableColumnAlign as MarkdownTableColumnAlign
+import app.rho.ui.components.markdown.extractMarkdownImageTarget
 import app.rho.ui.components.markdown.parseTableSeparator as parseTableSeparatorImpl
 import app.rho.ui.components.markdown.preprocessLatexForMarkdown
 import app.rho.ui.components.markdown.renderLatexToUnicode as renderLatexToUnicodeImpl
@@ -48,7 +51,6 @@ import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.DefaultMarkdownAnimation
 import com.mikepenz.markdown.model.DefaultMarkdownExtendedSpans
-import com.mikepenz.markdown.model.NoOpImageTransformerImpl
 import com.mikepenz.markdown.model.ReferenceLinkHandlerImpl
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.markdownAnnotator
@@ -149,7 +151,6 @@ internal fun createRhoMarkdownAnnotator(codeSpanStyle: SpanStyle) = markdownAnno
 )
 
 private val NO_OP_MARKDOWN_ANIMATIONS = DefaultMarkdownAnimation { this }
-private val NO_OP_IMAGE_TRANSFORMER = NoOpImageTransformerImpl()
 private val EMPTY_REFERENCE_LINK_HANDLER = ReferenceLinkHandlerImpl()
 
 private class LastSuccessHolder(var value: CachedMarkdownAst? = null)
@@ -359,6 +360,21 @@ fun ProvideRhoMarkdownEnvironment(
                     )
                 }
             },
+            image = { model ->
+                val refHandler = LocalReferenceLinkHandler.current
+                val target = remember(model.content, model.node, refHandler) {
+                    extractMarkdownImageTarget(model.content, model.node, refHandler)
+                }
+                if (target != null) {
+                    DisableSelection {
+                        MarkdownImageCard(
+                            url = target.url,
+                            alt = target.alt,
+                            isStreaming = isStreaming,
+                        )
+                    }
+                }
+            },
         )
     }
 
@@ -367,7 +383,7 @@ fun ProvideRhoMarkdownEnvironment(
         LocalMarkdownTypography provides rememberedTypography,
         LocalMarkdownPadding provides rememberedPadding,
         LocalMarkdownDimens provides rememberedDimens,
-        LocalImageTransformer provides NO_OP_IMAGE_TRANSFORMER,
+        LocalImageTransformer provides SafeMarkdownImageTransformer,
         LocalMarkdownAnnotator provides rememberedAnnotator,
         LocalMarkdownExtendedSpans provides SHARED_EXTENDED_SPANS,
         LocalMarkdownComponents provides components,
@@ -750,6 +766,21 @@ fun MarkdownText(
                     )
                 }
             },
+            image = { model ->
+                val refHandler = LocalReferenceLinkHandler.current
+                val target = remember(model.content, model.node, refHandler) {
+                    extractMarkdownImageTarget(model.content, model.node, refHandler)
+                }
+                if (target != null) {
+                    DisableSelection {
+                        MarkdownImageCard(
+                            url = target.url,
+                            alt = target.alt,
+                            isStreaming = isStreaming,
+                        )
+                    }
+                }
+            },
         )
     }
 
@@ -758,6 +789,7 @@ fun MarkdownText(
         colors = rememberedColors,
         typography = rememberedTypography,
         padding = rememberedPadding,
+        imageTransformer = SafeMarkdownImageTransformer,
         annotator = rememberedAnnotator,
         extendedSpans = SHARED_EXTENDED_SPANS,
         animations = NO_OP_MARKDOWN_ANIMATIONS,

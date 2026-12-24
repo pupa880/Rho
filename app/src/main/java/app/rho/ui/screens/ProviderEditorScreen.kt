@@ -35,7 +35,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -86,6 +85,7 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.screens.provider.EditModelCapabilitiesDialog
 import app.rho.ui.screens.provider.ManualAddModelDialog
@@ -521,47 +521,19 @@ fun ProviderEditorScreen(
     }
 
     if (showUnsavedDialog) {
-        AlertDialog(
-            onDismissRequest = { showUnsavedDialog = false },
-            title = { Text("未保存的更改") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("离开前是否保存对提供商配置的更改？")
-                    if (baseUrl.isBlank()) {
-                        Text(
-                            text = "请先填写 Base URL 才能保存",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
+        UnsavedChangesDialog(
+            message = "离开前是否保存对提供商配置的更改？",
+            canSave = baseUrl.isNotBlank(),
+            saveBlockedHint = "请先填写 Base URL 才能保存",
+            onSaveAndExit = {
+                showUnsavedDialog = false
+                onSave(buildDraft())
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showUnsavedDialog = false
-                        onSave(buildDraft())
-                    },
-                    enabled = baseUrl.isNotBlank(),
-                ) {
-                    Text("保存")
-                }
+            onDiscardAndExit = {
+                showUnsavedDialog = false
+                onBack()
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            showUnsavedDialog = false
-                            onBack()
-                        },
-                    ) {
-                        Text("不保存")
-                    }
-                    TextButton(onClick = { showUnsavedDialog = false }) {
-                        Text("取消")
-                    }
-                }
-            },
+            onDismiss = { showUnsavedDialog = false },
         )
     }
 }

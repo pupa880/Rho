@@ -2,12 +2,12 @@ package app.rho.ui
 
 import android.app.Application
 import android.net.Uri
-import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.rho.core.data.ModelTestResult
 import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.data.RhoRepository
+import app.rho.core.data.StagedBackup
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
 import app.rho.core.model.BackupImportMode
@@ -25,7 +25,6 @@ import app.rho.core.model.McpServerConfig
 import app.rho.core.model.McpServerSecret
 import app.rho.core.model.McpToolInfo
 import app.rho.core.model.MessageRole
-import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ModelPricing
@@ -50,8 +49,10 @@ import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.DiscoveredModel
+import app.rho.ui.data.AndroidAttachmentHelper
 import app.rho.ui.data.AndroidImageCompressor
 import app.rho.ui.data.AndroidKeystoreCredentialStore
+import app.rho.ui.data.AttachmentImportResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -137,10 +138,13 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
     /** In-memory scroll positions preserved across screen navigation (e.g. HTML preview -> back). */
     private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
+    private val attachmentHelper = AndroidAttachmentHelper(appContext, repository)
+
     private val streamController = ChatStreamController(
         repository = repository,
         scope = viewModelScope,
-        encodeAttachmentToDataUrl = ::encodeAttachmentToDataUrl,
+        encodeAttachmentToDataUrl = attachmentHelper::encodeImageToDataUrl,
+        resolveAttachmentText = attachmentHelper::resolveTextContent,
         onStatusBanner = { _statusBanner.value = it },
         onActiveStreamCountChanged = { count ->
             RhoStreamService.syncActiveStreams(appContext, count)
@@ -563,6 +567,26 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
             selectedProviderId = provider.id,
             selectedModelId = model.id,
         )
+        val hasDraftFiles = attachments.any { it.uri.contains("/_draft/") }
+        if (hasDraftFiles) {
+            viewModelScope.launch {
+                val promoted = withContext(Dispatchers.IO) {
+                    repository.promoteDraftAttachments(baseConv.id, attachments)
+                }
+                dispatchNewUserMessage(baseConv, blocks, promoted, provider, model)
+            }
+        } else {
+            dispatchNewUserMessage(baseConv, blocks, attachments, provider, model)
+        }
+    }
+
+    private fun dispatchNewUserMessage(
+        baseConv: Conversation,
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+        provider: ProviderConfig,
+        model: ModelConfig,
+    ) {
         val parentId = baseConv.activeMessages().lastOrNull()?.id
         val userMsg = ChatMessage(
             parentId = parentId,
@@ -603,8 +627,29 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         val (provider, model) = pair
 
         streamController.stopStreaming(conv.id)
+        val hasDraftFiles = attachments.any { it.uri.contains("/_draft/") }
+        if (hasDraftFiles) {
+            viewModelScope.launch {
+                val promoted = withContext(Dispatchers.IO) {
+                    repository.promoteDraftAttachments(conv.id, attachments)
+                }
+                dispatchEditedUserMessage(conv, target.parentId, blocks, promoted, provider, model)
+            }
+        } else {
+            dispatchEditedUserMessage(conv, target.parentId, blocks, attachments, provider, model)
+        }
+    }
+
+    private fun dispatchEditedUserMessage(
+        conv: Conversation,
+        parentId: String?,
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+        provider: ProviderConfig,
+        model: ModelConfig,
+    ) {
         val updatedUserMsg = ChatMessage(
-            parentId = target.parentId,
+            parentId = parentId,
             role = MessageRole.USER,
             blocks = blocks,
             attachments = attachments,
@@ -723,33 +768,45 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun exportBackupToUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = repository.exportBackupJson()
-            appContext.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                out.write(payload.toByteArray(Charsets.UTF_8))
-                out.flush()
+            val stats = appContext.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                repository.exportBackupArchive(out)
             } ?: error("无法打开目标文件进行写入")
-            val name = queryDisplayName(uri) ?: "备份文件"
-            "已导出至「$name」"
+            val name = attachmentHelper.queryDisplayName(uri) ?: "备份文件"
+            buildString {
+                append("已导出至「$name」（${stats.conversationCount} 条会话")
+                if (stats.mediaFileCount > 0) append("、${stats.mediaFileCount} 个附件")
+                append("）")
+                if (stats.skippedExternalCount > 0) {
+                    append("，另有 ${stats.skippedExternalCount} 个旧外部链接未打包")
+                }
+            }
         }
     }
 
-    suspend fun parseBackupFromUri(uri: Uri): Result<RhoBackupData> = withContext(Dispatchers.IO) {
+    suspend fun parseBackupFromUri(uri: Uri): Result<StagedBackup> = withContext(Dispatchers.IO) {
+        val stageDir = File(appContext.cacheDir, "backup_import_stage")
         runCatching {
-            val raw = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                input.bufferedReader(Charsets.UTF_8).readText()
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                repository.stageImportBackup(input, stageDir).getOrThrow()
             } ?: error("无法读取所选文件")
-            repository.parseBackupJson(raw).getOrThrow()
         }
     }
 
-    fun applyImportedBackup(
-        backup: RhoBackupData,
+    fun discardPendingBackup(staged: StagedBackup?) {
+        if (staged?.stageDir == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.discardStagedBackup(staged)
+        }
+    }
+
+    suspend fun applyImportedBackup(
+        staged: StagedBackup,
         mode: BackupImportMode,
-    ): BackupImportSummary {
+    ): BackupImportSummary = withContext(Dispatchers.IO) {
         if (mode == BackupImportMode.REPLACE) {
             streamController.stopAllStreams()
         }
-        val summary = repository.importBackup(backup, mode)
+        val summary = repository.applyStagedBackup(staged, mode)
         val currentId = _activeConversationId.value
         val convs = repository.conversations.value
         if (currentId != null && convs.none { it.id == currentId }) {
@@ -759,7 +816,7 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         }
         _draftEnabledTools.value = repository.settings.value.defaultEnabledTools
         _draftEnabledConnectors.value = repository.settings.value.defaultEnabledConnectors
-        return summary
+        summary
     }
 
     fun resolveModelPricing(provider: ProviderConfig, model: ModelConfig): ModelPricing? =
@@ -787,35 +844,13 @@ class RhoViewModel(application: Application) : AndroidViewModel(application) {
         repository.clearUsageLedger()
     }
 
-    private fun encodeAttachmentToDataUrl(attachment: Attachment): String? {
-        if (attachment.modality != Modality.IMAGE) return null
-        return runCatching {
-            val uri = Uri.parse(attachment.uri)
-            val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            "data:${attachment.mimeType};base64,$b64"
-        }.getOrNull()
-    }
-
-    suspend fun copyTextAttachmentPreview(uri: Uri): Attachment? = withContext(Dispatchers.IO) {
-        runCatching {
-            val cr = appContext.contentResolver
-            val mime = cr.getType(uri) ?: "application/octet-stream"
-            val name = queryDisplayName(uri) ?: uri.lastPathSegment ?: "附件"
-            val modality = if (mime.startsWith("image/")) Modality.IMAGE else Modality.FILE
-            Attachment(
-                modality = modality,
-                displayName = name,
-                mimeType = mime,
-                uri = uri.toString(),
-            )
-        }.getOrNull()
-    }
-
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-    }.getOrNull()
+    suspend fun importAttachment(
+        uri: Uri,
+        deleteTempCacheFile: Boolean = false,
+    ): AttachmentImportResult = attachmentHelper.importFromUri(
+        uri = uri,
+        // Keep unsent composer attachments in _draft until send/edit commits them to a conversation.
+        conversationId = null,
+        deleteSourceCacheFile = deleteTempCacheFile,
+    )
 }

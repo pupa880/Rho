@@ -2,6 +2,7 @@ package app.rho.core
 
 import app.rho.core.data.InMemoryConnectorCredentialStore
 import app.rho.core.data.RhoRepository
+import app.rho.core.data.ToolImageStorage
 import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
@@ -15,7 +16,10 @@ import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ToolCallStatus
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderKind
+import app.rho.core.protocol.ToolImageAttachment
 import app.rho.core.protocol.extractToolLoopResumeState
+import kotlinx.coroutines.test.runTest
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -187,9 +191,11 @@ class ResumeAndBackupTest {
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             includeToolsPrompts = true,
         )
-        assertEquals(listOf("curl", "connectors", "quickjs", "widget"), sections.map { it.id })
+        assertEquals(listOf("rho_info", "curl", "connectors", "quickjs", "widget"), sections.map { it.id })
         assertTrue(sections.all { it.enabled && it.content.isNotEmpty() && it.sourceHint.isNotBlank() })
-        assertTrue(sections[1].title.contains("B站"))
+        assertTrue(sections[0].locked)
+        assertFalse(sections[1].locked)
+        assertTrue(sections[2].title.contains("B站"))
 
         val combined = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
@@ -198,14 +204,21 @@ class ResumeAndBackupTest {
             includeToolsPrompts = true,
         )
         val userIdx = combined.indexOf("你是一个简洁的助手。")
-        val curlIdx = combined.indexOf(sections[0].content)
-        val connIdx = combined.indexOf(sections[1].content)
-        val jsIdx = combined.indexOf(sections[2].content)
-        val widgetIdx = combined.indexOf(sections[3].content)
+        val rhoInfoIdx = combined.indexOf(sections[0].content)
+        val curlIdx = combined.indexOf(sections[1].content)
+        val connIdx = combined.indexOf(sections[2].content)
+        val jsIdx = combined.indexOf(sections[3].content)
+        val widgetIdx = combined.indexOf(sections[4].content)
         assertEquals(0, userIdx)
-        assertTrue(userIdx < curlIdx && curlIdx < connIdx && connIdx < jsIdx && jsIdx < widgetIdx)
+        assertTrue(
+            userIdx < rhoInfoIdx &&
+                rhoInfoIdx < curlIdx &&
+                curlIdx < connIdx &&
+                connIdx < jsIdx &&
+                jsIdx < widgetIdx,
+        )
 
-        // When model doesn't support tools, connector & QuickJS sections are omitted while widget stays.
+        // When model doesn't support tools, connector & QuickJS sections are omitted while rho_info & widget stay.
         val noTools = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "会话覆盖提示词",
             enabledTools = setOf(BuiltInToolId.RUN_JS),
@@ -214,12 +227,13 @@ class ResumeAndBackupTest {
         )
         assertTrue(noTools.startsWith("会话覆盖提示词"))
         assertFalse(noTools.contains("你是一个简洁的助手。"))
-        assertFalse(noTools.contains(sections[0].content))
+        assertTrue(noTools.contains(sections[0].content))
         assertFalse(noTools.contains(sections[1].content))
         assertFalse(noTools.contains(sections[2].content))
-        assertTrue(noTools.contains(sections[3].content))
+        assertFalse(noTools.contains(sections[3].content))
+        assertTrue(noTools.contains(sections[4].content))
 
-        // Turning off widget visualization removes the widget section.
+        // Turning off widget visualization removes the widget section while keeping rho_info always on.
         repo.updateSettings { it.copy(widgetVisualizationEnabled = false) }
         val widgetOff = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
@@ -227,6 +241,198 @@ class ResumeAndBackupTest {
             enabledConnectors = emptySet(),
             includeToolsPrompts = true,
         )
-        assertEquals("你是一个简洁的助手。", widgetOff)
+        assertTrue(widgetOff.startsWith("你是一个简洁的助手。"))
+        assertTrue(widgetOff.contains(sections[0].content))
+        assertFalse(widgetOff.contains(sections[4].content))
+    }
+
+    @Test
+    fun `tool image persistence restores vision context on retry and cleans up on delete`() = runTest {
+        val dataDir = tempFolder.newFolder("tool_imgs_repo")
+        val storage = ToolImageStorage(File(dataDir, "tool_images"))
+        val original = ToolImageAttachment(
+            dataUrl = "data:image/png;base64,iVBORw0KGgo=",
+            mimeType = "image/png",
+            sourceLabel = "diagram.png",
+            detail = "high",
+        )
+        val ref = storage.save(
+            conversationId = "conv-42",
+            attachment = original,
+            width = 800,
+            height = 600,
+            byteSize = 8,
+        )!!
+        assertTrue(File(ref.path).isFile)
+
+        val blocks = listOf(
+            ContentBlock.ToolCallBlock(
+                id = "call_img",
+                name = "read_image",
+                arguments = """{"url":"https://example.com/diagram.png"}""",
+                result = "已读取图片",
+                protocolOutput = "已读取图片（diagram.png）。图片内容已附在下一条消息中，请直接查看。",
+                images = listOf(ref),
+                status = ToolCallStatus.DONE,
+            ),
+            ContentBlock.ThinkingBlock(text = "分析途中出错", isStreaming = true),
+        )
+
+        // Persist through repository JSON round-trip to verify ToolImageRef serialization.
+        val repo = RhoRepository(dataDir)
+        val conv = Conversation.fromLinear(
+            id = "conv-42",
+            messages = listOf(
+                ChatMessage.user("看看这张图"),
+                ChatMessage(role = app.rho.core.model.MessageRole.ASSISTANT, blocks = blocks),
+            ),
+        )
+        repo.upsertConversation(conv)
+
+        val reloadedRepo = RhoRepository(dataDir)
+        val reloadedBlocks = reloadedRepo.conversations.value.single().activeMessages().last().blocks
+        val resumeWithoutImages = extractToolLoopResumeState(reloadedBlocks)
+        assertTrue(resumeWithoutImages.toolExchanges.single().results.single().images.isEmpty())
+
+        val resumeWithImages = extractToolLoopResumeState(
+            blocks = reloadedBlocks,
+            imageResolver = reloadedRepo::loadToolImageAttachment,
+        )
+        val restored = resumeWithImages.toolExchanges.single().results.single().images.single()
+        assertEquals(original.dataUrl, restored.dataUrl)
+        assertEquals("image/png", restored.mimeType)
+        assertEquals("diagram.png", restored.sourceLabel)
+        assertEquals("high", restored.detail)
+
+        reloadedRepo.deleteConversation("conv-42")
+        assertFalse(File(ref.path).exists())
+    }
+
+    @Test
+    fun `repository exports and imports full zip backup with user attachments and tool images`() = runTest {
+        val srcDir = tempFolder.newFolder("zip_src")
+        val srcRepo = RhoRepository(srcDir)
+        val userImg = srcRepo.saveUserAttachmentBytes(
+            scopeId = "c_media",
+            bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A),
+            modality = app.rho.core.model.Modality.IMAGE,
+            displayName = "shot.png",
+            mimeType = "image/png",
+        )!!
+        val userText = srcRepo.saveUserAttachmentBytes(
+            scopeId = "c_media",
+            bytes = "备份里的文本附件内容".toByteArray(Charsets.UTF_8),
+            modality = app.rho.core.model.Modality.FILE,
+            displayName = "note.txt",
+            mimeType = "text/plain",
+        )!!
+        val toolStorage = ToolImageStorage(File(srcDir, "tool_images"))
+        val toolImg = toolStorage.save(
+            conversationId = "c_media",
+            attachment = ToolImageAttachment(
+                dataUrl = "data:image/png;base64,iVBORw0KGgo=",
+                mimeType = "image/png",
+                sourceLabel = "tool_plot.png",
+                detail = "high",
+            ),
+            width = 64,
+            height = 64,
+            byteSize = 8,
+        )!!
+        val conv = Conversation.fromLinear(
+            id = "c_media",
+            title = "带附件会话",
+            messages = listOf(
+                ChatMessage.user("看这些附件", attachments = listOf(userImg, userText)),
+                ChatMessage(
+                    role = app.rho.core.model.MessageRole.ASSISTANT,
+                    blocks = listOf(
+                        ContentBlock.ToolCallBlock(
+                            id = "call_1",
+                            name = "read_image",
+                            arguments = """{"url":"https://example.com/tool_plot.png"}""",
+                            protocolOutput = "ok",
+                            images = listOf(toolImg),
+                            status = ToolCallStatus.DONE,
+                        ),
+                        ContentBlock.TextBlock(text = "已分析"),
+                    ),
+                ),
+            ),
+        )
+        srcRepo.upsertConversation(conv)
+
+        val zipFile = File(tempFolder.root, "full_backup.zip")
+        val stats = zipFile.outputStream().use { srcRepo.exportBackupArchive(it) }
+        assertEquals(1, stats.conversationCount)
+        assertEquals(3, stats.mediaFileCount)
+        assertEquals(0, stats.skippedExternalCount)
+
+        // Import into a brand-new repository directory (simulates a new device or reinstall).
+        val dstDir = tempFolder.newFolder("zip_dst")
+        val dstRepo = RhoRepository(dstDir)
+        val orphanAtt = dstRepo.saveUserAttachmentBytes(
+            scopeId = "c_old_orphan",
+            bytes = "old".toByteArray(Charsets.UTF_8),
+            modality = app.rho.core.model.Modality.FILE,
+            displayName = "old.txt",
+            mimeType = "text/plain",
+        )!!
+        assertTrue(File(orphanAtt.uri).isFile)
+
+        val stageDir = tempFolder.newFolder("zip_stage")
+        val staged = zipFile.inputStream().use { dstRepo.stageImportBackup(it, stageDir) }.getOrThrow()
+        assertTrue(staged.isArchive)
+        assertEquals(3, staged.mediaFileCount)
+
+        val summary = dstRepo.applyStagedBackup(staged, BackupImportMode.REPLACE)
+        assertEquals(1, summary.conversationCount)
+        assertEquals(3, summary.mediaFileCount)
+        assertFalse(stageDir.exists())
+        // Orphan dir removed on REPLACE
+        assertFalse(File(orphanAtt.uri).exists())
+
+        val importedMsgs = dstRepo.conversations.value.single().activeMessages()
+        val importedAtts = importedMsgs.first().attachments
+        assertEquals(2, importedAtts.size)
+        assertTrue(importedAtts.all { File(it.uri).isFile && it.uri.startsWith(dstDir.absolutePath) })
+        assertEquals("备份里的文本附件内容", dstRepo.readStoredAttachmentText(importedAtts[1].uri))
+
+        val importedToolImg = (importedMsgs.last().blocks.first() as ContentBlock.ToolCallBlock).images.single()
+        assertTrue(File(importedToolImg.path).isFile && importedToolImg.path.startsWith(dstDir.absolutePath))
+        val restoredAttachment = dstRepo.loadToolImageAttachment(importedToolImg)!!
+        assertEquals("data:image/png;base64,iVBORw0KGgo=", restoredAttachment.dataUrl)
+
+        // Legacy plain JSON backup still parses cleanly via stageImportBackup.
+        val legacyJson = srcRepo.exportBackupJson().toByteArray(Charsets.UTF_8)
+        val stagedLegacy = dstRepo.stageImportBackup(legacyJson.inputStream(), tempFolder.newFolder("legacy_stage")).getOrThrow()
+        assertFalse(stagedLegacy.isArchive)
+        assertEquals(0, stagedLegacy.mediaFileCount)
+        assertEquals(1, stagedLegacy.data.conversations.size)
+    }
+
+    @Test
+    fun `backup archive import safely ignores zip slip entries`() {
+        val dstDir = tempFolder.newFolder("zip_slip_dst")
+        val dstRepo = RhoRepository(dstDir)
+        val maliciousZip = File(tempFolder.root, "slip.zip")
+        java.util.zip.ZipOutputStream(maliciousZip.outputStream()).use { zos ->
+            val json = dstRepo.exportBackupJson().toByteArray(Charsets.UTF_8)
+            zos.putNextEntry(java.util.zip.ZipEntry("backup.json"))
+            zos.write(json)
+            zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("../evil.txt"))
+            zos.write("boom".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("attachments/../../outside.txt"))
+            zos.write("boom2".toByteArray())
+            zos.closeEntry()
+        }
+        val stageDir = tempFolder.newFolder("zip_slip_stage")
+        val staged = maliciousZip.inputStream().use { dstRepo.stageImportBackup(it, stageDir) }.getOrThrow()
+        assertEquals(0, staged.mediaFileCount)
+        assertFalse(File(stageDir.parentFile, "evil.txt").exists())
+        dstRepo.discardStagedBackup(staged)
+        assertFalse(stageDir.exists())
     }
 }

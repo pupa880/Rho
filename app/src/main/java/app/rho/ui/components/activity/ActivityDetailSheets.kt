@@ -1,15 +1,20 @@
 package app.rho.ui.components.activity
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -32,20 +37,32 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.AttachmentThumbnailImage
+import app.rho.ui.components.ImageViewerDialog
+import app.rho.ui.components.ImageViewerItem
+import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.copyPlainText
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.core.model.Attachment
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.CoreJson
+import app.rho.core.model.Modality
 import app.rho.core.model.ToolCallStatus
+import app.rho.core.model.ToolImageRef
 import app.rho.core.model.int
 import app.rho.core.model.str
 
@@ -164,6 +181,7 @@ internal fun ToolCallDetailBottomSheet(
         ToolCallStatus.CANCELLED -> "已停止"
     }
     val parsedArgs = remember(tool.arguments) { CoreJson.parseObjectOrNull(tool.arguments.ifBlank { "{}" }) }
+    var viewerRequest by remember { mutableStateOf<ImageViewerRequest?>(null) }
     val jsCode = remember(toolId, parsedArgs) {
         if (toolId == BuiltInToolId.RUN_JS) parsedArgs?.str("code") else null
     }
@@ -259,10 +277,27 @@ internal fun ToolCallDetailBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp)
+                    .heightIn(min = 180.dp, max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (tool.images.isNotEmpty()) {
+                    ToolImagePreviewSection(
+                        images = tool.images,
+                        onImageClick = { index ->
+                            viewerRequest = ImageViewerRequest(
+                                items = tool.images.map { ref ->
+                                    ImageViewerItem(
+                                        uri = ref.path,
+                                        title = ref.sourceLabel.ifBlank { "图片" },
+                                        subtitle = formatToolImageMeta(ref),
+                                    )
+                                },
+                                initialIndex = index,
+                            )
+                        },
+                    )
+                }
                 if (!jsCode.isNullOrBlank()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -392,4 +427,99 @@ internal fun ToolCallDetailBottomSheet(
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
+
+    viewerRequest?.let { request ->
+        ImageViewerDialog(
+            request = request,
+            onDismiss = { viewerRequest = null },
+        )
+    }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolImagePreviewSection(
+    images: List<ToolImageRef>,
+    onImageClick: (Int) -> Unit,
+) {
+    val sectionTitle = if (images.size > 1) "读取的图片（${images.size}）" else "读取的图片"
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = sectionTitle,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (images.size == 1) {
+            val ref = images.first()
+            val attachment = remember(ref.path, ref.mimeType, ref.sourceLabel) {
+                ref.toPreviewAttachment()
+            }
+            val meta = remember(ref) { formatToolImageMeta(ref) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .widthIn(min = 100.dp, max = 280.dp)
+                        .heightIn(min = 80.dp, max = 240.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onImageClick(0) },
+                ) {
+                    AttachmentThumbnailImage(
+                        attachment = attachment,
+                        maxSizePx = 960,
+                        preserveAspectRatio = true,
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                images.forEachIndexed { idx, ref ->
+                    val attachment = remember(ref.path, ref.mimeType, ref.sourceLabel) {
+                        ref.toPreviewAttachment()
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .size(96.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onImageClick(idx) },
+                    ) {
+                        AttachmentThumbnailImage(
+                            attachment = attachment,
+                            maxSizePx = 420,
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun ToolImageRef.toPreviewAttachment(): Attachment = Attachment(
+    id = path,
+    modality = Modality.IMAGE,
+    displayName = sourceLabel.ifBlank { "图片" },
+    mimeType = mimeType.ifBlank { "image/jpeg" },
+    uri = path,
+    sizeBytes = byteSize.takeIf { it > 0 }?.toLong(),
+)
+
+private fun formatToolImageMeta(ref: ToolImageRef): String = buildList {
+    if (ref.width > 0 && ref.height > 0) add("${ref.width}×${ref.height}")
+    if (ref.byteSize > 0) add("${((ref.byteSize + 512) / 1024).coerceAtLeast(1)} KB")
+    if (ref.mimeType.isNotBlank()) add(ref.mimeType)
+}.joinToString(" · ")

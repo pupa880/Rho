@@ -24,6 +24,7 @@ internal object ConnectorCachePolicies {
             "recommend", "rcmd", "feed" -> null
             "video" -> resolveBiliVideo(rest, context)
             "user", "up" -> resolveBiliUser(rest, context)
+            "dynamic", "dyn" -> resolveBiliDynamic(rest, context)
             "me", "account" -> resolveBiliMe(rest, context)
             else -> null
         }
@@ -239,8 +240,46 @@ internal object ConnectorCachePolicies {
                     scopeByAuth = false,
                 )
             }
+            "dynamics", "dynamic", "dyn" -> {
+                if (!context.hasPermission(BiliConnector.PERM_USER_DYNAMICS)) return null
+                val parsed = ParsedCliArgs.parse(
+                    args = rest,
+                    valueFlags = setOf("offset", "limit", "since", "until", "keyword", "type", "max-pages"),
+                    shortAliases = mapOf("o" to "offset", "n" to "limit", "k" to "keyword", "t" to "type"),
+                    booleanFlags = setOf("help", "h", "json"),
+                ).getOrNull() ?: return null
+                if (parsed.wantsHelp) return null
+                val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
+                if (target.isEmpty()) return null
+                val offset = parsed.stringFlag("offset").orEmpty()
+                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrNull() ?: return null
+                val scan = parseCursorScanParams(parsed, supportsType = true).getOrNull() ?: return null
+                val normTarget = normalizeBiliUserRef(target)
+                ConnectorCachePolicy(
+                    canonicalKey = "user.dynamics|u=$normTarget|o=$offset|n=$limit|s=${scan.sinceSec}|un=${scan.untilSec}|k=${scan.keyword}|t=${scan.typeFilter}|mp=${scan.maxPages}|json=${parsed.wantsJson}",
+                    ttlMs = 5 * MIN_MS,
+                    scopeByAuth = true,
+                )
+            }
             else -> null
         }
+    }
+
+    private fun resolveBiliDynamic(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? {
+        if (args.isEmpty() || isHelpToken(args.first())) return null
+        if (!context.hasPermission(BiliConnector.PERM_USER_DYNAMICS)) return null
+        val firstLower = args.first().lowercase()
+        val tail = if (firstLower == "detail" || firstLower == "info" || firstLower == "show") args.drop(1) else args
+        val parsed = ParsedCliArgs.parse(tail, emptySet(), booleanFlags = setOf("help", "h", "json"))
+            .getOrNull() ?: return null
+        if (parsed.wantsHelp) return null
+        val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
+        val dynId = BiliDynamicIdParser.parse(target) ?: return null
+        return ConnectorCachePolicy(
+            canonicalKey = "dynamic.detail|id=$dynId|json=${parsed.wantsJson}",
+            ttlMs = 10 * MIN_MS,
+            scopeByAuth = false,
+        )
     }
 
     private fun resolveBiliMe(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? {
@@ -723,15 +762,16 @@ internal object ConnectorCachePolicies {
                         if (!context.hasPermission(WeiboConnector.PERM_USER_POSTS)) return null
                         val parsed = ParsedCliArgs.parse(
                             args = tail,
-                            valueFlags = setOf("page", "limit"),
-                            shortAliases = mapOf("p" to "page", "n" to "limit"),
+                            valueFlags = setOf("page", "limit", "since", "until", "keyword", "max-pages"),
+                            shortAliases = mapOf("p" to "page", "n" to "limit", "k" to "keyword"),
                         ).getOrNull() ?: return null
                         if (parsed.wantsHelp) return null
                         val uid = WeiboIdParser.parseUid(parsed.positionals.firstOrNull().orEmpty()) ?: return null
                         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
                         val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrNull() ?: return null
+                        val scan = parseCursorScanParams(parsed).getOrNull() ?: return null
                         ConnectorCachePolicy(
-                            canonicalKey = "user.posts|uid=$uid|p=$page|n=$limit|json=${parsed.wantsJson}",
+                            canonicalKey = "user.posts|uid=$uid|p=$page|n=$limit|s=${scan.sinceSec}|un=${scan.untilSec}|k=${scan.keyword}|mp=${scan.maxPages}|json=${parsed.wantsJson}",
                             ttlMs = 5 * MIN_MS,
                             scopeByAuth = true,
                         )

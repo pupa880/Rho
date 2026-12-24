@@ -7,6 +7,7 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.ToolDefinition
+import app.rho.core.model.ToolImageRef
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -14,6 +15,16 @@ import kotlinx.coroutines.flow.Flow
  * Kept as a function type so core/protocol remains free of Android framework dependencies.
  */
 typealias AttachmentDataUrlResolver = (Attachment) -> String?
+
+/**
+ * Resolves a local text [Attachment] into UTF-8 text content when sending requests.
+ */
+typealias AttachmentTextResolver = (Attachment) -> String?
+
+/**
+ * Resolves a persisted [ToolImageRef] back into an in-memory [ToolImageAttachment] for vision models.
+ */
+typealias ToolImageResolver = (ToolImageRef) -> ToolImageAttachment?
 
 data class ToolCallInvocation(
     val id: String,
@@ -59,6 +70,8 @@ data class LlmChatRequest(
     val previousResponseId: String? = null,
     val defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
     val attachmentDataUrlResolver: AttachmentDataUrlResolver = { null },
+    val attachmentTextResolver: AttachmentTextResolver = { null },
+    val toolImageResolver: ToolImageResolver = { null },
     val tools: List<ToolDefinition> = emptyList(),
     val toolExchanges: List<ToolLoopExchange> = emptyList(),
 )

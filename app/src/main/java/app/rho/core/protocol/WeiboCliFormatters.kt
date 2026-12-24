@@ -19,14 +19,20 @@ internal object WeiboCliFormatters {
     }
 
     fun formatStatusPage(page: WeiboStatusPage, nextCommandHint: String? = null): String {
+        val scanLine = formatScanSummaryLine(page.pagesScanned, page.scannedCount, page.statuses.size, page.hitScanLimit)
         if (page.statuses.isEmpty()) {
             val prefix = if (page.title.isNotBlank()) "${page.title}：" else ""
-            return "${prefix}暂无微博内容。"
+            return buildString {
+                if (scanLine != null) appendLine(scanLine)
+                append("${prefix}暂无匹配微博内容。")
+                if (!nextCommandHint.isNullOrBlank()) append("\n提示：继续扫描 -> $nextCommandHint")
+            }
         }
         return buildString {
             if (page.title.isNotBlank()) {
                 appendLine("${page.title}（${page.statuses.size} 条）：")
             }
+            if (scanLine != null) appendLine(scanLine)
             page.statuses.forEachIndexed { idx, s ->
                 val ref = s.bid.ifBlank { s.id }
                 val meta = buildMetaLine(s)
@@ -89,7 +95,7 @@ internal object WeiboCliFormatters {
             appendLine()
             appendLine("配图：共 ${s.picCount} 张")
             s.picUrls.take(9).forEachIndexed { i, url ->
-                appendLine("  [${i + 1}] $url")
+                appendLine("  [${i + 1}] $url (referer: https://weibo.com/)")
             }
         }
         if (s.pageTitle.isNotBlank() || s.pageUrl.isNotBlank()) {

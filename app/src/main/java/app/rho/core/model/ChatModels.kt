@@ -32,6 +32,18 @@ data class Attachment(
 )
 
 @Serializable
+data class ToolImageRef(
+    /** Local file path under app-private storage (keeps Base64 payloads out of conversation JSON). */
+    val path: String,
+    val mimeType: String,
+    val sourceLabel: String = "",
+    val detail: String = "auto",
+    val width: Int = 0,
+    val height: Int = 0,
+    val byteSize: Int = 0,
+)
+
+@Serializable
 sealed interface ContentBlock {
     @Serializable
     @SerialName("thinking")
@@ -51,6 +63,8 @@ sealed interface ContentBlock {
         val result: String? = null,
         /** Full protocol tool output sent back to the LLM (preserved for retrying an interrupted round). */
         val protocolOutput: String? = null,
+        /** Persisted image references returned by tools like `read_image` for preview and retry resume. */
+        val images: List<ToolImageRef> = emptyList(),
         val durationMs: Long = 0L,
         val status: ToolCallStatus = ToolCallStatus.RUNNING,
     ) : ContentBlock
@@ -133,6 +147,36 @@ data class ChatMessage(
                 else -> null
             }
         }.joinToString("\n\n")
+
+    fun hasUnfinishedStreamingBlock(): Boolean = blocks.any { blk ->
+        (blk is ContentBlock.ThinkingBlock && blk.isStreaming) ||
+            (blk is ContentBlock.ToolCallBlock && blk.status == ToolCallStatus.RUNNING)
+    }
+
+    /** Finalizes stale streaming/running blocks left behind if the process was killed mid-turn. */
+    fun finalizeStaleStreamingState(): ChatMessage {
+        if (role != MessageRole.ASSISTANT || !hasUnfinishedStreamingBlock()) return this
+        val fixedBlocks = blocks.map { blk ->
+            when (blk) {
+                is ContentBlock.ThinkingBlock -> if (blk.isStreaming) blk.copy(isStreaming = false) else blk
+                is ContentBlock.ToolCallBlock -> if (blk.status == ToolCallStatus.RUNNING) {
+                    blk.copy(
+                        status = ToolCallStatus.CANCELLED,
+                        result = blk.result ?: "应用中断，已停止",
+                    )
+                } else {
+                    blk
+                }
+                is ContentBlock.TextBlock,
+                is ContentBlock.QuoteBlock,
+                -> blk
+            }
+        }
+        return copy(
+            blocks = fixedBlocks,
+            isInterrupted = true,
+        )
+    }
 
     companion object {
         fun user(
@@ -296,7 +340,8 @@ data class Conversation(
             modelId: String,
         ): String? {
             val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
-            if (lastAssistant.isInterrupted) return null
+            if (lastAssistant.isInterrupted || !lastAssistant.errorMessage.isNullOrBlank()) return null
+            if (lastAssistant.hasUnfinishedStreamingBlock()) return null
             return if (lastAssistant.providerId == providerId && lastAssistant.modelId == modelId) {
                 lastAssistant.responseId?.takeIf { it.isNotBlank() }
             } else {

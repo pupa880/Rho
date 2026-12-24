@@ -57,6 +57,7 @@ import app.rho.ui.screens.ConnectorWebViewLoginConfigs
 import app.rho.ui.screens.ConnectorWebViewLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
 import app.rho.ui.screens.CurlSettingsScreen
+import app.rho.ui.components.installRhoImageLoader
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.McpSettingsScreen
 import app.rho.ui.screens.OnboardingScreen
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installRhoImageLoader(userAgentProvider = { viewModel.settings.value.defaultUserAgent })
         enableEdgeToEdge()
         setContent {
             // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
@@ -333,7 +335,7 @@ private fun ChatRootHost(
             onOpenCodeViewer = { code, language ->
                 viewModel.navigateTo(RhoScreen.CodeViewer(code = code, language = language))
             },
-            onResolveAttachment = viewModel::copyTextAttachmentPreview,
+            onResolveAttachment = viewModel::importAttachment,
         )
     }
     val selectedPair = remember(providers, activeConversation, settings) {
@@ -436,6 +438,7 @@ private fun OverlayScreenHost(
                     onExportBackup = viewModel::exportBackupToUri,
                     onParseBackup = viewModel::parseBackupFromUri,
                     onApplyBackup = viewModel::applyImportedBackup,
+                    onDiscardBackup = viewModel::discardPendingBackup,
                     onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
                     onOpenWebTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
                     onOpenSystemPrompt = { viewModel.navigateTo(RhoScreen.SystemPromptSettings) },

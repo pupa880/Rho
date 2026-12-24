@@ -105,6 +105,8 @@ private const val CODE_MAX_VISIBLE_LINES = 10
 private val CODE_BODY_PADDING = 12.dp
 private val CODE_UNIFIED_TOP_PADDING = 4.dp
 private const val SVG_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap
+private const val MAX_SVG_HEIGHT_DP = 600
+private const val MAX_SVG_WEBVIEW_HEIGHT_DP = MAX_SVG_HEIGHT_DP + 40
 
 // Unified Atom One Dark surface for all inline fenced code blocks regardless of app theme.
 internal val CODE_BLOCK_DARK_BG = Color(0xFF282C34)
@@ -766,7 +768,7 @@ internal fun SvgCodeBlockCard(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(aspect)
-                                            .heightIn(max = 360.dp),
+                                            .heightIn(max = MAX_SVG_HEIGHT_DP.dp),
                                     )
                                 }
                             }
@@ -840,7 +842,7 @@ private fun SvgWebViewPreview(
 
     LaunchedEffect(snapshot) {
         val snap = snapshot ?: return@LaunchedEffect
-        val clamped = snap.contentHeightDp.coerceIn(80, 420)
+        val clamped = snap.contentHeightDp.coerceIn(80, MAX_SVG_WEBVIEW_HEIGHT_DP)
         if (clamped != contentHeightDp && !isActive) {
             contentHeightDp = clamped
         }
@@ -881,14 +883,14 @@ private fun SvgWebViewPreview(
                 fallbackSnapshot = snapshot,
                 pool = pool,
                 onHeightDpChanged = { nextDp ->
-                    val clamped = nextDp.coerceIn(80, 420)
+                    val clamped = nextDp.coerceIn(80, MAX_SVG_WEBVIEW_HEIGHT_DP)
                     if (clamped != contentHeightDp) contentHeightDp = clamped
                 },
                 onScriptError = { loadFailed = true },
             )
 
             snapshot != null -> {
-                val snapHeight = snapshot.contentHeightDp.coerceIn(80, 420)
+                val snapHeight = snapshot.contentHeightDp.coerceIn(80, MAX_SVG_WEBVIEW_HEIGHT_DP)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -981,7 +983,7 @@ internal fun wrapSvgForWebView(svgSource: String): String {
         .rho-svg-card > svg {
           width: 100%;
           height: auto;
-          max-height: 360px;
+          max-height: ${MAX_SVG_HEIGHT_DP}px;
           display: block;
         }
         </style>

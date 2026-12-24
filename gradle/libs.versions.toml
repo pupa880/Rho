@@ -11,6 +11,7 @@ okhttp = "5.5.1"
 androidsvg = "1.4"
 jlatexmath = "0.2.0"
 markdownRenderer = "0.46.0"
+coil3 = "3.7.0"
 highlights = "1.2.0"
 quickjsKt = "1.1.0"
 zxing = "3.6.0"
@@ -36,6 +37,11 @@ androidsvg = { group = "com.caverock", name = "androidsvg-aar", version.ref = "a
 jlatexmath = { group = "ru.noties", name = "jlatexmath-android", version.ref = "jlatexmath" }
 markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 markdown-renderer-code = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-code", version.ref = "markdownRenderer" }
+markdown-renderer-coil3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-coil3", version.ref = "markdownRenderer" }
+coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil3" }
+coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil3" }
+coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil3" }
+coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil3" }
 highlights = { group = "dev.snipme", name = "highlights", version.ref = "highlights" }
 quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt", version.ref = "quickjsKt" }
 quickjs-kt-jvm = { group = "io.github.dokar3", name = "quickjs-kt-jvm", version.ref = "quickjsKt" }

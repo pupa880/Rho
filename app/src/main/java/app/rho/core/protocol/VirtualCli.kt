@@ -99,6 +99,19 @@ interface VirtualCliConnector {
     suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult
 }
 
+internal fun cliPermissionTag(
+    context: ConnectorExecutionContext,
+    permissionId: String,
+    requiresAuth: Boolean = false,
+): String = when {
+    !context.hasPermission(permissionId) -> "denied"
+    requiresAuth && !context.isLoggedIn -> "auth required"
+    else -> "allowed"
+}
+
+internal fun isCliHelpInvocation(args: List<String>): Boolean =
+    args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first().equals("help", ignoreCase = true)
+
 /**
  * Pure Kotlin argv tokenizer supporting single/double quotes and backslash escapes.
  * Does NOT spawn or invoke any system shell.

@@ -1,5 +1,6 @@
 package app.rho.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.QuickJsConfig
+import app.rho.ui.components.UnsavedChangesDialog
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,6 +66,7 @@ fun QuickJsSettingsScreen(
     var memoryLimitText by remember(norm) { mutableStateOf(norm.memoryLimitMb.toString()) }
     var maxOutputText by remember(norm) { mutableStateOf(norm.maxOutputKb.toString()) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -97,6 +100,21 @@ fun QuickJsSettingsScreen(
     }
 
     val isDirty = parsedConfig != null && parsedConfig != norm
+    val hasRawChanges = defaultTimeoutText.trim() != norm.defaultTimeoutSeconds.toString() ||
+        maxTimeoutText.trim() != norm.maxTimeoutSeconds.toString() ||
+        maxCallsText.trim() != norm.maxExternalCalls.toString() ||
+        callIntervalText.trim() != norm.callIntervalMs.toString() ||
+        memoryLimitText.trim() != norm.memoryLimitMb.toString() ||
+        maxOutputText.trim() != norm.maxOutputKb.toString()
+    val hasUnsavedChanges = isDirty || (parsedConfig == null && hasRawChanges)
+
+    fun requestBack() {
+        if (hasUnsavedChanges) showUnsavedDialog = true else onBack()
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        showUnsavedDialog = true
+    }
 
     Scaffold(
         topBar = {
@@ -111,7 +129,7 @@ fun QuickJsSettingsScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -273,6 +291,25 @@ fun QuickJsSettingsScreen(
                     Text("知道了")
                 }
             },
+        )
+    }
+
+    if (showUnsavedDialog) {
+        UnsavedChangesDialog(
+            message = "离开前是否保存对脚本执行 (QuickJS) 配置的更改？",
+            canSave = parsedConfig != null,
+            saveBlockedHint = "请先填写有效的整数参数才能保存",
+            onSaveAndExit = {
+                val cfg = parsedConfig ?: return@UnsavedChangesDialog
+                showUnsavedDialog = false
+                onSave(cfg)
+                onBack()
+            },
+            onDiscardAndExit = {
+                showUnsavedDialog = false
+                onBack()
+            },
+            onDismiss = { showUnsavedDialog = false },
         )
     }
 }

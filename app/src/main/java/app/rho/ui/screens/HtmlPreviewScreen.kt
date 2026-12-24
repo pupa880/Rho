@@ -70,8 +70,8 @@ import app.rho.ui.components.previewFadeThroughExit
 import app.rho.ui.components.previewIconFadeThroughTransform
 import app.rho.ui.components.widget.WIDGET_BASE_URL
 import app.rho.ui.components.widget.buildThemeUpdateScript
+import app.rho.ui.components.widget.handleWidgetUrlLoading
 import app.rho.ui.components.widget.interceptWidgetRequest
-import app.rho.ui.components.widget.isAllowedWidgetRequestUrl
 import app.rho.ui.components.widget.prepareWidgetHtml
 import app.rho.ui.components.widget.rememberWidgetThemeTokens
 import app.rho.ui.theme.LocalRhoIsDark
@@ -354,7 +354,7 @@ fun HtmlPreviewScreen(
                                         override fun shouldOverrideUrlLoading(
                                             view: WebView?,
                                             request: WebResourceRequest?,
-                                        ): Boolean = isWidget && !isAllowedWidgetRequestUrl(request?.url?.toString())
+                                        ): Boolean = if (isWidget) handleWidgetUrlLoading(ctx, request) else false
 
                                         override fun shouldInterceptRequest(
                                             view: WebView?,

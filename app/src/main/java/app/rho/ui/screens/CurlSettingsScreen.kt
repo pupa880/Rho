@@ -1,5 +1,6 @@
 package app.rho.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.CurlConfig
+import app.rho.ui.components.UnsavedChangesDialog
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +70,7 @@ fun CurlSettingsScreen(
     var maxResponseKbText by remember(norm) { mutableStateOf(norm.maxResponseKb.toString()) }
     var maxRedirectsText by remember(norm) { mutableStateOf(norm.maxRedirects.toString()) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -101,6 +104,22 @@ fun CurlSettingsScreen(
     }
 
     val isDirty = parsedConfig != null && parsedConfig != norm
+    val hasRawChanges = allowWriteMethods != norm.allowWriteMethods ||
+        allowPrivateNetwork != norm.allowPrivateNetwork ||
+        useDefaultUserAgent != norm.useDefaultUserAgent ||
+        defaultTimeoutText.trim() != norm.defaultTimeoutSeconds.toString() ||
+        maxTimeoutText.trim() != norm.maxTimeoutSeconds.toString() ||
+        maxResponseKbText.trim() != norm.maxResponseKb.toString() ||
+        maxRedirectsText.trim() != norm.maxRedirects.toString()
+    val hasUnsavedChanges = isDirty || (parsedConfig == null && hasRawChanges)
+
+    fun requestBack() {
+        if (hasUnsavedChanges) showUnsavedDialog = true else onBack()
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        showUnsavedDialog = true
+    }
 
     Scaffold(
         topBar = {
@@ -115,7 +134,7 @@ fun CurlSettingsScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -305,6 +324,25 @@ fun CurlSettingsScreen(
                     Text("知道了")
                 }
             },
+        )
+    }
+
+    if (showUnsavedDialog) {
+        UnsavedChangesDialog(
+            message = "离开前是否保存对网络请求 (curl) 配置的更改？",
+            canSave = parsedConfig != null,
+            saveBlockedHint = "请先填写有效的整数参数才能保存",
+            onSaveAndExit = {
+                val cfg = parsedConfig ?: return@UnsavedChangesDialog
+                showUnsavedDialog = false
+                onSave(cfg)
+                onBack()
+            },
+            onDiscardAndExit = {
+                showUnsavedDialog = false
+                onBack()
+            },
+            onDismiss = { showUnsavedDialog = false },
         )
     }
 }

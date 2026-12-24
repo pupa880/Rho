@@ -620,7 +620,7 @@ class WidgetWebViewPool(
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,
-                ): Boolean = !isAllowedWidgetRequestUrl(request?.url?.toString())
+                ): Boolean = handleWidgetUrlLoading(appContext, request)
 
                 override fun shouldInterceptRequest(
                     view: WebView?,

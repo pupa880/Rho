@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import app.rho.core.model.Attachment
 import app.rho.core.model.BranchInfo
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
@@ -778,6 +779,7 @@ internal fun UserBubbleItem(
     branchSwitchEnabled: Boolean = true,
     onSwitchBranch: (String) -> Unit = {},
     onClick: () -> Unit,
+    onImageClick: (images: List<Attachment>, initialIndex: Int) -> Unit = { _, _ -> },
     onRetry: () -> Unit = {},
 ) {
     val imageAttachments = remember(message.attachments) {
@@ -806,7 +808,7 @@ internal fun UserBubbleItem(
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     copyText = messageCopyText,
-                    onClick = onClick,
+                    onClick = { onImageClick(imageAttachments, 0) },
                     onRetry = onRetry,
                     modifier = Modifier
                         .widthIn(min = 100.dp, max = 220.dp)
@@ -825,12 +827,12 @@ internal fun UserBubbleItem(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.widthIn(max = 310.dp),
                 ) {
-                    imageAttachments.forEach { img ->
+                    imageAttachments.forEachIndexed { idx, img ->
                         UserBubblePressSurface(
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             copyText = messageCopyText,
-                            onClick = onClick,
+                            onClick = { onImageClick(imageAttachments, idx) },
                             onRetry = onRetry,
                         ) {
                             AttachmentThumbnailImage(

@@ -124,6 +124,98 @@ internal object BiliCliFormatters {
         }
     }
 
+    fun formatUserDynamicsOutput(res: BiliDynamicFeedResult): String {
+        val scanLine = formatScanSummaryLine(res.pagesScanned, res.scannedCount, res.items.size, res.hitScanLimit)
+        if (res.items.isEmpty()) {
+            return buildString {
+                if (scanLine != null) appendLine(scanLine)
+                append("该 UP 主（mid:${res.mid}）暂无匹配动态。")
+                if (res.hasMore && res.offset.isNotBlank()) {
+                    append("\n提示：继续扫描 -> bili user dynamics ${res.mid} --offset ${res.offset}")
+                }
+            }
+        }
+        return buildString {
+            appendLine("UP主 mid:${res.mid} 动态（本页 ${res.items.size} 条）：")
+            if (scanLine != null) appendLine(scanLine)
+            res.items.forEachIndexed { idx, d ->
+                val topTag = if (d.isTop) " [置顶]" else ""
+                val timeText = d.pubTime.ifBlank { formatUnixDate(d.pubTs) }
+                appendLine("${idx + 1}. [${d.id}] [${d.typeLabel}]$topTag $timeText")
+                if (d.title.isNotBlank()) appendLine("   标题：${d.title}")
+                if (d.videoTitle.isNotBlank()) appendLine("   视频：[${d.videoBvid}] ${d.videoTitle}")
+                if (d.articleTitle.isNotBlank()) appendLine("   专栏：${d.articleTitle}")
+                if (d.text.isNotBlank()) {
+                    val snippet = d.text.replace('\n', ' ').trim()
+                    appendLine("   ${if (snippet.length > 220) snippet.take(220) + "…" else snippet}")
+                }
+                if (d.images.isNotEmpty()) {
+                    appendLine("   图片（${d.images.size} 张）：")
+                    d.images.take(9).forEachIndexed { i, img ->
+                        val dim = if (img.width > 0 && img.height > 0) " ${img.width}x${img.height}" else ""
+                        appendLine("     [${i + 1}] ${img.url} (referer: https://www.bilibili.com/)$dim")
+                    }
+                }
+                d.origin?.let { orig ->
+                    val origText = orig.text.replace('\n', ' ').trim().take(120)
+                    appendLine("   ↳ 转发 @${orig.authorName.ifBlank { "原动态" }} [${orig.id}]：$origText")
+                    if (orig.images.isNotEmpty()) {
+                        appendLine("     原动态图片（${orig.images.size} 张）：${orig.images.take(3).joinToString(" ") { "${it.url} (referer: https://www.bilibili.com/)" }}")
+                    }
+                }
+                appendLine("   互动：${formatCount(d.forwardCount)}转发 · ${formatCount(d.commentCount)}评论 · ${formatCount(d.likeCount)}点赞")
+            }
+            val hints = buildList {
+                add("详情 -> bili dynamic detail <动态ID>")
+                if (res.hasMore && res.offset.isNotBlank()) {
+                    add("下一页 -> bili user dynamics ${res.mid} --offset ${res.offset}")
+                }
+            }
+            append("提示：${hints.joinToString("；")}")
+        }
+    }
+
+    fun formatDynamicDetailOutput(d: BiliDynamicItem): String = buildString {
+        val timeText = d.pubTime.ifBlank { formatUnixDate(d.pubTs) }
+        appendLine("动态：${d.id} [${d.typeLabel}]")
+        appendLine("作者：${d.authorName.ifBlank { "未知用户" }} (mid:${d.authorMid}) · $timeText")
+        if (d.title.isNotBlank()) appendLine("标题：${d.title}")
+        if (d.videoTitle.isNotBlank()) appendLine("视频：[${d.videoBvid}] ${d.videoTitle}")
+        if (d.articleTitle.isNotBlank()) {
+            val urlPart = if (d.articleUrl.isNotBlank()) " (${d.articleUrl})" else ""
+            appendLine("专栏：${d.articleTitle}$urlPart")
+        }
+        if (d.text.isNotBlank()) {
+            appendLine()
+            appendLine(d.text)
+        }
+        if (d.images.isNotEmpty()) {
+            appendLine()
+            appendLine("图片（共 ${d.images.size} 张）：")
+            d.images.forEachIndexed { i, img ->
+                val dim = if (img.width > 0 && img.height > 0) " ${img.width}x${img.height}" else ""
+                appendLine("  [${i + 1}] ${img.url} (referer: https://www.bilibili.com/)$dim")
+            }
+        }
+        d.origin?.let { orig ->
+            appendLine()
+            appendLine("--- 转发原动态 ---")
+            appendLine("@${orig.authorName.ifBlank { "原动态" }} [${orig.id}] [${orig.typeLabel}]")
+            if (orig.title.isNotBlank()) appendLine("标题：${orig.title}")
+            if (orig.videoTitle.isNotBlank()) appendLine("视频：[${orig.videoBvid}] ${orig.videoTitle}")
+            if (orig.text.isNotBlank()) appendLine(orig.text)
+            if (orig.images.isNotEmpty()) {
+                appendLine("原动态图片（共 ${orig.images.size} 张）：")
+                orig.images.forEachIndexed { i, img ->
+                    val dim = if (img.width > 0 && img.height > 0) " ${img.width}x${img.height}" else ""
+                    appendLine("  [${i + 1}] ${img.url} (referer: https://www.bilibili.com/)$dim")
+                }
+            }
+        }
+        appendLine()
+        append("互动：${formatCount(d.forwardCount)}转发 · ${formatCount(d.commentCount)}评论 · ${formatCount(d.likeCount)}点赞")
+    }
+
     fun formatCount(n: Long): String = when {
         n >= 100_000_000L -> String.format(Locale.US, "%.1f亿", n / 100_000_000.0)
         n >= 10_000L -> String.format(Locale.US, "%.1f万", n / 10_000.0)

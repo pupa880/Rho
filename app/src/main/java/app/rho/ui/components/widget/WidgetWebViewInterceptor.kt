@@ -1,9 +1,12 @@
 package app.rho.ui.components.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.util.Locale
 
 private const val WIDGET_RUNTIME_ASSET_PATH = "widget/preact-htm.min.js"
 private const val WIDGET_CHARTJS_ASSET_PATH = "widget/chart.umd.min.js"
@@ -65,6 +68,53 @@ fun interceptWidgetRequest(
         )
     }
     return if (isAllowedWidgetRequestUrl(url)) null else blockedResponse()
+}
+
+/**
+ * Checks whether [url] is a safe external link (`http://`, `https://`, or `mailto:`) that may be
+ * opened outside the offline widget sandbox via the system handler.
+ */
+fun isExternalWidgetLinkUrl(url: String?): Boolean {
+    val trimmed = url?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+    val lower = trimmed.lowercase(Locale.ROOT)
+    if (lower.startsWith("http://") || lower.startsWith("https://")) {
+        val afterScheme = trimmed.substringAfter("://")
+        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        return host.isNotBlank()
+    }
+    if (lower.startsWith("mailto:")) {
+        return trimmed.substringAfter(':').isNotBlank()
+    }
+    return false
+}
+
+/**
+ * Shared navigation handler for both inline [RhoWidgetCard] and fullscreen widget preview:
+ * - Allows internal `https://rho-widget.local/`, `data:`, `blob:`, and `about:blank` navigation.
+ * - Opens safe user-initiated external links (`http`/`https`/`mailto`) in the system browser/app
+ *   instead of silently swallowing the click or leaving the sandbox.
+ * - Blocks all other schemes (e.g. `file://`, `content://`, `javascript:`, `intent://`) and
+ *   non-gesture redirects.
+ */
+fun handleWidgetUrlLoading(
+    context: Context,
+    request: WebResourceRequest?,
+): Boolean {
+    val url = request?.url?.toString()
+    if (isAllowedWidgetRequestUrl(url)) return false
+    val safeUrl = url?.trim().orEmpty()
+    if (request?.isForMainFrame == true && request.hasGesture() && isExternalWidgetLinkUrl(safeUrl)) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+    return true
 }
 
 private fun blockedResponse(): WebResourceResponse = WebResourceResponse(

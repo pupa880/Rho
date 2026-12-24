@@ -26,12 +26,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -70,6 +73,9 @@ import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
 import app.rho.ui.components.ProvideRhoMarkdownEnvironment
+import app.rho.ui.components.ImageViewerDialog
+import app.rho.ui.components.ImageViewerItem
+import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.ProvideQuoteTextContextMenu
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
@@ -77,6 +83,7 @@ import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.WidgetWebViewPool
+import app.rho.ui.data.AttachmentImportResult
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatComposerOverlaySection
 import app.rho.ui.screens.chat.ChatComposerState
@@ -253,6 +260,8 @@ fun ChatScreen(
     var showModelSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
+    var imageViewerRequest by remember { mutableStateOf<ImageViewerRequest?>(null) }
+    var unsupportedAttachmentDialog by remember { mutableStateOf<AttachmentImportResult.Unsupported?>(null) }
 
     // Preserve composer draft across conversation switches; only detach old-conversation edit target.
     var lastObservedConvId by remember { mutableStateOf(activeConvId) }
@@ -285,12 +294,24 @@ fun ChatScreen(
     }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    fun handleImportResult(result: AttachmentImportResult, recentSourceUri: String? = null) {
+        when (result) {
+            is AttachmentImportResult.Success -> {
+                if (recentSourceUri != null) {
+                    composerState.registerRecentPhotoAttachment(recentSourceUri, result.attachment)
+                } else {
+                    composerState.addAttachmentIfAbsent(result.attachment)
+                }
+            }
+            is AttachmentImportResult.Unsupported -> unsupportedAttachmentDialog = result
+        }
+    }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
         scope.launch {
             uris.forEach { uri ->
-                actions.onResolveAttachment(uri)?.let { composerState.addAttachmentIfAbsent(it) }
+                handleImportResult(actions.onResolveAttachment(uri, false))
             }
         }
     }
@@ -299,7 +320,7 @@ fun ChatScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            actions.onResolveAttachment(uri)?.let { composerState.addAttachmentIfAbsent(it) }
+            handleImportResult(actions.onResolveAttachment(uri, false))
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -308,7 +329,7 @@ fun ChatScreen(
         val uri = pendingCameraUri
         if (success && uri != null) {
             scope.launch {
-                actions.onResolveAttachment(uri)?.let { composerState.addAttachmentIfAbsent(it) }
+                handleImportResult(actions.onResolveAttachment(uri, true))
             }
         }
         pendingCameraUri = null
@@ -543,6 +564,17 @@ fun ChatScreen(
                                 keyboard?.show()
                             }
                         },
+                        onOpenImageViewer = { images, initialIndex ->
+                            imageViewerRequest = ImageViewerRequest(
+                                items = images.map { att ->
+                                    ImageViewerItem(
+                                        uri = att.uri,
+                                        title = att.displayName,
+                                    )
+                                },
+                                initialIndex = initialIndex,
+                            )
+                        },
                         onRetryUserMessage = { msg ->
                             composerState.clearEditing()
                             actions.onRetryFromUserMessage(msg.id)
@@ -679,6 +711,17 @@ fun ChatScreen(
                         )
                     },
                     onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    onToggleRecentPhoto = { photo ->
+                        val source = photo.uri.toString()
+                        if (!composerState.removeRecentPhoto(source)) {
+                            scope.launch {
+                                handleImportResult(
+                                    result = actions.onResolveAttachment(photo.uri, false),
+                                    recentSourceUri = source,
+                                )
+                            }
+                        }
+                    },
                     onInputFocused = {
                         if (currentMessagesEmpty && currentHasProviders) currentOnDismissEmptyState()
                         if (composerState.showAttachmentPanel) composerState.showAttachmentPanel = false
@@ -764,6 +807,26 @@ fun ChatScreen(
                 renameTarget = null
             },
             onDismiss = { renameTarget = null },
+        )
+    }
+
+    imageViewerRequest?.let { request ->
+        ImageViewerDialog(
+            request = request,
+            onDismiss = { imageViewerRequest = null },
+        )
+    }
+
+    unsupportedAttachmentDialog?.let { info ->
+        AlertDialog(
+            onDismissRequest = { unsupportedAttachmentDialog = null },
+            title = { Text(info.title) },
+            text = { Text(info.message) },
+            confirmButton = {
+                TextButton(onClick = { unsupportedAttachmentDialog = null }) {
+                    Text("知道了")
+                }
+            },
         )
     }
 }

@@ -121,7 +121,7 @@ class HupuConnector(
         ConnectorCachePolicies.resolveHupu(args, context)
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
+        if (isCliHelpInvocation(args)) {
             return CliResult.ok(formatHelp(context), displaySummary = "查看虎扑命令帮助")
         }
 
@@ -148,9 +148,10 @@ class HupuConnector(
     }
 
     private suspend fun handleHot(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_HOT)) return denied(PERM_HOT)
         val parsed = ParsedCliArgs.parse(args, valueFlags = setOf("limit"), shortAliases = mapOf("n" to "limit"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_HOT") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_HOT)
+        if (!context.hasPermission(PERM_HOT)) return denied(PERM_HOT)
         val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
         }
@@ -164,14 +165,15 @@ class HupuConnector(
     }
 
     private suspend fun handleTopic(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_HOT)) return denied(PERM_HOT)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("page", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_TOPIC") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_TOPIC)
+        if (!context.hasPermission(PERM_HOT)) return denied(PERM_HOT)
         val tagId = parsed.positionals.firstOrNull()?.toLongOrNull()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: hupu topic <tagId> [--page N] [--limit N]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing numeric <tagId>.\nUsage: $USAGE_TOPIC")
         val page = parsed.intFlag("page", default = 1, min = 1, max = 100).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
         }
@@ -188,9 +190,10 @@ class HupuConnector(
     }
 
     private suspend fun handleHome(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_HOME)) return denied(PERM_HOME)
         val parsed = ParsedCliArgs.parse(args, valueFlags = setOf("limit"), shortAliases = mapOf("n" to "limit"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_HOME") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_HOME)
+        if (!context.hasPermission(PERM_HOME)) return denied(PERM_HOME)
         val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
         }
@@ -204,15 +207,16 @@ class HupuConnector(
     }
 
     private suspend fun handleSearch(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("page", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_SEARCH)
+        if (!context.hasPermission(PERM_SEARCH)) return denied(PERM_SEARCH)
         val query = parsed.positionals.joinToString(" ").trim()
         if (query.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: hupu search <query> [--page N] [--limit N] [--json]")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing search query.\nUsage: $USAGE_SEARCH")
         }
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
@@ -230,10 +234,11 @@ class HupuConnector(
     }
 
     private suspend fun handleZones(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_ZONES)) return denied(PERM_ZONES)
         val parsed = ParsedCliArgs.parse(args, valueFlags = emptySet()).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ZONES")
         }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_ZONES)
+        if (!context.hasPermission(PERM_ZONES)) return denied(PERM_ZONES)
         return apiClient.fetchZones().fold(
             onSuccess = { list ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(list) else HupuCliFormatters.formatZones(list)
@@ -244,14 +249,15 @@ class HupuConnector(
     }
 
     private suspend fun handleZone(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_ZONES)) return denied(PERM_ZONES)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("sort", "page", "cursor", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ZONE") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_ZONE)
+        if (!context.hasPermission(PERM_ZONES)) return denied(PERM_ZONES)
         val topicId = parsed.positionals.firstOrNull()?.toIntOrNull()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: hupu zone <topicId> [--sort reply|post|hot] [--page N] [--cursor C]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing numeric <topicId>.\nUsage: $USAGE_ZONE")
         val sort = parsed.stringFlag("sort")?.lowercase() ?: "reply"
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
@@ -270,12 +276,13 @@ class HupuConnector(
     }
 
     private suspend fun handlePost(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_POST_INFO)) return denied(PERM_POST_INFO)
         val parsed = ParsedCliArgs.parse(args, valueFlags = emptySet()).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_POST")
         }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_POST)
+        if (!context.hasPermission(PERM_POST_INFO)) return denied(PERM_POST_INFO)
         val tid = parsed.positionals.firstOrNull()?.trim()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: hupu post <tid> [--json]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing <tid>.\nUsage: $USAGE_POST")
         return apiClient.fetchPostDetail(tid).fold(
             onSuccess = { d ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(d) else HupuCliFormatters.formatPostDetail(d)
@@ -286,14 +293,15 @@ class HupuConnector(
     }
 
     private suspend fun handleComments(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val parsed = ParsedCliArgs.parse(
             args = args,
             valueFlags = setOf("page", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_COMMENTS)
+        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val tid = parsed.positionals.firstOrNull()?.trim()
-            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: hupu comments <tid> [--page N] [--limit N]")
+            ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing <tid>.\nUsage: $USAGE_COMMENTS")
         val page = parsed.intFlag("page", default = 1, min = 1, max = 500).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --page")
         }
@@ -310,11 +318,12 @@ class HupuConnector(
     }
 
     private suspend fun handleSubReplies(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         val parsed = ParsedCliArgs.parse(args, valueFlags = setOf("limit"), shortAliases = mapOf("n" to "limit"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES") }
+        if (parsed.wantsHelp) return CliResult.ok(HELP_REPLIES)
+        if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
         if (parsed.positionals.size < 2) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: hupu replies <tid> <pid> [--limit N]")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing <tid> or <pid>.\nUsage: $USAGE_REPLIES")
         }
         val tid = parsed.positionals[0].trim()
         val pid = parsed.positionals[1].trim()
@@ -331,6 +340,9 @@ class HupuConnector(
     }
 
     private suspend fun handleMe(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        if (args.any { it == "-h" || it == "--help" || it.equals("help", ignoreCase = true) }) {
+            return CliResult.ok(HELP_ME)
+        }
         if (!context.hasPermission(PERM_ME)) return denied(PERM_ME)
         val cookie = context.readCookie()
         if (!context.isLoggedIn || cookie.isNullOrBlank()) {
@@ -363,18 +375,23 @@ class HupuConnector(
     }
 
     private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("Hupu virtual CLI (`hupu`) — ${if (context.isLoggedIn) "signed in" else "anonymous"}")
-        appendLine("Commands:")
-        appendLine("  hupu hot [--limit N] [--json]")
-        appendLine("  hupu topic <tagId> [--page N] [--limit N] [--json]")
-        appendLine("  hupu home [--limit N] [--json]")
-        appendLine("  hupu search <query> [--page N] [--limit N] [--json]")
-        appendLine("  hupu zones [--json]")
-        appendLine("  hupu zone <topicId> [--sort reply|post|hot] [--page N] [--cursor C] [--limit N]")
-        appendLine("  hupu post <tid> [--json]")
-        appendLine("  hupu comments <tid> [--page N] [--limit N] [--json]")
-        appendLine("  hupu replies <tid> <pid> [--limit N] [--json]")
-        append("  hupu me info [--json]  (requires login)")
+        appendLine("hupu — Hupu connector (status: ${if (context.isLoggedIn) "signed in" else "signed out"})")
+        appendLine()
+        appendLine("Discover:")
+        appendLine("  hot              Hot topics [${cliPermissionTag(context, PERM_HOT)}]")
+        appendLine("  topic            Topic threads [${cliPermissionTag(context, PERM_HOT)}]")
+        appendLine("  home             Home feed [${cliPermissionTag(context, PERM_HOME)}]")
+        appendLine("  search           Search threads [${cliPermissionTag(context, PERM_SEARCH)}]")
+        appendLine("Forum:")
+        appendLine("  zones            Forum zones [${cliPermissionTag(context, PERM_ZONES)}]")
+        appendLine("  zone             Threads in a zone [${cliPermissionTag(context, PERM_ZONES)}]")
+        appendLine("  post             Thread detail [${cliPermissionTag(context, PERM_POST_INFO)}]")
+        appendLine("  comments         Thread comments [${cliPermissionTag(context, PERM_COMMENTS)}]")
+        appendLine("  replies          Sub-replies [${cliPermissionTag(context, PERM_COMMENTS)}]")
+        appendLine("Account:")
+        appendLine("  me info          Signed-in account [${cliPermissionTag(context, PERM_ME, true)}]")
+        appendLine()
+        append("Subcommand help: hupu <cmd> -h")
     }
 
     companion object {
@@ -393,5 +410,27 @@ class HupuConnector(
         private val ALL_COMMANDS = listOf(
             "hot", "topic", "home", "search", "zones", "zone", "post", "comments", "replies", "me",
         )
+
+        private const val USAGE_HOT = "hupu hot [--limit 20] [--json]"
+        private const val USAGE_TOPIC = "hupu topic <tagId> [--page 1] [--limit 15] [--json]"
+        private const val USAGE_HOME = "hupu home [--limit 20] [--json]"
+        private const val USAGE_SEARCH = "hupu search <query> [--page 1] [--limit 15] [--json]"
+        private const val USAGE_ZONES = "hupu zones [--json]"
+        private const val USAGE_ZONE = "hupu zone <topicId> [--sort reply|post|hot] [--page 1] [--cursor C] [--limit 15] [--json]"
+        private const val USAGE_POST = "hupu post <tid> [--json]"
+        private const val USAGE_COMMENTS = "hupu comments <tid> [--page 1] [--limit 20] [--json]"
+        private const val USAGE_REPLIES = "hupu replies <tid> <pid> [--limit 20] [--json]"
+        private const val USAGE_ME = "hupu me info [--json]"
+
+        private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{tagId, title, heat, ...}]"
+        private const val HELP_TOPIC = "Usage: $USAGE_TOPIC\nFlags:\n  --page, -p   Page number (1-100, default 1)\n  --limit, -n  Items (1-50, default 15)\n  --json       Return {tagId, name, page, hasMore, posts}"
+        private const val HELP_HOME = "Usage: $USAGE_HOME\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{tid, title, author, replies, lights, ...}]"
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {query, page, hasMore, posts}"
+        private const val HELP_ZONES = "Usage: $USAGE_ZONES\n  --json       Return [{topicId, name, desc, ...}]"
+        private const val HELP_ZONE = "Usage: $USAGE_ZONE\nFlags:\n  --sort       reply (default) | post | hot\n  --page, -p   Page number (1-20, default 1)\n  --cursor     Pagination cursor\n  --limit, -n  Items (1-50, default 15)\n  --json       Return {topicId, zoneName, page, nextCursor, hasMore, posts}"
+        private const val HELP_POST = "Usage: $USAGE_POST\n  --json       Return {tid, title, author, content, replies, lights, ...}"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --page, -p   Page number (1-500, default 1)\n  --limit, -n  Items (1-50, default 20)\n  --json       Return {tid, page, hasMore, comments}"
+        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{pid, author, content, lights, ...}]"
+        private const val HELP_ME = "Usage: $USAGE_ME\n  --json       Return {uid, nickname, ...}"
     }
 }

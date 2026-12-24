@@ -9,6 +9,13 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+data class CompressedImageBytes(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val width: Int,
+    val height: Int,
+)
+
 /**
  * Android Bitmap-backed compressor resizing images so the long edge is <= [maxLongEdgePx]
  * and re-encoding as JPEG to keep vision token usage low and avoid WebP/format incompatibilities.
@@ -20,6 +27,26 @@ object AndroidImageCompressor : ImageCompressor {
         maxLongEdgePx: Int,
         jpegQuality: Int,
     ): CompressedImageResult? {
+        val compressed = compressToBytes(
+            bytes = bytes,
+            maxLongEdgePx = maxLongEdgePx,
+            jpegQuality = jpegQuality,
+        ) ?: return null
+        val encoded = Base64.encodeToString(compressed.bytes, Base64.NO_WRAP)
+        return CompressedImageResult(
+            dataUrl = "data:${compressed.mimeType};base64,$encoded",
+            mimeType = compressed.mimeType,
+            width = compressed.width,
+            height = compressed.height,
+            byteSize = compressed.bytes.size,
+        )
+    }
+
+    fun compressToBytes(
+        bytes: ByteArray,
+        maxLongEdgePx: Int,
+        jpegQuality: Int,
+    ): CompressedImageBytes? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val rawW = bounds.outWidth
@@ -47,18 +74,15 @@ object AndroidImageCompressor : ImageCompressor {
             }
             val baos = ByteArrayOutputStream()
             target.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(30, 95), baos)
-            val jpegBytes = baos.toByteArray()
-            val encoded = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-            CompressedImageResult(
-                dataUrl = "data:image/jpeg;base64,$encoded",
+            CompressedImageBytes(
+                bytes = baos.toByteArray(),
                 mimeType = "image/jpeg",
                 width = target.width,
                 height = target.height,
-                byteSize = jpegBytes.size,
             )
         } finally {
             if (scaled != null && scaled !== decoded) {
-                scaled?.recycle()
+                scaled.recycle()
             }
             decoded.recycle()
         }
