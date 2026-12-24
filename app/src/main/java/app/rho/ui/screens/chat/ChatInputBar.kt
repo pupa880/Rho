@@ -153,12 +153,14 @@ internal fun ChatInputOverlay(
 
     val inputLayoutHolder = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
     var showEffortMenu by remember { mutableStateOf(false) }
+    var inputFocused by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Transparent)
-            .then(if (capabilities.applyImePadding) Modifier.imePadding() else Modifier)
+            // A widget can open its own IME. Keep the composer behind that keyboard.
+            .then(if (capabilities.applyImePadding && inputFocused) Modifier.imePadding() else Modifier)
             .navigationBarsPadding()
             .onSizeChanged { actions.onOverlayHeightChanged(it.height) },
     ) {
@@ -336,9 +338,8 @@ internal fun ChatInputOverlay(
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                         .focusRequester(inputFocusRequester)
                         .onFocusChanged { state ->
-                            if (state.isFocused || state.hasFocus) {
-                                actions.onInputFocused()
-                            }
+                            inputFocused = state.hasFocus
+                            if (state.hasFocus) actions.onInputFocused()
                         },
                     decorator = { innerTextField ->
                         Box(

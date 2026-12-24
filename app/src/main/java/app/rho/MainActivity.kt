@@ -1,6 +1,7 @@
 package app.rho
 
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -91,6 +92,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         installRhoImageLoader(userAgentProvider = { viewModel.settings.value.defaultUserAgent })
         enableEdgeToEdge()
+        // Removing a focused AndroidView makes Android synchronously refocus the window.
+        // Let the stable content frame take that request before Compose can remeasure a
+        // LazyColumn in the middle of applying its changes. Direct child requests still work.
+        findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
         setContent {
             // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
             val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }

@@ -82,6 +82,7 @@ import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
+import app.rho.ui.components.widget.WidgetTouchWebView
 import app.rho.ui.components.widget.WidgetWebViewPool
 import app.rho.ui.data.AttachmentImportResult
 import app.rho.ui.screens.chat.ChatActions
@@ -396,6 +397,16 @@ fun ChatScreen(
 
     val realClipboard = LocalClipboard.current
     val view = LocalView.current
+    // Dismissing a widget keyboard otherwise leaves its caret blinking while reading.
+    LaunchedEffect(view, imeInsets, density) {
+        var wasVisible = false
+        snapshotFlow { isImeVisible }.collect { visible ->
+            if (wasVisible && !visible && view.hasWindowFocus() && view.isInTouchMode) {
+                (view.findFocus() as? WidgetTouchWebView)?.clearFocus()
+            }
+            wasVisible = visible
+        }
+    }
     val currentOnQuoteText by rememberUpdatedState<(String) -> Unit> { quoted ->
         composerState.insertQuote(quoted)
         scope.launch {
