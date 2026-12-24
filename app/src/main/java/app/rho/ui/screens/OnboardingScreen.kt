@@ -71,7 +71,7 @@ fun OnboardingScreen(
     onSkip: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("DeepSeek") }
+    var name by remember { mutableStateOf("提供商1") }
     var protocol by remember { mutableStateOf(LlmProtocolType.OPENAI_CHAT) }
     var baseUrl by remember { mutableStateOf("https://api.deepseek.com") }
     val apiKeyState = rememberTextFieldState("")
@@ -85,7 +85,7 @@ fun OnboardingScreen(
     var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
 
     fun draft(): ProviderConfig = ProviderConfig(
-        name = name.trim().ifEmpty { "自定义提供商" },
+        name = name.trim().ifEmpty { "提供商1" },
         protocol = protocol,
         baseUrl = baseUrl.trim(),
         apiKey = apiKeyState.text.toString().trim(),
@@ -159,6 +159,15 @@ fun OnboardingScreen(
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                 ) { Text("OpenAI Responses") }
             }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("名称") },
+                placeholder = { Text("例如 DeepSeek / 公司中转") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             OutlinedTextField(
                 value = baseUrl,
