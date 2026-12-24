@@ -62,6 +62,8 @@ import app.rho.core.protocol.CoolapkCredential
 import app.rho.core.protocol.CoolapkAccessChallenge
 import app.rho.core.protocol.WeiboApiClient
 import app.rho.core.protocol.WeiboConnector
+import app.rho.core.protocol.ThsApiClient
+import app.rho.core.protocol.ThsConnector
 import app.rho.core.protocol.ImageCompressor
 import app.rho.core.protocol.ImageReader
 import app.rho.core.protocol.McpClient
@@ -185,6 +187,7 @@ class RhoRepository(
     private val hupuConnector = HupuConnector(hupuApiClient)
     private val weiboApiClient = WeiboApiClient(standardHttpClient)
     private val weiboConnector = WeiboConnector(weiboApiClient)
+    private val thsConnector = ThsConnector(ThsApiClient(standardHttpClient))
     private val communityConnectors = CommunityConnectorServices(standardHttpClient, credentialStore) { _settings.value.defaultUserAgent }
     val coolapkVerificationRequested = communityConnectors.verificationGate.requested
     fun beginCoolapkVerification() = communityConnectors.verificationGate.begin()
@@ -211,7 +214,7 @@ class RhoRepository(
     )
     val connectorCacheStats: StateFlow<ConnectorCacheStats> = connectorCommandCache.stats
     val cliRouter = VirtualCliRouter(
-        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector) + communityConnectors.connectors + mcpConnector,
+        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector, thsConnector) + communityConnectors.connectors + mcpConnector,
         commandCache = connectorCommandCache,
         cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
     )
@@ -463,7 +466,7 @@ class RhoRepository(
                     ConnectorId.HUPU -> credentialStore.getSecret(id)
                     ConnectorId.WEIBO -> credentialStore.getSecret(id)
                     ConnectorId.ZHIHU, ConnectorId.TIEBA, ConnectorId.COOLAPK -> communityConnectors.cookieFor(id)
-                    ConnectorId.MCP -> null
+                    ConnectorId.TONGHUASHUN, ConnectorId.MCP -> null
                 }
             },
             beforeExecute = if (id == ConnectorId.BILIBILI) {
@@ -921,6 +924,7 @@ class RhoRepository(
         ConnectorId.WEIBO -> !raw.isNullOrBlank()
         ConnectorId.ZHIHU, ConnectorId.TIEBA -> !raw.isNullOrBlank()
         ConnectorId.COOLAPK -> !CoolapkCredential.decode(raw)?.cookie.isNullOrBlank()
+        ConnectorId.TONGHUASHUN -> false
         ConnectorId.MCP -> McpSecretsBundle.decode(raw).servers.isNotEmpty()
     }
 

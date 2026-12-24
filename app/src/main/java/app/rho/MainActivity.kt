@@ -670,7 +670,7 @@ private fun OverlayScreenHost(
                     onSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )
-                ConnectorId.MCP -> Unit
+                ConnectorId.TONGHUASHUN, ConnectorId.MCP -> Unit
             }
         }
 

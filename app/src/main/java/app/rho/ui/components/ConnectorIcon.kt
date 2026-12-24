@@ -27,6 +27,7 @@ fun ConnectorIcon(
         ConnectorId.ZHIHU -> R.drawable.ic_connector_zhihu
         ConnectorId.TIEBA -> R.drawable.ic_connector_tieba
         ConnectorId.COOLAPK -> R.drawable.ic_connector_coolapk
+        ConnectorId.TONGHUASHUN -> R.drawable.ic_connector_tonghuashun
         ConnectorId.MCP -> R.drawable.ic_connector_mcp
     }
     Image(

@@ -11,6 +11,7 @@ enum class ConnectorId(
     val commandName: String,
     val label: String,
     val description: String,
+    val supportsAccountLogin: Boolean = true,
 ) {
     BILIBILI(
         commandName = "bili",
@@ -47,10 +48,17 @@ enum class ConnectorId(
         label = "酷安",
         description = "搜索酷安动态/用户/话题/应用、读取动态全文与评论、查看用户资料及应用详情",
     ),
+    TONGHUASHUN(
+        commandName = "ths",
+        label = "同花顺",
+        description = "查询个股行情、近期 K 线、行业与概念板块行情及指数日线，无需登录",
+        supportsAccountLogin = false,
+    ),
     MCP(
         commandName = "mcp",
         label = "MCP",
         description = "连接自定义远程 MCP 服务器（Streamable HTTP / SSE），按需列出工具、查看 Schema 并调用",
+        supportsAccountLogin = false,
     );
 
     companion object {
@@ -127,7 +135,7 @@ fun formatConnectorCategorySummary(
         return if (loggedInCount > 0) "未启用（已登录 $loggedInCount 个）" else "未启用"
     }
     val names = enabledConnectors.joinToString(" · ") { id ->
-        if (id == ConnectorId.MCP) {
+        if (!id.supportsAccountLogin) {
             id.label
         } else {
             val loggedIn = connectorConfigs[id]?.isLoggedIn == true

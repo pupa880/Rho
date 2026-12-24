@@ -142,6 +142,8 @@ fun ConnectorsSettingsScreen(
                 val grantedCount = config.effectivePermissions(perms).size
                 val statusText = if (id == ConnectorId.MCP) {
                     "自定义远程服务器 · 已开启 $grantedCount/${perms.size} 项权限"
+                } else if (!id.supportsAccountLogin) {
+                    "无需登录 · 已开启 $grantedCount/${perms.size} 项权限"
                 } else {
                     buildString {
                         if (config.isLoggedIn) {
@@ -412,7 +414,7 @@ fun ConnectorDetailScreen(
         ) {
             item {
                 Spacer(modifier = Modifier.height(2.dp))
-                Surface(
+                if (!connectorId.supportsAccountLogin) PublicConnectorAccessCard() else Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -453,6 +455,7 @@ fun ConnectorDetailScreen(
                                 ConnectorId.ZHIHU -> "登录后可搜索问题、回答与文章，查看问题回答列表、回答全文及评论。"
                                 ConnectorId.TIEBA -> "搜索、吧内帖子与楼层回复可免登录查询；登录后可访问账号资料及需要登录的内容。"
                                 ConnectorId.COOLAPK -> "可搜索与读取动态、评论、用户和应用资料；部分内容需要登录或完成网站验证。"
+                                ConnectorId.TONGHUASHUN -> "通过公开接口查询行情与板块，无需登录。"
                                 ConnectorId.MCP -> "在 MCP 服务器管理页添加远程 HTTP MCP 地址与鉴权头。"
                             }
                             Text(
@@ -690,5 +693,25 @@ fun ConnectorDetailScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun PublicConnectorAccessCard() {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Text("公开数据 · 无需登录", style = MaterialTheme.typography.titleSmall)
+            }
+            Text("数据来源：同花顺。支持个股行情、近期 K 线、行业与概念板块及指数日线。",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("行情可能延迟，请以返回的数据时间为准。当前仅支持公开查询，暂不提供问财选股、账号自选与交易功能。",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

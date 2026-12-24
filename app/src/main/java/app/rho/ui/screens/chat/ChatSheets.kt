@@ -729,6 +729,7 @@ private fun ConnectorsToolsDetailContent(
                     val isEnabled = id in enabledConnectors
                     val statusNote = when {
                         id == ConnectorId.MCP -> "自定义远程服务 · 命令：${id.commandName}"
+                        !id.supportsAccountLogin -> "无需登录 · 命令：${id.commandName}"
                         cfg?.isLoggedIn == true -> "已登录${cfg.accountLabel?.let { "（$it）" }.orEmpty()} · 命令：${id.commandName}"
                         else -> "未登录 · 命令：${id.commandName}"
                     }
