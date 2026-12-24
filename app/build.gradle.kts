@@ -73,6 +73,7 @@ dependencies {
     implementation(libs.highlights)
     implementation(libs.quickjs.kt)
     implementation(libs.zxing.core)
+    implementation(libs.bcrypt)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

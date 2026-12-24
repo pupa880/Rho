@@ -17,6 +17,7 @@ import kotlinx.serialization.json.doubleOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -83,6 +84,7 @@ class DoubanApiClient(
     private val webUserAgent: String = DEFAULT_WEB_USER_AGENT,
     private val clockEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
 ) {
+    private val sessionClient = httpClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private sealed interface DoubanAuth {
         data object None : DoubanAuth
         data class WebCookie(val cookie: String) : DoubanAuth
@@ -143,7 +145,7 @@ class DoubanApiClient(
                 val fallback = obj.str("target_type")?.takeIf { it.isNotBlank() }
                     ?: if (normalizedCat == "book") "book" else "movie"
                 parseSubjectSummary(target, fallbackType = fallback)
-            }
+            }.take(count.coerceIn(1, 50))
             val total = root.int("total") ?: subjectsObj?.int("total") ?: items.size
             DoubanSearchResult(
                 query = query,
@@ -401,12 +403,7 @@ class DoubanApiClient(
         runCatching {
             when (val auth = resolveAuth(authCredential)) {
                 is DoubanAuth.WebCookie -> {
-                    val root = getRexxarJson(
-                        path = "/api/v2/~me",
-                        cookie = auth.cookie,
-                        referer = "$webBaseUrl/mine/",
-                    )
-                    parseUser(root)
+                    fetchWebSessionUser(auth.cookie)
                 }
                 is DoubanAuth.FrodoToken -> {
                     val root = getJson(path = "/api/v2/~me", accessToken = auth.token)
@@ -415,6 +412,31 @@ class DoubanApiClient(
                 DoubanAuth.None -> throw DoubanApiException("auth_required", httpStatus = 401, message = "未检测到有效的豆瓣登录凭证")
             }
         }
+    }
+
+    private fun fetchWebSessionUser(cookie: String): DoubanUser {
+        // ~me is an app-token endpoint: a valid browser dbcl2 can still get code=103 there.
+        // /mine/ verifies the signed browser session server-side and redirects to its own profile.
+        val mine = (webBaseUrl.trimEnd('/') + "/mine/").toHttpUrl()
+        val request = Request.Builder().url(mine).header("Cookie", cookie).header("User-Agent", webUserAgent)
+            .header("Referer", "$webBaseUrl/").build()
+        val userId = sessionClient.newCall(request).execute().use { response ->
+            val location = response.header("Location")?.let(mine::resolve)
+            val allowedHost = location?.host == mine.host || (mine.host == "m.douban.com" && location?.host == "www.douban.com")
+            val profile = location?.encodedPath?.let(WEB_PROFILE_PATH::matchEntire)?.groupValues?.get(1)
+            if (response.code in setOf(301, 302, 303, 307, 308) && allowedHost && location?.scheme == mine.scheme && profile != null) {
+                profile
+            } else if (response.code == 401 || location?.host == "accounts.douban.com" || location?.encodedPath?.contains("login") == true) {
+                throw DoubanApiException("auth_required", 401, "Douban browser session has expired. Sign in again.")
+            } else {
+                throw DoubanApiException("session_check_failed", response.code, "Could not confirm the Douban browser session. Retry later.")
+            }
+        }
+        // Once /mine/ confirms the session, a public profile failure must not be reported as an expired login.
+        return runCatching {
+            parseUser(getRexxarJson("/api/v2/user/$userId", cookie = cookie, referer = "$webBaseUrl/people/$userId/"))
+                .let { it.copy(id = it.id.ifBlank { userId }, name = it.name.ifBlank { "豆瓣用户 $userId" }) }
+        }.getOrElse { DoubanUser(id = userId, name = "豆瓣用户 $userId") }
     }
 
     suspend fun fetchUserInterests(
@@ -717,6 +739,7 @@ class DoubanApiClient(
         }
 
     companion object {
+        private val WEB_PROFILE_PATH = Regex("/people/([A-Za-z0-9_-]{1,80})/?")
         const val DEFAULT_WEB_USER_AGENT: String =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/131.0.0.0 Mobile Safari/537.36"

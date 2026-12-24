@@ -160,7 +160,7 @@ class DoubanAndHupuConnectorTest {
     }
 
     @Test
-    fun doubanWebCookieRoutesAuthenticatedEndpointsToRexxar() = runTest {
+    fun doubanWebCookieValidatesBrowserSessionBeforeLoadingRexxar() = runTest {
         val seenCookies = mutableListOf<String?>()
         val seenReferers = mutableListOf<String?>()
         val testCookie = """dbcl2="42:session_secret"; ck=abcd; bid=xyz"""
@@ -169,14 +169,12 @@ class DoubanAndHupuConnectorTest {
             seenCookies.add(ex.requestHeaders.getFirst("Cookie"))
             seenReferers.add(ex.requestHeaders.getFirst("Referer"))
             when (ex.requestURI.path) {
-                "/rexxar/api/v2/~me" -> {
+                "/mine/" -> {
                     val cookie = ex.requestHeaders.getFirst("Cookie").orEmpty()
-                    if (cookie.contains("expired")) {
-                        replyJson(ex, """{"code":103,"msg":"need_login"}""", 403)
-                    } else {
-                        replyJson(ex, """{"id":"42","uid":"webuser","name":"网页豆友","followers_count":8,"following_count":3}""")
-                    }
+                    ex.responseHeaders.add("Location", if (cookie.contains("expired")) "/accounts/login" else "/people/42/")
+                    ex.sendResponseHeaders(302, -1); ex.close()
                 }
+                "/rexxar/api/v2/user/42" -> replyJson(ex, """{"id":"42","uid":"webuser","name":"网页豆友","followers_count":8,"following_count":3}""")
                 "/rexxar/api/v2/search" -> replyJson(
                     ex,
                     """{"subjects":{"items":[{"layout":"subject","target_type":"movie","target":{"id":"26266893","title":"流浪地球","year":"2019","card_subtitle":"科幻","rating":{"value":7.9,"count":2000000}}}]}}""",
@@ -207,6 +205,7 @@ class DoubanAndHupuConnectorTest {
             val searchAll = router.execute("douban search 流浪地球 --type all", setOf(ConnectorId.DOUBAN)) { webAuthCtx }
             assertFalse(searchAll.isError)
             assertTrue(searchAll.output.contains("流浪地球"))
+            assertEquals(1, api.search("流浪地球", "all", count = 1, accessToken = testCookie).getOrThrow().items.size)
 
             val myInterest = router.execute("douban me interest movie 1292052", setOf(ConnectorId.DOUBAN)) { webAuthCtx }
             assertFalse(myInterest.isError)

@@ -59,6 +59,9 @@ import app.rho.ui.screens.BiliLoginScreen
 import app.rho.ui.screens.ChatScreen
 import app.rho.ui.screens.CodeViewerScreen
 import app.rho.ui.screens.ConnectorCacheUiState
+import app.rho.ui.screens.CoolapkVerificationPrompt
+import app.rho.ui.screens.CoolapkAccessScreen
+import app.rho.ui.screens.CoolapkAccessActions
 import app.rho.ui.screens.ConnectorDetailScreen
 import app.rho.ui.screens.ConnectorWebViewLoginConfigs
 import app.rho.ui.screens.ConnectorWebViewLoginScreen
@@ -129,6 +132,16 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val currentScreen = stack.lastOrNull() ?: RhoScreen.Chat
+                val verifyCoolapk by viewModel.coolapkVerificationRequested.collectAsState()
+                if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
+                    CoolapkVerificationPrompt(
+                        onVerify = {
+                            viewModel.dismissCoolapkVerificationRequest()
+                            viewModel.navigateTo(RhoScreen.CoolapkVerification)
+                        },
+                        onDismiss = viewModel::dismissCoolapkVerificationRequest,
+                    )
+                }
                 val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
                 if (showOnboarding) {
                     OnboardingScreen(
@@ -640,9 +653,33 @@ private fun OverlayScreenHost(
                     onLoginSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )
+                ConnectorId.ZHIHU -> ConnectorWebViewLoginScreen(
+                    config = ConnectorWebViewLoginConfigs.ZHIHU,
+                    onSaveCookie = viewModel::saveZhihuCookie,
+                    onLoginSuccess = { viewModel.navigateBack() },
+                    onBack = { viewModel.navigateBack() },
+                )
+                ConnectorId.TIEBA -> ConnectorWebViewLoginScreen(
+                    config = ConnectorWebViewLoginConfigs.TIEBA,
+                    onSaveCookie = viewModel::saveTiebaCookie,
+                    onLoginSuccess = { viewModel.navigateBack() },
+                    onBack = { viewModel.navigateBack() },
+                )
+                ConnectorId.COOLAPK -> CoolapkAccessScreen(
+                    actions = remember(viewModel) { CoolapkAccessActions(viewModel::saveCoolapkCookie, viewModel::prepareCoolapkVerification, viewModel::completeCoolapkVerification, viewModel::finishCoolapkVerification) },
+                    onSuccess = { viewModel.navigateBack() },
+                    onBack = { viewModel.navigateBack() },
+                )
                 ConnectorId.MCP -> Unit
             }
         }
+
+        RhoScreen.CoolapkVerification -> CoolapkAccessScreen(
+            actions = remember(viewModel) { CoolapkAccessActions(viewModel::saveCoolapkCookie, viewModel::prepareCoolapkVerification, viewModel::completeCoolapkVerification, viewModel::finishCoolapkVerification) },
+            onSuccess = { viewModel.navigateBack() },
+            onBack = { viewModel.navigateBack() },
+            startWithVerification = true,
+        )
 
         RhoScreen.WebToolsSettings -> {
             val settings by viewModel.settings.collectAsState()

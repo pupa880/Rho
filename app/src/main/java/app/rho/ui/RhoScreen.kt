@@ -17,6 +17,7 @@ sealed interface RhoScreen {
     data object McpSettings : RhoScreen
     data class ConnectorDetail(val connectorId: ConnectorId) : RhoScreen
     data class ConnectorLogin(val connectorId: ConnectorId) : RhoScreen
+    data object CoolapkVerification : RhoScreen
     data object QuickJsSettings : RhoScreen
     data object CurlSettings : RhoScreen
     data object SystemPromptSettings : RhoScreen

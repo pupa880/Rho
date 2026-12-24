@@ -58,6 +58,8 @@ import app.rho.core.protocol.DoubanConnector
 import app.rho.core.protocol.DoubanCredential
 import app.rho.core.protocol.HupuApiClient
 import app.rho.core.protocol.HupuConnector
+import app.rho.core.protocol.CoolapkCredential
+import app.rho.core.protocol.CoolapkAccessChallenge
 import app.rho.core.protocol.WeiboApiClient
 import app.rho.core.protocol.WeiboConnector
 import app.rho.core.protocol.ImageCompressor
@@ -83,6 +85,7 @@ import app.rho.core.protocol.buildRhoInfoSystemPromptSection
 import app.rho.core.protocol.buildWidgetSystemPromptSection
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -182,6 +185,10 @@ class RhoRepository(
     private val hupuConnector = HupuConnector(hupuApiClient)
     private val weiboApiClient = WeiboApiClient(standardHttpClient)
     private val weiboConnector = WeiboConnector(weiboApiClient)
+    private val communityConnectors = CommunityConnectorServices(standardHttpClient, credentialStore) { _settings.value.defaultUserAgent }
+    val coolapkVerificationRequested = communityConnectors.verificationGate.requested
+    fun dismissCoolapkVerificationRequest() = communityConnectors.verificationGate.dismiss()
+    fun finishCoolapkVerification() = communityConnectors.verificationGate.finish()
     private val mcpClient = McpClient(standardHttpClient)
     private val _mcpServers = MutableStateFlow(store.loadMcpServers())
     val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
@@ -203,7 +210,7 @@ class RhoRepository(
     )
     val connectorCacheStats: StateFlow<ConnectorCacheStats> = connectorCommandCache.stats
     val cliRouter = VirtualCliRouter(
-        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector, mcpConnector),
+        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector) + communityConnectors.connectors + mcpConnector,
         commandCache = connectorCommandCache,
         cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
     )
@@ -454,6 +461,7 @@ class RhoRepository(
                     }
                     ConnectorId.HUPU -> credentialStore.getSecret(id)
                     ConnectorId.WEIBO -> credentialStore.getSecret(id)
+                    ConnectorId.ZHIHU, ConnectorId.TIEBA, ConnectorId.COOLAPK -> communityConnectors.cookieFor(id)
                     ConnectorId.MCP -> null
                 }
             },
@@ -788,6 +796,23 @@ class RhoRepository(
         label
     }
 
+    suspend fun saveZhihuCookie(cookie: String): Result<String> = saveReadConnectorCookie(ConnectorId.ZHIHU, cookie)
+    suspend fun saveTiebaCookie(cookie: String): Result<String> = saveReadConnectorCookie(ConnectorId.TIEBA, cookie)
+    suspend fun saveCoolapkCookie(cookie: String): Result<String> = saveReadConnectorCookie(ConnectorId.COOLAPK, cookie)
+    suspend fun prepareCoolapkVerification(): Result<CoolapkAccessChallenge?> = communityConnectors.prepareVerification()
+    suspend fun completeCoolapkVerification(challenge: CoolapkAccessChallenge, validate: String): Result<Unit> =
+        communityConnectors.completeVerification(challenge, validate)
+
+    private suspend fun saveReadConnectorCookie(id: ConnectorId, cookie: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val label = communityConnectors.saveCookie(id, cookie.trim())
+            updateConnectorConfig(id) { it.copy(isLoggedIn = true, accountLabel = label, updatedAt = System.currentTimeMillis()) }
+            connectorCommandCache.invalidateConnector(id)
+            Result.success(label)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+    }
+
     fun mcpSecretFor(serverId: String): McpServerSecret? =
         McpSecretsBundle.decode(credentialStore.getSecret(ConnectorId.MCP)).servers[serverId]
 
@@ -851,7 +876,7 @@ class RhoRepository(
         mcpClient.listTools(server, secret, forceRefresh = true)
 
     fun logoutConnector(id: ConnectorId) {
-        credentialStore.clearSecret(id)
+        if (id == ConnectorId.COOLAPK) communityConnectors.logoutCoolapk() else credentialStore.clearSecret(id)
         updateConnectorConfig(id) { current ->
             current.copy(
                 isLoggedIn = false,
@@ -893,6 +918,8 @@ class RhoRepository(
         ConnectorId.DOUBAN -> DoubanCredential.decode(raw) != null
         ConnectorId.HUPU -> !raw.isNullOrBlank()
         ConnectorId.WEIBO -> !raw.isNullOrBlank()
+        ConnectorId.ZHIHU, ConnectorId.TIEBA -> !raw.isNullOrBlank()
+        ConnectorId.COOLAPK -> !CoolapkCredential.decode(raw)?.cookie.isNullOrBlank()
         ConnectorId.MCP -> McpSecretsBundle.decode(raw).servers.isNotEmpty()
     }
 

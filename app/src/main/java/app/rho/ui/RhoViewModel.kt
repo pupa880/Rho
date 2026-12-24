@@ -70,6 +70,9 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
     val connectorCacheStats: StateFlow<ConnectorCacheStats> = repository.connectorCacheStats
+    val coolapkVerificationRequested = repository.coolapkVerificationRequested
+    fun dismissCoolapkVerificationRequest() = repository.dismissCoolapkVerificationRequest()
+    fun finishCoolapkVerification() = repository.finishCoolapkVerification()
     val mcpServers: StateFlow<List<McpServerConfig>> = repository.mcpServers
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
@@ -384,6 +387,14 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     suspend fun saveWeiboCookie(cookie: String): Result<String> =
         repository.saveWeiboCookie(cookie)
+
+    suspend fun saveZhihuCookie(cookie: String): Result<String> = repository.saveZhihuCookie(cookie)
+    suspend fun saveTiebaCookie(cookie: String): Result<String> = repository.saveTiebaCookie(cookie)
+    suspend fun saveCoolapkCookie(cookie: String): Result<String> = repository.saveCoolapkCookie(cookie)
+
+    suspend fun prepareCoolapkVerification(): Result<app.rho.core.protocol.CoolapkAccessChallenge?> = repository.prepareCoolapkVerification()
+    suspend fun completeCoolapkVerification(challenge: app.rho.core.protocol.CoolapkAccessChallenge, validate: String): Result<Unit> =
+        repository.completeCoolapkVerification(challenge, validate)
 
     fun mcpSecretFor(serverId: String): McpServerSecret? = repository.mcpSecretFor(serverId)
 

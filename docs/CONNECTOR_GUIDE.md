@@ -2,6 +2,8 @@
 
 Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器（不启动系统 shell）。新增连接器时应保持核心协议层与 UI 层完全解耦，并遵循以下规范。
 
+- **优先参考开源客户端**：编写连接器时，最有效的起点通常是相关平台仍在维护的开源项目（如第三方 App 客户端），先参考其接口、请求头、登录态与分页实现，再按 Rho 架构接入；记录来源并遵守许可，不能直接照搬不兼容许可的代码。可参考 [Hydrogen（知乎）](https://github.com/zhihulite/Hydrogen)、[TiebaApp（贴吧）](https://github.com/Aur5411/TiebaApp) 和 [c001apk（酷安）](https://github.com/TG-Twilight/c001apk)。
+
 ---
 
 ## 一、目录与接入清单
@@ -42,9 +44,15 @@ Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器�
 
 - **优先复用 WebView 登录**：在 `ui/screens/ConnectorWebViewLoginScreen.kt` 的 `ConnectorWebViewLoginConfigs` 中新增配置：
   - `title`、`loginUrl`
-  - `cookieDomains`（覆盖主站、移动端与登录域名）
+  - `cookieUrl`（实际鉴权 API 地址，只提取该地址适用的 Cookie，禁止合并不同域名的同名 Cookie）
+  - `completionHosts`（登录跳转完成后的站点域名，不含登录/SSO 域名）
   - `hasRequiredCookies`（只检查关键登录态 Cookie，如豆瓣 `dbcl2`、虎扑 `euid`/`u`、微博 `SUB`）
   - `initialHint` / `missingCookieHint`
+- **登录态保存时机**：SSO 跳转中 Cookie 仍可能更新，跨域同名 Cookie 也可能不同；过早保存或混合覆盖会使持久化凭证与最终登录态不一致，导致后续认证失败。复用 `ConnectorWebSession`，等待跳转到 `completionHosts`、页面加载完成且 Cookie 稳定后，再发起鉴权并加密保存，不能仅凭关键 Cookie 出现就提前保存。跳转或 Cookie 变化时重新等待；鉴权期间若 Cookie 更新，须重新鉴权并保存最新凭证后才能关闭登录页，手动确认也须复用同一路径。
+- **等待过程可见**：检测到关键 Cookie 后立即提示「已检测到登录，正在确认，请稍候…」，等待与校验期间将完成按钮切为加载状态，并禁用完成、刷新操作；通过校验并保存后再退出，避免页面已登录却没有反馈。
+- **按凭证类型选择鉴权入口**：网页登录 Cookie 与 App Token 分别使用对应的鉴权方式；例如豆瓣网页登录通过 `/mine/` 的服务端个人主页跳转确认会话，不能套用 App 的 `~me` 入口并把拒绝响应误判为 Cookie 过期。
+- **客户端身份与 API 会话**：站点要求客户端身份时（如酷安），保持 UA、版本与设备标识一致；服务端下发的 API 会话也须加密保存，并按账号、设备隔离。验证结果按稳定的会话标识绑定，不能用包含续期时间的整段 `Set-Cookie` 文本作标识；只有服务端接受验证结果后才保存复用。
+- **按需人机验证**：可能频繁触发验证的平台须在连接器页面明确说明；实际命令遇到服务端验证要求时，询问用户是否前往验证，允许暂不验证并合并、限频提示。不得自动破解验证、反复弹窗或将验证票据暴露给模型；网页登录会话与 API 会话须分开管理。
 - **加密存储与隔离**：
   - Cookie / Token 只通过 `CredentialStore`（真机为 `AndroidKeystoreCredentialStore`，单测为 `InMemoryConnectorCredentialStore`）加密保存。
   - **严禁**将任何凭证写入普通 JSON 配置、备份文件、日志、`CliResult.output` 或系统提示词。

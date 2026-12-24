@@ -1,0 +1,39 @@
+package app.rho.core.protocol
+
+import app.rho.core.model.ConnectorId
+import app.rho.core.model.ConnectorPermission
+
+internal class TiebaConnector(private val api: TiebaApiClient) : ReadOnlyConnector() {
+    override val id = ConnectorId.TIEBA
+    override val permissions = listOf(
+        ConnectorPermission("search", "搜索帖子", "按关键词搜索贴吧帖子"),
+        ConnectorPermission("forum.read", "吧内帖子列表", "浏览指定贴吧的帖子列表"),
+        ConnectorPermission("thread.read", "帖子正文与回复", "分页读取帖子楼层与楼中楼回复"),
+        ConnectorPermission("me.info", "个人账号资料", "查看当前登录账号资料", requiresAuth = true),
+    )
+    override val commands = listOf(
+        ReadCommand("search", "search", "query", query = true, flags = listOf(pageFlag(), limitFlag(), sortFlag("relevance", "relevance", "time")), schema = PAGE),
+        ReadCommand("forum", "forum.read", "name|url", TiebaIdParser::forum, flags = listOf(pageFlag(), limitFlag(), sortFlag("reply", "reply", "time")), schema = PAGE),
+        ReadCommand("thread", "thread.read", "id|url", TiebaIdParser::thread,
+            flags = listOf(pageFlag(), limitFlag(), ReadFlag("only-author", "0", choices = setOf("0", "1"))), schema = PAGE),
+        ReadCommand("replies", "thread.read", "thread-id|url", TiebaIdParser::thread,
+            flags = listOf(ReadFlag("post", "", pattern = TiebaIdParser.numeric, required = true), pageFlag(), limitFlag()), schema = PAGE),
+        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0),
+    )
+    override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {
+        val cookie = context.readCookie()
+        val ua = context.defaultUserAgent
+        if (call.command.path == "me info") return api.me(cookie.orEmpty(), ua).let { readOutput(it, TiebaCliFormatters.item(it)) }
+        val page = when (call.command.path) {
+            "search" -> api.search(call.target, call.int("page"), call.int("limit"), call.flag("sort"), cookie, ua)
+            "forum" -> api.forum(call.target, call.int("page"), call.int("limit"), call.flag("sort"), cookie, ua)
+            "thread" -> api.thread(call.target, call.int("page"), call.int("limit"), call.flag("only-author") == "1", cookie, ua)
+            else -> api.replies(call.target, call.flag("post"), call.int("page"), call.int("limit"), cookie, ua)
+        }
+        return readOutput(page, TiebaCliFormatters.page(page))
+    }
+    private companion object {
+        const val ITEM = "{id,type,title,url,forum,author,authorId,text,images,replyCount,likeCount,floor,createdAt,isPinned,isTruncated}"
+        const val PAGE = "{title,targetId,items:[$ITEM],page,nextPage,hasMore,total}"
+    }
+}

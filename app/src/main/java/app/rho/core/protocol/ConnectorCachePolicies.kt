@@ -12,6 +12,9 @@ package app.rho.core.protocol
  */
 internal object ConnectorCachePolicies {
 
+    fun resolveReadOnly(args: List<String>, context: ConnectorExecutionContext, connector: ReadOnlyConnector): ConnectorCachePolicy? =
+        connector.cachePolicy(args, context)
+
     private const val MIN_MS: Long = 60_000L
 
     fun resolveBili(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? {

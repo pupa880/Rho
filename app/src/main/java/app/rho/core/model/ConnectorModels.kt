@@ -32,6 +32,21 @@ enum class ConnectorId(
         label = "微博",
         description = "查看微博热搜、搜索微博与用户、浏览热门与关注流、读取微博全文/评论/楼中楼及用户主页",
     ),
+    ZHIHU(
+        commandName = "zhihu",
+        label = "知乎",
+        description = "搜索知乎问题/回答/文章、查看问题详情与回答列表、读取回答全文及评论",
+    ),
+    TIEBA(
+        commandName = "tieba",
+        label = "贴吧",
+        description = "搜索帖子、浏览吧内帖子列表、分页读取帖子楼层与楼中楼回复",
+    ),
+    COOLAPK(
+        commandName = "coolapk",
+        label = "酷安",
+        description = "搜索酷安动态/用户/话题/应用、读取动态全文与评论、查看用户资料及应用详情",
+    ),
     MCP(
         commandName = "mcp",
         label = "MCP",

@@ -450,6 +450,9 @@ fun ConnectorDetailScreen(
                                 ConnectorId.DOUBAN -> "公开搜索、榜单、评分、短评与长评无需登录；登录后支持综合搜索与查看个人标记。"
                                 ConnectorId.HUPU -> "热榜、首页推荐、专区、搜索、帖子与评论无需登录；登录后可查看个人账号资料。"
                                 ConnectorId.WEIBO -> "微博热搜、单条微博正文与评论无需登录；登录后可搜索微博/用户、浏览热门流、查看用户主页与关注时间线。"
+                                ConnectorId.ZHIHU -> "登录后可搜索问题、回答与文章，查看问题回答列表、回答全文及评论。"
+                                ConnectorId.TIEBA -> "搜索、吧内帖子与楼层回复可免登录查询；登录后可访问账号资料及需要登录的内容。"
+                                ConnectorId.COOLAPK -> "可搜索与读取动态、评论、用户和应用资料；部分内容需要登录或完成网站验证。"
                                 ConnectorId.MCP -> "在 MCP 服务器管理页添加远程 HTTP MCP 地址与鉴权头。"
                             }
                             Text(
@@ -468,11 +471,18 @@ fun ConnectorDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (connectorId == ConnectorId.COOLAPK) {
+                            Text(
+                                "酷安可能频繁要求人机验证，登录后也可能出现。调用受限时会询问是否前往验证，也可从下方入口手动验证。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onLogin) {
                                 Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (config.isLoggedIn) "重新登录" else "登录${connectorId.label}")
+                                Text(if (connectorId == ConnectorId.COOLAPK) "账号与访问验证" else if (config.isLoggedIn) "重新登录" else "登录${connectorId.label}")
                             }
                             if (config.isLoggedIn) {
                                 OutlinedButton(onClick = onLogout) {

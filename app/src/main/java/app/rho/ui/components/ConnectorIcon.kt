@@ -24,6 +24,9 @@ fun ConnectorIcon(
         ConnectorId.DOUBAN -> R.drawable.ic_connector_douban
         ConnectorId.HUPU -> R.drawable.ic_connector_hupu
         ConnectorId.WEIBO -> R.drawable.ic_connector_weibo
+        ConnectorId.ZHIHU -> R.drawable.ic_connector_zhihu
+        ConnectorId.TIEBA -> R.drawable.ic_connector_tieba
+        ConnectorId.COOLAPK -> R.drawable.ic_connector_coolapk
         ConnectorId.MCP -> R.drawable.ic_connector_mcp
     }
     Image(
