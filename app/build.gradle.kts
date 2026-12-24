@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+val releaseKeystoreFile = keystoreProps.getProperty("storeFile")
+    ?.let { rootProject.file(it) }
+    ?.takeIf { it.isFile }
+val hasReleaseKeystore = releaseKeystoreFile != null &&
+    !keystoreProps.getProperty("storePassword").isNullOrEmpty()
 
 android {
     namespace = "app.rho"
@@ -20,17 +33,40 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Allows installing release builds directly via adb during personal testing;
-            // replace with a dedicated release keystore before store distribution.
-            signingConfig = signingConfigs.getByName("debug")
+            // Uses the dedicated release keystore when keystore.properties is present,
+            // otherwise falls back to debug signing so CI and keyless machines still build.
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            // Sign debug builds with the same release key (when available) so debug and
+            // release APKs can be swapped on device without signature conflicts.
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = false
         }
     }
 
