@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity android:name=".debug.MediaRegressionHarnessActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".debug.ConnectorSessionHarnessActivity" android:exported="true" />
         <activity android:name=".debug.CommunityConnectorHarnessActivity" android:exported="true" />
     </application>

@@ -5,8 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import android.view.MotionEvent
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -24,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,60 +50,6 @@ internal data class AcquiredWidgetWebView(
     val slotId: Int,
     val bindGeneration: Int,
 )
-
-/**
- * Custom WebView that cooperates with a parent Compose `LazyColumn` so dragging range sliders
- * or interactive canvases never gets hijacked by vertical list scrolling, while vertical drags
- * on passive areas still scroll the conversation naturally.
- */
-@SuppressLint("ViewConstructor")
-internal class WidgetTouchWebView(context: Context) : WebView(context) {
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private var downX = 0f
-    private var downY = 0f
-    private var jsTouchLocked = false
-    private var gestureLockDecided = false
-
-    fun setJsTouchLock(locked: Boolean) {
-        jsTouchLocked = locked
-        if (locked) {
-            parent?.requestDisallowInterceptTouchEvent(true)
-        }
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = ev.x
-                downY = ev.y
-                gestureLockDecided = false
-                if (jsTouchLocked) {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (jsTouchLocked) {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                } else if (!gestureLockDecided) {
-                    val dx = abs(ev.x - downX)
-                    val dy = abs(ev.y - downY)
-                    if (dx > touchSlop || dy > touchSlop) {
-                        gestureLockDecided = true
-                        if (dx > dy * 1.15f) {
-                            parent?.requestDisallowInterceptTouchEvent(true)
-                        }
-                    }
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                jsTouchLocked = false
-                gestureLockDecided = false
-                parent?.requestDisallowInterceptTouchEvent(false)
-            }
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-}
 
 internal interface WidgetWebViewCallbacks {
     fun onHeightCssPx(heightCssPx: Int)

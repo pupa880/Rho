@@ -97,6 +97,7 @@ data class ImageViewerItem(
     val subtitle: String? = null,
     /** The original remote URL when the viewer displays a cached local tool image. */
     val originalUrl: String? = null,
+    val referer: String? = null,
 )
 
 @Immutable
@@ -254,7 +255,7 @@ fun ImageViewerDialog(
                         enter = fadeIn(tween(120)),
                         exit = fadeOut(tween(100)),
                     ) {
-                        ViewerSaveButton(saveAction, currentItem.uri)
+                        ViewerSaveButton(saveAction, currentItem)
                     }
                     if (isZoomed) {
                         Surface(
@@ -345,9 +346,10 @@ private fun ZoomableImagePage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val item = pageState.item
-    val request = remember(context, item.uri) {
+    val request = remember(context, item.uri, item.referer) {
         ImageRequest.Builder(context)
             .data(toCoilImageModel(item.uri))
+            .imageReferer(item.uri, item.referer)
             .size(MAX_FULL_IMAGE_EDGE_PX)
             .build()
     }

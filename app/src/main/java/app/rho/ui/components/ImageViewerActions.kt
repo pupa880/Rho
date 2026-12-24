@@ -113,19 +113,19 @@ internal fun ViewerCopyToast(signal: Int, modifier: Modifier = Modifier) {
     }
 }
 
-internal class ViewerSaveAction(val saving: Boolean, val save: (String) -> Unit)
+internal class ViewerSaveAction(val saving: Boolean, val save: (ImageViewerItem) -> Unit)
 
 /** Keep the selected source across page changes and permission prompts, even if the toolbar hides. */
 @Composable
 internal fun rememberViewerSaveAction(): ViewerSaveAction {
     val context = LocalContext.current.applicationContext
     val scope = LocalLifecycleOwner.current.lifecycleScope
-    var pending by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<ImageViewerItem?>(null) }
 
-    fun save(source: String) {
+    fun save(source: ImageViewerItem) {
         scope.launch {
             val message = try {
-                saveViewerImage(context, toCoilImageModel(source))
+                saveViewerImage(context, toCoilImageModel(source.uri), source.referer)
                 "图片已保存到 $VIEWER_ALBUM"
             } catch (e: CancellationException) {
                 throw e
@@ -162,7 +162,7 @@ internal fun rememberViewerSaveAction(): ViewerSaveAction {
 }
 
 @Composable
-internal fun ViewerSaveButton(action: ViewerSaveAction, source: String) {
+internal fun ViewerSaveButton(action: ViewerSaveAction, source: ImageViewerItem) {
     IconButton(onClick = { action.save(source) }, enabled = !action.saving) {
         Crossfade(action.saving, animationSpec = tween(120), label = "saveImage") { saving ->
             if (saving) {

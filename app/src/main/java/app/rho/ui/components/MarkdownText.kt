@@ -1,5 +1,6 @@
 package app.rho.ui.components
 
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -28,6 +29,8 @@ import app.rho.ui.components.markdown.SafeMarkdownImageTransformer
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.markdown.TableColumnAlign as MarkdownTableColumnAlign
 import app.rho.ui.components.markdown.extractMarkdownImageTarget
+import app.rho.ui.components.markdown.inlineKey
+import app.rho.ui.components.markdown.markdownReferenceLinks
 import app.rho.ui.components.markdown.parseTableSeparator as parseTableSeparatorImpl
 import app.rho.ui.components.markdown.preprocessLatexForMarkdown
 import app.rho.ui.components.markdown.renderLatexToUnicode as renderLatexToUnicodeImpl
@@ -56,14 +59,13 @@ import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
+import com.mikepenz.markdown.utils.MARKDOWN_TAG_IMAGE_URL
 import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
-import org.intellij.markdown.ast.findChildOfType
-import org.intellij.markdown.ast.getTextInNode
 
 private const val SYNC_PARSE_CHAR_THRESHOLD = 4000
 
@@ -128,7 +130,13 @@ private fun findNextVisibleChar(content: String, offset: Int): Char? {
 
 internal fun createRhoMarkdownAnnotator(codeSpanStyle: SpanStyle) = markdownAnnotator(
     annotate = { content, child ->
-        if (child.type != MarkdownElementTypes.CODE_SPAN) {
+        if (child.type == MarkdownElementTypes.IMAGE) {
+            extractMarkdownImageTarget(content, child)?.let { target ->
+                val key = target.inlineKey()
+                appendInlineContent("${MARKDOWN_TAG_IMAGE_URL}_$key", key)
+            }
+            true
+        } else if (child.type != MarkdownElementTypes.CODE_SPAN) {
             false
         } else {
             val codeText = extractCodeSpanText(content, child)
@@ -373,6 +381,7 @@ fun ProvideRhoMarkdownEnvironment(
                         MarkdownImageCard(
                             url = target.url,
                             alt = target.alt,
+                            referer = target.referer,
                             isStreaming = isStreaming,
                         )
                     }
@@ -481,8 +490,8 @@ fun MarkdownProseChunk(
 
 private fun parseMarkdownToCachedAst(content: String): CachedMarkdownAst {
     val tree = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(content as CharSequence)
-    val refHandler = ReferenceLinkHandlerImpl()
-    val hasRefLinks = collectReferenceLinks(tree, content, refHandler)
+    val refHandler = markdownReferenceLinks(content, tree)
+    val hasRefLinks = refHandler.hasReferences
     return CachedMarkdownAst(
         state = State.Success(
             node = tree,
@@ -495,29 +504,6 @@ private fun parseMarkdownToCachedAst(content: String): CachedMarkdownAst {
 }
 
 internal fun parseMarkdownToState(content: String): State.Success = parseMarkdownToCachedAst(content).state
-
-private fun collectReferenceLinks(
-    node: ASTNode,
-    content: String,
-    target: ReferenceLinkHandlerImpl,
-): Boolean {
-    if (node.type == MarkdownElementTypes.LINK_DEFINITION) {
-        val label = node.findChildOfType(MarkdownElementTypes.LINK_LABEL)?.getTextInNode(content)?.toString()
-        val dest = node.findChildOfType(MarkdownElementTypes.LINK_DESTINATION)?.getTextInNode(content)?.toString()
-        if (!label.isNullOrEmpty() && !dest.isNullOrEmpty()) {
-            target.store(label, dest)
-            return true
-        }
-        return false
-    }
-    var found = false
-    for (child in node.children) {
-        if (collectReferenceLinks(child, content, target)) {
-            found = true
-        }
-    }
-    return found
-}
 
 /**
  * Markdown + LaTeX renderer powered by mikepenz/multiplatform-markdown-renderer (M3)

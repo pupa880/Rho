@@ -189,6 +189,7 @@ class WidgetProtocolAndTemplateTest {
         val prompt = buildRhoInfoSystemPromptSection()
         assertTrue(prompt.contains("Rho"))
         assertTrue(prompt.contains("![alt](url)"))
+        assertTrue(prompt.contains("![alt](url \"referer: https://source.example/\")"))
         assertTrue(prompt.contains("```svg"))
         assertTrue(prompt.contains("animated SVGs"))
         assertTrue(prompt.contains("data:image/"))

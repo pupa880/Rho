@@ -11,6 +11,8 @@ import app.rho.core.protocol.ImageReader
 import coil3.SingletonImageLoader
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
+import coil3.request.ImageRequest
+import app.rho.ui.components.imageReferer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -50,9 +52,10 @@ internal fun savedImageFormat(header: ByteArray, mimeType: String?): SavedImageF
 }
 
 /** Use Coil's fetcher and disk cache, before the viewer downsamples or decodes the image. */
-internal suspend fun saveViewerImage(context: Context, model: Any) = withContext(Dispatchers.IO) {
+internal suspend fun saveViewerImage(context: Context, model: Any, referer: String? = null) = withContext(Dispatchers.IO) {
     val loader = SingletonImageLoader.get(context)
-    val options = Options(context)
+    val request = ImageRequest.Builder(context).data(model).imageReferer(model.toString(), referer).build()
+    val options = Options(context, diskCacheKey = request.diskCacheKey, extras = request.extras)
     val mapped = loader.components.map(model, options)
     val fetcher = loader.components.newFetcher(mapped, options, loader)?.first
     val result = fetcher?.fetch() as? SourceFetchResult ?: error("Original image unavailable")
