@@ -39,7 +39,7 @@ class ChatItemSpacingTest {
     }
 
     @Test
-    fun headingSpacing_isLooserAboveThanBelow() {
+    fun headingSpacing_followsPrimerScaleWithoutCrushingBodyBelow() {
         val para = prose("正文段落")
         val h2 = prose("## 二级标题")
         val h3 = prose("### 三级标题")
@@ -49,15 +49,19 @@ class ChatItemSpacingTest {
         val aboveH2 = computeChatItemTopSpacing(para, h2)
         val belowH2ToPara = computeChatItemTopSpacing(h2, para)
         val belowH2ToList = computeChatItemTopSpacing(h2, list)
+        val h2ToH3 = computeChatItemTopSpacing(h2, h3)
         val aboveH3 = computeChatItemTopSpacing(code, h3)
         val belowH3ToCode = computeChatItemTopSpacing(h3, code)
 
-        assertEquals(18.dp, aboveH2)
-        assertEquals(6.dp, belowH2ToPara)
-        // Compensates for 4dp listItemTop so effective visual gap is 6dp.
-        assertEquals(2.dp, belowH2ToList)
-        assertEquals(14.dp, aboveH3)
-        assertEquals(8.dp, belowH3ToCode)
+        // Primer 1.5:1 heading rhythm: 15dp above all headings, 10dp below (equal to paragraph gap).
+        assertEquals(15.dp, aboveH2)
+        assertEquals(10.dp, belowH2ToPara)
+        // Compensates for 4dp listItemTop so effective visual gap matches block gap (10dp).
+        assertEquals(6.dp, belowH2ToList)
+        // Consecutive headings stay compact at 1x block spacing instead of stacking 15dp.
+        assertEquals(10.dp, h2ToH3)
+        assertEquals(15.dp, aboveH3)
+        assertEquals(12.dp, belowH3ToCode)
         assertTrue(aboveH2 > belowH2ToPara)
         assertTrue(aboveH3 > belowH3ToCode)
     }
@@ -69,10 +73,10 @@ class ChatItemSpacingTest {
         val h3 = prose("### 小节")
         val list = prose("- A")
 
-        assertEquals(14.dp, computeChatItemTopSpacing(quote, divider))
-        assertEquals(14.dp, computeChatItemTopSpacing(divider, h3))
-        // Effective visual gap = 10dp + 4dp listItemTop = 14dp.
-        assertEquals(10.dp, computeChatItemTopSpacing(divider, list))
+        assertEquals(15.dp, computeChatItemTopSpacing(quote, divider))
+        assertEquals(15.dp, computeChatItemTopSpacing(divider, h3))
+        // Effective visual gap = 11dp + 4dp listItemTop = 15dp.
+        assertEquals(11.dp, computeChatItemTopSpacing(divider, list))
     }
 
     @Test
@@ -109,7 +113,8 @@ class ChatItemSpacingTest {
         assertEquals(12.dp, computeChatItemTopSpacing(para, code))
         assertEquals(12.dp, computeChatItemTopSpacing(code, para))
         assertEquals(12.dp, computeChatItemTopSpacing(widget1, widget2))
-        assertEquals(10.dp, computeChatItemTopSpacing(para, footer))
+        assertEquals(2.dp, computeChatItemTopSpacing(para, footer))
+        assertEquals(6.dp, computeChatItemTopSpacing(code, footer))
     }
 
     private fun prose(markdown: String): ChatListItem.AssistantProse {

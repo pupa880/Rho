@@ -63,6 +63,9 @@ internal fun splitMarkdownIntoRenderChunks(
         val text = proseBuf.joinToString("\n").trim('\n')
         proseBuf.clear()
         if (text.isBlank()) return
+        // Pure reference-link-definition chunks render no visible blocks; their definitions
+        // are already collected in `refLinkDefs` and appended to visible chunks.
+        if (text.lines().all { it.isBlank() || REF_LINK_DEF_RE.matches(it) }) return
         val withRefs = if (refLinkDefs.isEmpty() || text.contains(refLinkDefs)) {
             text
         } else {

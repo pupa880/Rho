@@ -200,6 +200,25 @@ class MarkdownCjkAndChunkTest {
     }
 
     @Test
+    fun chunkSplitterOmitsStandaloneReferenceLinkDefinitionChunks() {
+        val md = """
+            第一段包含 [链接][ref]。
+
+            末尾段落。
+
+            [ref]: https://example.com
+        """.trimIndent()
+
+        val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
+        assertEquals(2, chunks.size)
+        val first = chunks[0] as MarkdownRenderChunk.Prose
+        val second = chunks[1] as MarkdownRenderChunk.Prose
+        assertTrue(first.markdown.contains("[ref]: https://example.com"))
+        assertTrue(second.markdown.contains("末尾段落。"))
+        assertTrue(second.markdown.contains("[ref]: https://example.com"))
+    }
+
+    @Test
     fun inlineCodeAnnotatorPreservesVerbatimSpanTextAndCleanOuterGaps() {
         val codeBg = Color(0xFFCCCCCC)
         val codeStyle = SpanStyle(background = codeBg)

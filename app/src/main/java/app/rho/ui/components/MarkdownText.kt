@@ -1,7 +1,12 @@
 package app.rho.ui.components
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -12,9 +17,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.ui.components.markdown.CodeBlockCard
@@ -45,10 +53,13 @@ import com.mikepenz.markdown.compose.LocalMarkdownExtendedSpans
 import com.mikepenz.markdown.compose.LocalMarkdownPadding
 import com.mikepenz.markdown.compose.LocalMarkdownTypography
 import com.mikepenz.markdown.compose.LocalReferenceLinkHandler
-import com.mikepenz.markdown.compose.MarkdownSuccess
+import com.mikepenz.markdown.compose.MarkdownElement
+import com.mikepenz.markdown.compose.components.MarkdownComponentModel
+import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
+import com.mikepenz.markdown.compose.elements.MarkdownHeader
 import com.mikepenz.markdown.compose.extendedspans.ExtendedSpans
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
@@ -163,6 +174,16 @@ private val NO_OP_MARKDOWN_ANIMATIONS = DefaultMarkdownAnimation { this }
 private val EMPTY_REFERENCE_LINK_HANDLER = ReferenceLinkHandlerImpl()
 private val LocalMarkdownChunkStreaming = compositionLocalOf { false }
 
+/**
+ * Preserves full `lineHeight` on first and last lines so separate adjacent Markdown text blocks
+ * (such as tight list items, nested sublists, or multi-paragraph list items) never collapse to
+ * a tighter vertical pitch than wrapped lines inside a single block.
+ */
+private val MARKDOWN_LINE_HEIGHT_STYLE = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
 private class LastSuccessHolder(var value: CachedMarkdownAst? = null)
 
 /**
@@ -204,21 +225,67 @@ fun ProvideRhoMarkdownEnvironment(
     )
     val rememberedColors = remember(colorScheme) { rawColors }
 
+    // GitHub Primer (`github-markdown-css`) typography scale mapped to Rho's 15.sp mobile base:
+    // - Body & lists: 15.sp / 24.sp (1.6x CJK-friendly line-height) with Trim.None
+    // - Headings: monotonic SemiBold/Bold ladder (21 / 18 / 17 / 15 / 14 / 13.5 sp),
+    //   with H1 & H2 carrying Primer's subtle bottom rule.
+    val bodyStyle = appTypography.bodyLarge.copy(
+        fontSize = 15.sp,
+        lineHeight = 24.sp,
+        lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+        color = textColor,
+    )
     val rawTypography = markdownTypography(
-        h1 = appTypography.titleLarge.copy(fontWeight = FontWeight.Bold, color = textColor),
-        h2 = appTypography.titleMedium.copy(fontWeight = FontWeight.Bold, color = textColor),
-        h3 = appTypography.titleSmall.copy(fontWeight = FontWeight.SemiBold, color = textColor),
-        h4 = appTypography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, color = textColor),
-        h5 = appTypography.bodyLarge.copy(fontWeight = FontWeight.Medium, color = textColor),
-        h6 = appTypography.bodyMedium.copy(fontWeight = FontWeight.Medium, color = textColor),
-        text = appTypography.bodyLarge.copy(lineHeight = 25.sp, color = textColor),
-        paragraph = appTypography.bodyLarge.copy(lineHeight = 25.sp, color = textColor),
-        ordered = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
-        bullet = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
-        list = appTypography.bodyLarge.copy(lineHeight = 24.sp, color = textColor),
+        h1 = appTypography.titleLarge.copy(
+            fontSize = 21.sp,
+            lineHeight = 28.sp,
+            lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+        ),
+        h2 = appTypography.titleMedium.copy(
+            fontSize = 18.sp,
+            lineHeight = 25.sp,
+            lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+        ),
+        h3 = appTypography.titleMedium.copy(
+            fontSize = 16.5.sp,
+            lineHeight = 23.sp,
+            lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+        ),
+        h4 = appTypography.bodyLarge.copy(
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
+            lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+        ),
+        h5 = appTypography.bodyMedium.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+        ),
+        h6 = appTypography.bodyMedium.copy(
+            fontSize = 13.5.sp,
+            lineHeight = 19.sp,
+            lineHeightStyle = MARKDOWN_LINE_HEIGHT_STYLE,
+            fontWeight = FontWeight.SemiBold,
+            color = mutedColor,
+        ),
+        text = bodyStyle,
+        paragraph = bodyStyle,
+        ordered = bodyStyle,
+        bullet = bodyStyle,
+        list = bodyStyle,
         // mikepenz 0.46.0 turns every blockquote EOL token into Spacer(quote.lineHeight);
-        // a blank `>` line emits two EOLs, so 5.sp gives a balanced ~18dp paragraph gap
-        // while keeping inner paragraph text at `paragraph.lineHeight` (25.sp).
+        // a blank `>` line emits two EOLs, so 5.sp yields 10.sp (~10.dp), matching Primer's
+        // unified 1x block rhythm inside blockquotes.
         quote = appTypography.bodyLarge.copy(
             lineHeight = 5.sp,
             color = mutedColor,
@@ -244,11 +311,12 @@ fun ProvideRhoMarkdownEnvironment(
     )
     val rememberedTypography = remember(appTypography, textColor, mutedColor, primaryColor) { rawTypography }
 
-    // Keeping list = 0.dp and listItemBottom = 0.dp prevents nested sublists from stacking
-    // multiple bottom paddings when returning to an outer list level, keeping every list item
-    // gap uniform at listItemTop (4.dp).
+    // GitHub Primer spacing mapped to mobile:
+    // - listItemTop = 4.dp (`li + li { margin-top: 0.25em }`), list = 0.dp / listItemBottom = 0.dp
+    //   so nested sublists never stack extra bottom padding.
+    // - block = 10.dp (1x block unit, matching ChatItemSpacing's unified Primer block gap).
     val rawPadding = markdownPadding(
-        block = 6.dp,
+        block = 10.dp,
         list = 0.dp,
         listItemTop = 4.dp,
         listItemBottom = 0.dp,
@@ -276,6 +344,22 @@ fun ProvideRhoMarkdownEnvironment(
         onOpenCodeViewer,
     ) {
         markdownComponents(
+            heading1 = { model ->
+                PrimerUnderlinedHeading(
+                    model = model,
+                    style = model.typography.h1,
+                    dividerColor = quoteBarColor,
+                    dividerSpacing = 4.dp,
+                )
+            },
+            heading2 = { model ->
+                PrimerUnderlinedHeading(
+                    model = model,
+                    style = model.typography.h2,
+                    dividerColor = quoteBarColor,
+                    dividerSpacing = 3.dp,
+                )
+            },
             codeFence = { model ->
                 val isClosed = model.node.children.any { it.type == MarkdownTokenTypes.CODE_FENCE_END }
                 val isCodeStreaming = LocalMarkdownChunkStreaming.current && !isClosed
@@ -478,14 +562,14 @@ fun MarkdownProseChunk(
     val renderSuccess: @Composable () -> Unit = {
         if (ast.hasRefLinks) {
             CompositionLocalProvider(LocalReferenceLinkHandler provides ast.state.referenceLinkHandler) {
-                MarkdownSuccess(
+                RhoMarkdownColumn(
                     state = ast.state,
                     components = components,
                     modifier = modifier,
                 )
             }
         } else {
-            MarkdownSuccess(
+            RhoMarkdownColumn(
                 state = ast.state,
                 components = components,
                 modifier = modifier,
@@ -496,6 +580,81 @@ fun MarkdownProseChunk(
         CompositionLocalProvider(LocalMarkdownChunkStreaming provides true, content = renderSuccess)
     } else {
         renderSuccess()
+    }
+}
+
+@Composable
+private fun PrimerUnderlinedHeading(
+    model: MarkdownComponentModel,
+    style: TextStyle,
+    dividerColor: Color,
+    dividerSpacing: Dp,
+) {
+    val contentType = when (model.node.type) {
+        MarkdownElementTypes.SETEXT_1, MarkdownElementTypes.SETEXT_2 -> MarkdownTokenTypes.SETEXT_CONTENT
+        else -> MarkdownTokenTypes.ATX_CONTENT
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        MarkdownHeader(
+            content = model.content,
+            node = model.node,
+            style = style,
+            contentChildType = contentType,
+        )
+        Spacer(modifier = Modifier.height(dividerSpacing))
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = dividerColor.copy(alpha = 0.55f),
+        )
+    }
+}
+
+/**
+ * Renders top-level AST children without mikepenz `MarkdownSuccess`'s unconditional leading
+ * `Spacer(padding.block)` on the first block or phantom spacers for non-visual `EOL` /
+ * `LINK_DEFINITION` nodes (which otherwise create asymmetric card gaps and extra whitespace
+ * whenever reference-link definitions are appended to split prose chunks).
+ */
+@Composable
+private fun RhoMarkdownColumn(
+    state: State.Success,
+    components: MarkdownComponents,
+    modifier: Modifier = Modifier,
+) {
+    val padding = LocalMarkdownPadding.current
+    Column(modifier = modifier) {
+        var hasRenderedVisibleBlock = false
+        for (child in state.node.children) {
+            val type = child.type
+            if (type == MarkdownTokenTypes.EOL ||
+                type == MarkdownTokenTypes.WHITE_SPACE ||
+                type == MarkdownElementTypes.LINK_DEFINITION
+            ) {
+                continue
+            }
+            val isList = type == MarkdownElementTypes.UNORDERED_LIST ||
+                type == MarkdownElementTypes.ORDERED_LIST
+            if (hasRenderedVisibleBlock && isList) {
+                val compensated = (padding.block - padding.listItemTop).coerceAtLeast(0.dp)
+                if (compensated > 0.dp) {
+                    Spacer(modifier = Modifier.height(compensated))
+                }
+                MarkdownElement(
+                    node = child,
+                    components = components,
+                    content = state.content,
+                    includeSpacer = false,
+                )
+            } else {
+                MarkdownElement(
+                    node = child,
+                    components = components,
+                    content = state.content,
+                    includeSpacer = hasRenderedVisibleBlock,
+                )
+            }
+            hasRenderedVisibleBlock = true
+        }
     }
 }
 

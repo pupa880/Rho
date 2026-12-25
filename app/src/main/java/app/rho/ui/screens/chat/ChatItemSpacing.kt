@@ -28,16 +28,22 @@ private val PROSE_TABLE_SEP_RE = Regex("""^\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)
 private val PROSE_IMAGE_LINE_RE = Regex("""^!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])$""")
 private val PROSE_REF_DEF_RE = Regex("""^\s{0,3}\[[^\]\r\n]+\]:\s+\S+.*$""")
 
+// GitHub Primer (`github-markdown-css`) vertical spacing rhythm mapped to 15.sp mobile base:
+// - `li + li` = 4.dp (0.25x, handled by MarkdownPadding.listItemTop and compensated here)
+// - Standard blocks (`p`, `ul`, `ol`, `blockquote`, heading-below) = 10.dp (1x, Primer 16px)
+// - Visual figures/cards (`code`, `latex`, `svg`, `widget`, `table`, `image`) = 12.dp (symmetric)
+// - All headings `h1–h6` top & horizontal rules `hr` = 15.dp (1.5x, Primer 24px)
 private val LIST_BUILT_IN_TOP_PADDING = 4.dp
-private val HEADING_MAJOR_TOP_SPACING = 18.dp
-private val HEADING_MINOR_TOP_SPACING = 14.dp
-private val DIVIDER_VERTICAL_SPACING = 14.dp
+private val BLOCK_VERTICAL_SPACING = 10.dp
 private val CARD_VERTICAL_SPACING = 12.dp
-private val PARAGRAPH_VERTICAL_SPACING = 10.dp
+private val HEADING_TOP_SPACING = 15.dp
+private val DIVIDER_VERTICAL_SPACING = 15.dp
 private val HEADER_CHILD_SPACING = 8.dp
-private val HEADING_TO_BODY_SPACING = 6.dp
-private val HEADING_TO_CARD_SPACING = 8.dp
-private val FOOTER_TOP_SPACING = 10.dp
+// AssistantFooterRow already carries ~7dp transparent touch-target padding above its 16dp icons
+// and labelSmall text, and prose chunks carry ~4.5dp bottom lineHeight headroom under Trim.None.
+private val FOOTER_AFTER_PROSE_SPACING = 2.dp
+private val FOOTER_AFTER_CARD_SPACING = 6.dp
+private val FOOTER_STATUS_TOP_SPACING = 8.dp
 
 internal fun classifyProseEdges(markdown: String): Pair<ProseBlockKind, ProseBlockKind> {
     val lines = markdown.replace("\r\n", "\n").split('\n')
@@ -110,12 +116,18 @@ internal fun computeChatItemTopSpacing(
         return compensateForList(desired, currentIsList)
     }
 
-    if (current is ChatListItem.AssistantFooter ||
-        current is ChatListItem.AssistantError ||
+    if (current is ChatListItem.AssistantFooter) {
+        return if (prev is ChatListItem.AssistantProse && !prev.isTrailingVisualCard()) {
+            FOOTER_AFTER_PROSE_SPACING
+        } else {
+            FOOTER_AFTER_CARD_SPACING
+        }
+    }
+    if (current is ChatListItem.AssistantError ||
         current is ChatListItem.AssistantResumeHint ||
         current is ChatListItem.AssistantStatus
     ) {
-        return FOOTER_TOP_SPACING
+        return FOOTER_STATUS_TOP_SPACING
     }
 
     if (currentLeading == ProseBlockKind.DIVIDER) {
@@ -125,17 +137,17 @@ internal fun computeChatItemTopSpacing(
         return compensateForList(DIVIDER_VERTICAL_SPACING, currentIsList)
     }
 
-    if (currentLeading == ProseBlockKind.HEADING_MAJOR) {
-        return HEADING_MAJOR_TOP_SPACING
-    }
-    if (currentLeading == ProseBlockKind.HEADING_MINOR) {
-        return HEADING_MINOR_TOP_SPACING
-    }
-
     val prevEndedWithHeading = prevTrailing == ProseBlockKind.HEADING_MAJOR ||
         prevTrailing == ProseBlockKind.HEADING_MINOR
+    val currentIsHeading = currentLeading == ProseBlockKind.HEADING_MAJOR ||
+        currentLeading == ProseBlockKind.HEADING_MINOR
+
+    if (currentIsHeading) {
+        return if (prevEndedWithHeading) BLOCK_VERTICAL_SPACING else HEADING_TOP_SPACING
+    }
+
     if (prevEndedWithHeading) {
-        val desired = if (current.isLeadingVisualCard()) HEADING_TO_CARD_SPACING else HEADING_TO_BODY_SPACING
+        val desired = if (current.isLeadingVisualCard()) CARD_VERTICAL_SPACING else BLOCK_VERTICAL_SPACING
         return compensateForList(desired, currentIsList)
     }
 
@@ -143,7 +155,7 @@ internal fun computeChatItemTopSpacing(
         return compensateForList(CARD_VERTICAL_SPACING, currentIsList)
     }
 
-    return compensateForList(PARAGRAPH_VERTICAL_SPACING, currentIsList)
+    return compensateForList(BLOCK_VERTICAL_SPACING, currentIsList)
 }
 
 private fun compensateForList(desired: Dp, currentIsList: Boolean): Dp =
