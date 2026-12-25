@@ -70,6 +70,7 @@ internal sealed interface ChatListItem {
     val isMessageStart: Boolean
     val contentType: String
 
+    @Immutable
     data class UserMessage(
         override val key: String,
         override val messageId: String,
@@ -80,6 +81,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "user"
     }
 
+    @Immutable
     data class AssistantHeader(
         override val key: String,
         override val messageId: String,
@@ -90,6 +92,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_header"
     }
 
+    @Immutable
     data class AssistantActivity(
         override val key: String,
         override val messageId: String,
@@ -100,6 +103,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_activity"
     }
 
+    @Immutable
     data class AssistantProse(
         override val key: String,
         override val messageId: String,
@@ -110,6 +114,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_prose"
     }
 
+    @Immutable
     data class AssistantLatex(
         override val key: String,
         override val messageId: String,
@@ -121,6 +126,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_latex"
     }
 
+    @Immutable
     data class AssistantSvg(
         override val key: String,
         override val messageId: String,
@@ -131,6 +137,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_svg"
     }
 
+    @Immutable
     data class AssistantWidget(
         override val key: String,
         override val messageId: String,
@@ -143,6 +150,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_widget"
     }
 
+    @Immutable
     data class AssistantCode(
         override val key: String,
         override val messageId: String,
@@ -154,6 +162,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_code"
     }
 
+    @Immutable
     data class AssistantStatus(
         override val key: String,
         override val messageId: String,
@@ -163,6 +172,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_status"
     }
 
+    @Immutable
     data class AssistantError(
         override val key: String,
         override val messageId: String,
@@ -173,6 +183,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_error"
     }
 
+    @Immutable
     data class AssistantResumeHint(
         override val key: String,
         override val messageId: String,
@@ -181,6 +192,7 @@ internal sealed interface ChatListItem {
         override val contentType: String = "asst_resume"
     }
 
+    @Immutable
     data class AssistantFooter(
         override val key: String,
         override val messageId: String,
@@ -241,6 +253,7 @@ internal suspend fun buildChatListItems(
 
                 val segments = groupContentBlocks(msg.blocks, isMsgStreaming, msg.activityGroupDurations)
                 val lastActivityIndex = segments.indexOfLast { it is MessageSegment.ActivityGroup }
+                val lastTextIndex = segments.indexOfLast { it is MessageSegment.Text }
 
                 segments.forEachIndexed { segIndex, segment ->
                     when (segment) {
@@ -256,19 +269,21 @@ internal suspend fun buildChatListItems(
                         }
 
                         is MessageSegment.Text -> {
+                            val isTrailingTextSegment = isMsgStreaming && segIndex == lastTextIndex
                             val chunks = splitMarkdownIntoRenderChunks(
                                 raw = segment.block.text,
-                                useCache = !isMsgStreaming,
+                                useCache = !isTrailingTextSegment,
                             )
                             chunks.forEachIndexed { chunkIdx, chunk ->
                                 val baseKey = "a:${msg.id}:t:${segment.block.id}:$chunkIdx"
+                                val isTrailingChunk = isTrailingTextSegment && chunkIdx == chunks.lastIndex
                                 when (chunk) {
                                     is MarkdownRenderChunk.Prose -> result.add(
                                         ChatListItem.AssistantProse(
                                             key = "$baseKey:p",
                                             messageId = msg.id,
                                             markdown = chunk.markdown,
-                                            isStreaming = isMsgStreaming,
+                                            isStreaming = isTrailingChunk,
                                         )
                                     )
 

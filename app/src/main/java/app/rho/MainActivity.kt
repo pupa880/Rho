@@ -306,14 +306,13 @@ private fun ChatRootHost(
     val settings by viewModel.settings.collectAsState()
     val providers by viewModel.providers.collectAsState()
     val webProviders by viewModel.webProviders.collectAsState()
-    val conversations by viewModel.conversations.collectAsState()
+    val drawerConversations by viewModel.drawerConversations.collectAsState()
     val activeConversation by viewModel.activeConversation.collectAsState()
     val draftReasoningEffort by viewModel.draftReasoningEffort.collectAsState()
     val draftEnabledTools by viewModel.draftEnabledTools.collectAsState()
     val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
     val connectorConfigs by viewModel.connectorConfigs.collectAsState()
     val streamingMessageId by viewModel.streamingMessageId.collectAsState()
-    val streamingMessageIds by viewModel.streamingMessageIds.collectAsState()
     val activeQueuedMessages by viewModel.activeQueuedMessages.collectAsState()
     val activeComposerRestore by viewModel.activeComposerRestore.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
@@ -376,7 +375,13 @@ private fun ChatRootHost(
             onResolveAttachment = viewModel::importAttachment,
         )
     }
-    val selectedPair = remember(providers, activeConversation, settings) {
+    val selectedPair = remember(
+        providers,
+        activeConversation?.selectedProviderId,
+        activeConversation?.selectedModelId,
+        settings.lastProviderId,
+        settings.lastModelId,
+    ) {
         viewModel.selectedProviderAndModel()
     }
     val registryReady by viewModel.modelCacheReady.collectAsState()
@@ -384,7 +389,7 @@ private fun ChatRootHost(
         registryReady = registryReady,
         registryUpdatedAt = settings.registryUpdatedAt,
         providers = providers,
-        conversations = conversations,
+        drawerConversations = drawerConversations,
         activeConversation = activeConversation,
         draftReasoningEffort = draftReasoningEffort,
         draftEnabledTools = draftEnabledTools,
@@ -394,7 +399,6 @@ private fun ChatRootHost(
         activeWebProviderId = settings.activeWebProviderId,
         selectedPair = selectedPair,
         streamingMessageId = streamingMessageId,
-        streamingConversationIds = streamingMessageIds.keys,
         queuedMessages = activeQueuedMessages,
         pendingComposerRestore = activeComposerRestore,
         statusBanner = statusBanner,

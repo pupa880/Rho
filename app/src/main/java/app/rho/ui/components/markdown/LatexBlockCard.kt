@@ -314,6 +314,11 @@ internal fun LatexBlockCard(
                 }
             }
 
+            val lastRenderedHolder = remember(code) { arrayOfNulls<CachedLatexImage>(1) }
+            val lastFailureHolder = remember(code) { arrayOfNulls<LatexRenderState.Failed>(1) }
+            if (renderedImage != null) lastRenderedHolder[0] = renderedImage
+            (renderResult as? LatexRenderState.Failed)?.let { lastFailureHolder[0] = it }
+
             AnimatedContent(
                 targetState = modeState,
                 transitionSpec = { previewFadeThroughContentTransform() },
@@ -321,7 +326,7 @@ internal fun LatexBlockCard(
             ) { state ->
                 when (state) {
                     "preview" -> {
-                        val img = renderedImage ?: return@AnimatedContent
+                        val img = renderedImage ?: lastRenderedHolder[0] ?: return@AnimatedContent
                         val bmpWidthDp = with(density) { img.widthPx.toDp() }
                         val bmpHeightDp = with(density) { img.heightPx.toDp() }
                         Box(
@@ -353,7 +358,9 @@ internal fun LatexBlockCard(
                     }
 
                     "fallback" -> {
-                        val failure = renderResult as? LatexRenderState.Failed ?: return@AnimatedContent
+                        val failure = (renderResult as? LatexRenderState.Failed)
+                            ?: lastFailureHolder[0]
+                            ?: return@AnimatedContent
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),

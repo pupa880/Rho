@@ -136,7 +136,11 @@ internal fun formatCharCount(count: Int): String = when {
  * continuous across expand/collapse or opening detail sheets without churning ViewModel state.
  */
 internal object LiveDurationClock {
-    private val startElapsedByKey = HashMap<String, Long>()
+    private const val MAX_ENTRIES = 128
+    private val startElapsedByKey = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > MAX_ENTRIES
+    }
 
     fun anchorElapsedMs(key: String, reportedDurationMs: Long): Long {
         val now = SystemClock.elapsedRealtime()
@@ -148,9 +152,6 @@ internal object LiveDurationClock {
                 return candidate
             }
             return existing
-        }
-        if (startElapsedByKey.size > 64) {
-            startElapsedByKey.clear()
         }
         startElapsedByKey[key] = candidate
         return candidate
@@ -168,23 +169,36 @@ internal fun rememberLiveDurationMs(
     isRunning: Boolean,
 ): Long {
     if (!isRunning) {
-        LiveDurationClock.clear(key)
+        LaunchedEffect(key) { LiveDurationClock.clear(key) }
         return reportedDurationMs
     }
     var displayMs by remember(key) {
         val anchor = LiveDurationClock.anchorElapsedMs(key, reportedDurationMs)
-        mutableLongStateOf((SystemClock.elapsedRealtime() - anchor).coerceAtLeast(reportedDurationMs))
+        mutableLongStateOf(quantizeDisplayedDurationMs((SystemClock.elapsedRealtime() - anchor).coerceAtLeast(reportedDurationMs)))
     }
     LaunchedEffect(key, isRunning) {
         val anchor = LiveDurationClock.anchorElapsedMs(key, reportedDurationMs)
         while (true) {
-            val elapsed = (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(reportedDurationMs)
-            if (elapsed != displayMs) displayMs = elapsed
-            delay(100L)
+            val rawElapsed = (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(reportedDurationMs)
+            val quantized = quantizeDisplayedDurationMs(rawElapsed)
+            if (quantized != displayMs) displayMs = quantized
+            val delayMs = if (rawElapsed < 10_000L) {
+                100L - (rawElapsed % 100L)
+            } else {
+                1000L - (rawElapsed % 1000L)
+            }.coerceAtLeast(50L)
+            delay(delayMs)
         }
     }
     return maxOf(displayMs, reportedDurationMs)
 }
+
+/**
+ * Matches [formatDuration] precision: 100ms below 10s, 1s at or above 10s, so callers do not
+ * recompose 10 times per second once only whole seconds are rendered.
+ */
+private fun quantizeDisplayedDurationMs(ms: Long): Long =
+    if (ms < 10_000L) (ms / 100L) * 100L else (ms / 1000L) * 1000L
 
 @Composable
 internal fun LiveDurationText(

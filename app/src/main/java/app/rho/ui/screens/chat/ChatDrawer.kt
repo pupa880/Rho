@@ -52,14 +52,20 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.rho.core.model.Conversation
 import app.rho.ui.RhoMark
+
+@Immutable
+data class DrawerConversationItem(
+    val id: String,
+    val title: String,
+    val isStreaming: Boolean,
+)
 
 @Immutable
 internal data class ChatDrawerActions(
     val onNewConversation: () -> Unit,
     val onOpenConversation: (String) -> Unit,
-    val onRenameRequest: (Conversation) -> Unit,
+    val onRenameRequest: (DrawerConversationItem) -> Unit,
     val onDeleteConversation: (String) -> Unit,
     val onOpenUsageStats: () -> Unit,
     val onOpenSettings: () -> Unit,
@@ -67,9 +73,8 @@ internal data class ChatDrawerActions(
 
 @Composable
 internal fun ChatDrawerSheetContent(
-    conversations: List<Conversation>,
+    conversations: List<DrawerConversationItem>,
     activeConversationId: String?,
-    streamingConversationIds: Set<String> = emptySet(),
     isDrawerOpen: Boolean = false,
     actions: ChatDrawerActions,
 ) {
@@ -168,7 +173,7 @@ internal fun ChatDrawerSheetContent(
             ) {
                 items(filteredConvs, key = { it.id }) { conv ->
                     val isActive = conv.id == activeConversationId
-                    val isGenerating = conv.id in streamingConversationIds
+                    val isGenerating = conv.isStreaming
                     var menuOpen by remember { mutableStateOf(false) }
                     Surface(
                         onClick = { actions.onOpenConversation(conv.id) },

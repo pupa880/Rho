@@ -38,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
-import app.rho.core.model.Conversation
 import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.FormDialog
 import app.rho.ui.components.MarkdownProseChunk
@@ -106,11 +105,9 @@ internal fun ChatTopBar(
 
 @Immutable
 internal data class ChatItemRenderCallbacks(
-    val isStreaming: Boolean,
     val codeBg: Color,
     val codeHeaderBg: Color,
-    val expandedActivityGroupIds: Set<String>,
-    val listViewportTopInWindow: Float,
+    val viewportTopInWindowProvider: () -> Float = { Float.NaN },
     val onToggleActivityGroup: (groupId: String, expanded: Boolean) -> Unit,
     val onStickyHeaderChange: (groupId: String, state: StickyThinkingHeader?) -> Unit,
     val onCollapseScrollToHeader: (headerTopY: Float) -> Unit,
@@ -131,12 +128,14 @@ internal data class ChatItemRenderCallbacks(
 internal fun ChatListItemContent(
     item: ChatListItem,
     callbacks: ChatItemRenderCallbacks,
+    isStreaming: Boolean,
+    isActivityExpanded: Boolean = false,
 ) {
     when (item) {
         is ChatListItem.UserMessage -> UserBubbleItem(
             message = item.message,
             branchInfo = item.branchInfo,
-            branchSwitchEnabled = !callbacks.isStreaming,
+            branchSwitchEnabled = !isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
             onEdit = { callbacks.onEditUserMessage(item.message) },
             onImageClick = callbacks.onOpenImageViewer,
@@ -150,10 +149,10 @@ internal fun ChatListItemContent(
 
         is ChatListItem.AssistantActivity -> ActivityGroupCard(
             group = item.group,
-            expanded = item.group.id in callbacks.expandedActivityGroupIds,
+            expanded = isActivityExpanded,
             onExpandedChange = { next -> callbacks.onToggleActivityGroup(item.group.id, next) },
             isInterrupted = item.isInterrupted,
-            stickyThresholdInWindowY = callbacks.listViewportTopInWindow,
+            stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
             onStickyHeaderChange = callbacks.onStickyHeaderChange,
             onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
         )
@@ -226,7 +225,7 @@ internal fun ChatListItemContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
-                if (!callbacks.isStreaming) {
+                if (!isStreaming) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -266,7 +265,7 @@ internal fun ChatListItemContent(
             }
         }
 
-        is ChatListItem.AssistantResumeHint -> if (!callbacks.isStreaming) {
+        is ChatListItem.AssistantResumeHint -> if (!isStreaming) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
@@ -299,7 +298,7 @@ internal fun ChatListItemContent(
             contextWindow = item.contextWindow,
             estimatedCostText = item.estimatedCostText,
             branchInfo = item.branchInfo,
-            branchSwitchEnabled = !callbacks.isStreaming,
+            branchSwitchEnabled = !isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
             onRegenerate = { callbacks.onRegenerateMessage(item.message.id) },
         )
@@ -308,7 +307,7 @@ internal fun ChatListItemContent(
 
 @Composable
 internal fun RenameConversationDialog(
-    target: Conversation,
+    target: DrawerConversationItem,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {

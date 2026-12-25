@@ -19,7 +19,7 @@ import app.rho.ui.data.AttachmentImportResult
 @Immutable
 data class ChatUiState(
     val providers: List<ProviderConfig>,
-    val conversations: List<Conversation>,
+    val drawerConversations: List<DrawerConversationItem>,
     val activeConversation: Conversation?,
     val draftReasoningEffort: ReasoningEffort,
     val draftEnabledTools: Set<BuiltInToolId> = emptySet(),
@@ -29,7 +29,6 @@ data class ChatUiState(
     val activeWebProviderId: String? = null,
     val selectedPair: Pair<ProviderConfig, ModelConfig>?,
     val streamingMessageId: String?,
-    val streamingConversationIds: Set<String> = emptySet(),
     val queuedMessages: List<QueuedChatMessage> = emptyList(),
     val pendingComposerRestore: ComposerRestoreRequest? = null,
     val statusBanner: String?,

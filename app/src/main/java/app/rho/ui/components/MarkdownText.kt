@@ -61,6 +61,7 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.utils.MARKDOWN_TAG_IMAGE_URL
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.intellij.markdown.MarkdownElementTypes
@@ -160,6 +161,7 @@ internal fun createRhoMarkdownAnnotator(codeSpanStyle: SpanStyle) = markdownAnno
 
 private val NO_OP_MARKDOWN_ANIMATIONS = DefaultMarkdownAnimation { this }
 private val EMPTY_REFERENCE_LINK_HANDLER = ReferenceLinkHandlerImpl()
+private val LocalMarkdownChunkStreaming = compositionLocalOf { false }
 
 private class LastSuccessHolder(var value: CachedMarkdownAst? = null)
 
@@ -171,7 +173,6 @@ private class LastSuccessHolder(var value: CachedMarkdownAst? = null)
 @Composable
 fun ProvideRhoMarkdownEnvironment(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
-    isStreaming: Boolean = false,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
     onOpenHtmlCode: ((html: String, title: String) -> Unit)? = null,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
@@ -266,7 +267,6 @@ fun ProvideRhoMarkdownEnvironment(
         primaryColor,
         mutedColor,
         textColor,
-        isStreaming,
         openLink,
         onPreviewHtml,
         onOpenHtmlCode,
@@ -275,7 +275,7 @@ fun ProvideRhoMarkdownEnvironment(
         markdownComponents(
             codeFence = { model ->
                 val isClosed = model.node.children.any { it.type == MarkdownTokenTypes.CODE_FENCE_END }
-                val isCodeStreaming = isStreaming && !isClosed
+                val isCodeStreaming = LocalMarkdownChunkStreaming.current && !isClosed
                 MarkdownCodeFence(
                     content = model.content,
                     node = model.node,
@@ -377,12 +377,13 @@ fun ProvideRhoMarkdownEnvironment(
                     extractMarkdownImageTarget(model.content, model.node, refHandler)
                 }
                 if (target != null) {
+                    val isChunkStreaming = LocalMarkdownChunkStreaming.current
                     DisableSelection {
                         MarkdownImageCard(
                             url = target.url,
                             alt = target.alt,
                             referer = target.referer,
-                            isStreaming = isStreaming,
+                            isStreaming = isChunkStreaming,
                         )
                     }
                 }
@@ -471,20 +472,27 @@ fun MarkdownProseChunk(
     }
     val ast = effectiveAst
     val components = LocalMarkdownComponents.current
-    if (ast.hasRefLinks) {
-        CompositionLocalProvider(LocalReferenceLinkHandler provides ast.state.referenceLinkHandler) {
+    val renderSuccess: @Composable () -> Unit = {
+        if (ast.hasRefLinks) {
+            CompositionLocalProvider(LocalReferenceLinkHandler provides ast.state.referenceLinkHandler) {
+                MarkdownSuccess(
+                    state = ast.state,
+                    components = components,
+                    modifier = modifier,
+                )
+            }
+        } else {
             MarkdownSuccess(
                 state = ast.state,
                 components = components,
                 modifier = modifier,
             )
         }
+    }
+    if (isStreaming) {
+        CompositionLocalProvider(LocalMarkdownChunkStreaming provides true, content = renderSuccess)
     } else {
-        MarkdownSuccess(
-            state = ast.state,
-            components = components,
-            modifier = modifier,
-        )
+        renderSuccess()
     }
 }
 
@@ -523,7 +531,6 @@ fun MarkdownText(
 ) {
     ProvideRhoMarkdownEnvironment(
         textColor = textColor,
-        isStreaming = isStreaming,
         onPreviewHtml = onPreviewHtml,
         onOpenHtmlCode = onOpenHtmlCode,
         onOpenCodeViewer = onOpenCodeViewer,

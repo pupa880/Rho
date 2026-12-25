@@ -5,13 +5,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -42,6 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -49,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +64,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -67,6 +74,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.rho.core.model.Attachment
 import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.AttachmentThumbnailImage
@@ -80,6 +88,13 @@ import app.rho.ui.components.menuLabel
 import app.rho.ui.components.quoteHighlights
 import app.rho.ui.components.verticalRevealEnter
 import app.rho.ui.components.verticalRevealExit
+import kotlinx.coroutines.flow.first
+
+private class InputExitSnapshotHolder {
+    var editingPreview: String = ""
+    var queuedMessages: List<QueuedChatMessage> = emptyList()
+    var attachments: List<Attachment> = emptyList()
+}
 
 @Composable
 internal fun ChatInputOverlay(
@@ -100,7 +115,7 @@ internal fun ChatInputOverlay(
     val queuedMessages = capabilities.queuedMessages
 
     val inputState = composerState.inputState
-    val inputText = inputState.text.toString()
+    val hasInputText by remember(inputState) { derivedStateOf { inputState.text.isNotBlank() } }
     val composerQuotes = composerState.composerQuotes
     val editingMessage = composerState.editingMessage
     val selectedAttachments = composerState.selectedAttachments
@@ -161,20 +176,40 @@ internal fun ChatInputOverlay(
     val inputLayoutHolder = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
     var showEffortMenu by remember { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
-    var lastEditingPreview by remember { mutableStateOf("") }
+    // Keep imePadding active while our own composer keyboard is animating down after clearFocus(),
+    // releasing it once IME reaches 0 so a WebView widget's own keyboard still opens in front.
+    var keepImePaddingUntilClosed by remember { mutableStateOf(false) }
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(inputFocused, keepImePaddingUntilClosed, imeInsets, density) {
+        if (!inputFocused && keepImePaddingUntilClosed) {
+            snapshotFlow { imeInsets.getBottom(density) }.first { it == 0 }
+            keepImePaddingUntilClosed = false
+        }
+    }
+    val exitSnapshots = remember { InputExitSnapshotHolder() }
     if (editingMessage != null) {
-        lastEditingPreview = QuoteComposer.formatPreviewLine(
+        exitSnapshots.editingPreview = QuoteComposer.formatPreviewLine(
             editingMessage.plainText.ifBlank { "（附件消息）" },
             maxChars = 48,
         )
     }
+    if (queuedMessages.isNotEmpty()) {
+        exitSnapshots.queuedMessages = queuedMessages
+    }
+    if (selectedAttachments.isNotEmpty()) {
+        exitSnapshots.attachments = selectedAttachments
+    }
+    val renderedQueuedMessages = if (queuedMessages.isNotEmpty()) queuedMessages else exitSnapshots.queuedMessages
+    val renderedAttachments = if (selectedAttachments.isNotEmpty()) selectedAttachments else exitSnapshots.attachments
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Transparent)
-            // A widget can open its own IME. Keep the composer behind that keyboard.
-            .then(if (capabilities.applyImePadding && inputFocused) Modifier.imePadding() else Modifier)
+            // A widget can open its own IME. Keep the composer behind that keyboard, while
+            // staying attached during our own keyboard dismiss animation so it never snaps down early.
+            .then(if (capabilities.applyImePadding && (inputFocused || keepImePaddingUntilClosed)) Modifier.imePadding() else Modifier)
             .navigationBarsPadding()
             .onSizeChanged { actions.onOverlayHeightChanged(it.height) },
     ) {
@@ -184,7 +219,7 @@ internal fun ChatInputOverlay(
             exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 200),
         ) {
             QueuedMessagesPanel(
-                items = queuedMessages,
+                items = renderedQueuedMessages,
                 onSendNow = {
                     actions.onHideKeyboardAndClearFocus()
                     actions.onSendQueuedMessagesNow()
@@ -227,7 +262,7 @@ internal fun ChatInputOverlay(
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = lastEditingPreview,
+                                text = exitSnapshots.editingPreview,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
@@ -267,7 +302,7 @@ internal fun ChatInputOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(bottom = 8.dp),
                     ) {
-                        items(selectedAttachments, key = { it.id }) { att ->
+                        items(renderedAttachments, key = { it.id }) { att ->
                             if (att.isImageAttachment()) {
                                 Box(
                                     modifier = Modifier
@@ -333,80 +368,18 @@ internal fun ChatInputOverlay(
                     }
                 }
 
-                val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
-                val currentQuoteTextColor by rememberUpdatedState(quoteTextColor)
-                val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
-                val quoteVisualSpans = remember(inputText, composerQuotes, quoteTextColor) {
-                    if (composerQuotes.isEmpty() || !inputText.contains(QUOTE_PLACEHOLDER_CHAR)) {
-                        emptyList()
-                    } else {
-                        QuoteComposer.buildTransformed(
-                            original = AnnotatedString(inputText),
-                            quotes = composerQuotes,
-                            quoteTextColor = quoteTextColor,
-                            quoteBackgroundColor = Color.Transparent,
-                        ).spans
-                    }
-                }
-                // Keep the transformation instance stable across quote changes so BasicTextField does not
-                // recreate TransformedTextFieldState or restart the IME session while hiding the keyboard.
-                val quoteOutputTransformation = remember(composerState) {
-                    QuoteOutputTransformation(
-                        quotesProvider = { composerState.composerQuotes },
-                        quoteTextColorProvider = { currentQuoteTextColor },
-                    )
-                }
-                val baseBodyLarge = MaterialTheme.typography.bodyLarge
-                val inputTextColor = MaterialTheme.colorScheme.onSurface
-                val inputTextStyle = remember(baseBodyLarge, inputTextColor) {
-                    baseBodyLarge.copy(
-                        color = inputTextColor,
-                        lineHeight = 21.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = LineHeightStyle(
-                            alignment = LineHeightStyle.Alignment.Center,
-                            trim = LineHeightStyle.Trim.None,
-                        ),
-                    )
-                }
-
-                BasicTextField(
-                    state = inputState,
-                    inputTransformation = quoteInputTransformation,
-                    outputTransformation = quoteOutputTransformation,
-                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
-                    onTextLayout = { getResult -> inputLayoutHolder[0] = getResult },
-                    textStyle = inputTextStyle,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    interactionSource = inputInteractionSource,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .focusRequester(inputFocusRequester)
-                        .onFocusChanged { state ->
-                            inputFocused = state.hasFocus
-                            if (state.hasFocus) actions.onInputFocused()
-                        },
-                    decorator = { innerTextField ->
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .quoteHighlights(
-                                    layoutResultProvider = { inputLayoutHolder[0]?.invoke() },
-                                    spans = quoteVisualSpans,
-                                    backgroundColor = quoteBgColor,
-                                ),
-                        ) {
-                            if (inputText.isEmpty()) {
-                                Text(
-                                    text = if (selectedPair == null) "先配置提供商和模型…" else "输入消息…",
-                                    style = inputTextStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-                            innerTextField()
+                ChatInputTextFieldBox(
+                    composerState = composerState,
+                    quoteInputTransformation = quoteInputTransformation,
+                    inputLayoutHolder = inputLayoutHolder,
+                    inputFocusRequester = inputFocusRequester,
+                    inputInteractionSource = inputInteractionSource,
+                    placeholder = if (selectedPair == null) "先配置提供商和模型…" else "输入消息…",
+                    onFocusChanged = { focused ->
+                        inputFocused = focused
+                        if (focused) {
+                            keepImePaddingUntilClosed = true
+                            actions.onInputFocused()
                         }
                     },
                 )
@@ -533,7 +506,7 @@ internal fun ChatInputOverlay(
                         }
                     }
 
-                    val canSend = inputText.isNotBlank() || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
+                    val canSend = hasInputText || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
                     val isEditing = editingMessage != null
                     val showOnlyStop = isStreaming && !isEditing && !canSend
                     val showDualStopAndSend = isStreaming && !isEditing && canSend
@@ -593,4 +566,100 @@ internal fun ChatInputOverlay(
             )
         }
     }
+}
+
+/**
+ * Isolated text input scope so per-keystroke [TextFieldState.text] reads only recompose the editor
+ * itself rather than the entire composer overlay (queued panel, attachments, toolbar, and panels).
+ */
+@Composable
+private fun ChatInputTextFieldBox(
+    composerState: ChatComposerState,
+    quoteInputTransformation: InputTransformation,
+    inputLayoutHolder: Array<(() -> TextLayoutResult?)?>,
+    inputFocusRequester: FocusRequester,
+    inputInteractionSource: MutableInteractionSource,
+    placeholder: String,
+    onFocusChanged: (Boolean) -> Unit,
+) {
+    val inputState = composerState.inputState
+    val inputText = inputState.text.toString()
+    val composerQuotes = composerState.composerQuotes
+    val inputScrollState = rememberScrollState()
+    val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val currentQuoteTextColor by rememberUpdatedState(quoteTextColor)
+    val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+    val quoteVisualSpans = remember(inputText, composerQuotes, quoteTextColor) {
+        if (composerQuotes.isEmpty() || !inputText.contains(QUOTE_PLACEHOLDER_CHAR)) {
+            emptyList()
+        } else {
+            QuoteComposer.buildTransformed(
+                original = AnnotatedString(inputText),
+                quotes = composerQuotes,
+                quoteTextColor = quoteTextColor,
+                quoteBackgroundColor = Color.Transparent,
+            ).spans
+        }
+    }
+    // Keep the transformation instance stable across quote changes so BasicTextField does not
+    // recreate TransformedTextFieldState or restart the IME session while hiding the keyboard.
+    val quoteOutputTransformation = remember(composerState) {
+        QuoteOutputTransformation(
+            quotesProvider = { composerState.composerQuotes },
+            quoteTextColorProvider = { currentQuoteTextColor },
+        )
+    }
+    val baseBodyLarge = MaterialTheme.typography.bodyLarge
+    val inputTextColor = MaterialTheme.colorScheme.onSurface
+    val inputTextStyle = remember(baseBodyLarge, inputTextColor) {
+        baseBodyLarge.copy(
+            color = inputTextColor,
+            lineHeight = 21.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.None,
+            ),
+        )
+    }
+
+    BasicTextField(
+        state = inputState,
+        inputTransformation = quoteInputTransformation,
+        outputTransformation = quoteOutputTransformation,
+        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
+        scrollState = inputScrollState,
+        onTextLayout = { getResult -> inputLayoutHolder[0] = getResult },
+        textStyle = inputTextStyle,
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        interactionSource = inputInteractionSource,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .focusRequester(inputFocusRequester)
+            .onFocusChanged { state -> onFocusChanged(state.hasFocus) },
+        decorator = { innerTextField ->
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .quoteHighlights(
+                        layoutResultProvider = { inputLayoutHolder[0]?.invoke() },
+                        spans = quoteVisualSpans,
+                        backgroundColor = quoteBgColor,
+                        scrollOffsetYProvider = { inputScrollState.value.toFloat() },
+                    ),
+            ) {
+                if (inputText.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = inputTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
 }

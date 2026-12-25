@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -65,6 +66,7 @@ import app.rho.ui.components.activity.rememberLiveDurationMs
 
 @Immutable
 sealed interface MessageSegment {
+    @Immutable
     data class ActivityGroup(
         val id: String,
         val items: List<ContentBlock>,
@@ -72,15 +74,57 @@ sealed interface MessageSegment {
         val durationMs: Long? = null,
     ) : MessageSegment
 
+    @Immutable
     data class Text(val block: ContentBlock.TextBlock) : MessageSegment
 }
 
+@Immutable
+data class LiveSummarySpec(
+    val timerKey: String,
+    val reportedDurationMs: Long,
+    val isCurrentlyThinking: Boolean,
+    val runningToolCount: Int,
+)
+
+@Immutable
 data class StickyThinkingHeader(
     val groupId: String,
     val summaryText: String,
     val isThinking: Boolean,
     val onCollapse: () -> Unit,
+    val liveSpec: LiveSummarySpec? = null,
 )
+
+@Composable
+private fun ActivitySummaryTitleText(
+    staticText: String,
+    liveSpec: LiveSummarySpec?,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val displayText = if (liveSpec != null) {
+        val elapsedMs = rememberLiveDurationMs(
+            key = liveSpec.timerKey,
+            reportedDurationMs = liveSpec.reportedDurationMs,
+            isRunning = true,
+        )
+        buildActiveSummaryText(
+            isCurrentlyThinking = liveSpec.isCurrentlyThinking,
+            runningToolCount = liveSpec.runningToolCount,
+            elapsedMs = elapsedMs,
+        )
+    } else {
+        staticText
+    }
+    Text(
+        text = displayText,
+        style = MaterialTheme.typography.bodyLarge,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
 
 @Composable
 fun StickyThinkingHeaderBar(
@@ -119,12 +163,10 @@ fun StickyThinkingHeaderBar(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = state.summaryText,
-                    style = MaterialTheme.typography.bodyLarge,
+                ActivitySummaryTitleText(
+                    staticText = state.summaryText,
+                    liveSpec = state.liveSpec,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
@@ -263,6 +305,7 @@ private class StickyMeasureState {
     var headerHeightPx: Float = 0f
     var wasPinned: Boolean = false
     var lastPinnedSummary: String = ""
+    var lastPinnedLiveSpec: LiveSummarySpec? = null
     var lastPinnedThinking: Boolean = false
 }
 
@@ -276,16 +319,22 @@ private data class ActivePreviewSnapshot(
 
 private data class TopHeaderSnapshot(
     val summaryText: String = "",
+    val liveSpec: LiveSummarySpec? = null,
     val isActive: Boolean = false,
     val isThinkingIcon: Boolean = false,
     val hasThinking: Boolean = false,
     val errorToolCount: Int = 0,
-)
+) {
+    val hasContent: Boolean
+        get() = summaryText.isNotEmpty() || liveSpec != null
+}
 
 private class ActivePreviewCache {
     var snapshot: ActivePreviewSnapshot = ActivePreviewSnapshot()
     var leadingNote: String = ""
     var topHeader: TopHeaderSnapshot = TopHeaderSnapshot()
+    var bottomLiveSpec: LiveSummarySpec? = null
+    var bottomTools: List<ContentBlock.ToolCallBlock> = emptyList()
 }
 
 @Composable
@@ -296,6 +345,7 @@ fun ActivityGroupCard(
     onExpandedChange: ((Boolean) -> Unit)? = null,
     isInterrupted: Boolean = false,
     stickyThresholdInWindowY: Float = Float.NaN,
+    stickyThresholdProvider: () -> Float = { stickyThresholdInWindowY },
     onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
     onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
 ) {
@@ -315,38 +365,47 @@ fun ActivityGroupCard(
         label = "activity_chevron",
     )
 
-    val thinkingBlocks = group.items.filterIsInstance<ContentBlock.ThinkingBlock>()
-    val toolBlocks = group.items.filterIsInstance<ContentBlock.ToolCallBlock>()
+    val thinkingBlocks = remember(group.items) {
+        group.items.filterIsInstance<ContentBlock.ThinkingBlock>()
+    }
+    val toolBlocks = remember(group.items) {
+        group.items.filterIsInstance<ContentBlock.ToolCallBlock>()
+    }
     val hasTools = toolBlocks.isNotEmpty()
     val hasCommentary = remember(group.items) {
         group.items.any { it is ContentBlock.TextBlock && it.text.isNotBlank() }
     }
-    val totalThinkingMs = thinkingBlocks.sumOf { it.durationMs }
+    val totalThinkingMs = remember(thinkingBlocks) { thinkingBlocks.sumOf { it.durationMs } }
     val activeThinking = if (group.isActive) {
         (group.items.lastOrNull() as? ContentBlock.ThinkingBlock)?.takeIf { it.isStreaming }
     } else {
         null
     }
-    val runningTools = if (group.isActive) {
-        toolBlocks.filter { it.status == ToolCallStatus.RUNNING }
-    } else {
-        emptyList()
+    val runningTools = remember(group.isActive, toolBlocks) {
+        if (group.isActive) toolBlocks.filter { it.status == ToolCallStatus.RUNNING } else emptyList()
     }
-    val errorToolCount = toolBlocks.count { it.status == ToolCallStatus.ERROR }
-    val cancelledToolCount = toolBlocks.count { it.status == ToolCallStatus.CANCELLED }
+    val errorToolCount = remember(toolBlocks) { toolBlocks.count { it.status == ToolCallStatus.ERROR } }
+    val cancelledToolCount = remember(toolBlocks) { toolBlocks.count { it.status == ToolCallStatus.CANCELLED } }
     val isActiveNow = group.isActive
     val isCurrentlyThinkingIcon = activeThinking != null || isActiveNow
-    val liveGroupDurationMs = rememberLiveDurationMs(
-        key = "group:${group.id}",
-        reportedDurationMs = group.durationMs ?: 0L,
-        isRunning = isActiveNow,
-    )
-    val summaryText = if (isActiveNow) {
-        buildActiveSummaryText(
+    val groupTimerKey = "group:${group.id}"
+    LaunchedEffect(groupTimerKey, isActiveNow) {
+        if (!isActiveNow) {
+            app.rho.ui.components.activity.LiveDurationClock.clear(groupTimerKey)
+        }
+    }
+    val liveSummarySpec = if (isActiveNow) {
+        LiveSummarySpec(
+            timerKey = groupTimerKey,
+            reportedDurationMs = group.durationMs ?: 0L,
             isCurrentlyThinking = activeThinking != null,
             runningToolCount = runningTools.size,
-            elapsedMs = liveGroupDurationMs,
         )
+    } else {
+        null
+    }
+    val staticSummaryText = if (isActiveNow) {
+        ""
     } else {
         remember(
             thinkingBlocks.size,
@@ -372,22 +431,29 @@ fun ActivityGroupCard(
     val isThinkingOnlyExpanded = !hasTools && !hasCommentary && isExpanded
     val currentOnStickyChange by rememberUpdatedState(onStickyHeaderChange)
     val currentOnCollapseScroll by rememberUpdatedState(onCollapseScrollToHeader)
+    val currentStickyThresholdProvider by rememberUpdatedState(stickyThresholdProvider)
 
     val evaluateSticky = {
         val cb = currentOnStickyChange
-        if (cb != null && isThinkingOnlyExpanded && !stickyThresholdInWindowY.isNaN() && !measure.headerTopInWindowY.isNaN() && measure.headerHeightPx > 0f) {
-            val shouldPin = measure.headerTopInWindowY < stickyThresholdInWindowY &&
-                (measure.headerTopInWindowY + measure.cardHeightPx) > (stickyThresholdInWindowY + measure.headerHeightPx)
+        val thresholdY = currentStickyThresholdProvider()
+        if (cb != null && isThinkingOnlyExpanded && !thresholdY.isNaN() && !measure.headerTopInWindowY.isNaN() && measure.headerHeightPx > 0f) {
+            val shouldPin = measure.headerTopInWindowY < thresholdY &&
+                (measure.headerTopInWindowY + measure.cardHeightPx) > (thresholdY + measure.headerHeightPx)
             if (shouldPin) {
-                if (!measure.wasPinned || measure.lastPinnedSummary != summaryText || measure.lastPinnedThinking != isCurrentlyThinkingIcon) {
+                if (!measure.wasPinned ||
+                    measure.lastPinnedSummary != staticSummaryText ||
+                    measure.lastPinnedLiveSpec != liveSummarySpec ||
+                    measure.lastPinnedThinking != isCurrentlyThinkingIcon
+                ) {
                     measure.wasPinned = true
-                    measure.lastPinnedSummary = summaryText
+                    measure.lastPinnedSummary = staticSummaryText
+                    measure.lastPinnedLiveSpec = liveSummarySpec
                     measure.lastPinnedThinking = isCurrentlyThinkingIcon
                     cb(
                         group.id,
                         StickyThinkingHeader(
                             groupId = group.id,
-                            summaryText = summaryText,
+                            summaryText = staticSummaryText,
                             isThinking = isCurrentlyThinkingIcon,
                             onCollapse = {
                                 val topY = measure.headerTopInWindowY
@@ -398,6 +464,7 @@ fun ActivityGroupCard(
                                     currentOnCollapseScroll?.invoke(topY)
                                 }
                             },
+                            liveSpec = liveSummarySpec,
                         ),
                     )
                 }
@@ -411,7 +478,7 @@ fun ActivityGroupCard(
         }
     }
 
-    LaunchedEffect(isThinkingOnlyExpanded, summaryText, isCurrentlyThinkingIcon, stickyThresholdInWindowY) {
+    LaunchedEffect(isThinkingOnlyExpanded, staticSummaryText, liveSummarySpec, isCurrentlyThinkingIcon, stickyThresholdInWindowY) {
         evaluateSticky()
     }
 
@@ -436,7 +503,8 @@ fun ActivityGroupCard(
     val renderedLeadingNote = liveLeadingNote ?: previewCache.leadingNote
 
     val currentTopHeader = TopHeaderSnapshot(
-        summaryText = summaryText,
+        summaryText = staticSummaryText,
+        liveSpec = liveSummarySpec,
         isActive = isActiveNow,
         isThinkingIcon = isCurrentlyThinkingIcon,
         hasThinking = thinkingBlocks.isNotEmpty(),
@@ -448,7 +516,7 @@ fun ActivityGroupCard(
     val renderedTopHeader = if (!showNoteWithBottomBar) {
         currentTopHeader
     } else {
-        previewCache.topHeader.takeIf { it.summaryText.isNotEmpty() } ?: currentTopHeader
+        previewCache.topHeader.takeIf { it.hasContent } ?: currentTopHeader
     }
 
     val livePreview = if (group.isActive && !isExpanded) {
@@ -469,6 +537,18 @@ fun ActivityGroupCard(
         previewCache.snapshot = livePreview
     }
     val renderedPreview = livePreview ?: previewCache.snapshot
+    if (showNoteWithBottomBar && liveSummarySpec != null) {
+        previewCache.bottomLiveSpec = liveSummarySpec
+        if (renderedPreview.tools.isNotEmpty()) {
+            previewCache.bottomTools = renderedPreview.tools
+        }
+    }
+    val renderedBottomLiveSpec = if (showNoteWithBottomBar) liveSummarySpec else previewCache.bottomLiveSpec
+    val renderedBottomTools = if (showNoteWithBottomBar && renderedPreview.tools.isNotEmpty()) {
+        renderedPreview.tools
+    } else {
+        previewCache.bottomTools
+    }
 
     val onToggleExpandClick: () -> Unit = {
         val nextExpanded = !isExpanded
@@ -501,6 +581,7 @@ fun ActivityGroupCard(
             ) {
                 ActivitySummaryHeaderRow(
                     summaryText = renderedTopHeader.summaryText,
+                    liveSpec = renderedTopHeader.liveSpec,
                     isActiveNow = renderedTopHeader.isActive,
                     isCurrentlyThinkingIcon = renderedTopHeader.isThinkingIcon,
                     hasThinking = renderedTopHeader.hasThinking,
@@ -627,7 +708,8 @@ fun ActivityGroupCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         ActivitySummaryHeaderRow(
-                            summaryText = summaryText,
+                            summaryText = "",
+                            liveSpec = renderedBottomLiveSpec,
                             isActiveNow = true,
                             isCurrentlyThinkingIcon = true,
                             hasThinking = thinkingBlocks.isNotEmpty(),
@@ -637,7 +719,7 @@ fun ActivityGroupCard(
                             onHeaderHeightMeasured = {},
                             onClick = onToggleExpandClick,
                         )
-                        for (tool in renderedPreview.tools) {
+                        for (tool in renderedBottomTools) {
                             ToolCallCompactRow(
                                 tool = tool,
                                 onClick = { detailTool = tool },
@@ -678,6 +760,7 @@ fun ActivityGroupCard(
 @Composable
 private fun ActivitySummaryHeaderRow(
     summaryText: String,
+    liveSpec: LiveSummarySpec?,
     isActiveNow: Boolean,
     isCurrentlyThinkingIcon: Boolean,
     hasThinking: Boolean,
@@ -725,16 +808,14 @@ private fun ActivitySummaryHeaderRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(
-            text = summaryText,
-            style = MaterialTheme.typography.bodyLarge,
+        ActivitySummaryTitleText(
+            staticText = summaryText,
+            liveSpec = liveSpec,
             color = if (!isActiveNow && errorToolCount > 0) {
                 MaterialTheme.colorScheme.error
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Icon(
@@ -783,12 +864,45 @@ private fun ProcessNoteRow(
     }
 }
 
+private const val MAX_THINKING_PREVIEW_TAIL_CHARS = 180
+
+/**
+ * Extracts at most the last 3 non-blank lines by scanning backwards in O(tail), trimming overly
+ * long single-paragraph lines to their trailing window so streaming thinking always shows live text.
+ */
+private fun extractTailThinkingPreview(text: String): String {
+    if (text.isEmpty()) return ""
+    val lines = ArrayList<String>(3)
+    var end = text.length
+    while (end > 0 && lines.size < 3) {
+        var nl = end - 1
+        while (nl >= 0 && text[nl] != '\n') {
+            nl--
+        }
+        val lineStart = nl + 1
+        var trimmedStart = lineStart
+        var trimmedEnd = end
+        while (trimmedStart < trimmedEnd && text[trimmedStart].isWhitespace()) trimmedStart++
+        while (trimmedEnd > trimmedStart && text[trimmedEnd - 1].isWhitespace()) trimmedEnd--
+        if (trimmedEnd > trimmedStart) {
+            val len = trimmedEnd - trimmedStart
+            val line = if (len > MAX_THINKING_PREVIEW_TAIL_CHARS) {
+                "…" + text.substring(trimmedEnd - MAX_THINKING_PREVIEW_TAIL_CHARS, trimmedEnd).trimStart()
+            } else {
+                text.substring(trimmedStart, trimmedEnd)
+            }
+            lines.add(line)
+        }
+        end = nl
+    }
+    if (lines.isEmpty()) return ""
+    lines.reverse()
+    return lines.joinToString("\n")
+}
+
 @Composable
 private fun ThinkingPreviewLines(text: String) {
-    val tailLines = remember(text) {
-        val rawLines = text.replace("\r\n", "\n").split("\n").filter { it.isNotBlank() }
-        if (rawLines.size <= 3) rawLines.joinToString("\n") else rawLines.takeLast(3).joinToString("\n")
-    }
+    val tailLines = remember(text) { extractTailThinkingPreview(text) }
     if (tailLines.isNotBlank()) {
         Text(
             text = tailLines,

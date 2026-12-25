@@ -1,6 +1,7 @@
 package app.rho.ui.components
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -16,12 +17,14 @@ fun Modifier.quoteHighlights(
     layoutResultProvider: () -> TextLayoutResult?,
     spans: List<QuoteVisualSpan>,
     backgroundColor: Color,
+    scrollOffsetYProvider: () -> Float = { 0f },
 ): Modifier = if (spans.isEmpty()) {
     this
 } else {
-    drawBehind {
+    clipToBounds().drawBehind {
         val layout = layoutResultProvider() ?: return@drawBehind
         val textLen = layout.layoutInput.text.length
+        val scrollY = scrollOffsetYProvider()
         val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
         val hPad = 1.dp.toPx()
         val vPad = 1.dp.toPx()
@@ -42,8 +45,9 @@ fun Modifier.quoteHighlights(
                 val lastBox = layout.getBoundingBox(segEnd)
                 val left = minOf(firstBox.left, lastBox.left) + hPad
                 val right = maxOf(firstBox.right, lastBox.right) - hPad
-                val top = layout.getLineTop(line) + vPad
-                val bottom = layout.getLineBottom(line) - vPad
+                val top = layout.getLineTop(line) - scrollY + vPad
+                val bottom = layout.getLineBottom(line) - scrollY - vPad
+                if (bottom < 0f || top > size.height) continue
                 if (right > left && bottom > top) {
                     drawRoundRect(
                         color = backgroundColor,

@@ -33,7 +33,7 @@ object SyntaxHighlighter {
     fun getCached(code: String, language: String, isDark: Boolean): AnnotatedString? {
         if (code.isEmpty() || code.length > MAX_HIGHLIGHT_LENGTH) return AnnotatedString(code)
         val lang = language.trim().lowercase()
-        if (lang in PLAIN_OR_UNSUPPORTED_LANGS) return AnnotatedString(code)
+        if (lang.isEmpty() || lang in PLAIN_OR_UNSUPPORTED_LANGS) return AnnotatedString(code)
         val cacheKey = "${if (isDark) 1 else 0}|$lang|$code"
         return synchronized(INLINE_CACHE) { INLINE_CACHE[cacheKey] }
     }
@@ -43,8 +43,8 @@ object SyntaxHighlighter {
         if (code.length > MAX_HIGHLIGHT_LENGTH) return AnnotatedString(code)
 
         val lang = language.trim().lowercase()
-        // Avoid Highlights' expensive 17-language auto-detector for explicit unsupported/prose languages.
-        if (lang in PLAIN_OR_UNSUPPORTED_LANGS) return AnnotatedString(code)
+        // Avoid Highlights' expensive 17-language auto-detector for empty or unsupported/prose languages.
+        if (lang.isEmpty() || lang in PLAIN_OR_UNSUPPORTED_LANGS) return AnnotatedString(code)
 
         val cacheKey = "${if (isDark) 1 else 0}|$lang|$code"
         synchronized(INLINE_CACHE) {

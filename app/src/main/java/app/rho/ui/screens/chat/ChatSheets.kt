@@ -1,5 +1,6 @@
 package app.rho.ui.screens.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -204,6 +205,9 @@ internal fun ToolsQuickSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = actions.onDismiss, sheetState = sheetState) {
+        BackHandler(enabled = selectedCategory != null) {
+            selectedCategory = null
+        }
         AnimatedContent(
             targetState = selectedCategory,
             transitionSpec = {
@@ -516,6 +520,7 @@ private fun InternetToolsDetailContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -701,6 +706,7 @@ private fun ConnectorsToolsDetailContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),

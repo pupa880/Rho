@@ -156,6 +156,7 @@ internal fun RhoWidgetCard(
         if (isStreaming || pool == null) return@LaunchedEffect
 
         if (finishedNow && !showSource) {
+            diskLookupDone = true
             pool.requestActivate(widgetKey)
             return@LaunchedEffect
         }
@@ -313,7 +314,14 @@ internal fun RhoWidgetCard(
                         }
                         IconButton(
                             onClick = {
-                                showSource = !showSource
+                                val nextShowSource = !showSource
+                                if (nextShowSource) {
+                                    // Enable snapshot underlay synchronously so frame 0 has no blank flash.
+                                    keepSnapshotUnderlay = true
+                                } else {
+                                    pool?.requestActivate(widgetKey)
+                                }
+                                showSource = nextShowSource
                             },
                             modifier = Modifier.size(btnSize),
                         ) {
@@ -489,6 +497,11 @@ internal fun RhoWidgetCard(
                 }
             }
 
+            val lastScriptErrorHolder = remember(widgetKey) { arrayOfNulls<String>(1) }
+            if (scriptError != null) {
+                lastScriptErrorHolder[0] = scriptError
+            }
+            val displayedScriptError = scriptError ?: lastScriptErrorHolder[0].orEmpty()
             AnimatedVisibility(
                 visible = !isStreaming && !showSource && scriptError != null,
                 enter = verticalRevealEnter(durationMs = 200),
@@ -503,7 +516,7 @@ internal fun RhoWidgetCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "脚本异常：${scriptError.orEmpty()}",
+                        text = "脚本异常：$displayedScriptError",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         maxLines = 2,
@@ -604,6 +617,7 @@ internal fun LiveWidgetWebViewHost(
                     page = page,
                     loadKey = loadKey,
                     callbacks = callbacks,
+                    warmThemeScript = buildThemeUpdateScript(themeTokens),
                 )
                 holder.webView = acquired.webView
                 holder.slotId = acquired.slotId

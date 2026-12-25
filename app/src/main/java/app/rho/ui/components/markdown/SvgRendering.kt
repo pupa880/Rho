@@ -23,9 +23,12 @@ private const val SVG_CACHE_MAX_BYTES = 16 * 1024 * 1024
 internal fun rememberSvgRenderState(code: String, isStreaming: Boolean, allowWebView: Boolean): SvgRenderState {
     if (isStreaming) return SvgRenderState.Rendering
     return key(code, allowWebView) {
-        val cached = remember { SVG_IMAGE_CACHE.get(code) }
+        val cached = remember {
+            SVG_IMAGE_CACHE.get(code)?.let { SvgRenderState.Ready(it) }
+                ?: synchronized(SVG_RESULT_CACHE) { SVG_RESULT_CACHE[svgResultCacheKey(code, allowWebView)] }
+        }
         if (cached != null) {
-            SvgRenderState.Ready(cached)
+            cached
         } else {
             val result by produceState<SvgRenderState>(SvgRenderState.Rendering) {
                 value = withContext(Dispatchers.Default) { renderFinishedSvg(code, allowWebView) }
@@ -53,23 +56,30 @@ internal sealed interface SvgRenderState {
 // AndroidSVG accepts some truncated documents and produces a blank bitmap. Verify the
 // root closed before choosing either renderer, including for self-closing SVGs.
 private fun renderFinishedSvg(code: String, allowWebView: Boolean): SvgRenderState {
-    if (code.isBlank()) return SvgRenderState.Empty
+    val resultKey = svgResultCacheKey(code, allowWebView)
+    fun cacheAndReturn(state: SvgRenderState): SvgRenderState {
+        synchronized(SVG_RESULT_CACHE) { SVG_RESULT_CACHE[resultKey] = state }
+        return state
+    }
+    if (code.isBlank()) return cacheAndReturn(SvgRenderState.Empty)
     val hasChildren = try {
         val parser = Xml.newPullParser()
         parser.setInput(code.reader())
-        if (parser.nextTag() != XmlPullParser.START_TAG || parser.name != "svg") return SvgRenderState.Failed
+        if (parser.nextTag() != XmlPullParser.START_TAG || parser.name != "svg") {
+            return cacheAndReturn(SvgRenderState.Failed)
+        }
         var child = false
         var closed = false
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType == XmlPullParser.START_TAG) child = true
             if (parser.eventType == XmlPullParser.END_TAG && parser.depth == 1) closed = true
         }
-        if (!closed) return SvgRenderState.Failed
+        if (!closed) return cacheAndReturn(SvgRenderState.Failed)
         child
     } catch (_: Exception) {
-        return SvgRenderState.Failed
+        return cacheAndReturn(SvgRenderState.Failed)
     }
-    if (!hasChildren) return SvgRenderState.Empty
+    if (!hasChildren) return cacheAndReturn(SvgRenderState.Empty)
     val animated = isAnimatedSvg(code)
     if (!animated) {
         renderSvgToCachedImage(code)?.let {
@@ -77,11 +87,22 @@ private fun renderFinishedSvg(code: String, allowWebView: Boolean): SvgRenderSta
             return SvgRenderState.Ready(it)
         }
     }
-    return if (allowWebView) SvgRenderState.WebViewFallback(animated) else SvgRenderState.Failed
+    val fallback = if (allowWebView) SvgRenderState.WebViewFallback(animated) else SvgRenderState.Failed
+    return cacheAndReturn(fallback)
 }
+
+private fun svgResultCacheKey(code: String, allowWebView: Boolean): String =
+    "${if (allowWebView) 1 else 0}|$code"
 
 private val SVG_IMAGE_CACHE = object : LruCache<String, CachedSvgImage>(SVG_CACHE_MAX_BYTES) {
     override fun sizeOf(key: String, value: CachedSvgImage): Int = value.byteCount.coerceAtLeast(1)
+}
+
+// Cache lightweight non-bitmap verdicts (WebViewFallback / Failed / Empty) so scrolling
+// animated or WebView-fallback SVGs back into view skips the 168dp placeholder flash.
+private val SVG_RESULT_CACHE = object : LinkedHashMap<String, SvgRenderState>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SvgRenderState>?): Boolean =
+        size > 256
 }
 
 private val SVG_ORIENT_AUTO_REVERSE_RE = Regex(

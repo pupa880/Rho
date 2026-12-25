@@ -95,6 +95,8 @@ internal class WebViewSlot(val id: Int) {
     var webView: WidgetTouchWebView? = null
     var boundWidgetKey: String? = null
     var loadTag: String? = null
+    var loadSequence: Long = 0L
+    var expectedLoadUrl: String? = null
     var pageLoadedOnce: Boolean = false
     var bindGeneration: Int = 0
     var attached: Boolean = false
@@ -213,6 +215,7 @@ class WidgetWebViewPool(
         snapshotCache.get(snapshotKey)?.let { return it }
         val loaded = diskCache?.read(snapshotKey) ?: return null
         snapshotCache.put(snapshotKey, loaded)
+        snapshotVersion++
         return loaded
     }
 
@@ -319,6 +322,7 @@ class WidgetWebViewPool(
         page: WidgetPage,
         loadKey: String,
         callbacks: WidgetWebViewCallbacks,
+        warmThemeScript: String? = null,
     ): AcquiredWidgetWebView {
         val slot = findSlotByWidget(widgetKey) ?: run {
             ensureSlotFor(widgetKey, protectedKeys = activeWidgetKeys + widgetKey)
@@ -343,6 +347,11 @@ class WidgetWebViewPool(
         val alreadyLoaded = slot.loadTag == fullLoadTag && slot.pageLoadedOnce
         if (isForeground) wv.onResume() else wv.onPause()
         if (alreadyLoaded) {
+            // Apply latest theme tokens BEFORE awaiting visual frame so a warm WebView never
+            // flashes stale light/dark colors after an offscreen theme switch.
+            if (!warmThemeScript.isNullOrEmpty()) {
+                wv.evaluateJavascript(warmThemeScript, null)
+            }
             // A warm WebView retains the DOM, but its new surface has no pixels yet.
             wv.post {
                 if (slot.attached && slot.bindGeneration == bindGen && slot.loadTag == fullLoadTag) {
@@ -357,14 +366,19 @@ class WidgetWebViewPool(
 
     private fun loadPage(slot: WebViewSlot, wv: WidgetTouchWebView, tag: String, page: WidgetPage) {
         slot.cancelPendingWork()
+        val seq = ++slot.loadSequence
+        val loadUrl = "${WIDGET_BASE_URL}?gen=$seq"
         slot.loadTag = tag
+        slot.expectedLoadUrl = loadUrl
         slot.pageLoadedOnce = false
         wv.setJsTouchLock(false)
         wv.scrollTo(0, 0)
         wv.stopLoading()
         slot.preparation = scope.launch {
             val html = withContext(Dispatchers.Default) { page.prepare() }
-            wv.loadDataWithBaseURL(WIDGET_BASE_URL, html, "text/html", "UTF-8", null)
+            if (slot.loadSequence == seq && slot.expectedLoadUrl == loadUrl) {
+                wv.loadDataWithBaseURL(loadUrl, html, "text/html", "UTF-8", null)
+            }
         }
     }
 
@@ -529,9 +543,20 @@ class WidgetWebViewPool(
         val victim = pickEvictionCandidate(protectedKeys)
         val evictedKey = victim.boundWidgetKey
         victim.cancelPendingWork()
+        // Invalidate the evicted host's bindGeneration and detach immediately so late
+        // updateBoundState / onPageFinished callbacks from the old widget cannot leak into the new one.
+        victim.bindGeneration++
+        victim.attached = false
+        victim.webView?.let { wv ->
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.setJsTouchLock(false)
+            wv.stopLoading()
+            wv.onPause()
+        }
         victim.heightDp = 0
         victim.boundWidgetKey = widgetKey
         victim.loadTag = null
+        victim.expectedLoadUrl = null
         victim.pageLoadedOnce = false
         victim.callbacks = null
         victim.snapshotKey = null
@@ -603,6 +628,8 @@ class WidgetWebViewPool(
                 override fun onPageFinished(view: WebView?, url: String?) {
                     val wv = view ?: return
                     if (!slot.attached || slot.boundWidgetKey == null || slot.preparation?.isActive == true) return
+                    val expectedUrl = slot.expectedLoadUrl
+                    if (expectedUrl != null && url != null && url != expectedUrl) return
                     slot.pageLoadedOnce = true
                     awaitVisualFrame(slot, wv, fresh = true)
                 }

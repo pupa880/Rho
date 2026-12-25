@@ -52,6 +52,7 @@ import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.data.AndroidAttachmentHelper
 import app.rho.ui.data.AttachmentImportResult
 import app.rho.ui.screens.chat.ComposerRestoreRequest
+import app.rho.ui.screens.chat.DrawerConversationItem
 import app.rho.ui.screens.chat.QueuedChatMessage
 import app.rho.ui.screens.chat.mergeQueuedMessages
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -100,7 +102,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         _activeConversationId,
     ) { list, id ->
         if (id == null) null else list.firstOrNull { it.id == id }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, repository.conversations.value.firstOrNull())
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.conversations.value.firstOrNull())
 
     /** Kept only in memory while on the blank draft screen so repeated "New chat" taps never add empty items. */
     private val _draftReasoningEffort = MutableStateFlow(ReasoningEffort.AUTO)
@@ -156,6 +159,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     /** In-memory scroll positions preserved across screen navigation (e.g. HTML preview -> back). */
     private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
+    /** Guards against duplicate sends while draft attachments are promoted on Dispatchers.IO. */
+    private val pendingAttachmentSendConvIds = mutableSetOf<String>()
+    private var pendingNewConversationAttachmentSend = false
+
     private val attachmentHelper = AndroidAttachmentHelper(appContext, repository)
 
     private val streamController = ChatStreamController(
@@ -175,7 +182,27 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         _activeConversationId,
     ) { map, convId ->
         if (convId == null) null else map[convId]
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * Lightweight, distinct-filtered drawer summary stream so background conversation streaming
+     * tokens never trigger foreground ChatScreen recompositions unless titles, order, or streaming
+     * badges actually change.
+     */
+    val drawerConversations: StateFlow<List<DrawerConversationItem>> = combine(
+        repository.conversations,
+        streamController.streamingMessageIds,
+    ) { list, streaming ->
+        list.map { conv ->
+            DrawerConversationItem(
+                id = conv.id,
+                title = conv.title,
+                isStreaming = streaming.containsKey(conv.id),
+            )
+        }
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -707,19 +734,34 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     ) {
         val hasDraftFiles = attachments.any { it.uri.contains("/_draft/") }
         if (hasDraftFiles) {
+            if (isNewConversation) {
+                if (pendingNewConversationAttachmentSend) return
+                pendingNewConversationAttachmentSend = true
+            } else {
+                if (!pendingAttachmentSendConvIds.add(baseConv.id)) return
+            }
             viewModelScope.launch {
-                val promoted = withContext(Dispatchers.IO) {
-                    repository.promoteDraftAttachments(baseConv.id, attachments)
+                try {
+                    val promoted = withContext(Dispatchers.IO) {
+                        repository.promoteDraftAttachments(baseConv.id, attachments)
+                    }
+                    val latestConv = if (isNewConversation) {
+                        baseConv
+                    } else {
+                        // Do not resurrect a conversation that was deleted while promoting draft files.
+                        repository.conversations.value.firstOrNull { it.id == baseConv.id }?.copy(
+                            selectedProviderId = provider.id,
+                            selectedModelId = model.id,
+                        ) ?: return@launch
+                    }
+                    dispatchNewUserMessage(latestConv, blocks, promoted, provider, model, isNewConversation)
+                } finally {
+                    if (isNewConversation) {
+                        pendingNewConversationAttachmentSend = false
+                    } else {
+                        pendingAttachmentSendConvIds.remove(baseConv.id)
+                    }
                 }
-                val latestConv = if (isNewConversation) {
-                    baseConv
-                } else {
-                    repository.conversations.value.firstOrNull { it.id == baseConv.id }?.copy(
-                        selectedProviderId = provider.id,
-                        selectedModelId = model.id,
-                    ) ?: baseConv
-                }
-                dispatchNewUserMessage(latestConv, blocks, promoted, provider, model, isNewConversation)
             }
         } else {
             dispatchNewUserMessage(baseConv, blocks, attachments, provider, model, isNewConversation)
@@ -796,8 +838,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val updatedConv = baseConv
             .appendMessage(userMsg)
             .copy(updatedAt = System.currentTimeMillis())
-        val isActive = isNewConversation || _activeConversationId.value == updatedConv.id
-        if (isNewConversation) {
+        // Avoid hijacking navigation if the user already switched to another conversation during async IO.
+        val shouldActivateNew = isNewConversation && _activeConversationId.value == null
+        val isActive = shouldActivateNew || _activeConversationId.value == updatedConv.id
+        if (shouldActivateNew) {
             _activeConversationId.value = updatedConv.id
         }
         if (isActive) {
@@ -830,18 +874,27 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         }
         val (provider, model) = pair
 
-        streamController.stopStreaming(conv.id)
-        restoreAllQueuedToComposer(conv.id, focusInput = false)
+        val convId = conv.id
+        streamController.stopStreaming(convId)
+        restoreAllQueuedToComposer(convId, focusInput = false)
+        // Re-read the conversation AFTER stopStreaming so we keep the interrupted assistant's finalized state.
+        val postStopConv = repository.conversations.value.firstOrNull { it.id == convId } ?: return
         val hasDraftFiles = attachments.any { it.uri.contains("/_draft/") }
         if (hasDraftFiles) {
+            if (!pendingAttachmentSendConvIds.add(convId)) return
             viewModelScope.launch {
-                val promoted = withContext(Dispatchers.IO) {
-                    repository.promoteDraftAttachments(conv.id, attachments)
+                try {
+                    val promoted = withContext(Dispatchers.IO) {
+                        repository.promoteDraftAttachments(convId, attachments)
+                    }
+                    val latestConv = repository.conversations.value.firstOrNull { it.id == convId } ?: return@launch
+                    dispatchEditedUserMessage(latestConv, target.parentId, blocks, promoted, provider, model)
+                } finally {
+                    pendingAttachmentSendConvIds.remove(convId)
                 }
-                dispatchEditedUserMessage(conv, target.parentId, blocks, promoted, provider, model)
             }
         } else {
-            dispatchEditedUserMessage(conv, target.parentId, blocks, attachments, provider, model)
+            dispatchEditedUserMessage(postStopConv, target.parentId, blocks, attachments, provider, model)
         }
     }
 

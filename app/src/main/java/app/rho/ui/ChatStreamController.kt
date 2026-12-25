@@ -20,6 +20,7 @@ import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.extractToolLoopResumeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -31,11 +32,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 private const val STREAM_UI_THROTTLE_MS = 50L
 private const val STREAM_PERSIST_THROTTLE_MS = 500L
@@ -62,34 +62,55 @@ internal class ChatStreamController(
     private val _streamingMessageIds = MutableStateFlow<Map<String, String>>(emptyMap())
     val streamingMessageIds: StateFlow<Map<String, String>> = _streamingMessageIds.asStateFlow()
 
-    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private class ActiveStreamHandle(
+        val generation: Long,
+        val messageId: String,
+        val accumulator: StreamingMessageAccumulator,
+    ) {
+        lateinit var job: Job
+    }
+
+    private val streamGeneration = AtomicLong(0L)
+    private val activeStreams = ConcurrentHashMap<String, ActiveStreamHandle>()
 
     fun isConversationStreaming(conversationId: String?): Boolean =
         conversationId != null && _streamingMessageIds.value.containsKey(conversationId)
 
     fun stopStreaming(conversationId: String?) {
         if (conversationId == null) return
-        val jobToCancel = activeJobs.remove(conversationId)
-        val streamingMsgId = _streamingMessageIds.value[conversationId]
+        val handle = activeStreams.remove(conversationId)
+        val streamingMsgId = handle?.messageId ?: _streamingMessageIds.value[conversationId]
+
+        // Write finalized interrupted state BEFORE clearing _streamingMessageIds so UI
+        // never observes an intermediate (non-finalized conv, streamId = null) frame.
         if (streamingMsgId != null) {
+            val conv = repository.conversations.value.firstOrNull { it.id == conversationId }
+            if (conv != null) {
+                val now = System.currentTimeMillis()
+                val updated = conv.updateMessage(streamingMsgId) { msg ->
+                    val finalizedBlocks = handle?.accumulator
+                        ?.snapshotBlocks(finalized = true, cancelled = true)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: finalizeBlocks(msg.blocks, cancelled = true)
+                    val latestDurations = handle?.accumulator
+                        ?.snapshotGroupDurations(now, pause = true)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: msg.activityGroupDurations
+                    msg.copy(
+                        blocks = finalizedBlocks,
+                        activityGroupDurations = latestDurations,
+                        isInterrupted = true,
+                    )
+                }
+                repository.upsertConversation(updated)
+            }
             removeStreamingEntry(conversationId, streamingMsgId)
         }
-        jobToCancel?.cancel()
-
-        if (streamingMsgId != null) {
-            val conv = repository.conversations.value.firstOrNull { it.id == conversationId } ?: return
-            val updated = conv.updateMessage(streamingMsgId) { msg ->
-                msg.copy(
-                    blocks = finalizeBlocks(msg.blocks, cancelled = true),
-                    isInterrupted = true,
-                )
-            }
-            repository.upsertConversation(updated)
-        }
+        handle?.job?.cancel()
     }
 
     fun stopAllStreams() {
-        val convIds = activeJobs.keys.toList()
+        val convIds = activeStreams.keys.toList()
         for (id in convIds) {
             stopStreaming(id)
         }
@@ -216,38 +237,25 @@ internal class ChatStreamController(
         val forceInitialStateless = params.forceInitialStateless
         val convId = requestConv.id
         val startMs = System.currentTimeMillis()
-        var currentThinkingStartMs: Long? = null
-        val toolStartMsMap = mutableMapOf<String, Long>()
-        val groupDurations = LinkedHashMap(params.initialGroupDurations)
-        var primaryGroupId: String? = params.initialPrimaryGroupId
-        var activeGroupBaseMs: Long = primaryGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
-        var activeGroupStartMs: Long? = if (params.initialTrailingActive && primaryGroupId != null) startMs else null
+        val accumulator = StreamingMessageAccumulator(
+            initialBlocks = initialBlocks,
+            initialGroupDurations = params.initialGroupDurations,
+            initialPrimaryGroupId = params.initialPrimaryGroupId,
+            initialTrailingActive = params.initialTrailingActive,
+            startMs = startMs,
+        )
 
-        fun ensureActiveGroup(blockId: String, now: Long) {
-            val id = primaryGroupId ?: blockId.also { primaryGroupId = it }
-            if (activeGroupStartMs == null) {
-                activeGroupBaseMs = groupDurations[id] ?: 0L
-                activeGroupStartMs = now
-            }
-        }
-
-        fun updateActiveGroupDuration(now: Long) {
-            val id = primaryGroupId ?: return
-            val started = activeGroupStartMs ?: return
-            groupDurations[id] = activeGroupBaseMs + (now - started).coerceAtLeast(0L)
-        }
-
-        fun pauseActiveGroup(now: Long) {
-            updateActiveGroupDuration(now)
-            activeGroupBaseMs = primaryGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
-            activeGroupStartMs = null
-        }
-
+        val myGeneration = streamGeneration.incrementAndGet()
+        val handle = ActiveStreamHandle(
+            generation = myGeneration,
+            messageId = assistantMsgId,
+            accumulator = accumulator,
+        )
+        activeStreams[convId] = handle
         putStreamingEntry(convId, assistantMsgId)
 
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val streamScope = this
-            var currentBlocks = initialBlocks
             var responseId: String? = null
             var usage = initialUsage
             var errorMsg: String? = null
@@ -300,22 +308,22 @@ internal class ChatStreamController(
             var roundPrevResponseId: String? = null
             var forceStatelessRound = forceInitialStateless
 
-            fun flushMessage(done: Boolean = false, cancelled: Boolean = false) {
+            fun flushMessage(
+                done: Boolean = false,
+                cancelled: Boolean = false,
+                bypassOwnerCheck: Boolean = false,
+            ) {
                 pendingUiFlushJob?.cancel()
                 pendingUiFlushJob = null
+                if (!bypassOwnerCheck && activeStreams[convId] !== handle) return
                 val conv = repository.conversations.value.firstOrNull { it.id == convId } ?: return
                 val now = System.currentTimeMillis()
                 lastUiFlushAtMs = now
-                val finalizedBlocks = if (done) {
-                    finalizeBlocks(currentBlocks, cancelled = cancelled)
-                } else {
-                    currentBlocks
-                }
-                if (done) pauseActiveGroup(now) else updateActiveGroupDuration(now)
-                val snapshotGroupDurations = if (groupDurations.isEmpty()) emptyMap() else LinkedHashMap(groupDurations)
+                val snapshotBlocks = accumulator.snapshotBlocks(finalized = done, cancelled = cancelled)
+                val snapshotGroupDurations = accumulator.snapshotGroupDurations(now, pause = done)
                 val updatedConv = conv.updateMessage(assistantMsgId) { msg ->
                     msg.copy(
-                        blocks = finalizedBlocks,
+                        blocks = snapshotBlocks,
                         responseId = responseId,
                         usage = usage,
                         durationMs = initialDurationMs + (now - startMs),
@@ -386,18 +394,7 @@ internal class ChatStreamController(
 
                             is LlmStreamEvent.ReasoningDelta -> {
                                 roundReasoning.append(event.text)
-                                val list = currentBlocks.toMutableList()
-                                val last = list.lastOrNull()
-                                if (last is ContentBlock.ThinkingBlock && last.isStreaming) {
-                                    val elapsed = currentThinkingStartMs?.let { now - it } ?: last.durationMs
-                                    list[list.lastIndex] = last.copy(text = last.text + event.text, durationMs = elapsed)
-                                } else {
-                                    currentThinkingStartMs = now
-                                    val newBlock = ContentBlock.ThinkingBlock(text = event.text, isStreaming = true)
-                                    ensureActiveGroup(newBlock.id, now)
-                                    list.add(newBlock)
-                                }
-                                currentBlocks = list
+                                accumulator.appendReasoning(event.text, now)
                                 flushMessageThrottled()
                             }
 
@@ -409,77 +406,23 @@ internal class ChatStreamController(
                                 }
                                 val isClientTool = (roundToolNames[event.id] ?: event.name) in allowedToolNames
                                 val displayStatus = if (isClientTool) ToolCallStatus.RUNNING else event.status
-
-                                val list = currentBlocks.toMutableList()
-                                val lastIdx = list.lastIndex
-                                if (lastIdx >= 0 && list[lastIdx] is ContentBlock.ThinkingBlock) {
-                                    val tb = list[lastIdx] as ContentBlock.ThinkingBlock
-                                    if (tb.isStreaming) {
-                                        list[lastIdx] = tb.copy(
-                                            isStreaming = false,
-                                            durationMs = currentThinkingStartMs?.let { now - it } ?: tb.durationMs,
-                                        )
-                                        currentThinkingStartMs = null
-                                    }
-                                }
-                                val existingIdx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == event.id }
-                                if (existingIdx >= 0) {
-                                    val existing = list[existingIdx] as ContentBlock.ToolCallBlock
-                                    val startedAt = toolStartMsMap.getOrPut(event.id) { now }
-                                    list[existingIdx] = existing.copy(
-                                        name = event.name ?: existing.name,
-                                        arguments = existing.arguments + event.argumentsDelta,
-                                        status = displayStatus,
-                                        durationMs = now - startedAt,
-                                    )
+                                val isNewToolOrStatusChanged = accumulator.applyToolCallDelta(
+                                    callId = event.id,
+                                    name = event.name,
+                                    argumentsDelta = event.argumentsDelta,
+                                    displayStatus = displayStatus,
+                                    now = now,
+                                )
+                                if (isNewToolOrStatusChanged) {
+                                    flushMessage()
                                 } else {
-                                    toolStartMsMap[event.id] = now
-                                    ensureActiveGroup(event.id, now)
-                                    list.add(
-                                        ContentBlock.ToolCallBlock(
-                                            id = event.id,
-                                            name = event.name ?: "tool",
-                                            arguments = event.argumentsDelta,
-                                            status = displayStatus,
-                                        )
-                                    )
+                                    flushMessageThrottled()
                                 }
-                                currentBlocks = list
-                                flushMessage()
                             }
 
                             is LlmStreamEvent.TextDelta -> {
                                 roundText.append(event.text)
-                                val list = currentBlocks.toMutableList()
-                                val lastIdx = list.lastIndex
-                                if (lastIdx >= 0 && list[lastIdx] is ContentBlock.ThinkingBlock) {
-                                    val tb = list[lastIdx] as ContentBlock.ThinkingBlock
-                                    if (tb.isStreaming) {
-                                        list[lastIdx] = tb.copy(
-                                            isStreaming = false,
-                                            durationMs = currentThinkingStartMs?.let { now - it } ?: tb.durationMs,
-                                        )
-                                        currentThinkingStartMs = null
-                                    }
-                                }
-                                for (idx in list.indices) {
-                                    val blk = list[idx]
-                                    if (blk is ContentBlock.ToolCallBlock &&
-                                        blk.status == ToolCallStatus.RUNNING &&
-                                        blk.name !in allowedToolNames
-                                    ) {
-                                        val started = toolStartMsMap[blk.id] ?: now
-                                        list[idx] = blk.copy(status = ToolCallStatus.DONE, durationMs = now - started)
-                                    }
-                                }
-                                val tail = list.lastOrNull()
-                                if (tail is ContentBlock.TextBlock) {
-                                    list[list.lastIndex] = tail.copy(text = tail.text + event.text)
-                                } else {
-                                    pauseActiveGroup(now)
-                                    list.add(ContentBlock.TextBlock(text = event.text))
-                                }
-                                currentBlocks = list
+                                accumulator.appendText(event.text, allowedToolNames, now)
                                 flushMessageThrottled()
                             }
 
@@ -515,19 +458,7 @@ internal class ChatStreamController(
                         )
                     }
 
-                    val closedNow = System.currentTimeMillis()
-                    if (currentBlocks.lastOrNull() is ContentBlock.ThinkingBlock) {
-                        val list = currentBlocks.toMutableList()
-                        val tb = list.last() as ContentBlock.ThinkingBlock
-                        if (tb.isStreaming) {
-                            list[list.lastIndex] = tb.copy(
-                                isStreaming = false,
-                                durationMs = currentThinkingStartMs?.let { closedNow - it } ?: tb.durationMs,
-                            )
-                            currentThinkingStartMs = null
-                            currentBlocks = list
-                        }
-                    }
+                    accumulator.closeTrailingThinking(System.currentTimeMillis())
 
                     val executableCalls = roundToolOrder.mapNotNull { callId ->
                         val name = roundToolNames[callId] ?: return@mapNotNull null
@@ -545,11 +476,10 @@ internal class ChatStreamController(
                     }
 
                     flushMessage(done = false)
-                    val blocksMutex = Mutex()
                     val execResults = coroutineScope {
                         executableCalls.map { call ->
                             async {
-                                val callStart = toolStartMsMap.getOrPut(call.id) { System.currentTimeMillis() }
+                                val callStart = accumulator.markToolExecutionStarted(call.id, System.currentTimeMillis())
                                 var lastProgressFlushAtMs = 0L
                                 val executed = repository.executeBuiltInTool(
                                     invocation = call,
@@ -562,41 +492,24 @@ internal class ChatStreamController(
                                         if (now - lastProgressFlushAtMs >= 200L) {
                                             lastProgressFlushAtMs = now
                                             streamScope.launch {
-                                                blocksMutex.withLock {
-                                                    val list = currentBlocks.toMutableList()
-                                                    val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
-                                                    if (idx >= 0) {
-                                                        val blk = list[idx] as ContentBlock.ToolCallBlock
-                                                        if (blk.status == ToolCallStatus.RUNNING) {
-                                                            list[idx] = blk.copy(
-                                                                result = progressText,
-                                                                durationMs = (now - callStart).coerceAtLeast(1L),
-                                                            )
-                                                            currentBlocks = list
-                                                            flushMessageThrottled()
-                                                        }
-                                                    }
+                                                if (accumulator.updateToolProgress(call.id, progressText, callStart, now)) {
+                                                    flushMessageThrottled()
                                                 }
                                             }
                                         }
                                     },
                                 )
                                 val callEnd = System.currentTimeMillis()
-                                blocksMutex.withLock {
-                                    val list = currentBlocks.toMutableList()
-                                    val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
-                                    if (idx >= 0) {
-                                        val blk = list[idx] as ContentBlock.ToolCallBlock
-                                        list[idx] = blk.copy(
-                                            result = executed.displayResult,
-                                            protocolOutput = executed.protocolResult.output,
-                                            images = executed.persistedImages,
-                                            durationMs = (callEnd - callStart).coerceAtLeast(1L),
-                                            status = if (executed.isError) ToolCallStatus.ERROR else ToolCallStatus.DONE,
-                                        )
-                                        currentBlocks = list
-                                        flushMessage(done = false)
-                                    }
+                                if (accumulator.finishToolExecution(
+                                        callId = call.id,
+                                        displayResult = executed.displayResult,
+                                        protocolOutput = executed.protocolResult.output,
+                                        images = executed.persistedImages,
+                                        durationMs = (callEnd - callStart).coerceAtLeast(1L),
+                                        isError = executed.isError,
+                                    )
+                                ) {
+                                    flushMessage(done = false)
                                 }
                                 executed.protocolResult
                             }
@@ -618,16 +531,21 @@ internal class ChatStreamController(
                 wasCancelled = true
                 throw ce
             } finally {
-                removeStreamingEntry(convId, assistantMsgId)
-                val wasActiveJob = activeJobs.remove(convId, coroutineContext[Job])
-                flushMessage(done = true, cancelled = wasCancelled)
-                if (wasActiveJob && !wasCancelled) {
-                    val finishReason = if (errorMsg != null) StreamFinishReason.ERROR else StreamFinishReason.COMPLETED
-                    onStreamFinished(convId, finishReason)
+                val isOwner = activeStreams.remove(convId, handle)
+                if (isOwner) {
+                    // Flush finalized conversation BEFORE clearing streamingMessageId so UI
+                    // receives the final blocks before footer/prefix transition triggers.
+                    flushMessage(done = true, cancelled = wasCancelled, bypassOwnerCheck = true)
+                    removeStreamingEntry(convId, assistantMsgId)
+                    if (!wasCancelled) {
+                        val finishReason = if (errorMsg != null) StreamFinishReason.ERROR else StreamFinishReason.COMPLETED
+                        onStreamFinished(convId, finishReason)
+                    }
                 }
             }
         }
-        activeJobs[convId] = job
+        handle.job = job
+        job.start()
     }
 
     private fun putStreamingEntry(conversationId: String, messageId: String) {
