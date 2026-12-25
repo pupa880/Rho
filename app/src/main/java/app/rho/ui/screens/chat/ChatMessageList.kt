@@ -138,7 +138,7 @@ internal fun ChatListItemContent(
             branchInfo = item.branchInfo,
             branchSwitchEnabled = !callbacks.isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
-            onClick = { callbacks.onEditUserMessage(item.message) },
+            onEdit = { callbacks.onEditUserMessage(item.message) },
             onImageClick = callbacks.onOpenImageViewer,
             onRetry = { callbacks.onRetryUserMessage(item.message) },
         )

@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -159,6 +162,86 @@ internal fun ThinkingDetailBottomSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun ProcessNoteDetailBottomSheet(
+    text: String,
+    onDismiss: () -> Unit,
+) {
+    val clipboard = LocalClipboard.current
+    val fullText = text.trim()
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Notes,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "过程说明",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = { clipboard.copyPlainText(fullText) },
+                    enabled = fullText.isNotEmpty(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = "复制内容",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = fullText.ifEmpty { "（无内容）" },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 internal fun ToolCallDetailBottomSheet(
     tool: ContentBlock.ToolCallBlock,
     onDismiss: () -> Unit,
@@ -192,7 +275,24 @@ internal fun ToolCallDetailBottomSheet(
         if (toolId == BuiltInToolId.RUN_JS) parsedArgs?.int("timeout_seconds") else null
     }
     val prettyArgs = remember(tool.arguments) { formatPrettyJson(tool.arguments) }
-    val copyPayload = remember(tool.name, tool.arguments, jsCode, curlCommand, tool.result) {
+    val rawDisplayResult = remember(tool.result) { tool.result?.trim().orEmpty() }
+    val rawProtocolOutput = remember(tool.protocolOutput) { tool.protocolOutput?.trim().orEmpty() }
+    val hasDistinctFullOutput = remember(rawDisplayResult, rawProtocolOutput) {
+        rawProtocolOutput.isNotEmpty() &&
+            rawProtocolOutput != rawDisplayResult &&
+            (rawProtocolOutput.length > rawDisplayResult.length || rawDisplayResult.endsWith("…"))
+    }
+    var showFullOutput by remember(tool.id) { mutableStateOf(false) }
+    val activeResultText = remember(showFullOutput, hasDistinctFullOutput, rawDisplayResult, rawProtocolOutput) {
+        when {
+            showFullOutput && rawProtocolOutput.isNotEmpty() -> rawProtocolOutput
+            rawDisplayResult.isNotEmpty() -> rawDisplayResult
+            else -> rawProtocolOutput
+        }
+    }
+    val resultChunks = remember(activeResultText) { splitToolOutputChunks(activeResultText) }
+    val copyOutputText = rawProtocolOutput.ifEmpty { rawDisplayResult }
+    val copyPayload = remember(tool.name, tool.arguments, jsCode, curlCommand, copyOutputText) {
         buildString {
             appendLine("工具：${tool.name}")
             if (!jsCode.isNullOrBlank()) {
@@ -205,9 +305,9 @@ internal fun ToolCallDetailBottomSheet(
                 appendLine("参数：")
                 appendLine(prettyArgs)
             }
-            if (!tool.result.isNullOrBlank()) {
+            if (copyOutputText.isNotBlank()) {
                 appendLine("返回结果：")
-                append(tool.result)
+                append(copyOutputText)
             }
         }.trim()
     }
@@ -274,155 +374,199 @@ internal fun ToolCallDetailBottomSheet(
 
             HorizontalDivider()
 
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .heightIn(min = 180.dp, max = 480.dp),
             ) {
                 if (tool.images.isNotEmpty()) {
-                    ToolImagePreviewSection(
-                        images = tool.images,
-                        onImageClick = { index ->
-                            viewerRequest = ImageViewerRequest(
-                                items = tool.images.map { ref ->
-                                    ImageViewerItem(
-                                        uri = ref.path,
-                                        title = ref.sourceLabel.ifBlank { "图片" },
-                                        subtitle = formatToolImageMeta(ref),
-                                        originalUrl = if (toolId == BuiltInToolId.READ_IMAGE && tool.images.size == 1) {
-                                            parsedArgs?.str("url")
-                                        } else null,
-                                    )
-                                },
-                                initialIndex = index,
-                            )
-                        },
-                    )
+                    item(key = "images") {
+                        ToolImagePreviewSection(
+                            images = tool.images,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            onImageClick = { index ->
+                                viewerRequest = ImageViewerRequest(
+                                    items = tool.images.map { ref ->
+                                        ImageViewerItem(
+                                            uri = ref.path,
+                                            title = ref.sourceLabel.ifBlank { "图片" },
+                                            subtitle = formatToolImageMeta(ref),
+                                            originalUrl = if (toolId == BuiltInToolId.READ_IMAGE && tool.images.size == 1) {
+                                                parsedArgs?.str("url")
+                                            } else null,
+                                        )
+                                    },
+                                    initialIndex = index,
+                                )
+                            },
+                        )
+                    }
                 }
                 if (!jsCode.isNullOrBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = if (jsTimeoutSec != null) "脚本代码（超时 ${jsTimeoutSec}s）" else "脚本代码",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                    item(key = "js_code") {
+                        Column(
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            SelectionContainer {
-                                Text(
-                                    text = jsCode,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(12.dp),
-                                )
+                            Text(
+                                text = if (jsTimeoutSec != null) "脚本代码（超时 ${jsTimeoutSec}s）" else "脚本代码",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = jsCode,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 } else if (!curlCommand.isNullOrBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "请求命令",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                    item(key = "curl_cmd") {
+                        Column(
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            SelectionContainer {
-                                Text(
-                                    text = curlCommand,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(12.dp),
-                                )
+                            Text(
+                                text = "请求命令",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = curlCommand,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 } else if (prettyArgs.isNotBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item(key = "pretty_args") {
+                        Column(
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "调用参数",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = prettyArgs,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "result_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
-                            text = "调用参数",
+                            text = if (showFullOutput && hasDistinctFullOutput) {
+                                "返回结果（完整 · ${formatCharCount(rawProtocolOutput.length)}）"
+                            } else {
+                                "返回结果"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            SelectionContainer {
+                        if (hasDistinctFullOutput) {
+                            Surface(
+                                onClick = { showFullOutput = !showFullOutput },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            ) {
                                 Text(
-                                    text = prettyArgs,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(12.dp),
+                                    text = if (showFullOutput) {
+                                        "仅看摘要"
+                                    } else {
+                                        "查看完整（${formatCharCount(rawProtocolOutput.length)}）"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
                             }
                         }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "返回结果",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        val resultText = tool.result
-                        if (resultText.isNullOrBlank()) {
+                if (resultChunks.isEmpty()) {
+                    item(key = "result_empty") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Text(
                                 text = if (tool.status == ToolCallStatus.RUNNING) "正在等待返回…" else "（无返回内容）",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp),
                             )
-                        } else {
-                            val lines = remember(resultText) { resultText.lines() }
-                            SelectionContainer {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    for (line in lines) {
-                                        val trimmed = line.trim()
-                                        val isUrl = trimmed.startsWith("http://", ignoreCase = true) ||
-                                            trimmed.startsWith("https://", ignoreCase = true)
-                                        if (isUrl) {
-                                            Text(
-                                                text = trimmed,
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    textDecoration = TextDecoration.Underline,
-                                                ),
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.clickable {
-                                                    try {
-                                                        uriHandler.openUri(trimmed)
-                                                    } catch (_: Throwable) {
-                                                    }
-                                                },
-                                            )
-                                        } else if (trimmed.isNotEmpty()) {
-                                            Text(
-                                                text = trimmed,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = resultChunks,
+                        key = { idx, _ -> "res_${showFullOutput}_$idx" },
+                    ) { idx, chunk ->
+                        val isFirst = idx == 0
+                        val isLast = idx == resultChunks.lastIndex
+                        val shape = RoundedCornerShape(
+                            topStart = if (isFirst) 12.dp else 0.dp,
+                            topEnd = if (isFirst) 12.dp else 0.dp,
+                            bottomStart = if (isLast) 12.dp else 0.dp,
+                            bottomEnd = if (isLast) 12.dp else 0.dp,
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = shape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ToolOutputChunkContent(
+                                chunk = chunk,
+                                isFirst = isFirst,
+                                isLast = isLast,
+                                onOpenUrl = { url ->
+                                    try {
+                                        uriHandler.openUri(url)
+                                    } catch (_: Throwable) {
                                     }
-                                }
-                            }
+                                },
+                            )
                         }
                     }
                 }
@@ -444,9 +588,10 @@ internal fun ToolCallDetailBottomSheet(
 private fun ToolImagePreviewSection(
     images: List<ToolImageRef>,
     onImageClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val sectionTitle = if (images.size > 1) "读取的图片（${images.size}）" else "读取的图片"
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = sectionTitle,
             style = MaterialTheme.typography.labelMedium,
@@ -526,3 +671,98 @@ private fun formatToolImageMeta(ref: ToolImageRef): String = buildList {
     if (ref.byteSize > 0) add("${((ref.byteSize + 512) / 1024).coerceAtLeast(1)} KB")
     if (ref.mimeType.isNotBlank()) add(ref.mimeType)
 }.joinToString(" · ")
+
+internal fun splitToolOutputChunks(text: String, maxChunkChars: Int = 1600): List<String> {
+    if (text.isBlank()) return emptyList()
+    if (text.length <= maxChunkChars) return listOf(text)
+    val chunks = ArrayList<String>()
+    val buf = StringBuilder()
+    for (line in text.lineSequence()) {
+        if (buf.isNotEmpty() && buf.length + line.length + 1 > maxChunkChars) {
+            chunks.add(buf.toString())
+            buf.setLength(0)
+        }
+        if (line.length > maxChunkChars) {
+            if (buf.isNotEmpty()) {
+                chunks.add(buf.toString())
+                buf.setLength(0)
+            }
+            var start = 0
+            while (start < line.length) {
+                val end = (start + maxChunkChars).coerceAtMost(line.length)
+                chunks.add(line.substring(start, end))
+                start = end
+            }
+        } else {
+            if (buf.isNotEmpty()) buf.append('\n')
+            buf.append(line)
+        }
+    }
+    if (buf.isNotEmpty()) chunks.add(buf.toString())
+    return chunks
+}
+
+@Composable
+private fun ToolOutputChunkContent(
+    chunk: String,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onOpenUrl: (String) -> Unit,
+) {
+    val segments = remember(chunk) {
+        // Group consecutive non-URL lines into a single Text block while keeping standalone URL lines clickable.
+        val out = ArrayList<Pair<Boolean, String>>()
+        val plainBuf = StringBuilder()
+        fun flushPlain() {
+            if (plainBuf.isNotEmpty()) {
+                out.add(false to plainBuf.toString())
+                plainBuf.setLength(0)
+            }
+        }
+        for (line in chunk.lineSequence()) {
+            val trimmed = line.trim()
+            val isStandaloneUrl = (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)) &&
+                trimmed.none { it.isWhitespace() }
+            if (isStandaloneUrl) {
+                flushPlain()
+                out.add(true to trimmed)
+            } else {
+                if (plainBuf.isNotEmpty()) plainBuf.append('\n')
+                plainBuf.append(line)
+            }
+        }
+        flushPlain()
+        out
+    }
+    SelectionContainer {
+        Column(
+            modifier = Modifier.padding(
+                start = 12.dp,
+                end = 12.dp,
+                top = if (isFirst) 12.dp else 2.dp,
+                bottom = if (isLast) 12.dp else 2.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for ((isUrl, content) in segments) {
+                if (isUrl) {
+                    Text(
+                        text = content,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            textDecoration = TextDecoration.Underline,
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onOpenUrl(content) },
+                    )
+                } else {
+                    Text(
+                        text = content,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}

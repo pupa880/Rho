@@ -4,13 +4,19 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 
 internal const val PREVIEW_ENTER_DURATION_MS = 220
@@ -106,3 +112,55 @@ internal fun previewToolbarActionExit(): ExitTransition =
             targetScale = 0.84f,
             animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         )
+
+/**
+ * Smooth vertical height interpolation for preview/source cards that host an AndroidView/WebView
+ * outside Crossfade/AnimatedContent; disable while streaming to avoid per-token layout churn.
+ */
+internal fun Modifier.previewHeightTransition(enabled: Boolean = true): Modifier =
+    clipToBounds().then(
+        if (enabled) {
+            Modifier.animateContentSize(
+                animationSpec = tween(
+                    durationMillis = PREVIEW_ENTER_DURATION_MS,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        } else {
+            Modifier
+        },
+    )
+
+/**
+ * Standard vertical expand + fade-in transition for collapsible sections, banners, and activity previews.
+ */
+internal fun verticalRevealEnter(
+    expandFrom: Alignment.Vertical = Alignment.Top,
+    durationMs: Int = PREVIEW_ENTER_DURATION_MS,
+): EnterTransition =
+    expandVertically(
+        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+        expandFrom = expandFrom,
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = (durationMs * 0.8f).toInt().coerceAtLeast(120),
+            easing = FastOutSlowInEasing,
+        ),
+    )
+
+/**
+ * Standard vertical shrink + fade-out transition for collapsible sections, banners, and activity previews.
+ */
+internal fun verticalRevealExit(
+    shrinkTowards: Alignment.Vertical = Alignment.Top,
+    durationMs: Int = PREVIEW_ENTER_DURATION_MS,
+): ExitTransition =
+    shrinkVertically(
+        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+        shrinkTowards = shrinkTowards,
+    ) + fadeOut(
+        animationSpec = tween(
+            durationMillis = (durationMs * 0.68f).toInt().coerceAtLeast(110),
+            easing = FastOutSlowInEasing,
+        ),
+    )

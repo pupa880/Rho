@@ -40,6 +40,11 @@ import java.util.concurrent.ConcurrentHashMap
 private const val STREAM_UI_THROTTLE_MS = 50L
 private const val STREAM_PERSIST_THROTTLE_MS = 500L
 
+internal enum class StreamFinishReason {
+    COMPLETED,
+    ERROR,
+}
+
 /**
  * Coordinates per-conversation concurrent streaming LLM replies, multi-round built-in tool execution,
  * in-place round retries with preserved tool history, throttled persistence, and foreground keep-alive hooks.
@@ -51,6 +56,7 @@ internal class ChatStreamController(
     private val resolveAttachmentText: (Attachment) -> String? = { null },
     private val onStatusBanner: (String) -> Unit,
     private val onActiveStreamCountChanged: (Int) -> Unit = {},
+    private val onStreamFinished: (conversationId: String, reason: StreamFinishReason) -> Unit = { _, _ -> },
 ) {
     /** Map of `conversationId -> actively streaming assistantMessageId`. */
     private val _streamingMessageIds = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -136,9 +142,14 @@ internal class ChatStreamController(
     ) {
         stopStreaming(requestConv.id)
         val resumeState = extractToolLoopResumeState(targetMessage.blocks)
-        val preservedGroupIds = collectActivityGroupIds(resumeState.preservedBlocks)
-        val preservedGroupDurations = if (resumeState.hasCompletedToolRounds) {
-            targetMessage.activityGroupDurations.filterKeys { it in preservedGroupIds }
+        val primaryGroupId = firstActivityGroupId(resumeState.preservedBlocks)
+        val preservedGroupDurations = if (resumeState.hasCompletedToolRounds && primaryGroupId != null) {
+            val preservedGroupIds = collectActivityGroupIds(resumeState.preservedBlocks)
+            val totalPreservedMs = targetMessage.activityGroupDurations
+                .filterKeys { it in preservedGroupIds }
+                .values
+                .sum()
+            if (totalPreservedMs > 0L) mapOf(primaryGroupId to totalPreservedMs) else emptyMap()
         } else {
             emptyMap()
         }
@@ -169,7 +180,8 @@ internal class ChatStreamController(
                 initialUsage = if (resumeState.hasCompletedToolRounds) targetMessage.usage else null,
                 initialDurationMs = if (resumeState.hasCompletedToolRounds) (targetMessage.durationMs ?: 0L) else 0L,
                 initialGroupDurations = preservedGroupDurations,
-                initialTrailingGroupId = trailingActivityGroupId(resumeState.preservedBlocks),
+                initialPrimaryGroupId = primaryGroupId,
+                initialTrailingActive = primaryGroupId != null && hasTrailingActivity(resumeState.preservedBlocks),
                 forceInitialStateless = resumeState.hasCompletedToolRounds,
             )
         )
@@ -186,7 +198,8 @@ internal class ChatStreamController(
         val initialUsage: TokenUsage? = null,
         val initialDurationMs: Long = 0L,
         val initialGroupDurations: Map<String, Long> = emptyMap(),
-        val initialTrailingGroupId: String? = null,
+        val initialPrimaryGroupId: String? = null,
+        val initialTrailingActive: Boolean = false,
         val forceInitialStateless: Boolean = false,
     )
 
@@ -206,28 +219,27 @@ internal class ChatStreamController(
         var currentThinkingStartMs: Long? = null
         val toolStartMsMap = mutableMapOf<String, Long>()
         val groupDurations = LinkedHashMap(params.initialGroupDurations)
-        var activeGroupId: String? = params.initialTrailingGroupId
-        var activeGroupBaseMs: Long = activeGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
-        var activeGroupStartMs: Long? = if (activeGroupId != null) startMs else null
+        var primaryGroupId: String? = params.initialPrimaryGroupId
+        var activeGroupBaseMs: Long = primaryGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
+        var activeGroupStartMs: Long? = if (params.initialTrailingActive && primaryGroupId != null) startMs else null
 
         fun ensureActiveGroup(blockId: String, now: Long) {
-            if (activeGroupId == null) {
-                activeGroupId = blockId
-                activeGroupBaseMs = 0L
+            val id = primaryGroupId ?: blockId.also { primaryGroupId = it }
+            if (activeGroupStartMs == null) {
+                activeGroupBaseMs = groupDurations[id] ?: 0L
                 activeGroupStartMs = now
             }
         }
 
         fun updateActiveGroupDuration(now: Long) {
-            val id = activeGroupId ?: return
+            val id = primaryGroupId ?: return
             val started = activeGroupStartMs ?: return
             groupDurations[id] = activeGroupBaseMs + (now - started).coerceAtLeast(0L)
         }
 
-        fun closeActiveGroup(now: Long) {
+        fun pauseActiveGroup(now: Long) {
             updateActiveGroupDuration(now)
-            activeGroupId = null
-            activeGroupBaseMs = 0L
+            activeGroupBaseMs = primaryGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
             activeGroupStartMs = null
         }
 
@@ -299,7 +311,7 @@ internal class ChatStreamController(
                 } else {
                     currentBlocks
                 }
-                if (done) closeActiveGroup(now) else updateActiveGroupDuration(now)
+                if (done) pauseActiveGroup(now) else updateActiveGroupDuration(now)
                 val snapshotGroupDurations = if (groupDurations.isEmpty()) emptyMap() else LinkedHashMap(groupDurations)
                 val updatedConv = conv.updateMessage(assistantMsgId) { msg ->
                     msg.copy(
@@ -464,7 +476,7 @@ internal class ChatStreamController(
                                 if (tail is ContentBlock.TextBlock) {
                                     list[list.lastIndex] = tail.copy(text = tail.text + event.text)
                                 } else {
-                                    closeActiveGroup(now)
+                                    pauseActiveGroup(now)
                                     list.add(ContentBlock.TextBlock(text = event.text))
                                 }
                                 currentBlocks = list
@@ -607,8 +619,12 @@ internal class ChatStreamController(
                 throw ce
             } finally {
                 removeStreamingEntry(convId, assistantMsgId)
-                activeJobs.remove(convId, coroutineContext[Job])
+                val wasActiveJob = activeJobs.remove(convId, coroutineContext[Job])
                 flushMessage(done = true, cancelled = wasCancelled)
+                if (wasActiveJob && !wasCancelled) {
+                    val finishReason = if (errorMsg != null) StreamFinishReason.ERROR else StreamFinishReason.COMPLETED
+                    onStreamFinished(convId, finishReason)
+                }
             }
         }
         activeJobs[convId] = job
@@ -687,16 +703,20 @@ internal class ChatStreamController(
         return ids
     }
 
-    private fun trailingActivityGroupId(blocks: List<ContentBlock>): String? {
-        var groupStartId: String? = null
-        for (block in blocks) {
-            if (block is ContentBlock.TextBlock) {
-                groupStartId = null
-            } else if (groupStartId == null) {
-                groupStartId = contentBlockId(block)
+    private fun firstActivityGroupId(blocks: List<ContentBlock>): String? =
+        blocks.firstNotNullOfOrNull { block ->
+            when (block) {
+                is ContentBlock.ThinkingBlock -> block.id
+                is ContentBlock.ToolCallBlock -> block.id
+                is ContentBlock.TextBlock,
+                is ContentBlock.QuoteBlock,
+                -> null
             }
         }
-        return groupStartId
+
+    private fun hasTrailingActivity(blocks: List<ContentBlock>): Boolean {
+        val last = blocks.lastOrNull() ?: return false
+        return last is ContentBlock.ThinkingBlock || last is ContentBlock.ToolCallBlock
     }
 
     private fun mergeUsage(base: TokenUsage?, next: TokenUsage): TokenUsage {

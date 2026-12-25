@@ -118,7 +118,17 @@ internal fun buildSummaryText(
 internal fun formatDuration(ms: Long): String {
     if (ms < 1000L) return "${(ms / 100L) / 10.0} 秒"
     val secs = ms / 1000.0
-    return if (secs < 10.0) "${"%.1f".format(secs)} 秒" else "${secs.toInt()} 秒"
+    if (secs < 10.0) return "${"%.1f".format(secs)} 秒"
+    val totalSecs = secs.toInt()
+    if (totalSecs < 60) return "$totalSecs 秒"
+    val mins = totalSecs / 60
+    val remSecs = totalSecs % 60
+    return if (remSecs == 0) "$mins 分" else "$mins 分 $remSecs 秒"
+}
+
+internal fun formatCharCount(count: Int): String = when {
+    count >= 10_000 -> "${"%.1f".format(count / 10_000.0)} 万字"
+    else -> "$count 字"
 }
 
 /**

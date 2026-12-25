@@ -51,6 +51,9 @@ import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.data.AndroidAttachmentHelper
 import app.rho.ui.data.AttachmentImportResult
+import app.rho.ui.screens.chat.ComposerRestoreRequest
+import app.rho.ui.screens.chat.QueuedChatMessage
+import app.rho.ui.screens.chat.mergeQueuedMessages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,6 +61,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -131,6 +135,24 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     private val _emptyStateDismissed = MutableStateFlow(false)
     val emptyStateDismissed: StateFlow<Boolean> = _emptyStateDismissed.asStateFlow()
 
+    /** In-memory queued follow-up messages keyed by conversation ID while that conversation is streaming. */
+    private val _queuedMessagesByConv = MutableStateFlow<Map<String, List<QueuedChatMessage>>>(emptyMap())
+    val activeQueuedMessages: StateFlow<List<QueuedChatMessage>> = combine(
+        _queuedMessagesByConv,
+        _activeConversationId,
+    ) { map, convId ->
+        if (convId == null) emptyList() else map[convId].orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Pending composer restore payloads (from queue removal, manual stop, or stream error) keyed by conversation ID. */
+    private val _pendingComposerRestores = MutableStateFlow<Map<String, ComposerRestoreRequest>>(emptyMap())
+    val activeComposerRestore: StateFlow<ComposerRestoreRequest?> = combine(
+        _pendingComposerRestores,
+        _activeConversationId,
+    ) { map, convId ->
+        if (convId == null) null else map[convId]
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** In-memory scroll positions preserved across screen navigation (e.g. HTML preview -> back). */
     private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
@@ -145,6 +167,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         onActiveStreamCountChanged = { count ->
             RhoStreamService.syncActiveStreams(appContext, count)
         },
+        onStreamFinished = ::handleStreamFinished,
     )
     val streamingMessageIds: StateFlow<Map<String, String>> = streamController.streamingMessageIds
     val streamingMessageId: StateFlow<String?> = combine(
@@ -491,6 +514,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun deleteConversation(conversationId: String) {
         streamController.stopStreaming(conversationId)
+        _queuedMessagesByConv.update { it - conversationId }
+        _pendingComposerRestores.update { it - conversationId }
         if (_activeConversationId.value == conversationId) {
             _activeConversationId.value = null
         }
@@ -554,6 +579,20 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun sendMessage(blocks: List<ContentBlock>, attachments: List<Attachment>) {
         if (blocks.isEmpty() && attachments.isEmpty()) return
 
+        val existing = activeConversation.value
+        if (existing != null && streamController.isConversationStreaming(existing.id)) {
+            val queuedItem = QueuedChatMessage(blocks = blocks, attachments = attachments)
+            _queuedMessagesByConv.update { current ->
+                val list = current[existing.id].orEmpty() + queuedItem
+                current + (existing.id to list)
+            }
+            // Guard against a narrow race where the stream finished right before enqueuing.
+            if (!streamController.isConversationStreaming(existing.id)) {
+                handleStreamFinished(existing.id, StreamFinishReason.COMPLETED)
+            }
+            return
+        }
+
         val pair = selectedProviderAndModel()
         if (pair == null) {
             _statusBanner.value = "请先配置提供商和模型"
@@ -561,7 +600,6 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         }
         val (provider, model) = pair
 
-        val existing = activeConversation.value
         val baseConv = (existing ?: Conversation(
             reasoningEffort = _draftReasoningEffort.value,
             enabledTools = _draftEnabledTools.value,
@@ -570,16 +608,173 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             selectedProviderId = provider.id,
             selectedModelId = model.id,
         )
+        sendPreparedMessage(baseConv, blocks, attachments, provider, model, isNewConversation = existing == null)
+    }
+
+    fun removeQueuedMessage(queuedId: String) {
+        val convId = _activeConversationId.value ?: return
+        var removed: QueuedChatMessage? = null
+        _queuedMessagesByConv.update { current ->
+            val list = current[convId].orEmpty()
+            val idx = list.indexOfFirst { it.id == queuedId }
+            if (idx < 0) return@update current
+            removed = list[idx]
+            val next = list.toMutableList().apply { removeAt(idx) }
+            if (next.isEmpty()) current - convId else current + (convId to next)
+        }
+        val target = removed ?: return
+        requestComposerRestore(
+            conversationId = convId,
+            blocks = target.blocks,
+            attachments = target.attachments,
+            focusInput = true,
+        )
+    }
+
+    fun sendQueuedMessagesNow() {
+        val convId = _activeConversationId.value ?: return
+        val queued = popQueuedMessages(convId)
+        if (queued.isEmpty()) return
+        val (mergedBlocks, mergedAttachments) = mergeQueuedMessages(queued)
+        if (mergedBlocks.isEmpty() && mergedAttachments.isEmpty()) return
+        streamController.stopStreaming(convId)
+        sendMessageForConversation(convId, mergedBlocks, mergedAttachments)
+    }
+
+    fun acknowledgeComposerRestore(conversationId: String, requestId: String) {
+        _pendingComposerRestores.update { current ->
+            if (current[conversationId]?.id == requestId) current - conversationId else current
+        }
+    }
+
+    private fun handleStreamFinished(conversationId: String, reason: StreamFinishReason) {
+        val queued = popQueuedMessages(conversationId)
+        if (queued.isEmpty()) return
+        val (mergedBlocks, mergedAttachments) = mergeQueuedMessages(queued)
+        if (mergedBlocks.isEmpty() && mergedAttachments.isEmpty()) return
+        when (reason) {
+            StreamFinishReason.COMPLETED -> {
+                sendMessageForConversation(conversationId, mergedBlocks, mergedAttachments)
+            }
+            StreamFinishReason.ERROR -> {
+                requestComposerRestore(
+                    conversationId = conversationId,
+                    blocks = mergedBlocks,
+                    attachments = mergedAttachments,
+                    focusInput = false,
+                )
+            }
+        }
+    }
+
+    private fun sendMessageForConversation(
+        conversationId: String,
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+    ) {
+        val conv = repository.conversations.value.firstOrNull { it.id == conversationId } ?: return
+        val pair = resolveProviderAndModelFor(conv)
+        if (pair == null) {
+            if (_activeConversationId.value == conversationId) {
+                _statusBanner.value = "请先配置提供商和模型"
+            }
+            requestComposerRestore(conversationId, blocks, attachments, focusInput = false)
+            return
+        }
+        val (provider, model) = pair
+        val preparedConv = conv.copy(
+            selectedProviderId = provider.id,
+            selectedModelId = model.id,
+        )
+        sendPreparedMessage(preparedConv, blocks, attachments, provider, model, isNewConversation = false)
+    }
+
+    private fun resolveProviderAndModelFor(conv: Conversation): Pair<ProviderConfig, ModelConfig>? {
+        repository.findModel(conv.selectedProviderId, conv.selectedModelId)?.let { return it }
+        val s = settings.value
+        repository.findModel(s.lastProviderId, s.lastModelId)?.let { return it }
+        val fallbackProvider = providers.value.firstOrNull { it.enabled && it.models.isNotEmpty() } ?: return null
+        return fallbackProvider to fallbackProvider.models.first()
+    }
+
+    private fun sendPreparedMessage(
+        baseConv: Conversation,
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+        provider: ProviderConfig,
+        model: ModelConfig,
+        isNewConversation: Boolean,
+    ) {
         val hasDraftFiles = attachments.any { it.uri.contains("/_draft/") }
         if (hasDraftFiles) {
             viewModelScope.launch {
                 val promoted = withContext(Dispatchers.IO) {
                     repository.promoteDraftAttachments(baseConv.id, attachments)
                 }
-                dispatchNewUserMessage(baseConv, blocks, promoted, provider, model)
+                val latestConv = if (isNewConversation) {
+                    baseConv
+                } else {
+                    repository.conversations.value.firstOrNull { it.id == baseConv.id }?.copy(
+                        selectedProviderId = provider.id,
+                        selectedModelId = model.id,
+                    ) ?: baseConv
+                }
+                dispatchNewUserMessage(latestConv, blocks, promoted, provider, model, isNewConversation)
             }
         } else {
-            dispatchNewUserMessage(baseConv, blocks, attachments, provider, model)
+            dispatchNewUserMessage(baseConv, blocks, attachments, provider, model, isNewConversation)
+        }
+    }
+
+    private fun popQueuedMessages(conversationId: String): List<QueuedChatMessage> {
+        var popped: List<QueuedChatMessage> = emptyList()
+        _queuedMessagesByConv.update { current ->
+            val list = current[conversationId]
+            if (list.isNullOrEmpty()) return@update current
+            popped = list
+            current - conversationId
+        }
+        return popped
+    }
+
+    private fun restoreAllQueuedToComposer(conversationId: String, focusInput: Boolean) {
+        val queued = popQueuedMessages(conversationId)
+        if (queued.isEmpty()) return
+        val (mergedBlocks, mergedAttachments) = mergeQueuedMessages(queued)
+        if (mergedBlocks.isEmpty() && mergedAttachments.isEmpty()) return
+        requestComposerRestore(conversationId, mergedBlocks, mergedAttachments, focusInput)
+    }
+
+    private fun requestComposerRestore(
+        conversationId: String,
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+        focusInput: Boolean,
+    ) {
+        _pendingComposerRestores.update { current ->
+            val existing = current[conversationId]
+            val merged = if (existing == null) {
+                ComposerRestoreRequest(
+                    conversationId = conversationId,
+                    blocks = blocks,
+                    attachments = attachments,
+                    focusInput = focusInput,
+                )
+            } else {
+                val (combinedBlocks, combinedAttachments) = mergeQueuedMessages(
+                    listOf(
+                        QueuedChatMessage(blocks = existing.blocks, attachments = existing.attachments),
+                        QueuedChatMessage(blocks = blocks, attachments = attachments),
+                    )
+                )
+                ComposerRestoreRequest(
+                    conversationId = conversationId,
+                    blocks = combinedBlocks,
+                    attachments = combinedAttachments,
+                    focusInput = existing.focusInput || focusInput,
+                )
+            }
+            current + (conversationId to merged)
         }
     }
 
@@ -589,6 +784,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         attachments: List<Attachment>,
         provider: ProviderConfig,
         model: ModelConfig,
+        isNewConversation: Boolean = false,
     ) {
         val parentId = baseConv.activeMessages().lastOrNull()?.id
         val userMsg = ChatMessage(
@@ -600,10 +796,15 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val updatedConv = baseConv
             .appendMessage(userMsg)
             .copy(updatedAt = System.currentTimeMillis())
-        _activeConversationId.value = updatedConv.id
-        _pendingJumpToLastUserTurn.value = false
+        val isActive = isNewConversation || _activeConversationId.value == updatedConv.id
+        if (isNewConversation) {
+            _activeConversationId.value = updatedConv.id
+        }
+        if (isActive) {
+            _pendingJumpToLastUserTurn.value = false
+            _scrollToUserMessageId.value = userMsg.id
+        }
         repository.upsertConversation(updatedConv)
-        _scrollToUserMessageId.value = userMsg.id
         streamController.launchStream(
             requestConv = updatedConv,
             requestMessages = updatedConv.pathTo(userMsg.id),
@@ -630,6 +831,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val (provider, model) = pair
 
         streamController.stopStreaming(conv.id)
+        restoreAllQueuedToComposer(conv.id, focusInput = false)
         val hasDraftFiles = attachments.any { it.uri.contains("/_draft/") }
         if (hasDraftFiles) {
             viewModelScope.launch {
@@ -707,6 +909,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val (provider, model) = pair
 
         streamController.stopStreaming(conv.id)
+        restoreAllQueuedToComposer(conv.id, focusInput = false)
         val requestMessages = conv.pathTo(replyParentId)
         val preparedConv = conv.copy(
             selectedProviderId = provider.id,
@@ -766,7 +969,9 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     }
 
     fun stopStreaming() {
-        streamController.stopStreaming(_activeConversationId.value)
+        val convId = _activeConversationId.value ?: return
+        streamController.stopStreaming(convId)
+        restoreAllQueuedToComposer(convId, focusInput = false)
     }
 
     suspend fun exportBackupToUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
@@ -808,6 +1013,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     ): BackupImportSummary = withContext(Dispatchers.IO) {
         if (mode == BackupImportMode.REPLACE) {
             streamController.stopAllStreams()
+            _queuedMessagesByConv.value = emptyMap()
+            _pendingComposerRestores.value = emptyMap()
         }
         val summary = repository.applyStagedBackup(staged, mode)
         val currentId = _activeConversationId.value

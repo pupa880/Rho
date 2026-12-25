@@ -1,9 +1,6 @@
 package app.rho.ui.screens.chat
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,15 +11,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -33,7 +27,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -44,32 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import app.rho.ui.components.copyPlainText
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
-import app.rho.core.model.Attachment
 import app.rho.core.model.BranchInfo
 import app.rho.core.model.ChatMessage
-import app.rho.core.model.ContentBlock
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelPricing
@@ -77,18 +50,15 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.UsageCurrency
 import app.rho.core.protocol.extractToolLoopResumeState
-import app.rho.ui.screens.usage.UsageCostFormatter
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
-import app.rho.ui.components.AttachmentThumbnailImage
 import app.rho.ui.components.MessageSegment
-import app.rho.ui.components.QuoteComposer
 import app.rho.ui.components.UsageFormatter
+import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.groupContentBlocks
-import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.markdown.MarkdownRenderChunk
 import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks
-import app.rho.ui.components.quoteHighlights
+import app.rho.ui.screens.usage.UsageCostFormatter
 import java.util.Locale
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -502,7 +472,7 @@ internal fun AssistantFooterRow(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             IconButton(
-                onClick = { realClipboard.copyPlainText(message.plainText) },
+                onClick = { realClipboard.copyPlainText(message.finalReplyText) },
                 modifier = Modifier.size(30.dp),
             ) {
                 Icon(
@@ -621,321 +591,6 @@ internal fun BranchSwitcherRow(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                 },
-            )
-        }
-    }
-}
-
-private class PressPointState {
-    var localOffset: Offset = Offset.Zero
-}
-
-private class PressPointPopupPositionProvider(
-    private val localAnchor: Offset,
-    private val edgeMarginPx: Int,
-) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset {
-        val desiredX = anchorBounds.left + localAnchor.x.toInt()
-        val desiredY = anchorBounds.top + localAnchor.y.toInt()
-        val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
-        val maxY = (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
-        val x = desiredX.coerceIn(edgeMarginPx, maxX)
-        val y = desiredY.coerceIn(edgeMarginPx, maxY)
-        return IntOffset(x, y)
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun UserBubblePressSurface(
-    shape: Shape,
-    color: Color = MaterialTheme.colorScheme.surface,
-    border: BorderStroke? = null,
-    copyText: String,
-    onClick: () -> Unit,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val clipboard = LocalClipboard.current
-    val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val edgeMarginPx = remember(density) { with(density) { 10.dp.roundToPx() } }
-    val pressPoint = remember { PressPointState() }
-    var showMenu by remember { mutableStateOf(false) }
-    var menuAnchor by remember { mutableStateOf(Offset.Zero) }
-
-    Box(modifier = modifier) {
-        Surface(
-            color = color,
-            border = border,
-            shape = shape,
-            modifier = Modifier
-                .clip(shape)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull() ?: continue
-                            if (change.pressed && !change.previousPressed) {
-                                pressPoint.localOffset = change.position
-                            }
-                        }
-                    }
-                }
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menuAnchor = pressPoint.localOffset
-                        showMenu = true
-                    },
-                ),
-            content = content,
-        )
-        if (showMenu) {
-            val positionProvider = remember(menuAnchor, edgeMarginPx) {
-                PressPointPopupPositionProvider(menuAnchor, edgeMarginPx)
-            }
-            Popup(
-                popupPositionProvider = positionProvider,
-                onDismissRequest = { showMenu = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .width(IntrinsicSize.Max)
-                            .padding(4.dp),
-                    ) {
-                        if (copyText.isNotBlank()) {
-                            CompactPopupMenuRow(
-                                icon = Icons.Outlined.ContentCopy,
-                                label = "复制",
-                                onClick = {
-                                    clipboard.copyPlainText(copyText)
-                                    showMenu = false
-                                },
-                            )
-                        }
-                        CompactPopupMenuRow(
-                            icon = Icons.Outlined.Refresh,
-                            label = "重试",
-                            onClick = {
-                                showMenu = false
-                                onRetry()
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactPopupMenuRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(17.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun UserBubbleItem(
-    message: ChatMessage,
-    branchInfo: BranchInfo? = null,
-    branchSwitchEnabled: Boolean = true,
-    onSwitchBranch: (String) -> Unit = {},
-    onClick: () -> Unit,
-    onImageClick: (images: List<Attachment>, initialIndex: Int) -> Unit = { _, _ -> },
-    onRetry: () -> Unit = {},
-) {
-    val imageAttachments = remember(message.attachments) {
-        message.attachments.filter { it.isImageAttachment() }
-    }
-    val fileAttachments = remember(message.attachments) {
-        message.attachments.filterNot { it.isImageAttachment() }
-    }
-    val hasTextContent = remember(message.blocks) {
-        message.blocks.any { block ->
-            (block is ContentBlock.TextBlock && block.text.isNotBlank()) ||
-                (block is ContentBlock.QuoteBlock && block.text.isNotBlank())
-        }
-    }
-    val messageCopyText = message.plainText
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (imageAttachments.isNotEmpty()) {
-            if (imageAttachments.size == 1) {
-                val img = imageAttachments.first()
-                UserBubblePressSurface(
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    copyText = messageCopyText,
-                    onClick = { onImageClick(imageAttachments, 0) },
-                    onRetry = onRetry,
-                    modifier = Modifier
-                        .widthIn(min = 100.dp, max = 220.dp)
-                        .heightIn(min = 80.dp, max = 280.dp),
-                ) {
-                    AttachmentThumbnailImage(
-                        attachment = img,
-                        maxSizePx = 720,
-                        preserveAspectRatio = true,
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    )
-                }
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.widthIn(max = 310.dp),
-                ) {
-                    imageAttachments.forEachIndexed { idx, img ->
-                        UserBubblePressSurface(
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            copyText = messageCopyText,
-                            onClick = { onImageClick(imageAttachments, idx) },
-                            onRetry = onRetry,
-                        ) {
-                            AttachmentThumbnailImage(
-                                attachment = img,
-                                maxSizePx = 420,
-                                modifier = Modifier.size(96.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (fileAttachments.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.widthIn(max = 310.dp),
-            ) {
-                fileAttachments.forEach { att ->
-                    UserBubblePressSurface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(10.dp),
-                        copyText = messageCopyText,
-                        onClick = onClick,
-                        onRetry = onRetry,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.InsertDriveFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = att.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 140.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (hasTextContent) {
-            UserBubblePressSurface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-                copyText = messageCopyText,
-                onClick = onClick,
-                onRetry = onRetry,
-                modifier = Modifier.widthIn(max = 310.dp),
-            ) {
-                val hasQuotes = message.blocks.any { it is ContentBlock.QuoteBlock }
-                if (!hasQuotes) {
-                    Text(
-                        text = message.plainText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                } else {
-                    val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
-                    val transformed = remember(message.blocks, quoteTextColor) {
-                        val restored = QuoteComposer.fromContentBlocks(message.blocks)
-                        QuoteComposer.buildTransformed(
-                            original = AnnotatedString(restored.value.text),
-                            quotes = restored.quotes,
-                            quoteTextColor = quoteTextColor,
-                            quoteBackgroundColor = Color.Transparent,
-                        )
-                    }
-                    var bubbleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-                    Text(
-                        text = transformed.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        onTextLayout = { bubbleLayoutResult = it },
-                        modifier = Modifier
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .quoteHighlights(
-                                layoutResultProvider = { bubbleLayoutResult },
-                                spans = transformed.spans,
-                                backgroundColor = quoteBgColor,
-                            ),
-                    )
-                }
-            }
-        }
-        if (branchInfo != null) {
-            BranchSwitcherRow(
-                info = branchInfo,
-                enabled = branchSwitchEnabled,
-                onSwitchBranch = onSwitchBranch,
             )
         }
     }

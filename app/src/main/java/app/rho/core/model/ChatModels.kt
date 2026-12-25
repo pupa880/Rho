@@ -137,16 +137,33 @@ data class ChatMessage(
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     val plainText: String
-        get() = blocks.mapNotNull { block ->
-            when (block) {
-                is ContentBlock.TextBlock -> block.text.takeIf { it.isNotEmpty() }
-                is ContentBlock.QuoteBlock -> block.text
-                    .trim { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { q -> "\"$q\"" }
-                else -> null
+        get() = formatBlocksText(blocks)
+
+    /**
+     * Text after the last thinking/tool block for copying clean final assistant replies without
+     * intermediate process commentary; falls back to [plainText] when no trailing reply exists.
+     */
+    val finalReplyText: String
+        get() {
+            if (role != MessageRole.ASSISTANT) return plainText
+            val lastActivityIndex = blocks.indexOfLast {
+                it is ContentBlock.ThinkingBlock || it is ContentBlock.ToolCallBlock
             }
-        }.joinToString("\n\n")
+            if (lastActivityIndex < 0) return plainText
+            val trailing = formatBlocksText(blocks.subList(lastActivityIndex + 1, blocks.size))
+            return trailing.ifBlank { plainText }
+        }
+
+    private fun formatBlocksText(source: List<ContentBlock>): String = source.mapNotNull { block ->
+        when (block) {
+            is ContentBlock.TextBlock -> block.text.takeIf { it.isNotEmpty() }
+            is ContentBlock.QuoteBlock -> block.text
+                .trim { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
+                .takeIf { it.isNotEmpty() }
+                ?.let { q -> "\"$q\"" }
+            else -> null
+        }
+    }.joinToString("\n\n")
 
     fun hasUnfinishedStreamingBlock(): Boolean = blocks.any { blk ->
         (blk is ContentBlock.ThinkingBlock && blk.isStreaming) ||

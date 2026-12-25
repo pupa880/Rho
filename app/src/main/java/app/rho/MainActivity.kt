@@ -314,6 +314,8 @@ private fun ChatRootHost(
     val connectorConfigs by viewModel.connectorConfigs.collectAsState()
     val streamingMessageId by viewModel.streamingMessageId.collectAsState()
     val streamingMessageIds by viewModel.streamingMessageIds.collectAsState()
+    val activeQueuedMessages by viewModel.activeQueuedMessages.collectAsState()
+    val activeComposerRestore by viewModel.activeComposerRestore.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
     val pendingJumpToLastUserTurn by viewModel.pendingJumpToLastUserTurn.collectAsState()
@@ -340,6 +342,9 @@ private fun ChatRootHost(
             onRenameConversation = viewModel::renameConversation,
             onDeleteConversation = viewModel::deleteConversation,
             onSendMessage = viewModel::sendMessage,
+            onSendQueuedMessagesNow = viewModel::sendQueuedMessagesNow,
+            onRemoveQueuedMessage = viewModel::removeQueuedMessage,
+            onAcknowledgeComposerRestore = viewModel::acknowledgeComposerRestore,
             onEditAndResendMessage = viewModel::editAndResendMessage,
             onRegenerateMessage = viewModel::regenerateAssistantMessage,
             onRetryFromUserMessage = viewModel::retryFromUserMessage,
@@ -390,6 +395,8 @@ private fun ChatRootHost(
         selectedPair = selectedPair,
         streamingMessageId = streamingMessageId,
         streamingConversationIds = streamingMessageIds.keys,
+        queuedMessages = activeQueuedMessages,
+        pendingComposerRestore = activeComposerRestore,
         statusBanner = statusBanner,
         scrollToUserMessageId = scrollToUserMessageId,
         pendingJumpToLastUserTurn = pendingJumpToLastUserTurn,

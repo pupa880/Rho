@@ -157,6 +157,74 @@ internal class ChatComposerState {
         recentPhotoAttachmentIds.clear()
         showAttachmentPanel = false
     }
+
+    /**
+     * Restores queued message blocks/attachments back into the composer, prepending before any
+     * existing draft with a newline separator so nothing the user typed is lost.
+     */
+    fun restoreQueuedContent(
+        blocks: List<ContentBlock>,
+        attachments: List<Attachment>,
+    ) {
+        val restored = QuoteComposer.fromContentBlocks(blocks)
+        if (editingMessage != null) {
+            val prev = savedDraftBeforeEdit
+            val mergedPrev = if (prev == null || (prev.first.text.isEmpty() && prev.second.isEmpty())) {
+                Triple(
+                    restored.value,
+                    restored.quotes,
+                    mergeUniqueAttachments(attachments, prev?.third.orEmpty()),
+                )
+            } else if (restored.value.text.isEmpty() && restored.quotes.isEmpty()) {
+                Triple(
+                    prev.first,
+                    prev.second,
+                    mergeUniqueAttachments(attachments, prev.third),
+                )
+            } else {
+                val combinedText = "${restored.value.text}\n${prev.first.text}"
+                Triple(
+                    TextFieldValue(combinedText, TextRange(combinedText.length)),
+                    restored.quotes + prev.second,
+                    mergeUniqueAttachments(attachments, prev.third),
+                )
+            }
+            savedDraftBeforeEdit = mergedPrev
+            return
+        }
+
+        val currentText = inputState.text.toString()
+        val hasCurrentText = currentText.isNotEmpty() || composerQuotes.isNotEmpty()
+        val hasRestoredText = restored.value.text.isNotEmpty() || restored.quotes.isNotEmpty()
+        if (hasRestoredText) {
+            if (!hasCurrentText) {
+                setValue(TextFieldValue(restored.value.text, TextRange(restored.value.text.length)))
+                composerQuotes = restored.quotes
+            } else {
+                val combinedText = "${restored.value.text}\n$currentText"
+                setValue(TextFieldValue(combinedText, TextRange(combinedText.length)))
+                composerQuotes = restored.quotes + composerQuotes
+            }
+        }
+        for (att in attachments) {
+            addAttachmentIfAbsent(att)
+        }
+    }
+
+    private fun mergeUniqueAttachments(
+        first: List<Attachment>,
+        second: List<Attachment>,
+    ): List<Attachment> {
+        val result = ArrayList<Attachment>(first.size + second.size)
+        val seen = HashSet<String>()
+        for (att in first) {
+            if (seen.add(att.uri)) result.add(att)
+        }
+        for (att in second) {
+            if (seen.add(att.uri)) result.add(att)
+        }
+        return result
+    }
 }
 
 @Immutable
@@ -168,6 +236,7 @@ internal data class ChatInputCapabilities(
     val supportsTools: Boolean,
     val activeToolCount: Int,
     val isStreaming: Boolean,
+    val queuedMessages: List<QueuedChatMessage> = emptyList(),
     val applyImePadding: Boolean = true,
 )
 
@@ -177,6 +246,8 @@ internal data class ChatInputActions(
     val onOpenToolsSheet: () -> Unit,
     val onStopStreaming: () -> Unit,
     val onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,
+    val onSendQueuedMessagesNow: () -> Unit = {},
+    val onRemoveQueuedMessage: (String) -> Unit = {},
     val onEditAndResendMessage: (String, List<ContentBlock>, List<Attachment>) -> Unit,
     val onTakePhoto: () -> Unit,
     val onPickFromGallery: () -> Unit,

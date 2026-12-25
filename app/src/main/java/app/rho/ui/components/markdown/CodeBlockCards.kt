@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
+import app.rho.ui.components.previewHeightTransition
 import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.SyntaxHighlighter
 import app.rho.ui.components.copyPlainText
@@ -651,8 +652,12 @@ internal fun SvgCodeBlockCard(
 
             if (webViewFallback != null && pool != null) {
                 // Keep AndroidView outside AnimatedContent to avoid detaching WebView mid-transition;
-                // fade-through the source overlay cleanly over the preview / captured snapshot.
-                Box(modifier = Modifier.fillMaxWidth()) {
+                // fade-through the source overlay cleanly over the preview / captured snapshot with smooth height.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .previewHeightTransition(enabled = !isStreaming),
+                ) {
                     if (!showSource) {
                         SvgWebViewPreview(
                             svgKey = svgKey,

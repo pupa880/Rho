@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -272,6 +273,21 @@ fun ChatScreen(
         }
         keyboard?.show()
         pendingFocusAfterQuote = false
+    }
+
+    LaunchedEffect(state.pendingComposerRestore?.id) {
+        val restore = state.pendingComposerRestore ?: return@LaunchedEffect
+        composerState.restoreQueuedContent(restore.blocks, restore.attachments)
+        actions.onAcknowledgeComposerRestore(restore.conversationId, restore.id)
+        if (restore.focusInput) {
+            composerState.showAttachmentPanel = false
+            withFrameNanos { }
+            try {
+                inputFocusRequester.requestFocus()
+            } catch (_: Throwable) {
+            }
+            keyboard?.show()
+        }
     }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -651,11 +667,17 @@ fun ChatScreen(
                                             .fillMaxWidth()
                                             .then(
                                                 if (isInLastTurn) {
-                                                    Modifier.onSizeChanged { size ->
-                                                        if (turnItemHeightsPx[item.key] != size.height) {
-                                                            turnItemHeightsPx[item.key] = size.height
+                                                    Modifier
+                                                        .animateItem(
+                                                            fadeInSpec = null,
+                                                            placementSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                                            fadeOutSpec = tween(durationMillis = 150),
+                                                        )
+                                                        .onSizeChanged { size ->
+                                                            if (turnItemHeightsPx[item.key] != size.height) {
+                                                                turnItemHeightsPx[item.key] = size.height
+                                                            }
                                                         }
-                                                    }
                                                 } else {
                                                     Modifier
                                                 }
@@ -703,6 +725,7 @@ fun ChatScreen(
                     supportsTools = selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true,
                     activeToolCount = activeToolCount,
                     isStreaming = isStreaming,
+                    queuedMessages = state.queuedMessages,
                     applyImePadding = drawerState.isClosed,
                 )
                 val inputActions = ChatInputActions(
@@ -714,6 +737,8 @@ fun ChatScreen(
                     },
                     onStopStreaming = actions.onStopStreaming,
                     onSendMessage = actions.onSendMessage,
+                    onSendQueuedMessagesNow = actions.onSendQueuedMessagesNow,
+                    onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
                     onEditAndResendMessage = actions.onEditAndResendMessage,
                     onTakePhoto = {
                         val uri = createTempImageUri(context)

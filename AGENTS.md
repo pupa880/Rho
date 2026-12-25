@@ -33,7 +33,7 @@
 
 ## 二、UI 与交互设计规范
 
-- **风格与组件**：采用 Material Design 3，优先使用现成组件；**页面跳转与页内视图/状态切换（如预览 ↔ 源码、底色、图标与面板显隐）均须有克制的过渡动画**（含 `AndroidView`/`WebView` 时用叠层淡入轻缩放替代 `Crossfade`，避免节点 detach 崩溃，列表内不滥用 `animateContentSize()`）；支持**跟随系统 / 浅色 / 深色**主题切换，自定义绘制与语法高亮均跟随应用内主题即时切换。
+- **风格与组件**：采用 Material Design 3，优先使用现成组件；**页面跳转与页内视图/状态切换（如预览 ↔ 源码、底色、图标与面板显隐）均须有克制的过渡动画**（含 `AndroidView`/`WebView` 时用叠层淡入轻缩放替代 `Crossfade` 避免节点 detach 崩溃，非流式态容器复用 `PreviewTransition.kt` 的 `previewHeightTransition` 平滑过渡高度；条件显隐的折叠区、过程预览、提示栏与输入栏横幅禁止裸 `if` 硬切，统一使用 `AnimatedVisibility` 搭配 `verticalRevealEnter`/`verticalRevealExit` 并在退出动画期间缓存最后内容快照防闪空；列表内文本仍不滥用 `animateContentSize()`）；支持**跟随系统 / 浅色 / 深色**主题切换，自定义绘制与语法高亮均跟随应用内主题即时切换。
 - **按钮形态**：
   - **小按钮 / 高频操作**（发送、停止、复制、重新生成、思考深度、`+` 等）：**纯图标，不显示文字**；
   - **较长或需说明的按钮**：默认使用 **图标 + 文字**。

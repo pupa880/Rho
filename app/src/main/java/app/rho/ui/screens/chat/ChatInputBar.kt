@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -77,6 +78,8 @@ import app.rho.ui.components.badgeLabel
 import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
 import app.rho.ui.components.quoteHighlights
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 
 @Composable
 internal fun ChatInputOverlay(
@@ -94,6 +97,7 @@ internal fun ChatInputOverlay(
     val supportsTools = capabilities.supportsTools
     val activeToolCount = capabilities.activeToolCount
     val isStreaming = capabilities.isStreaming
+    val queuedMessages = capabilities.queuedMessages
 
     val inputState = composerState.inputState
     val inputText = inputState.text.toString()
@@ -133,18 +137,19 @@ internal fun ChatInputOverlay(
         }
         composerState.showAttachmentPanel = next
     }
-    val onSendOrStop = {
-        if (isStreaming && composerState.editingMessage == null) {
-            actions.onStopStreaming()
-        } else if (!composerState.importingAttachments) {
+    val onSendDraft = {
+        if (!composerState.importingAttachments) {
             val blocks = QuoteComposer.toContentBlocks(
                 composerState.inputState.text.toString(),
                 composerState.composerQuotes,
             )
             val atts = composerState.selectedAttachments.toList()
             val editTarget = composerState.editingMessage
+            val enqueueWhileStreaming = isStreaming && editTarget == null
             composerState.resetDraft()
-            actions.onHideKeyboardAndClearFocus()
+            if (!enqueueWhileStreaming) {
+                actions.onHideKeyboardAndClearFocus()
+            }
             if (editTarget != null) {
                 actions.onEditAndResendMessage(editTarget.id, blocks, atts)
             } else {
@@ -156,6 +161,13 @@ internal fun ChatInputOverlay(
     val inputLayoutHolder = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
     var showEffortMenu by remember { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
+    var lastEditingPreview by remember { mutableStateOf("") }
+    if (editingMessage != null) {
+        lastEditingPreview = QuoteComposer.formatPreviewLine(
+            editingMessage.plainText.ifBlank { "（附件消息）" },
+            maxChars = 48,
+        )
+    }
 
     Column(
         modifier = modifier
@@ -166,6 +178,22 @@ internal fun ChatInputOverlay(
             .navigationBarsPadding()
             .onSizeChanged { actions.onOverlayHeightChanged(it.height) },
     ) {
+        AnimatedVisibility(
+            visible = queuedMessages.isNotEmpty(),
+            enter = verticalRevealEnter(expandFrom = Alignment.Bottom),
+            exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 200),
+        ) {
+            QueuedMessagesPanel(
+                items = queuedMessages,
+                onSendNow = {
+                    actions.onHideKeyboardAndClearFocus()
+                    actions.onSendQueuedMessagesNow()
+                },
+                onRemoveToComposer = actions.onRemoveQueuedMessage,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
+            )
+        }
+
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -175,7 +203,11 @@ internal fun ChatInputOverlay(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
-                editingMessage?.let { target ->
+                AnimatedVisibility(
+                    visible = editingMessage != null,
+                    enter = verticalRevealEnter(expandFrom = Alignment.Bottom, durationMs = 200),
+                    exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 180),
+                ) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(12.dp),
@@ -195,10 +227,7 @@ internal fun ChatInputOverlay(
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = QuoteComposer.formatPreviewLine(
-                                    target.plainText.ifBlank { "（附件消息）" },
-                                    maxChars = 48,
-                                ),
+                                text = lastEditingPreview,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
@@ -220,11 +249,19 @@ internal fun ChatInputOverlay(
                     }
                 }
 
-                if (composerState.importingAttachments) {
+                AnimatedVisibility(
+                    visible = composerState.importingAttachments,
+                    enter = verticalRevealEnter(expandFrom = Alignment.Bottom, durationMs = 180),
+                    exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 160),
+                ) {
                     LoadingFeedback("正在导入附件…", Modifier.padding(start = 6.dp, bottom = 8.dp))
                 }
 
-                if (selectedAttachments.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = selectedAttachments.isNotEmpty(),
+                    enter = verticalRevealEnter(expandFrom = Alignment.Bottom, durationMs = 200),
+                    exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 180),
+                ) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -497,21 +534,48 @@ internal fun ChatInputOverlay(
                     }
 
                     val canSend = inputText.isNotBlank() || composerQuotes.isNotEmpty() || selectedAttachments.isNotEmpty()
-                    val showStop = isStreaming && editingMessage == null
-                    FilledIconButton(
-                        onClick = onSendOrStop,
-                        enabled = showStop || (canSend && !composerState.importingAttachments),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier.size(38.dp),
+                    val isEditing = editingMessage != null
+                    val showOnlyStop = isStreaming && !isEditing && !canSend
+                    val showDualStopAndSend = isStreaming && !isEditing && canSend
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = if (showStop) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
-                            contentDescription = if (showStop) "停止" else "发送",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        AnimatedVisibility(visible = showDualStopAndSend) {
+                            FilledTonalIconButton(
+                                onClick = actions.onStopStreaming,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Stop,
+                                    contentDescription = "停止",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        FilledIconButton(
+                            onClick = if (showOnlyStop) actions.onStopStreaming else onSendDraft,
+                            enabled = showOnlyStop || (canSend && !composerState.importingAttachments),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showOnlyStop) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = when {
+                                    showOnlyStop -> "停止"
+                                    showDualStopAndSend -> "加入待发送队列"
+                                    else -> "发送"
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }

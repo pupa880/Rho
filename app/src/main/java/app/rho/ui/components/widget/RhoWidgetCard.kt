@@ -3,9 +3,9 @@ package app.rho.ui.components.widget
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,9 +62,12 @@ import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.previewFadeThroughEnter
 import app.rho.ui.components.previewFadeThroughExit
+import app.rho.ui.components.previewHeightTransition
 import app.rho.ui.components.previewIconFadeThroughTransform
 import app.rho.ui.components.previewToolbarActionEnter
 import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_BG
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_MUTED
 import app.rho.ui.components.markdown.CodeStreamingBadge
@@ -358,8 +361,13 @@ internal fun RhoWidgetCard(
             }
 
             // Keep AndroidView out of Crossfade/AnimatedContent to avoid Compose "LayoutNode should be attached"
-            // crashes when detaching a WebView mid-transition; fade-through the source overlay smoothly instead.
-            Box(modifier = Modifier.fillMaxWidth()) {
+            // crashes when detaching a WebView mid-transition; fade-through the source overlay smoothly instead,
+            // and animate container height transitions once streaming has finished.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .previewHeightTransition(enabled = !isStreaming),
+            ) {
                 when {
                     isStreaming -> WidgetPlaceholderBox(
                         heightDp = (heightHintDp ?: 168).coerceIn(132, 320),
@@ -454,8 +462,8 @@ internal fun RhoWidgetCard(
 
             AnimatedVisibility(
                 visible = !isStreaming && !showSource && isHeightClipped && onPreviewFullscreen != null,
-                enter = previewToolbarActionEnter(),
-                exit = previewToolbarActionExit(),
+                enter = verticalRevealEnter(durationMs = 200),
+                exit = verticalRevealExit(durationMs = 180),
             ) {
                 Row(
                     modifier = Modifier
@@ -481,7 +489,11 @@ internal fun RhoWidgetCard(
                 }
             }
 
-            if (!isStreaming && !showSource && scriptError != null) {
+            AnimatedVisibility(
+                visible = !isStreaming && !showSource && scriptError != null,
+                enter = verticalRevealEnter(durationMs = 200),
+                exit = verticalRevealExit(durationMs = 180),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
