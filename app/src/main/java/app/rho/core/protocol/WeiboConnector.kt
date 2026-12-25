@@ -101,42 +101,8 @@ class WeiboConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val status = if (context.isLoggedIn) "signed in" else "anon: hot/post/comments"
-        val lines = buildList {
-            if (context.hasPermission(PERM_HOT)) add("weibo hot [--limit N]")
-            if (context.hasPermission(PERM_SEARCH) && context.isLoggedIn) {
-                add("weibo search <query> [--type all|realtime|hot|user] [--page N] [--limit N]")
-            }
-            if (context.hasPermission(PERM_FEED) && context.isLoggedIn) {
-                add("weibo feed [--page N] [--limit N]")
-            }
-            if (context.hasPermission(PERM_POST_INFO)) add("weibo post <id|bid|url>")
-            if (context.hasPermission(PERM_COMMENTS)) {
-                add("weibo comments <id|bid|url> [--cursor C] [--max-id-type T] [--limit N] | replies <cid> [--cursor C] [--limit N]")
-            }
-            val userSubs = buildList {
-                if (context.hasPermission(PERM_USER_INFO) && context.isLoggedIn) add("info")
-                if (context.hasPermission(PERM_USER_POSTS) && context.isLoggedIn) add("posts")
-            }
-            if (userSubs.isNotEmpty()) {
-                add("weibo user ${userSubs.joinToString("|")} <uid|url> [--page N] [--limit N]")
-            }
-            if (context.hasPermission(PERM_ME_INFO) && context.isLoggedIn) add("weibo me info")
-            if (context.hasPermission(PERM_ME_TIMELINE) && context.isLoggedIn) {
-                add("weibo me timeline [--cursor C] [--limit N]")
-            }
-        }
-        return buildString {
-            appendLine("### `weibo` ($status)")
-            if (lines.isEmpty()) {
-                append("No permissions enabled or sign-in required.")
-            } else {
-                lines.forEachIndexed { idx, line ->
-                    if (idx > 0) appendLine()
-                    append("- $line")
-                }
-            }
-        }
+        val status = if (context.isLoggedIn) "signed in" else "anonymous: hot/post/comments"
+        return "Weibo hot search, posts, comments, users, and timelines ($status)."
     }
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
@@ -508,7 +474,7 @@ class WeiboConnector(
             "invalid_args" -> CliResult.error(CliErrorCode.INVALID_ARGS, err.message)
             else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, "${err.message} (code=${err.code})")
         }
-        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "微博请求失败")
+        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Weibo request failed.")
     }
 
     private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
@@ -529,19 +495,21 @@ class WeiboConnector(
         appendLine("  me info          Signed-in account [${cliPermissionTag(context, PERM_ME_INFO, true)}]")
         appendLine("  me timeline      Following timeline [${cliPermissionTag(context, PERM_ME_TIMELINE, true)}]")
         appendLine()
-        append("Subcommand help: weibo <cmd> -h")
+        append("Detailed flags and output schema: weibo <cmd> -h")
     }
 
     private fun formatUserHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("weibo user — User commands")
-        appendLine("  info <uid|url> [--json]                  [${cliPermissionTag(context, PERM_USER_INFO, true)}] User profile")
-        append("  posts <uid|url> [flags] [--json]         [${cliPermissionTag(context, PERM_USER_POSTS, true)}] User posts (supports --since/--until/--keyword/--max-pages)")
+        appendLine("  info   [${cliPermissionTag(context, PERM_USER_INFO, true)}] User profile")
+        appendLine("  posts  [${cliPermissionTag(context, PERM_USER_POSTS, true)}] User posts with filters")
+        append("Detailed flags and output schema: weibo user <subcommand> -h")
     }
 
     private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("weibo me — Account commands (sign-in required)")
-        appendLine("  info [--json]                            [${cliPermissionTag(context, PERM_ME_INFO, true)}] Signed-in account")
-        append("  timeline [--cursor C] [--limit N]        [${cliPermissionTag(context, PERM_ME_TIMELINE, true)}] Following timeline")
+        appendLine("  info     [${cliPermissionTag(context, PERM_ME_INFO, true)}] Signed-in account")
+        appendLine("  timeline [${cliPermissionTag(context, PERM_ME_TIMELINE, true)}] Following timeline")
+        append("Detailed flags and output schema: weibo me <subcommand> -h")
     }
 
     companion object {
@@ -575,15 +543,16 @@ class WeiboConnector(
         private const val USAGE_ME_INFO = "weibo me info [--json]"
         private const val USAGE_ME_TIMELINE = "weibo me timeline [--cursor C] [--limit 15] [--json]"
 
-        private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{rank, word, note, heat, category, label}]"
-        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   all (default) | realtime | hot | user\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, hasMore, statuses|users}"
+        private const val NO_CACHE = "  --no-cache     Bypass saved results"
+        private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{rank, word, note, topic, heat, category, label}]\n$NO_CACHE"
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   all (default) | realtime | hot | user\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, nextCursor, hasMore, statuses} or {query, page, hasMore, users}\n$NO_CACHE"
         private const val HELP_FEED = "Usage: $USAGE_FEED\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, nextCursor, hasMore, statuses}"
-        private const val HELP_POST = "Usage: $USAGE_POST\n  --json       Return {id, bid, authorName, text, picUrls, retweeted, ...}"
-        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}"
-        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, maxId, maxIdType, comments}"
-        private const val HELP_USER_INFO = "Usage: $USAGE_USER_INFO\n  --json       Return {id, screenName, description, followersCount, followCount, statusesCount}"
-        private const val HELP_USER_POSTS = "Usage: $USAGE_USER_POSTS\nFlags:\n  --page, -p     Start page (1-50, default 1)\n  --limit, -n    Max matched items (1-30, default 15)\n  --since        Include posts on/after YYYY-MM-DD\n  --until        Include posts on/before YYYY-MM-DD\n  --keyword, -k  Client-side keyword filter\n  --max-pages    Scan budget in pages (1-10; default 1 unfiltered, 5 filtered)\n  --json         Return {title, page, hasMore, pagesScanned, scannedCount, hitScanLimit, statuses}"
-        private const val HELP_ME_INFO = "Usage: $USAGE_ME_INFO\n  --json       Return {id, screenName, description, followersCount, followCount}"
-        private const val HELP_ME_TIMELINE = "Usage: $USAGE_ME_TIMELINE\nFlags:\n  --cursor, -c   Pagination cursor\n  --limit, -n    Items (1-30, default 15)\n  --json         Return {title, nextCursor, hasMore, statuses}"
+        private const val HELP_POST = "Usage: $USAGE_POST\nFlags:\n  --json       Return {id, bid, authorId, authorName, verifiedReason, text, createdAt, source, regionName, repostsCount, commentsCount, attitudesCount, isLongText, picCount, picUrls, pageTitle, pageUrl, retweeted}\n$NO_CACHE"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}\n$NO_CACHE"
+        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}\n$NO_CACHE"
+        private const val HELP_USER_INFO = "Usage: $USAGE_USER_INFO\nFlags:\n  --json       Return {id, screenName, description, followersCount, followCount, statusesCount, verified, verifiedReason, gender, profileUrl}\n$NO_CACHE"
+        private const val HELP_USER_POSTS = "Usage: $USAGE_USER_POSTS\nFlags:\n  --page, -p     Start page (1-50, default 1)\n  --limit, -n    Max matched items (1-30, default 15)\n  --since        Include posts on/after YYYY-MM-DD\n  --until        Include posts on/before YYYY-MM-DD\n  --keyword, -k  Client-side keyword filter\n  --max-pages    Scan budget in pages (1-10; default 1 unfiltered, 5 filtered)\n  --json         Return {title, page, nextCursor, hasMore, pagesScanned, scannedCount, hitScanLimit, statuses}\n$NO_CACHE"
+        private const val HELP_ME_INFO = "Usage: $USAGE_ME_INFO\nFlags:\n  --json       Return {id, screenName, description, followersCount, followCount, statusesCount, verified, verifiedReason, gender, profileUrl}"
+        private const val HELP_ME_TIMELINE = "Usage: $USAGE_ME_TIMELINE\nFlags:\n  --cursor, -c   Pagination cursor\n  --limit, -n    Items (1-30, default 15)\n  --json         Return {title, page, nextCursor, hasMore, statuses}"
     }
 }

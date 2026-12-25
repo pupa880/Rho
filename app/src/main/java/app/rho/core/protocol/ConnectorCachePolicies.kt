@@ -273,6 +273,25 @@ internal object ConnectorCachePolicies {
         if (args.isEmpty() || isHelpToken(args.first())) return null
         if (!context.hasPermission(BiliConnector.PERM_USER_DYNAMICS)) return null
         val firstLower = args.first().lowercase()
+        if (firstLower == "comments" || firstLower == "comment") {
+            val parsed = ParsedCliArgs.parse(
+                args = args.drop(1),
+                valueFlags = setOf("sort", "page", "limit"),
+                shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
+                booleanFlags = setOf("help", "h", "json"),
+            ).getOrNull() ?: return null
+            if (parsed.wantsHelp) return null
+            val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
+            val dynId = BiliDynamicIdParser.parse(target) ?: return null
+            val sort = (parsed.stringFlag("sort") ?: "hot").lowercase()
+            val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
+            val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20).getOrNull() ?: return null
+            return ConnectorCachePolicy(
+                canonicalKey = "dynamic.comments|id=$dynId|s=$sort|p=$page|n=$limit|json=${parsed.wantsJson}",
+                ttlMs = 5 * MIN_MS,
+                scopeByAuth = false,
+            )
+        }
         val tail = if (firstLower == "detail" || firstLower == "info" || firstLower == "show") args.drop(1) else args
         val parsed = ParsedCliArgs.parse(tail, emptySet(), booleanFlags = setOf("help", "h", "json"))
             .getOrNull() ?: return null

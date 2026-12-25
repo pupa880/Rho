@@ -55,30 +55,23 @@ class McpConnector(
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
         val enabledServers = serversProvider().filter { it.enabled }
-        return buildString {
-            appendLine("### `mcp` (${enabledServers.size} server(s))")
-            if (enabledServers.isEmpty()) {
-                append("None configured.")
-            } else {
-                appendLine("Servers: ${enabledServers.joinToString(", ") { "`${it.alias}` (${it.name})" }}")
-                if (context.hasPermission(PERM_LIST)) {
-                    appendLine("- mcp list | <alias> list [--refresh] | <alias> schema <tool>")
-                }
-                if (context.hasPermission(PERM_CALL)) {
-                    appendLine("- mcp <alias> call <tool> '<json>'")
-                }
-                append("Inspect `list`/`schema` before calling unfamiliar tools.")
-            }
+        return if (enabledServers.isEmpty()) {
+            "MCP tool servers (none configured)."
+        } else {
+            "MCP tool servers (${enabledServers.size}): ${enabledServers.joinToString(", ") { "`${it.alias}`" }}."
         }
     }
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
-            return CliResult.ok(formatHelp(), displaySummary = "查看 MCP 命令帮助")
+            return CliResult.ok(formatHelp(context), displaySummary = "查看 MCP 命令帮助")
         }
 
         val first = args.first()
         if (first.equals("list", ignoreCase = true) || first.equals("ls", ignoreCase = true) || first.equals("servers", ignoreCase = true)) {
+            if (args.drop(1).any { it == "-h" || it == "--help" }) {
+                return CliResult.ok("Usage: mcp list [--json]\nFlags:\n  --json  Return [{id, alias, name, url, transport, enabled, disabledTools, updatedAt}]")
+            }
             if (!context.hasPermission(PERM_LIST)) return denied(PERM_LIST)
             return handleServerList(args.drop(1))
         }
@@ -88,13 +81,16 @@ class McpConnector(
         val server = servers.firstOrNull { it.alias.equals(alias, ignoreCase = true) }
             ?: run {
                 val hint = suggestClosestCommand(alias, servers.map { it.alias })
-                val available = if (servers.isEmpty()) "无已启用的 MCP 服务器" else "可用别名：${servers.joinToString(", ") { it.alias }}"
-                val hintText = if (hint != null) " 你是不是想用 `$hint`？" else ""
-                return CliResult.error(CliErrorCode.NOT_FOUND, "未找到已启用的 MCP 服务器 \"$alias\"。$hintText $available")
+                val available = if (servers.isEmpty()) "No MCP servers are enabled." else "Available aliases: ${servers.joinToString(", ") { it.alias }}"
+                val hintText = if (hint != null) " Did you mean `$hint`?" else ""
+                return CliResult.error(CliErrorCode.NOT_FOUND, "Enabled MCP server \"$alias\" not found.$hintText $available")
             }
 
         val action = args.getOrNull(1)?.lowercase()
             ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: mcp ${server.alias} <list|schema|call> ...")
+        if (action == "-h" || action == "--help" || action == "help") {
+            return CliResult.ok(formatHelp(context))
+        }
         val rest = args.drop(2)
 
         return when (action) {
@@ -147,6 +143,9 @@ class McpConnector(
             valueFlags = emptySet(),
             booleanFlags = setOf("help", "h", "json", "refresh"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid args") }
+        if (parsed.wantsHelp) {
+            return CliResult.ok("Usage: mcp ${server.alias} list [--refresh] [--json]\nFlags:\n  --refresh  Reload tool list from server\n  --json     Return [{name, description, inputSchemaJson}]")
+        }
         val forceRefresh = "refresh" in parsed.booleanFlags
         return mcpClient.listTools(server, secretProvider(server.id), forceRefresh).fold(
             onSuccess = { allTools ->
@@ -179,6 +178,9 @@ class McpConnector(
         args: List<String>,
         context: ConnectorExecutionContext,
     ): CliResult {
+        if (args.any { it == "-h" || it == "--help" }) {
+            return CliResult.ok("Usage: mcp ${server.alias} schema <tool>")
+        }
         if (!context.hasPermission(PERM_LIST)) return denied(PERM_LIST)
         val toolName = args.firstOrNull { !it.startsWith("-") }?.trim()
             ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: mcp ${server.alias} schema <tool>")
@@ -187,7 +189,7 @@ class McpConnector(
                 val tool = allTools.firstOrNull { it.name == toolName && it.name !in server.disabledTools }
                     ?: return@fold CliResult.error(
                         CliErrorCode.NOT_FOUND,
-                        "在「${server.alias}」中未找到已启用的工具 \"$toolName\"。",
+                        "Enabled tool \"$toolName\" not found on MCP server \"${server.alias}\".",
                     )
                 val out = buildString {
                     appendLine("工具：${server.alias}.${tool.name}")
@@ -206,11 +208,14 @@ class McpConnector(
         args: List<String>,
         context: ConnectorExecutionContext,
     ): CliResult {
+        if (args.any { it == "-h" || it == "--help" }) {
+            return CliResult.ok("Usage: mcp ${server.alias} call <tool> '<json_args>'\nFlags:\n  --args <json>  Pass tool arguments JSON object explicitly")
+        }
         if (!context.hasPermission(PERM_CALL)) return denied(PERM_CALL)
         val toolName = args.firstOrNull()?.trim()
             ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Usage: mcp ${server.alias} call <tool> '<json_args>'")
         if (toolName in server.disabledTools) {
-            return CliResult.error(CliErrorCode.PERMISSION_DENIED, "工具 \"$toolName\" 已被用户在设置中禁用。")
+            return CliResult.error(CliErrorCode.PERMISSION_DENIED, "Tool \"$toolName\" is disabled by the user in settings.")
         }
         val tail = args.drop(1)
         val rawJson = when {
@@ -222,7 +227,7 @@ class McpConnector(
         val arguments = CoreJson.parseObjectOrNull(rawJson)
             ?: return CliResult.error(
                 CliErrorCode.INVALID_ARGS,
-                "工具参数必须是合法 JSON 对象，例如：mcp ${server.alias} call $toolName '{\"key\":\"value\"}'",
+                "Tool arguments must be a valid JSON object, e.g. mcp ${server.alias} call $toolName '{\"key\":\"value\"}'",
             )
         return mcpClient.callTool(server, secretProvider(server.id), toolName, arguments).fold(
             onSuccess = { output ->
@@ -244,16 +249,17 @@ class McpConnector(
 
     private fun mapError(err: Throwable): CliResult = when (err) {
         is McpException -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, "${err.message} (code=${err.code})")
-        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "MCP 请求失败")
+        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "MCP request failed.")
     }
 
-    private fun formatHelp(): String = buildString {
-        appendLine("MCP virtual CLI (`mcp`)")
+    private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
+        appendLine("mcp — Custom MCP tool servers")
         appendLine("Commands:")
-        appendLine("  mcp list [--json]")
-        appendLine("  mcp <alias> list [--refresh] [--json]")
-        appendLine("  mcp <alias> schema <tool>")
-        append("  mcp <alias> call <tool> '<json_args>'")
+        appendLine("  mcp list                    [${cliPermissionTag(context, PERM_LIST)}] List enabled servers")
+        appendLine("  mcp <alias> list            [${cliPermissionTag(context, PERM_LIST)}] List tools on a server")
+        appendLine("  mcp <alias> schema <tool>   [${cliPermissionTag(context, PERM_LIST)}] Inspect tool input schema")
+        appendLine("  mcp <alias> call <tool>     [${cliPermissionTag(context, PERM_CALL)}] Invoke a tool")
+        append("Detailed flags and output schema: mcp <command> -h")
     }
 
     companion object {

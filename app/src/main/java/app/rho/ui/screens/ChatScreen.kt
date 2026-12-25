@@ -742,7 +742,6 @@ fun ChatScreen(
                         keyboard?.hide()
                         focusManager.clearFocus()
                     },
-                    onHideKeyboard = { keyboard?.hide() },
                     onOverlayHeightChanged = { bottomOverlayHeightPx = it },
                 )
 

@@ -355,14 +355,16 @@ object QuoteComposer {
 }
 
 class QuoteOutputTransformation(
-    private val quotes: List<ComposerQuote>,
-    private val quoteTextColor: Color,
+    private val quotesProvider: () -> List<ComposerQuote>,
+    private val quoteTextColorProvider: () -> Color,
 ) : OutputTransformation {
     override fun TextFieldBuffer.transformOutput() {
+        val quotes = quotesProvider()
         if (quotes.isEmpty()) return
         val raw = asCharSequence().toString()
         if (!raw.contains(QUOTE_PLACEHOLDER_CHAR)) return
 
+        val quoteTextColor = quoteTextColorProvider()
         var quoteIdx = 0
         var offsetDelta = 0
         for (i in raw.indices) {

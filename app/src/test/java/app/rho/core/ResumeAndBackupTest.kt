@@ -191,7 +191,7 @@ class ResumeAndBackupTest {
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             includeToolsPrompts = true,
         )
-        assertEquals(listOf("rho_info", "curl", "connectors", "quickjs", "widget"), sections.map { it.id })
+        assertEquals(listOf("rho_info", "curl", "connectors", "widget"), sections.map { it.id })
         assertTrue(sections.all { it.enabled && it.content.isNotEmpty() && it.sourceHint.isNotBlank() })
         assertTrue(sections[0].locked)
         assertFalse(sections[1].locked)
@@ -207,18 +207,17 @@ class ResumeAndBackupTest {
         val rhoInfoIdx = combined.indexOf(sections[0].content)
         val curlIdx = combined.indexOf(sections[1].content)
         val connIdx = combined.indexOf(sections[2].content)
-        val jsIdx = combined.indexOf(sections[3].content)
-        val widgetIdx = combined.indexOf(sections[4].content)
+        val widgetIdx = combined.indexOf(sections[3].content)
         assertEquals(0, userIdx)
         assertTrue(
             userIdx < rhoInfoIdx &&
                 rhoInfoIdx < curlIdx &&
                 curlIdx < connIdx &&
-                connIdx < jsIdx &&
-                jsIdx < widgetIdx,
+                connIdx < widgetIdx,
         )
+        assertFalse(combined.contains("run_js"))
 
-        // When model doesn't support tools, connector & QuickJS sections are omitted while rho_info & widget stay.
+        // When model doesn't support tools, curl & connector sections are omitted while rho_info & widget stay.
         val noTools = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "会话覆盖提示词",
             enabledTools = setOf(BuiltInToolId.RUN_JS),
@@ -230,8 +229,7 @@ class ResumeAndBackupTest {
         assertTrue(noTools.contains(sections[0].content))
         assertFalse(noTools.contains(sections[1].content))
         assertFalse(noTools.contains(sections[2].content))
-        assertFalse(noTools.contains(sections[3].content))
-        assertTrue(noTools.contains(sections[4].content))
+        assertTrue(noTools.contains(sections[3].content))
 
         // Turning off widget visualization removes the widget section while keeping rho_info always on,
         // and disabled connectors expose an empty read-only preview section.
@@ -254,7 +252,7 @@ class ResumeAndBackupTest {
         )
         assertTrue(widgetOff.startsWith("你是一个简洁的助手。"))
         assertTrue(widgetOff.contains(sections[0].content))
-        assertFalse(widgetOff.contains(sections[4].content))
+        assertFalse(widgetOff.contains(sections[3].content))
     }
 
     @Test

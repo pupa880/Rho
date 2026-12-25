@@ -35,7 +35,7 @@ internal class TiebaApiClient(
                 clean(raw.rString("forum_name").ifBlank { raw.rObject("forum_info").rString("forum_name") }),
                 clean(user.rString("show_nickname").ifBlank { user.rString("user_name") }), user.rString("user_id"), text.take(1500),
                 raw.rArray("media").mapNotNull { ReadContentText.https(it.rString("big_pic").ifBlank { it.rString("src") }) },
-                raw.rLong("post_num"), raw.rLong("like_num"), createdAt = raw.rLong("time"), isTruncated = text.length > 1500)
+                raw.rLong("post_num"), raw.rLong("like_num"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("time")), isTruncated = text.length > 1500)
         }
         return TiebaPage(query, items = items, page = page, nextPage = page + 1, hasMore = data.rBool("has_more"))
     }
@@ -51,7 +51,7 @@ internal class TiebaApiClient(
             TiebaItem(id, "thread", clean(raw.rString("title")), "https://tieba.baidu.com/p/$id", forum.rString("name").ifBlank { name },
                 user.rString("name_show").ifBlank { user.rString("name") }, user.rString("id"), text,
                 raw.rArray("media").mapNotNull { ReadContentText.https(it.rString("big_pic").ifBlank { it.rString("src_pic") }) },
-                raw.rLong("reply_num"), raw.rObject("agree").rLong("agree_num"), createdAt = raw.rLong("create_time"), isPinned = raw.rBool("is_top"))
+                raw.rLong("reply_num"), raw.rObject("agree").rLong("agree_num"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("create_time")), isPinned = raw.rBool("is_top"))
         }
         return page(root, forum.rString("name").ifBlank { name }, forum.rString("id"), items, page)
     }
@@ -82,7 +82,7 @@ internal class TiebaApiClient(
         return TiebaItem(id, "post", clean(raw.rString("title")), forum = forum,
             author = user.rString("name_show").ifBlank { user.rString("name") }, authorId = user.rString("id"),
             text = text.take(maxText), images = images, replyCount = raw.rLong("sub_post_number"), likeCount = raw.rObject("agree").rLong("agree_num"),
-            floor = raw.rLong("floor"), createdAt = raw.rLong("time"), isTruncated = text.length > maxText)
+            floor = raw.rLong("floor"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("time")), isTruncated = text.length > maxText)
     }
 
     private fun page(root: JsonObject, title: String, id: String, items: List<TiebaItem>, current: Int): TiebaPage {

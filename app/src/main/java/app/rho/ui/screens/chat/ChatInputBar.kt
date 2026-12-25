@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,7 +144,7 @@ internal fun ChatInputOverlay(
             val atts = composerState.selectedAttachments.toList()
             val editTarget = composerState.editingMessage
             composerState.resetDraft()
-            actions.onHideKeyboard()
+            actions.onHideKeyboardAndClearFocus()
             if (editTarget != null) {
                 actions.onEditAndResendMessage(editTarget.id, blocks, atts)
             } else {
@@ -296,6 +297,7 @@ internal fun ChatInputOverlay(
                 }
 
                 val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+                val currentQuoteTextColor by rememberUpdatedState(quoteTextColor)
                 val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
                 val quoteVisualSpans = remember(inputText, composerQuotes, quoteTextColor) {
                     if (composerQuotes.isEmpty() || !inputText.contains(QUOTE_PLACEHOLDER_CHAR)) {
@@ -309,10 +311,12 @@ internal fun ChatInputOverlay(
                         ).spans
                     }
                 }
-                val quoteOutputTransformation = remember(composerQuotes, quoteTextColor) {
+                // Keep the transformation instance stable across quote changes so BasicTextField does not
+                // recreate TransformedTextFieldState or restart the IME session while hiding the keyboard.
+                val quoteOutputTransformation = remember(composerState) {
                     QuoteOutputTransformation(
-                        quotes = composerQuotes,
-                        quoteTextColor = quoteTextColor,
+                        quotesProvider = { composerState.composerQuotes },
+                        quoteTextColorProvider = { currentQuoteTextColor },
                     )
                 }
                 val baseBodyLarge = MaterialTheme.typography.bodyLarge

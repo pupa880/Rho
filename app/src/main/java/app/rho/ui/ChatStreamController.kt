@@ -22,12 +22,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -528,55 +533,62 @@ internal class ChatStreamController(
                     }
 
                     flushMessage(done = false)
-                    val execResults = mutableListOf<ToolCallExecutionResult>()
-                    for (call in executableCalls) {
-                        val callStart = toolStartMsMap.getOrPut(call.id) { System.currentTimeMillis() }
-                        var lastProgressFlushAtMs = 0L
-                        val executed = repository.executeBuiltInTool(
-                            invocation = call,
-                            enabledTools = enabledTools,
-                            enabledConnectors = enabledConnectors,
-                            conversationId = convId,
-                            conversationTitle = requestConv.title,
-                            onProgress = { progressText ->
-                                val now = System.currentTimeMillis()
-                                if (now - lastProgressFlushAtMs >= 200L) {
-                                    lastProgressFlushAtMs = now
-                                    streamScope.launch {
-                                        val list = currentBlocks.toMutableList()
-                                        val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
-                                        if (idx >= 0) {
-                                            val blk = list[idx] as ContentBlock.ToolCallBlock
-                                            if (blk.status == ToolCallStatus.RUNNING) {
-                                                list[idx] = blk.copy(
-                                                    result = progressText,
-                                                    durationMs = (now - callStart).coerceAtLeast(1L),
-                                                )
-                                                currentBlocks = list
-                                                flushMessageThrottled()
+                    val blocksMutex = Mutex()
+                    val execResults = coroutineScope {
+                        executableCalls.map { call ->
+                            async {
+                                val callStart = toolStartMsMap.getOrPut(call.id) { System.currentTimeMillis() }
+                                var lastProgressFlushAtMs = 0L
+                                val executed = repository.executeBuiltInTool(
+                                    invocation = call,
+                                    enabledTools = enabledTools,
+                                    enabledConnectors = enabledConnectors,
+                                    conversationId = convId,
+                                    conversationTitle = requestConv.title,
+                                    onProgress = { progressText ->
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastProgressFlushAtMs >= 200L) {
+                                            lastProgressFlushAtMs = now
+                                            streamScope.launch {
+                                                blocksMutex.withLock {
+                                                    val list = currentBlocks.toMutableList()
+                                                    val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
+                                                    if (idx >= 0) {
+                                                        val blk = list[idx] as ContentBlock.ToolCallBlock
+                                                        if (blk.status == ToolCallStatus.RUNNING) {
+                                                            list[idx] = blk.copy(
+                                                                result = progressText,
+                                                                durationMs = (now - callStart).coerceAtLeast(1L),
+                                                            )
+                                                            currentBlocks = list
+                                                            flushMessageThrottled()
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
+                                    },
+                                )
+                                val callEnd = System.currentTimeMillis()
+                                blocksMutex.withLock {
+                                    val list = currentBlocks.toMutableList()
+                                    val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
+                                    if (idx >= 0) {
+                                        val blk = list[idx] as ContentBlock.ToolCallBlock
+                                        list[idx] = blk.copy(
+                                            result = executed.displayResult,
+                                            protocolOutput = executed.protocolResult.output,
+                                            images = executed.persistedImages,
+                                            durationMs = (callEnd - callStart).coerceAtLeast(1L),
+                                            status = if (executed.isError) ToolCallStatus.ERROR else ToolCallStatus.DONE,
+                                        )
+                                        currentBlocks = list
+                                        flushMessage(done = false)
                                     }
                                 }
-                            },
-                        )
-                        val callEnd = System.currentTimeMillis()
-                        execResults.add(executed.protocolResult)
-
-                        val list = currentBlocks.toMutableList()
-                        val idx = list.indexOfFirst { it is ContentBlock.ToolCallBlock && it.id == call.id }
-                        if (idx >= 0) {
-                            val blk = list[idx] as ContentBlock.ToolCallBlock
-                            list[idx] = blk.copy(
-                                result = executed.displayResult,
-                                protocolOutput = executed.protocolResult.output,
-                                images = executed.persistedImages,
-                                durationMs = (callEnd - callStart).coerceAtLeast(1L),
-                                status = if (executed.isError) ToolCallStatus.ERROR else ToolCallStatus.DONE,
-                            )
-                            currentBlocks = list
-                            flushMessage(done = false)
-                        }
+                                executed.protocolResult
+                            }
+                        }.awaitAll()
                     }
 
                     toolExchanges.add(

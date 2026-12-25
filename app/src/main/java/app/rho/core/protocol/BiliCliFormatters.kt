@@ -1,7 +1,5 @@
 package app.rho.core.protocol
 
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 internal object BiliCliFormatters {
@@ -20,7 +18,7 @@ internal object BiliCliFormatters {
             appendLine("$header：")
             items.forEachIndexed { idx, item ->
                 appendLine(
-                    "${idx + 1}. [${item.bvid}] ${item.title} | UP: ${item.author} (mid:${item.mid}) | ${item.duration} | ${formatCount(item.play)}播放 | ${formatUnixDate(item.pubdate)}"
+                    "${idx + 1}. [${item.bvid}] ${item.title} | UP: ${item.author} (mid:${item.mid}) | ${item.duration} | ${formatCount(item.play)}播放 | ${item.pubdate.ifBlank { "未知时间" }}"
                 )
             }
             append("提示：查看详情 -> bili video info <BV号>；翻页 -> $nextHint")
@@ -43,7 +41,10 @@ internal object BiliCliFormatters {
         appendLine("标识：${info.bvid} (av${info.aid})")
         appendLine("UP主：${info.ownerName} (mid:${info.ownerMid})")
         if (info.tname.isNotBlank()) appendLine("分区：${info.tname}")
-        appendLine("发布：${formatUnixDate(info.pubdate)} | 时长：${formatDurationSec(info.durationSec)}")
+        appendLine("发布：${info.pubdate.ifBlank { "未知时间" }} | 时长：${formatDurationSec(info.durationSec)}")
+        if (info.cover.isNotBlank()) {
+            appendLine("封面：${info.cover} (referer: https://www.bilibili.com/)")
+        }
         appendLine(
             "数据：${formatCount(info.view)}播放 · ${formatCount(info.like)}点赞 · " +
                 "${formatCount(info.coin)}投币 · ${formatCount(info.favorite)}收藏 · " +
@@ -65,9 +66,9 @@ internal object BiliCliFormatters {
 
     fun formatSubtitleOutput(sub: BiliSubtitleResult, offset: Int, limit: Int, withTimestamps: Boolean): String {
         val fullText = if (withTimestamps) {
-            sub.lines.joinToString("\n") { "[${formatDurationSec(it.fromSec.toInt())}] ${it.content}" }
+            sub.lines.joinToString("\n") { "[${formatDurationSec(it.sec)}] ${it.text}" }
         } else {
-            sub.lines.joinToString("\n") { it.content }
+            sub.lines.joinToString("\n") { it.text }
         }
         val totalLen = fullText.length
         val safeOffset = offset.coerceIn(0, totalLen)
@@ -85,6 +86,48 @@ internal object BiliCliFormatters {
         }
     }
 
+    fun sliceSubtitleJsonPage(sub: BiliSubtitleResult, offset: Int, limit: Int): BiliSubtitleJsonPage {
+        val lineLengths = sub.lines.map { it.text.length + 1 }
+        val totalChars = if (sub.lines.isEmpty()) 0 else lineLengths.sum() - 1
+        val safeOffset = offset.coerceIn(0, totalChars)
+        val selected = ArrayList<BiliSubtitleLine>()
+        var cursor = 0
+        var endCursor = safeOffset
+        for (line in sub.lines) {
+            val lineLen = line.text.length + 1
+            val lineEnd = cursor + lineLen
+            if (lineEnd <= safeOffset) {
+                cursor = lineEnd
+                continue
+            }
+            val addedChars = (cursor - safeOffset).coerceAtLeast(0) + line.text.length
+            if (selected.isNotEmpty() && addedChars > limit) {
+                break
+            }
+            selected.add(line)
+            endCursor = (cursor + line.text.length).coerceAtMost(totalChars)
+            cursor = lineEnd
+            if (endCursor - safeOffset >= limit) {
+                break
+            }
+        }
+        val hasMore = endCursor < totalChars
+        return BiliSubtitleJsonPage(
+            bvid = sub.bvid,
+            title = sub.title,
+            part = sub.part,
+            partTitle = sub.partTitle,
+            lang = sub.lang,
+            langDoc = sub.langDoc,
+            availableLangs = sub.availableLangs,
+            offset = safeOffset,
+            nextOffset = if (hasMore) endCursor else null,
+            totalChars = totalChars,
+            hasMore = hasMore,
+            lines = selected,
+        )
+    }
+
     fun formatUserVideosOutput(res: BiliUserVideosResult): String = buildString {
         val scope = if (res.keyword.isNotBlank()) "投稿搜索「${res.keyword}」" else "投稿"
         if (res.items.isEmpty()) {
@@ -92,7 +135,7 @@ internal object BiliCliFormatters {
         } else {
             appendLine("UP主 mid:${res.mid} $scope（第 ${res.page} 页，共 ${res.totalCount} 个，显示 ${res.items.size} 条）：")
             res.items.forEachIndexed { idx, v ->
-                appendLine("${idx + 1}. [${v.bvid}] ${v.title} | ${v.length} | ${formatCount(v.play)}播放 | ${formatUnixDate(v.created)}")
+                appendLine("${idx + 1}. [${v.bvid}] ${v.title} | ${v.length} | ${formatCount(v.play)}播放 | ${v.created.ifBlank { "未知时间" }}")
             }
             val kwFlag = if (res.keyword.isNotBlank()) " --keyword \"${res.keyword}\"" else ""
             append("提示：查看详情 -> bili video info <BV号>；翻页 -> bili user videos ${res.mid}$kwFlag --page ${res.page + 1}")
@@ -105,7 +148,8 @@ internal object BiliCliFormatters {
             appendLine("评论：${res.title} [${res.bvid}]（${if (res.sort == "new") "最新" else "热门"} · 第 ${res.page} 页，共约 ${res.totalCount} 条）：")
             res.items.forEachIndexed { idx, c ->
                 val text = c.message.replace('\n', ' ').take(220)
-                appendLine("${idx + 1}. ${c.author} (👍${formatCount(c.like)}, ${c.replyCount}回复)：$text")
+                val timePart = if (c.ctime.isNotBlank()) " · ${c.ctime}" else ""
+                appendLine("${idx + 1}. ${c.author} (👍${formatCount(c.like)}, ${c.replyCount}回复$timePart)：$text")
                 c.topReplies.forEach { sub ->
                     appendLine("   ↳ ${sub.replace('\n', ' ').take(120)}")
                 }
@@ -114,12 +158,28 @@ internal object BiliCliFormatters {
         }
     }
 
+    fun formatDynamicCommentsOutput(res: BiliDynamicCommentResult): String {
+        if (res.items.isEmpty()) return "该动态暂无评论（第 ${res.page} 页）。"
+        return buildString {
+            appendLine("动态评论 [${res.dynamicId}]（${if (res.sort == "new") "最新" else "热门"} · 第 ${res.page} 页，共约 ${res.totalCount} 条）：")
+            res.items.forEachIndexed { idx, c ->
+                val text = c.message.replace('\n', ' ').take(220)
+                val timePart = if (c.ctime.isNotBlank()) " · ${c.ctime}" else ""
+                appendLine("${idx + 1}. ${c.author} (👍${formatCount(c.like)}, ${c.replyCount}回复$timePart)：$text")
+                c.topReplies.forEach { sub ->
+                    appendLine("   ↳ ${sub.replace('\n', ' ').take(120)}")
+                }
+            }
+            append("提示：翻页 -> bili dynamic comments ${res.dynamicId} --sort ${res.sort} --page ${res.page + 1}")
+        }
+    }
+
     fun formatDanmakuOutput(res: BiliDanmakuResult): String {
         if (res.items.isEmpty()) return "该视频（P${res.part}）暂无弹幕。"
         return buildString {
             appendLine("弹幕：${res.title} [${res.bvid} P${res.part}]（共 ${res.totalCount} 条，按时间展示前 ${res.items.size} 条）：")
             res.items.forEach { d ->
-                appendLine("[${formatDurationSec(d.timeSec.toInt())}] ${d.text}")
+                appendLine("[${formatDurationSec(d.sec)}] ${d.text}")
             }
         }
     }
@@ -193,6 +253,7 @@ internal object BiliCliFormatters {
         if (d.title.isNotBlank()) appendLine("   标题：${d.title}")
         if (d.videoTitle.isNotBlank()) appendLine("   视频：[${d.videoBvid}] ${d.videoTitle}")
         if (d.articleTitle.isNotBlank()) appendLine("   专栏：${d.articleTitle}")
+        if (d.articleUrl.isNotBlank() && d.articleTitle.isBlank()) appendLine("   链接：${d.articleUrl}")
         if (d.text.isNotBlank()) {
             val snippet = d.text.replace('\n', ' ').trim()
             appendLine("   ${if (snippet.length > 220) snippet.take(220) + "…" else snippet}")
@@ -205,8 +266,13 @@ internal object BiliCliFormatters {
             }
         }
         d.origin?.let { orig ->
-            val origText = orig.text.replace('\n', ' ').trim().take(120)
-            appendLine("   ↳ 转发 @${orig.authorName.ifBlank { "原动态" }} [${orig.id}]：$origText")
+            val origSummary = listOfNotNull(
+                orig.title.takeIf { it.isNotBlank() },
+                orig.videoTitle.takeIf { it.isNotBlank() }?.let { "[${orig.videoBvid}] $it" },
+                orig.text.replace('\n', ' ').trim().takeIf { it.isNotBlank() }?.take(120),
+                orig.articleUrl.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            appendLine("   ↳ 转发 @${orig.authorName.ifBlank { "原动态" }} [${orig.id}] [${orig.typeLabel}]：$origSummary")
             if (orig.images.isNotEmpty()) {
                 appendLine("     原动态图片（${orig.images.size} 张）：${orig.images.take(3).joinToString(" ") { "${it.url} (referer: https://www.bilibili.com/)" }}")
             }
@@ -223,6 +289,8 @@ internal object BiliCliFormatters {
         if (d.articleTitle.isNotBlank()) {
             val urlPart = if (d.articleUrl.isNotBlank()) " (${d.articleUrl})" else ""
             appendLine("专栏：${d.articleTitle}$urlPart")
+        } else if (d.articleUrl.isNotBlank()) {
+            appendLine("链接：${d.articleUrl}")
         }
         if (d.text.isNotBlank()) {
             appendLine()
@@ -242,6 +310,7 @@ internal object BiliCliFormatters {
             appendLine("@${orig.authorName.ifBlank { "原动态" }} [${orig.id}] [${orig.typeLabel}]")
             if (orig.title.isNotBlank()) appendLine("标题：${orig.title}")
             if (orig.videoTitle.isNotBlank()) appendLine("视频：[${orig.videoBvid}] ${orig.videoTitle}")
+            if (orig.articleUrl.isNotBlank()) appendLine("链接：${orig.articleUrl}")
             if (orig.text.isNotBlank()) appendLine(orig.text)
             if (orig.images.isNotEmpty()) {
                 appendLine("原动态图片（共 ${orig.images.size} 张）：")
@@ -271,7 +340,6 @@ internal object BiliCliFormatters {
     }
 
     fun formatUnixDate(unixSec: Long): String {
-        if (unixSec <= 0L) return "未知日期"
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(unixSec * 1000L))
+        return ConnectorTimeFormat.formatUnixSec(unixSec).ifBlank { "未知日期" }
     }
 }

@@ -76,7 +76,6 @@ import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
 import app.rho.core.protocol.CurlRunner
-import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolImageAttachment
@@ -417,25 +416,6 @@ class RhoRepository(
             },
         )
 
-    fun buildQuickJsSystemPrompt(
-        enabledTools: Set<BuiltInToolId>,
-        enabledConnectors: Set<ConnectorId>,
-    ): String {
-        if (BuiltInToolId.RUN_JS !in enabledTools) return ""
-        val activeWeb = activeWebProvider()
-        val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
-            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsSearch
-        val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
-            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsFetch
-        return QuickJsRunner.buildSystemPromptSection(
-            config = _settings.value.quickJsConfig,
-            enabledConnectors = enabledConnectors,
-            webSearchEnabled = webSearchEnabled,
-            webFetchEnabled = webFetchEnabled,
-            curlEnabled = BuiltInToolId.CURL in enabledTools,
-        )
-    }
-
     fun permissionsForConnector(id: ConnectorId): List<ConnectorPermission> =
         cliRouter.connectorFor(id)?.permissions.orEmpty()
 
@@ -516,23 +496,8 @@ class RhoRepository(
         }
 
         val curlEnabled = includeToolsPrompts && BuiltInToolId.CURL in enabledTools
-        val quickJsEnabled = includeToolsPrompts && BuiltInToolId.RUN_JS in enabledTools
-        val activeWeb = activeWebProvider()
-        val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
-            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsSearch
-        val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
-            activeWeb != null && activeWeb.isConfigured && activeWeb.supportsFetch
         val curlContent = CurlRunner.buildSystemPromptSection(
             config = _settings.value.curlConfig,
-            webFetchEnabled = webFetchEnabled,
-            runJsEnabled = quickJsEnabled,
-        ).trim()
-        val quickJsContent = QuickJsRunner.buildSystemPromptSection(
-            config = _settings.value.quickJsConfig,
-            enabledConnectors = enabledConnectors,
-            webSearchEnabled = webSearchEnabled,
-            webFetchEnabled = webFetchEnabled,
-            curlEnabled = BuiltInToolId.CURL in enabledTools,
         ).trim()
 
         val rhoInfoContent = buildRhoInfoSystemPromptSection().trim()
@@ -572,13 +537,6 @@ class RhoRepository(
                 },
                 enabled = connectorsEnabled && connectorContent.isNotEmpty(),
                 content = connectorContent,
-            ),
-            InjectedSystemPromptSection(
-                id = "quickjs",
-                title = "脚本执行（QuickJS）",
-                sourceHint = "如需移除，请在工具开关中关闭「脚本执行」",
-                enabled = quickJsEnabled && quickJsContent.isNotEmpty(),
-                content = quickJsContent,
             ),
             InjectedSystemPromptSection(
                 id = "widget",

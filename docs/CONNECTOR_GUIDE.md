@@ -2,6 +2,7 @@
 
 Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器（不启动系统 shell）。新增连接器时应保持核心协议层与 UI 层完全解耦，并遵循以下规范。
 
+- **遵循 CLI 设计规范**：命令结构、帮助文案、参数命名、错误处理与 `--json` 输出遵循 [Command Line Interface Guidelines（clig.dev）](https://clig.dev/)。
 - **优先参考开源客户端**：编写连接器时，最有效的起点通常是相关平台仍在维护的开源项目（如第三方 App 客户端），先参考其接口、请求头、登录态与分页实现，再按 Rho 架构接入；记录来源并遵守许可，不能直接照搬不兼容许可的代码。可参考 [Hydrogen（知乎）](https://github.com/zhihulite/Hydrogen)、[TiebaApp（贴吧）](https://github.com/Aur5411/TiebaApp) 和 [c001apk（酷安）](https://github.com/TG-Twilight/c001apk)。
 
 ---
@@ -68,16 +69,19 @@ Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器�
   - `label` / `description` 面向普通用户，**禁止泄露 CLI 命令字符串**（如不要在描述里写 `bili ...`）；
   - 需要登录的能力标记 `requiresAuth = true`；
   - `ConnectorConfig.enabledPermissions == null` 表示默认启用所有 `defaultEnabled = true` 的权限。
-- **`quickPrompt(context)`**：
+- **`quickPrompt(context)`（渐进式披露）**：
   - 仅在该连接器于当前会话启用时注入系统提示词；
-  - 必须按 `context.hasPermission(...)` 动态裁剪，只列出当前已授权的紧凑命令骨架；
-  - 统一使用 `### \`<cmd>\` (<authStatus>)` 标题加精简 `- <cmd> ...` 行格式，不要重复写 `Common examples`、冗余 `Overview` 或每行重复的 `[--json]`（公共 `--json` / `--no-cache` 说明已上提到 `VirtualCli.buildSystemPromptSection` 顶部）；
-  - 不要在 `quickPrompt` 或 `VirtualCli.buildSystemPromptSection` 中写入 `-h`，避免模型无谓多跑一轮帮助查询。
-- **`-h` / `--help` / `help` 分级帮助规范**：
-  - 根命令无参、`-h`、`--help`、`help` 必须返回完整命令索引，并实时标注每项授权状态：`[allowed]` / `[denied]` / `[auth required]`；
-  - 有分组的连接器（如 `bili video -h`、`bili user -h`）支持分组级帮助，所有叶子命令支持 `<cmd> -h`；
-  - 叶子命令帮助固定包含：**`Usage:` 行**（必填用 `<...>`，可选用 `[...]`）、**`Flags:` 参数表**（长短名、可选值、默认值与上下限）、**`--json` 返回 Schema 摘要**（至少列出顶层与关键元素字段名，便于 `run_js` 的 `cliJson(...)` 直接写代码）；
-  - 参数缺失或越界时返回 `INVALID_ARGS` 并附带 `Usage:` 行；
+  - 由各连接器定义**一句英文能力描述**（需要区分登录态时附 `(signed in)` / `(anonymous)`），`VirtualCli.buildSystemPromptSection` 统一渲染为 `- \`<cmd>\`: <summary>`；
+  - 不在系统提示词中展开子命令列表、参数表、示例或 `--json`，详细用法、输出格式与实时授权状态一律由模型按需通过 `<cmd> -h` 查询（`VirtualCli` 顶部统一说明 `<cmd> -h` 与缓存开关开启时的 `--no-cache`）；
+  - `ReadOnlyConnector` 子类只需定义 `override val summary = "..."`（纯公开无需登录的连接器可覆盖 `quickPrompt` 省略登录态标签）。
+- **`-h` / `--help` / `help` 分级帮助规范（渐进式披露）**：
+  - 根命令无参、`-h`、`--help`、`help` 首行统一为 `<cmd> — <简短描述> (status: signed in|signed out)`（纯公开无登录连接器省略 `(status: ...)`，在 `ReadOnlyConnector` 中设 `showAuthStatus = false`）；
+  - 根/组 `-h` 每项只列「命令名 + 实时权限标签 + 简短说明」，**禁止**在第一层索引铺开全量旗标或枚举值，底部统一提示 `Detailed flags and output schema: <cmd> -h`（分组命令为 `<cmd> <group> <subcommand> -h`）；
+  - 权限标签统一复用 `cliPermissionTag(...)`：`[allowed]` / `[denied]` / `[auth required]`，不得自定义其他措辞；
+  - 有分组的连接器（如 `bili video -h`、`bili user -h`、`bili dynamic -h`）支持分组级帮助，所有叶子命令（含 `mcp` 等动态子命令）均支持 `-h`；
+  - 领域专项说明（如股票代码歧义、ID 格式）只挂在对应的叶子命令 `-h`（`ReadCommand.helpNote`），不得无差别追加到所有命令的 `-h`；
+  - 叶子命令帮助固定包含：**`Usage:` 行**（必填用 `<...>`，可选用 `[...]`）、**`Flags:` 参数表**（长短名、可选值、默认值与上下限）、**`--json` 精确 Schema 摘要**（与 `@Serializable` 模型字段严格一致，**禁止使用 `...` 省略号**）、以及可缓存命令的 **`--no-cache` 说明**；
+  - `ReadOnlyConnector` 子类为每个 `ReadCommand` 填写简短英文 `description`（及按需 `helpNote`）；
   - 所有查询命令建议支持 `--json` 输出结构化对象，翻页流建议统一返回 `items`、`hasMore`、`offset`（或 `cursor`）。
 - **`howItWorksText()`**：用通俗中文说明该连接器通过 `run_command` 调用、不会执行系统 shell、凭证本地加密保存。
 
@@ -96,13 +100,24 @@ Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器�
 
 ## 六、错误处理、网络与测试
 
-- **统一错误码（`CliErrorCode`）**：`AUTH_REQUIRED`、`PERMISSION_DENIED`、`INVALID_ARGS`、`UNKNOWN_COMMAND`、`NOT_FOUND`、`UPSTREAM_ERROR`。
-- **未知命令提示**：使用 `suggestClosestCommand(...)` 给出拼写建议。
+- **统一错误码与英文返回格式（`CliErrorCode`）**：`AUTH_REQUIRED`、`PERMISSION_DENIED`、`INVALID_ARGS`、`UNKNOWN_COMMAND`、`NOT_FOUND`、`UPSTREAM_ERROR`。统一通过 `CliResult.error(code, message)` 返回 **`ERR [<CODE>]: <English message>`**，面向 LLM 的错误文案一律使用英文（禁止中文报错、原始堆栈或 HTML 源码）：
+  - `INVALID_ARGS`：说明缺失/越界原因并附 `Usage:` 行；
+  - `UNKNOWN_COMMAND`：使用 `suggestClosestCommand(...)` 给出拼写建议；
+  - `AUTH_REQUIRED` / `PERMISSION_DENIED`：简明告知需登录或在设置中开启对应权限。
 - **HTTP 约定**：
   - 使用 `context.defaultUserAgent`（默认 Firefox UA）；
   - 业务接口按需带上站点自己的 `Referer` / `Origin`；
   - 明确设置超时与响应异常捕获，避免返回原始堆栈或 HTML 源码。
-- **文本输出体量控制**：列表命令限制单页数量（如 `--limit`），长简介/评论适当截断并给出翻页/详情提示（如 `--page` / `--offset` / `detail`）。
+- **文本与 JSON 输出体量控制（大段文本默认分段）**：
+  - 列表命令限制单页数量（如 `--limit`），长简介/评论适当截断并给出翻页/详情提示（如 `--page` / `--offset` / `detail`）；
+  - 对可能返回大段文本或长数据的命令（如视频字幕、长文、长列表），**无论纯文本还是 `--json` 模式都必须默认按 `offset` + `limit` 返回部分切片**，并附带 `offset`、`nextOffset`、`totalChars`、`hasMore`（或续读提示），由模型按需继续获取剩余内容，**禁止 `--json` 绕过分页直接倾倒全文**；
+  - 面向模型的 `--json` 输出一律使用紧凑 JSON（`CoreJson.Default`，禁止 `prettyPrint` 浪费缩进 token）；
+  - 对模型常需判断“是否为空”的关键字段（如视频 `desc`、`cover`），使用 `@EncodeDefault(EncodeDefault.Mode.ALWAYS)` 显式序列化，避免默认空串被省略后让模型误判漏抓。
+- **时间与媒体字段规范**：
+  - 所有返回给模型的发布/创建时间（纯文本与 `--json` 一致）统一通过 `ConnectorTimeFormat.formatUnixSec(...)` 转为本地时区可读字符串 `yyyy-MM-dd HH:mm`，**禁止向模型暴露裸 Unix 时间戳**（内部用于游标时间过滤的原始秒数标记 `@Transient`）；
+  - 音视频字幕、弹幕等时间点保留整数秒 `sec: Int` 即可，不输出浮点小数或冗余结束时间；
+  - 视频/动态/帖子等详情与列表应尽量包含规范化 `https://` 封面/配图字段，并完整解析常见转发/卡片类型（如直播、图文、专栏），避免迫使模型绕开连接器去直连原始接口。
+- **工具独立与中性表述**：连接器的帮助文案、错误提示与 `quickPrompt` 不得提及连接器之外的其他工具，也不得写“一律加 `--json`”等强制策略引导。
 - **正则与单文件规范**：所有 `Regex` 预编译为常量；单文件接近 ~600–800 行时按职责拆分（模型、解析、格式化、命令路由分离）。
 - **单元测试必覆盖**：
   - ID / URL 解析器；
@@ -130,5 +145,4 @@ Rho 通过统一的虚拟 CLI 工具 `run_command` 暴露所有内置连接器�
 - **节流与部分成功容错**：
   - 连续翻页之间加短暂间隔（默认 `120ms`）降低风控风险；
   - 第 2 页起若请求失败，返回已扫描命中的部分结果并标记 `hitScanLimit = true`，避免整次查询白跑。
-- **统一 `--json` 字段**：除 `items` / `hasMore` / `offset`（或 `page`）外，附带 `pagesScanned`、`scannedCount`、`hitScanLimit`，便于 LLM 判断是否需要用游标续扫或加大 `--max-pages`。
-- **复杂聚合走 `run_js`**：需要统计频率、去重、跨平台关联等重过滤时，通过 `cliJson(...)` 下推到 QuickJS 沙箱消化，只将精简结果返回给对话上下文。
+- **统一 `--json` 字段**：除 `items` / `hasMore` / `offset`（或 `page`）外，附带 `pagesScanned`、`scannedCount`、`hitScanLimit`，便于模型判断是否需要用游标续扫或加大 `--max-pages`。

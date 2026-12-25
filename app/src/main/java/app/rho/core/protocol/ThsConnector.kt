@@ -8,25 +8,32 @@ import kotlinx.serialization.json.encodeToJsonElement
 
 internal class ThsConnector(private val api: ThsApiClient) : ReadOnlyConnector() {
     override val id = ConnectorId.TONGHUASHUN
+    override val summary = "Tonghuashun stock quotes, K-lines, and industry/concept boards"
+    override val showAuthStatus = false
+    override fun quickPrompt(context: ConnectorExecutionContext): String = "$summary."
     override val permissions = listOf(
         ConnectorPermission("quote.read", "个股行情", "查询证券价格、涨跌幅、成交量和行情时间"),
         ConnectorPermission("kline.read", "历史 K 线", "查询近期日线、周线、月线及分钟 K 线"),
         ConnectorPermission("board.read", "行业与概念板块", "查询行业和概念板块目录、板块行情及近期指数日线"),
     )
     override val commands = listOf(
-        ReadCommand("quote", "quote.read", "symbol|url", ThsIdParser::stock, schema = QUOTE, ttlMs = 0),
+        ReadCommand("quote", "quote.read", "symbol|url", ThsIdParser::stock, schema = QUOTE, ttlMs = 0,
+            description = "Stock quote snapshot", helpNote = STOCK_NOTE),
         ReadCommand("kline", "kline.read", "symbol|url", ThsIdParser::stock, flags = listOf(
             ReadFlag("period", "day", choices = setOf("day", "week", "month", "1min", "5min", "30min", "60min")),
             ReadFlag("adjust", "none", choices = setOf("none", "qfq", "hfq")), barsLimit(),
-        ), schema = KLINE, ttlMs = 0),
+        ), schema = KLINE, ttlMs = 0, description = "Recent stock K-line bars", helpNote = "$STOCK_NOTE\n$KLINE_NOTE"),
         ReadCommand("board list", "board.read", flags = listOf(
             ReadFlag("type", "industry", "t", choices = setOf("industry", "concept")),
             ReadFlag("keyword", "", "k"), offsetFlag(), ReadFlag("limit", "20", "n", 1..50),
-        ), schema = "{source,type,items:[{id,type,name,url}],total,offset,nextOffset,hasMore,fetchedAt}", ttlMs = 3_600_000),
+        ), schema = "{source,type,items:[{id,type,name,url}],total,offset,nextOffset,hasMore,fetchedAt}", ttlMs = 3_600_000,
+            description = "Industry/concept board directory"),
         ReadCommand("board info", "board.read", "industry:code|concept:code|url", ::normalizeBoard,
-            schema = "{source,id,type,name,indexCode,price,change,changePercent,open,previousClose,high,low,volume,amount,netInflow,risingCount,fallingCount,quoteTime,fetchedAt,priceUnit,volumeUnit,amountUnit,note,url}", ttlMs = 0),
+            schema = "{source,id,type,name,indexCode,price,change,changePercent,open,previousClose,high,low,volume,amount,netInflow,risingCount,fallingCount,quoteTime,fetchedAt,priceUnit,volumeUnit,amountUnit,note,url}", ttlMs = 0,
+            description = "Board quote snapshot", helpNote = BOARD_NOTE),
         ReadCommand("board kline", "board.read", "industry:code|concept:code|url", ::normalizeBoard,
-            flags = listOf(barsLimit()), schema = KLINE, ttlMs = 0),
+            flags = listOf(barsLimit()), schema = KLINE, ttlMs = 0,
+            description = "Recent board index K-lines", helpNote = "$BOARD_NOTE\n$KLINE_NOTE"),
     )
 
     override fun howItWorksText(): String =
@@ -36,13 +43,6 @@ internal class ThsConnector(private val api: ThsApiClient) : ReadOnlyConnector()
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
         super.resolveCachePolicy(args, context)?.copy(scopeByAuth = false)
-
-    override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        val result = super.execute(args, context)
-        if (result.isError || !result.output.startsWith("Usage:")) return result
-        return result.copy(output = result.output + "\nSymbols: 600519, sh600519, 600519.SH or a stockpage URL. Bare 000001 is Ping An Bank; sh000001 (1A0001) is the SSE Composite.\n" +
-            "Board references: industry:881121, concept:301558 or a board URL; use board list to find IDs. K-lines read a recent upstream window, not full history. qfq=forward-adjusted, hfq=backward-adjusted, none=unadjusted.")
-    }
 
     override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {
         val ua = context.defaultUserAgent
@@ -66,5 +66,8 @@ internal class ThsConnector(private val api: ThsApiClient) : ReadOnlyConnector()
         fun normalizeBoard(raw: String): String? = ThsIdParser.board(raw)?.canonical
         const val QUOTE = "{source,symbol,name,price,previousClose,open,high,low,change,changePercent,volume,amount,quoteTime,marketStatus,fetchedAt,timezone,priceUnit,volumeUnit,amountUnit,note,url}"
         const val KLINE = "{source,symbol,name,period,adjust,items:[{time,open,high,low,close,volume,amount}],availableCount,dataAsOf,fetchedAt,timezone,volumeUnit,amountUnit,note,url}"
+        const val STOCK_NOTE = "Symbols: 600519, sh600519, 600519.SH or a stockpage URL. Bare 000001 is Ping An Bank; sh000001 (1A0001) is the SSE Composite."
+        const val BOARD_NOTE = "Board references: industry:881121, concept:301558 or a board URL; use `ths board list` to find IDs."
+        const val KLINE_NOTE = "K-lines read a recent upstream window, not full history. qfq=forward-adjusted, hfq=backward-adjusted, none=unadjusted."
     }
 }

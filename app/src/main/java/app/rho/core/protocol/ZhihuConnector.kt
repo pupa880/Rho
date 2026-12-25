@@ -5,6 +5,7 @@ import app.rho.core.model.ConnectorPermission
 
 internal class ZhihuConnector(private val api: ZhihuApiClient) : ReadOnlyConnector() {
     override val id = ConnectorId.ZHIHU
+    override val summary = "Zhihu search, questions, answers, comments, articles, and account info"
     override val permissions = listOf(
         ConnectorPermission("search", "搜索问题与回答", "搜索知乎问题、回答及文章", requiresAuth = true),
         ConnectorPermission("question.read", "问题与回答列表", "查看问题详情与分页回答列表", requiresAuth = true),
@@ -14,15 +15,22 @@ internal class ZhihuConnector(private val api: ZhihuApiClient) : ReadOnlyConnect
     )
     override val commands = listOf(
         ReadCommand("search", "search", "query", query = true, auth = true,
-            flags = listOf(ReadFlag("type", "all", "t", choices = setOf("all", "answer", "question", "article")), offsetFlag(), limitFlag()), schema = PAGE),
-        ReadCommand("question info", "question.read", "id|url", ZhihuIdParser::question, auth = true, schema = ITEM),
+            flags = listOf(ReadFlag("type", "all", "t", choices = setOf("all", "answer", "question", "article")), offsetFlag(), limitFlag()), schema = PAGE,
+            description = "Search questions, answers, and articles"),
+        ReadCommand("question info", "question.read", "id|url", ZhihuIdParser::question, auth = true, schema = ITEM,
+            description = "Question details"),
         ReadCommand("question answers", "question.read", "id|url", ZhihuIdParser::question, auth = true,
-            flags = listOf(offsetFlag(), limitFlag(), sortFlag("default", "default", "updated")), schema = PAGE),
-        ReadCommand("answer", "answer.read", "id|url", ZhihuIdParser::answer, auth = true, schema = ITEM),
+            flags = listOf(offsetFlag(), limitFlag(), sortFlag("default", "default", "updated")), schema = PAGE,
+            description = "Question answer list"),
+        ReadCommand("answer", "answer.read", "id|url", ZhihuIdParser::answer, auth = true, schema = ITEM,
+            description = "Full answer text"),
         ReadCommand("comments", "answer.read", "answer-id|url", ZhihuIdParser::answer, auth = true,
-            flags = listOf(pageFlag(), limitFlag(), sortFlag("normal", "normal", "reverse")), schema = PAGE),
-        ReadCommand("article", "article.read", "id|url", ZhihuIdParser::article, auth = true, schema = ITEM),
-        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0),
+            flags = listOf(pageFlag(), limitFlag(), sortFlag("normal", "normal", "reverse")), schema = PAGE,
+            description = "Answer comments"),
+        ReadCommand("article", "article.read", "id|url", ZhihuIdParser::article, auth = true, schema = ITEM,
+            description = "Column article text"),
+        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0,
+            description = "Signed-in account info"),
     )
 
     override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {

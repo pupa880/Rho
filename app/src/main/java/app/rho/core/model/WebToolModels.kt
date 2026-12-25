@@ -441,11 +441,40 @@ object BuiltInToolDefinitions {
         curlEnabled: Boolean = false,
     ): ToolDefinition {
         val norm = config.normalized()
-        val hasBridged = enabledConnectors.isNotEmpty() || curlEnabled || webSearchEnabled || webFetchEnabled
-        val bridgeHint = if (hasBridged) " See system prompt for bridged APIs." else ""
+        val bridgedApiLines = buildList {
+            if (enabledConnectors.isNotEmpty()) {
+                val cliSummary = enabledConnectors
+                    .sortedBy { it.ordinal }
+                    .joinToString(", ") { "`${it.commandName}`" }
+                add("- `await cli(command)` -> `{ok,output,errorCode}` ($cliSummary)")
+            }
+            if (curlEnabled) {
+                add("- `await curl(command)` -> `{ok,output,statusCode,finalUrl,contentType,truncated,errorCode}`")
+            }
+            if (webSearchEnabled) {
+                add("- `await web_search(query, count?)` -> `{ok,data:{query,results:[{title,url,snippet,content,publishedAt,siteName}]},error}`")
+            }
+            if (webFetchEnabled) {
+                add("- `await web_fetch(url)` -> `{ok,data:{url,title,content},error}`")
+            }
+        }
+        val hasBridgedApis = bridgedApiLines.isNotEmpty()
+        val intervalNote = if (norm.callIntervalMs > 0) ", >=${norm.callIntervalMs}ms" else ""
+        val externalLimitNote = if (hasBridgedApis) "max ${norm.maxExternalCalls} external calls$intervalNote; " else ""
+        val description = buildString {
+            append("Run ES2020+ JS in QuickJS sandbox (top-level await). Output via console.log() or return.")
+            if (hasBridgedApis) {
+                appendLine()
+                appendLine("Bridged APIs (errors -> `{ok:false,...}`):")
+                bridgedApiLines.forEach { appendLine(it) }
+            } else {
+                append(' ')
+            }
+            append("Limits: ${externalLimitNote}mem ${norm.memoryLimitMb} MB; out ${norm.maxOutputKb} KB.")
+        }
         return ToolDefinition(
             name = BuiltInToolId.RUN_JS.apiName,
-            description = "Run ES2020+ JS in QuickJS sandbox (top-level await).$bridgeHint Output via console.log() or return.",
+            description = description,
             parametersJson = """{"type":"object","properties":{"code":{"type":"string"},"timeout_seconds":{"type":"integer","description":"${QuickJsConfig.MIN_TIMEOUT_SECONDS}-${norm.maxTimeoutSeconds}s, default ${norm.defaultTimeoutSeconds}s"}},"required":["code"]}""",
         )
     }

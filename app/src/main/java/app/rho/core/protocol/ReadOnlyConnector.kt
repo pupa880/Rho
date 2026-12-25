@@ -32,6 +32,8 @@ internal data class ReadCommand(
     val flags: List<ReadFlag> = emptyList(),
     val schema: String,
     val ttlMs: Long = 300_000L,
+    val description: String = "",
+    val helpNote: String = "",
 )
 
 internal data class ReadCall(
@@ -49,15 +51,15 @@ internal data class ReadOutput(val json: JsonElement, val text: String)
 internal open class ReadApiException(val code: CliErrorCode, message: String) : Exception(message)
 
 internal abstract class ReadOnlyConnector : VirtualCliConnector {
+    protected abstract val summary: String
+    protected open val showAuthStatus: Boolean = true
     protected abstract val commands: List<ReadCommand>
     protected abstract suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput
 
-    override fun quickPrompt(context: ConnectorExecutionContext): String = buildString {
-        appendLine("### `$commandName` (${if (context.isLoggedIn) "signed in" else "anonymous"})")
-        val allowed = commands.filter { context.hasPermission(it.permission) && (!it.auth || context.isLoggedIn) }
-        if (allowed.isEmpty()) append("No permissions enabled or sign-in required.")
-        else allowed.forEach { appendLine("- ${usage(it)}") }
-    }.trimEnd()
+    override fun quickPrompt(context: ConnectorExecutionContext): String {
+        val status = if (context.isLoggedIn) "signed in" else "anonymous"
+        return "$summary ($status)."
+    }
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
         ConnectorCachePolicies.resolveReadOnly(args, context, this)
@@ -138,6 +140,7 @@ internal abstract class ReadOnlyConnector : VirtualCliConnector {
 
     private fun leafHelp(spec: ReadCommand): String = buildString {
         appendLine("Usage: ${usage(spec)} [--json]")
+        if (spec.helpNote.isNotBlank()) appendLine(spec.helpNote)
         appendLine("Flags:")
         spec.flags.forEach { f ->
             appendLine("  --${f.name}${f.alias?.let { ", -$it" }.orEmpty()}: ${f.choices?.joinToString("|") ?: f.range?.let { "${it.first}..${it.last}" }.orEmpty()} (${if (f.required) "required" else "default ${f.default.ifBlank { "empty" }}"})")
@@ -147,9 +150,15 @@ internal abstract class ReadOnlyConnector : VirtualCliConnector {
     }
 
     private fun helpIndex(context: ConnectorExecutionContext, specs: List<ReadCommand>): String = buildString {
-        appendLine("Usage: $commandName <command> [flags]")
-        specs.forEach { appendLine("  ${usage(it)} [${cliPermissionTag(context, it.permission, it.auth)}]") }
-        append("Use a command's --help for flags and JSON schema.")
+        val statusSuffix = if (showAuthStatus) " (status: ${if (context.isLoggedIn) "signed in" else "signed out"})" else ""
+        appendLine("$commandName — $summary$statusSuffix")
+        val padWidth = (specs.maxOfOrNull { it.path.length } ?: 8).coerceAtLeast(8)
+        specs.forEach { spec ->
+            val tag = "[${cliPermissionTag(context, spec.permission, spec.auth)}]"
+            val desc = if (spec.description.isNotBlank()) " ${spec.description}" else ""
+            appendLine("  ${spec.path.padEnd(padWidth)}  $tag$desc")
+        }
+        append("Detailed flags and output schema: $commandName <command> -h")
     }
 }
 

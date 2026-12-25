@@ -82,50 +82,8 @@ class DoubanConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val status = if (context.isLoggedIn) "signed in" else "anon"
-        val lines = buildList {
-            if (context.hasPermission(PERM_SEARCH)) {
-                add("douban search <query> [--type movie|book${if (context.isLoggedIn) "|all" else ""}] [--start N] [--count N] | suggest <query>")
-            }
-            if (context.hasPermission(PERM_CHART)) {
-                add("douban chart [movie_top250|movie_hot|tv_hot|book_top250|book_hot|<collectionId>] [--start N] [--count N]")
-            }
-            val typeSubs = buildList {
-                if (context.hasPermission(PERM_SUBJECT_INFO)) {
-                    add("info")
-                    add("rating")
-                }
-                if (context.hasPermission(PERM_COMMENTS)) add("comments")
-                if (context.hasPermission(PERM_REVIEWS)) add("reviews")
-            }
-            if (typeSubs.isNotEmpty()) {
-                val extraFlags = buildList {
-                    if (context.hasPermission(PERM_COMMENTS)) add("[--sort hot|latest]")
-                    if (context.hasPermission(PERM_COMMENTS) || context.hasPermission(PERM_REVIEWS)) {
-                        add("[--start N] [--count N]")
-                    }
-                }.joinToString(" ")
-                val suffix = if (extraFlags.isNotEmpty()) " $extraFlags" else ""
-                add("douban ${typeSubs.joinToString("|")} [movie|tv|book|music] <id>$suffix")
-            }
-            if (context.hasPermission(PERM_USER_INFO)) {
-                add("douban user info|reviews <uid> | interests <uid> [--type movie|tv|book|music] [--status mark|doing|done]")
-            }
-            if (context.hasPermission(PERM_ME) && context.isLoggedIn) {
-                add("douban me info | interest [movie|tv|book|music] <id>")
-            }
-        }
-        return buildString {
-            appendLine("### `douban` ($status)")
-            if (lines.isEmpty()) {
-                append("No permissions enabled.")
-            } else {
-                lines.forEachIndexed { idx, line ->
-                    if (idx > 0) appendLine()
-                    append("- $line")
-                }
-            }
-        }
+        val status = if (context.isLoggedIn) "signed in" else "anonymous"
+        return "Douban movie/TV/book/music search, charts, ratings, comments, reviews, and user marks ($status)."
     }
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
@@ -176,7 +134,7 @@ class DoubanConnector(
         }
         val category = parsed.stringFlag("type")?.lowercase() ?: "movie"
         if (category == "all" && (!context.isLoggedIn || token.isNullOrBlank())) {
-            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "综合搜索（--type all）需要登录豆瓣账号；可改用 --type movie 或 --type book 进行匿名搜索。")
+            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "Cross-category search (--type all) requires Douban sign-in. Use --type movie or --type book for anonymous search.")
         }
         val start = parsed.intFlag("start", default = 0, min = 0, max = 5000).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --start")
@@ -360,7 +318,16 @@ class DoubanConnector(
             valueFlags = setOf("type", "status", "start", "count", "limit"),
             shortAliases = mapOf("t" to "type", "n" to "count"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${formatUserHelp(context)}") }
-        if (parsed.wantsHelp) return CliResult.ok(formatUserHelp(context))
+        if (parsed.wantsHelp) {
+            return CliResult.ok(
+                when (action) {
+                    "info" -> HELP_USER_INFO
+                    "interests", "marks" -> HELP_USER_INTERESTS
+                    "reviews" -> HELP_USER_REVIEWS
+                    else -> formatUserHelp(context)
+                }
+            )
+        }
         if (!context.hasPermission(PERM_USER_INFO)) return denied(PERM_USER_INFO)
         val userId = parsed.positionals.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing <userId>.\n${formatUserHelp(context)}")
@@ -420,11 +387,17 @@ class DoubanConnector(
         val action = args.firstOrNull()?.lowercase() ?: "info"
         val rest = args.drop(1)
         if (rest.any { it == "-h" || it == "--help" }) {
-            return CliResult.ok(formatMeHelp(context))
+            return CliResult.ok(
+                when (action) {
+                    "info" -> HELP_ME_INFO
+                    "interest", "mark" -> HELP_ME_INTEREST
+                    else -> formatMeHelp(context)
+                }
+            )
         }
         if (!context.hasPermission(PERM_ME)) return denied(PERM_ME)
         if (!context.isLoggedIn || token.isNullOrBlank()) {
-            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录豆瓣账号，请先在「设置 → 连接器 → 豆瓣」中登录。")
+            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "Not signed in to Douban. Ask the user to sign in under Settings -> Connectors -> Douban.")
         }
         return when (action) {
             "info" -> apiClient.fetchMe(token).fold(
@@ -486,7 +459,7 @@ class DoubanConnector(
             err.code in setOf("invalid_id", "invalid_type") -> CliResult.error(CliErrorCode.INVALID_ARGS, err.message)
             else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, "${err.message} (code=${err.code})")
         }
-        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "豆瓣请求失败")
+        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Douban request failed.")
     }
 
     private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
@@ -509,20 +482,22 @@ class DoubanConnector(
         appendLine("  me info          Signed-in account [${cliPermissionTag(context, PERM_ME, true)}]")
         appendLine("  me interest      My mark for a subject [${cliPermissionTag(context, PERM_ME, true)}]")
         appendLine()
-        append("Subcommand help: douban <cmd> -h")
+        append("Detailed flags and output schema: douban <cmd> -h")
     }
 
     private fun formatUserHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("douban user — User commands [${cliPermissionTag(context, PERM_USER_INFO)}]")
-        appendLine("  info <userId> [--json]")
-        appendLine("  interests <userId> [--type movie|tv|book|music] [--status mark|doing|done] [--start 0] [--count 15] [--json]")
-        append("  reviews <userId> [--type movie|tv|book|music] [--start 0] [--count 10] [--json]")
+        appendLine("  info       User profile")
+        appendLine("  interests  User marks (movie/tv/book/music)")
+        appendLine("  reviews    User long reviews")
+        append("Detailed flags and output schema: douban user <subcommand> -h")
     }
 
     private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
         appendLine("douban me — Account commands [${cliPermissionTag(context, PERM_ME, true)}]")
-        appendLine("  info [--json]")
-        append("  interest [movie|tv|book|music] <id>")
+        appendLine("  info       Signed-in account")
+        appendLine("  interest   My mark for a subject")
+        append("Detailed flags and output schema: douban me <subcommand> -h")
     }
 
     companion object {
@@ -551,12 +526,18 @@ class DoubanConnector(
         private const val USAGE_COMMENTS = "douban comments [movie|tv|book|music] <id> [--sort hot|latest] [--start 0] [--count 15] [--json]"
         private const val USAGE_REVIEWS = "douban reviews [movie|tv|book|music] <id> [--start 0] [--count 10] [--json]"
 
-        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   movie (default) | book | all (requires login)\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {query, category, total, start, items}"
-        private const val HELP_SUGGEST = "Usage: $USAGE_SUGGEST\n  --json       Return [{id, type, title, year, subTitle}]"
-        private const val HELP_CHART = "Usage: $USAGE_CHART\nFlags:\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {collectionId, title, total, start, items}"
-        private const val HELP_INFO = "Usage: $USAGE_INFO\n  --json       Return {id, type, title, rating, year, directors, casts, intro, ...}"
-        private const val HELP_RATING = "Usage: $USAGE_RATING\n  --json       Return {id, type, value, count, stats}"
-        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --sort       hot (default) | latest\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {id, type, total, start, items}"
-        private const val HELP_REVIEWS = "Usage: $USAGE_REVIEWS\nFlags:\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {id, type, total, start, items}"
+        private const val NO_CACHE = "  --no-cache   Bypass saved results"
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   movie (default) | book | all (requires login)\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {query, category, start, total, items}\n$NO_CACHE"
+        private const val HELP_SUGGEST = "Usage: $USAGE_SUGGEST\nFlags:\n  --json       Return [{id, type, title, year, subtitle}]\n$NO_CACHE"
+        private const val HELP_CHART = "Usage: $USAGE_CHART\nFlags:\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {collectionId, title, start, total, items}\n$NO_CACHE"
+        private const val HELP_INFO = "Usage: $USAGE_INFO\nFlags:\n  --json       Return {id, type, title, originalTitle, year, pubdate, genres, countries, languages, durations, episodesCount, directors, actors, authors, publishers, subtitle, intro, rating, commentCount, reviewCount, myStatus, myRating, myComment, url}\n$NO_CACHE"
+        private const val HELP_RATING = "Usage: $USAGE_RATING\nFlags:\n  --json       Return {id, type, value, count, stats, wishCount, doingCount, doneCount}\n$NO_CACHE"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --sort       hot (default) | latest\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {subjectId, subjectType, orderBy, start, total, items}\n$NO_CACHE"
+        private const val HELP_REVIEWS = "Usage: $USAGE_REVIEWS\nFlags:\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {scope, start, total, items}\n$NO_CACHE"
+        private const val HELP_USER_INFO = "Usage: douban user info <userId> [--json]\nFlags:\n  --json       Return {id, uid, name, locName, intro, regTime, followersCount, followingCount, url}\n$NO_CACHE"
+        private const val HELP_USER_INTERESTS = "Usage: douban user interests <userId> [--type movie|tv|book|music] [--status mark|doing|done] [--start 0] [--count 15] [--json]\nFlags:\n  --type, -t   movie (default) | tv | book | music\n  --status     mark | doing | done\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 15)\n  --json       Return {userId, subjectType, status, start, total, items}\n$NO_CACHE"
+        private const val HELP_USER_REVIEWS = "Usage: douban user reviews <userId> [--type movie|tv|book|music] [--start 0] [--count 10] [--json]\nFlags:\n  --type, -t   movie (default) | tv | book | music\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {scope, start, total, items}\n$NO_CACHE"
+        private const val HELP_ME_INFO = "Usage: douban me info [--json]\nFlags:\n  --json       Return {id, uid, name, locName, intro, regTime, followersCount, followingCount, url}"
+        private const val HELP_ME_INTEREST = "Usage: douban me interest [movie|tv|book|music] <id>"
     }
 }

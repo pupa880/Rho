@@ -1,6 +1,9 @@
 package app.rho.core.protocol
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -91,7 +94,8 @@ data class BiliSearchVideoItem(
     val duration: String,
     val play: Long,
     val danmaku: Long,
-    val pubdate: Long,
+    val pubdate: String = "",
+    val cover: String = "",
     val description: String = "",
 )
 
@@ -129,6 +133,7 @@ data class BiliVideoPage(
     val durationSec: Int,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class BiliVideoInfo(
     val bvid: String,
@@ -137,8 +142,11 @@ data class BiliVideoInfo(
     val ownerName: String,
     val ownerMid: Long,
     val tname: String = "",
-    val pubdate: Long = 0L,
+    val pubdate: String = "",
     val durationSec: Int = 0,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val cover: String = "",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val desc: String = "",
     val view: Long = 0L,
     val like: Long = 0L,
@@ -152,9 +160,8 @@ data class BiliVideoInfo(
 
 @Serializable
 data class BiliSubtitleLine(
-    val fromSec: Double,
-    val toSec: Double,
-    val content: String,
+    val sec: Int,
+    val text: String,
 )
 
 @Serializable
@@ -170,6 +177,22 @@ data class BiliSubtitleResult(
 )
 
 @Serializable
+data class BiliSubtitleJsonPage(
+    val bvid: String,
+    val title: String,
+    val part: Int,
+    val partTitle: String,
+    val lang: String,
+    val langDoc: String,
+    val availableLangs: List<String>,
+    val offset: Int,
+    val nextOffset: Int? = null,
+    val totalChars: Int,
+    val hasMore: Boolean,
+    val lines: List<BiliSubtitleLine>,
+)
+
+@Serializable
 data class BiliCommentItem(
     val rpid: Long,
     val author: String,
@@ -177,7 +200,7 @@ data class BiliCommentItem(
     val message: String,
     val like: Long,
     val replyCount: Int,
-    val ctime: Long,
+    val ctime: String = "",
     val topReplies: List<String> = emptyList(),
 )
 
@@ -192,8 +215,17 @@ data class BiliCommentResult(
 )
 
 @Serializable
+data class BiliDynamicCommentResult(
+    val dynamicId: String,
+    val page: Int,
+    val totalCount: Int,
+    val sort: String,
+    val items: List<BiliCommentItem>,
+)
+
+@Serializable
 data class BiliDanmakuItem(
-    val timeSec: Double,
+    val sec: Int,
     val text: String,
 )
 
@@ -225,7 +257,8 @@ data class BiliUserVideoItem(
     val length: String,
     val play: Long,
     val comment: Long,
-    val created: Long,
+    val created: String = "",
+    val cover: String = "",
 )
 
 @Serializable
@@ -244,7 +277,7 @@ data class BiliHistoryItem(
     val author: String,
     val progressSec: Int,
     val durationSec: Int,
-    val viewAt: Long,
+    val viewAt: String = "",
 )
 
 @Serializable
@@ -261,7 +294,7 @@ data class BiliFavoriteVideoItem(
     val upperName: String,
     val durationSec: Int,
     val play: Long,
-    val favTime: Long,
+    val favTime: String = "",
 )
 
 @Serializable
@@ -287,6 +320,7 @@ data class BiliDynamicItem(
     val typeLabel: String,
     val authorName: String = "",
     val authorMid: Long = 0L,
+    @Transient
     val pubTs: Long = 0L,
     val pubTime: String = "",
     val title: String = "",

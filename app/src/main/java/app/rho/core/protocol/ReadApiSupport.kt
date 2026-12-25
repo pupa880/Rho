@@ -2,6 +2,10 @@ package app.rho.core.protocol
 
 import app.rho.core.model.CoreJson
 import java.net.URI
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -75,6 +79,15 @@ internal object ReadContentText {
     }.distinct().toList()
     fun appendImages(out: StringBuilder, urls: List<String>, referer: String) {
         if (urls.isNotEmpty()) { out.appendLine("Images:"); urls.forEach { out.appendLine("$it (referer: $referer)") } }
+    }
+}
+
+internal object ConnectorTimeFormat {
+    private val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+
+    fun formatUnixSec(unixSec: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+        if (unixSec <= 0L) return ""
+        return Instant.ofEpochSecond(unixSec).atZone(zoneId).format(DATE_TIME)
     }
 }
 

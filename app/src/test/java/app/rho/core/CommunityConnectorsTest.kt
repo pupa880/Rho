@@ -49,10 +49,12 @@ class CommunityConnectorsTest {
     @Test fun permissionsAuthHelpAndStrictArgumentsAreEnforcedBeforeNetwork() = runTest {
         val zhihu = ZhihuConnector(ZhihuApiClient(client))
         assertEquals(CliErrorCode.AUTH_REQUIRED, zhihu.execute(listOf("search", "test"), context(zhihu)).errorCode)
+        assertTrue(zhihu.quickPrompt(context(zhihu)).contains("anonymous"))
         assertFalse(zhihu.quickPrompt(context(zhihu)).contains("zhihu search"))
         val restricted = context(zhihu, true, setOf("answer.read"), "d_c0=test; z_c0=secret")
+        assertTrue(zhihu.quickPrompt(restricted).contains("signed in"))
         assertFalse(zhihu.quickPrompt(restricted).contains("zhihu search"))
-        assertTrue(zhihu.quickPrompt(restricted).contains("zhihu answer"))
+        assertFalse(zhihu.quickPrompt(restricted).contains("zhihu answer"))
         assertEquals(CliErrorCode.PERMISSION_DENIED, zhihu.execute(listOf("search", "test"), restricted).errorCode)
         assertTrue(zhihu.execute(emptyList(), restricted).output.contains("[denied]"))
         assertTrue(zhihu.execute(emptyList(), context(zhihu)).output.contains("[auth required]"))
@@ -97,7 +99,7 @@ class CommunityConnectorsTest {
                 "/api/v4/search_v3" -> reply(ex, """{"data":[{"type":"search_header"},{"type":"search_result","object":{"id":456,"type":"answer","question":{"id":123,"title":"Question"},"author":{"name":"Author"},"excerpt":"<em>Match</em>","voteup_count":7}},{"object":{"id":777,"type":"article","title":"Article","excerpt":"Text"}}],"paging":{"is_end":false,"next":"https://www.zhihu.com/api/v4/search_v3?offset=17"}}""")
                 "/api/v4/questions/123/feeds" -> reply(ex, """{"data":[{"target":{"id":456,"author":{"name":"A"},"excerpt":"Summary"}}],"paging":{"is_end":true}}""")
                 "/api/v4/questions/123" -> reply(ex, """{"id":123,"title":"Question","detail":"<p>Detail</p>","answer_count":5}""")
-                "/api/v4/answers/456" -> reply(ex, """{"id":456,"question":{"id":123,"title":"Question"},"author":{"name":"A"},"content":"<p>Full &amp; text</p><img src=\"//pic.zhimg.com/small.jpg\" data-original=\"http://pic.zhimg.com/full.jpg\">","voteup_count":7}""")
+                "/api/v4/answers/456" -> reply(ex, """{"id":456,"question":{"id":123,"title":"Question"},"author":{"name":"A"},"content":"<p>Full &amp; text</p><img src=\"//pic.zhimg.com/small.jpg\" data-original=\"http://pic.zhimg.com/full.jpg\">","voteup_count":7,"created_time":1735000000,"updated_time":1735003600}""")
                 else -> reply(ex, """{"error":{"code":10002,"message":"secret internal message"}}""")
             }
         }) { base ->
@@ -113,6 +115,9 @@ class CommunityConnectorsTest {
             assertTrue(detail.output.contains("Full & text"))
             assertTrue(detail.output.contains("https://pic.zhimg.com/full.jpg (referer: https://www.zhihu.com/)"))
             assertFalse(detail.output.contains("z_c0"))
+            val detailJson = obj(connector.execute(listOf("answer", "456", "--json"), ctx).output)
+            assertTrue(detailJson["createdAt"]!!.jsonPrimitive.content.matches(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")))
+            assertTrue(detailJson["updatedAt"]!!.jsonPrimitive.content.matches(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")))
             val error = connector.execute(listOf("article", "999"), ctx)
             assertEquals(CliErrorCode.AUTH_REQUIRED, error.errorCode)
             assertFalse(error.output.contains("secret internal message"))

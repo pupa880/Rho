@@ -9,7 +9,7 @@ data class BiliFollowingUser(
     val url: String,
     val sign: String = "",
     val face: String = "",
-    val followedAt: Long = 0,
+    val followedAt: String = "",
     val officialTitle: String = "",
 )
 

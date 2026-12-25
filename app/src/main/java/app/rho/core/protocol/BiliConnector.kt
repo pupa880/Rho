@@ -89,7 +89,7 @@ class BiliConnector(
         ConnectorPermission(
             id = PERM_USER_DYNAMICS,
             label = "UP 主动态",
-            description = "查看 UP 主动态列表、动态详情及图片链接",
+            description = "查看 UP 主动态列表、动态详情、动态评论及图片链接",
             groupId = GROUP_USER,
             groupLabel = "UP 主",
         ),
@@ -135,7 +135,7 @@ class BiliConnector(
         appendLine("• bili search / bili recommend / bili popular（搜索、推荐与热门）")
         appendLine("• bili video info | related | subtitle | comments | danmaku")
         appendLine("• bili user info | videos | search | dynamics | followings")
-        appendLine("• bili dynamic detail <动态ID|链接>")
+        appendLine("• bili dynamic detail | comments <动态ID|链接>")
         appendLine("• bili me info | timeline | history | favorites")
         appendLine()
         appendLine("模型可通过 `bili -h` 查看当前实时授权状态与参数用法；关闭某项权限后，即使模型尝试调用也会在本地被拦截。")
@@ -144,67 +144,7 @@ class BiliConnector(
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
         val authStatus = if (context.isLoggedIn) "signed in" else "signed out"
-        val hasVideo = listOf(PERM_VIDEO_INFO, PERM_RECOMMEND, PERM_VIDEO_SUBTITLE, PERM_VIDEO_COMMENTS, PERM_VIDEO_DANMAKU)
-            .any { context.hasPermission(it) }
-        val hasUser = listOf(PERM_USER_INFO, PERM_USER_VIDEOS, PERM_USER_DYNAMICS, PERM_USER_FOLLOWINGS).any { context.hasPermission(it) }
-        val hasMe = listOf(PERM_ME_INFO, PERM_ME_TIMELINE, PERM_ME_HISTORY, PERM_ME_FAVORITES).any { context.hasPermission(it) }
-
-        val syntaxLines = buildList {
-            if (context.hasPermission(PERM_SEARCH)) {
-                add("- bili search <query> [--type video|user] [--page N] [--limit N]")
-            }
-            val feedSubs = buildList {
-                if (context.hasPermission(PERM_RECOMMEND)) add("recommend")
-                if (context.hasPermission(PERM_POPULAR)) add("popular")
-            }
-            if (feedSubs.isNotEmpty()) {
-                add("- bili ${feedSubs.joinToString("|")} [--page N] [--limit N]")
-            }
-            if (hasVideo) {
-                val subs = buildList {
-                    if (context.hasPermission(PERM_VIDEO_INFO)) add("info")
-                    if (context.hasPermission(PERM_RECOMMEND)) add("related")
-                    if (context.hasPermission(PERM_VIDEO_SUBTITLE)) add("subtitle")
-                    if (context.hasPermission(PERM_VIDEO_COMMENTS)) add("comments")
-                    if (context.hasPermission(PERM_VIDEO_DANMAKU)) add("danmaku")
-                }.joinToString("|")
-                add("- bili video $subs <BV|av|url>")
-            }
-            if (hasUser) {
-                val subs = buildList {
-                    if (context.hasPermission(PERM_USER_INFO)) add("info")
-                    if (context.hasPermission(PERM_USER_VIDEOS)) add("videos|search")
-                    if (context.hasPermission(PERM_USER_DYNAMICS)) add("dynamics")
-                    if (context.hasPermission(PERM_USER_FOLLOWINGS)) add("followings")
-                }.joinToString("|")
-                add("- bili user $subs <UID|url> [query]")
-            }
-            if (context.hasPermission(PERM_USER_DYNAMICS)) {
-                add("- bili dynamic detail <id|url>")
-            }
-            if (hasMe) {
-                val subs = buildList {
-                    if (context.hasPermission(PERM_ME_INFO)) add("info")
-                    if (context.hasPermission(PERM_ME_TIMELINE)) add("timeline")
-                    if (context.hasPermission(PERM_ME_HISTORY)) add("history")
-                    if (context.hasPermission(PERM_ME_FAVORITES)) add("favorites")
-                }.joinToString("|")
-                val suffix = if (context.hasPermission(PERM_ME_FAVORITES)) " [folder_id]" else ""
-                add("- bili me $subs$suffix")
-            }
-        }
-
-        return buildString {
-            appendLine("### `bili` ($authStatus)")
-            if (syntaxLines.isEmpty()) {
-                append("No permissions enabled.")
-            } else {
-                syntaxLines.forEachIndexed { idx, line ->
-                    if (idx > 0) appendLine()
-                    append(line)
-                }
-            }
-        }
+        return "Bilibili videos, subtitles, comments, danmaku, creators, dynamics, and account data ($authStatus)."
     }
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
@@ -212,7 +152,7 @@ class BiliConnector(
 
     override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
-            return CliResult.ok(formatRootHelp(context))
+            return CliResult.ok(BiliCliHelp.formatRootHelp(context))
         }
         return when (val group = args.first().lowercase()) {
             "search" -> handleSearch(args.drop(1), context)
@@ -239,13 +179,13 @@ class BiliConnector(
             valueFlags = setOf("type", "page", "limit", "sort"),
             shortAliases = mapOf("t" to "type", "p" to "page", "n" to "limit", "s" to "sort"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_SEARCH}") }
 
-        if (parsed.wantsHelp) return CliResult.ok(HELP_SEARCH)
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_SEARCH)
         if (!context.hasPermission(PERM_SEARCH)) return denyPermission(PERM_SEARCH)
 
         val query = parsed.positionals.joinToString(" ").trim()
-        if (query.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing search query.\nUsage: $USAGE_SEARCH")
+        if (query.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing search query.\nUsage: ${BiliCliHelp.USAGE_SEARCH}")
 
         val type = (parsed.stringFlag("type") ?: "video").lowercase()
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
@@ -256,7 +196,7 @@ class BiliConnector(
         return if (type == "user" || type == "up") {
             apiClient.searchUsers(query, page, limit, context.readCookie(), context.defaultUserAgent).fold(
                 onSuccess = { res ->
-                    if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                    if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                     else CliResult.ok(BiliCliFormatters.formatSearchUsersOutput(res))
                 },
                 onFailure = { mapApiError(it, "Failed to search creators") },
@@ -265,7 +205,7 @@ class BiliConnector(
             val sort = parsed.stringFlag("sort") ?: "default"
             apiClient.searchVideos(query, page, limit, sort, context.readCookie(), context.defaultUserAgent).fold(
                 onSuccess = { res ->
-                    if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                    if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                     else CliResult.ok(BiliCliFormatters.formatSearchOutput(res))
                 },
                 onFailure = { mapApiError(it, "Failed to search videos") },
@@ -279,9 +219,9 @@ class BiliConnector(
             valueFlags = setOf("page", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_RECOMMEND") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_RECOMMEND}") }
 
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_RECOMMEND\n  --json  Return JSON array [{bvid, aid, title, author, mid, duration, play, pubdate}]")
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_RECOMMEND)
         if (!context.hasPermission(PERM_RECOMMEND)) return denyPermission(PERM_RECOMMEND)
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20)
@@ -291,7 +231,7 @@ class BiliConnector(
 
         return apiClient.getRecommendVideos(page, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { items ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(items))
                 else if (items.isEmpty()) CliResult.ok("暂未获取到推荐视频。")
                 else CliResult.ok(
                     BiliCliFormatters.formatVideoListOutput(
@@ -311,9 +251,9 @@ class BiliConnector(
             valueFlags = setOf("page", "limit"),
             shortAliases = mapOf("p" to "page", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_POPULAR") }
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_POPULAR}") }
 
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_POPULAR\n  --json  Return JSON array [{bvid, aid, title, author, mid, duration, play, pubdate}]")
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_POPULAR)
         if (!context.hasPermission(PERM_POPULAR)) return denyPermission(PERM_POPULAR)
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20)
@@ -323,7 +263,7 @@ class BiliConnector(
 
         return apiClient.getPopularVideos(page, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { items ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(items))
                 else CliResult.ok(BiliCliFormatters.formatVideoListOutput("综合热门（第 $page 页，共 ${items.size} 条）", items, "bili popular --page ${page + 1}"))
             },
             onFailure = { mapApiError(it, "Failed to fetch popular videos") },
@@ -332,7 +272,7 @@ class BiliConnector(
 
     private suspend fun handleVideo(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
-            return CliResult.ok(formatVideoHelp(context))
+            return CliResult.ok(BiliCliHelp.formatVideoHelp(context))
         }
         return when (val action = args.first().lowercase()) {
             "info" -> handleVideoInfo(args.drop(1), context)
@@ -354,18 +294,18 @@ class BiliConnector(
             valueFlags = setOf("limit"),
             shortAliases = mapOf("n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_VIDEO_RELATED") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_VIDEO_RELATED\n  --json  Return JSON array [{bvid, aid, title, author, mid, duration, play, pubdate}]")
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_VIDEO_RELATED}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_VIDEO_RELATED)
         if (!context.hasPermission(PERM_RECOMMEND)) return denyPermission(PERM_RECOMMEND)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: $USAGE_VIDEO_RELATED")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: ${BiliCliHelp.USAGE_VIDEO_RELATED}")
 
         val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getRelatedVideos(target, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { (ref, items) ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(items))
                 else if (items.isEmpty()) CliResult.ok("未找到相关推荐视频。")
                 else {
                     val label = when (ref) {
@@ -388,15 +328,15 @@ class BiliConnector(
 
     private suspend fun handleVideoInfo(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(args, emptySet(), booleanFlags = setOf("help", "h", "json"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_VIDEO_INFO") }
-        if (parsed.wantsHelp) return CliResult.ok(HELP_VIDEO_INFO)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_VIDEO_INFO}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_VIDEO_INFO)
         if (!context.hasPermission(PERM_VIDEO_INFO)) return denyPermission(PERM_VIDEO_INFO)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: $USAGE_VIDEO_INFO")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: ${BiliCliHelp.USAGE_VIDEO_INFO}")
 
         return apiClient.getVideoInfo(target, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { info ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(info))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(info))
                 else CliResult.ok(BiliCliFormatters.formatVideoInfoOutput(info))
             },
             onFailure = { mapApiError(it, "Failed to fetch video info") },
@@ -409,11 +349,11 @@ class BiliConnector(
             valueFlags = setOf("part", "lang", "offset", "limit"),
             shortAliases = mapOf("p" to "part", "l" to "lang", "n" to "limit", "o" to "offset"),
             booleanFlags = setOf("help", "h", "json", "timestamps", "ts"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_VIDEO_SUBTITLE") }
-        if (parsed.wantsHelp) return CliResult.ok(HELP_VIDEO_SUBTITLE)
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_VIDEO_SUBTITLE}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_VIDEO_SUBTITLE)
         if (!context.hasPermission(PERM_VIDEO_SUBTITLE)) return denyPermission(PERM_VIDEO_SUBTITLE)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: $USAGE_VIDEO_SUBTITLE")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: ${BiliCliHelp.USAGE_VIDEO_SUBTITLE}")
 
         val part = parsed.intFlag("part", default = 1, min = 1, max = 999)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
@@ -426,8 +366,11 @@ class BiliConnector(
 
         return apiClient.getVideoSubtitles(target, part, lang, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { sub ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(sub))
-                else CliResult.ok(BiliCliFormatters.formatSubtitleOutput(sub, offset, limit, withTimestamps))
+                if (parsed.wantsJson) {
+                    CliResult.ok(CoreJson.Default.encodeToString(BiliCliFormatters.sliceSubtitleJsonPage(sub, offset, limit)))
+                } else {
+                    CliResult.ok(BiliCliFormatters.formatSubtitleOutput(sub, offset, limit, withTimestamps))
+                }
             },
             onFailure = { mapApiError(it, "Failed to fetch subtitles") },
         )
@@ -439,11 +382,11 @@ class BiliConnector(
             valueFlags = setOf("sort", "page", "limit"),
             shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_VIDEO_COMMENTS") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_VIDEO_COMMENTS\n  --json  Return {bvid, title, page, totalCount, sort, items: [{rpid, author, mid, message, like, replyCount, topReplies}]}")
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_VIDEO_COMMENTS}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_VIDEO_COMMENTS)
         if (!context.hasPermission(PERM_VIDEO_COMMENTS)) return denyPermission(PERM_VIDEO_COMMENTS)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: $USAGE_VIDEO_COMMENTS")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: ${BiliCliHelp.USAGE_VIDEO_COMMENTS}")
 
         val sort = parsed.stringFlag("sort") ?: "hot"
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
@@ -453,7 +396,7 @@ class BiliConnector(
 
         return apiClient.getVideoComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(BiliCliFormatters.formatCommentsOutput(res))
             },
             onFailure = { mapApiError(it, "Failed to fetch comments") },
@@ -466,11 +409,11 @@ class BiliConnector(
             valueFlags = setOf("part", "limit"),
             shortAliases = mapOf("p" to "part", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_VIDEO_DANMAKU") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_VIDEO_DANMAKU\n  --json  Return {bvid, title, part, totalCount, items: [{timeSec, text}]}")
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_VIDEO_DANMAKU}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_VIDEO_DANMAKU)
         if (!context.hasPermission(PERM_VIDEO_DANMAKU)) return denyPermission(PERM_VIDEO_DANMAKU)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: $USAGE_VIDEO_DANMAKU")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: ${BiliCliHelp.USAGE_VIDEO_DANMAKU}")
 
         val part = parsed.intFlag("part", default = 1, min = 1, max = 999)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
@@ -479,7 +422,7 @@ class BiliConnector(
 
         return apiClient.getVideoDanmaku(target, part, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(BiliCliFormatters.formatDanmakuOutput(res))
             },
             onFailure = { mapApiError(it, "Failed to fetch danmaku") },
@@ -488,7 +431,7 @@ class BiliConnector(
 
     private suspend fun handleUser(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
-            return CliResult.ok(formatUserHelp(context))
+            return CliResult.ok(BiliCliHelp.formatUserHelp(context))
         }
         return when (val action = args.first().lowercase()) {
             "followings" -> followingsCommand.execute(listOf("user", "followings") + args.drop(1), context)
@@ -506,15 +449,15 @@ class BiliConnector(
 
     private suspend fun handleUserInfo(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(args, emptySet(), booleanFlags = setOf("help", "h", "json"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_INFO") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_USER_INFO\n  --json  Return {mid, name, sign, level, follower, following, archiveCount, officialTitle}")
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_USER_INFO}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_USER_INFO)
         if (!context.hasPermission(PERM_USER_INFO)) return denyPermission(PERM_USER_INFO)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator UID or profile URL.\nUsage: $USAGE_USER_INFO")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator UID or profile URL.\nUsage: ${BiliCliHelp.USAGE_USER_INFO}")
 
         return apiClient.getUserInfo(target, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { u ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(u))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(u))
                 else CliResult.ok(buildString {
                     appendLine("UP主：${u.name} (mid:${u.mid}) | Lv${u.level}")
                     if (u.officialTitle.isNotBlank()) appendLine("认证：${u.officialTitle}")
@@ -533,11 +476,11 @@ class BiliConnector(
             valueFlags = setOf("page", "limit", "sort", "keyword"),
             shortAliases = mapOf("p" to "page", "n" to "limit", "s" to "sort", "k" to "keyword"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_VIDEOS") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_USER_VIDEOS\n  --keyword, -k  Filter creator videos by keyword\n  --json         Return {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created}]}")
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_USER_VIDEOS}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_USER_VIDEOS)
         if (!context.hasPermission(PERM_USER_VIDEOS)) return denyPermission(PERM_USER_VIDEOS)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator UID or profile URL.\nUsage: $USAGE_USER_VIDEOS")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator UID or profile URL.\nUsage: ${BiliCliHelp.USAGE_USER_VIDEOS}")
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
@@ -548,7 +491,7 @@ class BiliConnector(
 
         return apiClient.getUserVideos(target, page, limit, sort, context.readCookie(), context.defaultUserAgent, keyword = keyword).fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(BiliCliFormatters.formatUserVideosOutput(res))
             },
             onFailure = { mapApiError(it, "Failed to fetch creator videos") },
@@ -561,13 +504,13 @@ class BiliConnector(
             valueFlags = setOf("page", "limit", "sort"),
             shortAliases = mapOf("p" to "page", "n" to "limit", "s" to "sort"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_SEARCH") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_USER_SEARCH\n  --json  Return {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created}]}")
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_USER_SEARCH}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_USER_SEARCH)
         if (!context.hasPermission(PERM_USER_VIDEOS)) return denyPermission(PERM_USER_VIDEOS)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         val query = parsed.positionals.drop(1).joinToString(" ").trim()
         if (target.isEmpty() || query.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator identifier or search query.\nUsage: $USAGE_USER_SEARCH")
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator identifier or search query.\nUsage: ${BiliCliHelp.USAGE_USER_SEARCH}")
         }
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
@@ -578,7 +521,7 @@ class BiliConnector(
 
         return apiClient.getUserVideos(target, page, limit, sort, context.readCookie(), context.defaultUserAgent, keyword = query).fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(BiliCliFormatters.formatUserVideosOutput(res))
             },
             onFailure = { mapApiError(it, "Failed to search creator videos") },
@@ -591,17 +534,17 @@ class BiliConnector(
             valueFlags = setOf("offset", "limit", "since", "until", "keyword", "type", "max-pages"),
             shortAliases = mapOf("o" to "offset", "n" to "limit", "k" to "keyword", "t" to "type"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_DYNAMICS") }
-        if (parsed.wantsHelp) return CliResult.ok(HELP_USER_DYNAMICS)
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_USER_DYNAMICS}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_USER_DYNAMICS)
         if (!context.hasPermission(PERM_USER_DYNAMICS)) return denyPermission(PERM_USER_DYNAMICS)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator UID or profile URL.\nUsage: $USAGE_USER_DYNAMICS")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing creator UID or profile URL.\nUsage: ${BiliCliHelp.USAGE_USER_DYNAMICS}")
 
         val offset = parsed.stringFlag("offset").orEmpty()
         val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
         val scanParams = parseCursorScanParams(parsed, supportsType = true)
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_DYNAMICS") }
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_USER_DYNAMICS}") }
 
         val cookie = context.readCookie()
         val ua = context.defaultUserAgent
@@ -641,7 +584,7 @@ class BiliConnector(
 
         return result.fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(BiliCliFormatters.formatUserDynamicsOutput(res))
             },
             onFailure = { mapApiError(it, "Failed to fetch creator dynamics") },
@@ -675,29 +618,59 @@ class BiliConnector(
 
     private suspend fun handleDynamic(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
-            return CliResult.ok(formatDynamicHelp(context))
+            return CliResult.ok(BiliCliHelp.formatDynamicHelp(context))
         }
         val firstLower = args.first().lowercase()
+        if (firstLower == "comments" || firstLower == "comment") {
+            return handleDynamicComments(args.drop(1), context)
+        }
         val tail = if (firstLower == "detail" || firstLower == "info" || firstLower == "show") args.drop(1) else args
         val parsed = ParsedCliArgs.parse(tail, emptySet(), booleanFlags = setOf("help", "h", "json"))
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_DYNAMIC_DETAIL") }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: $USAGE_DYNAMIC_DETAIL\n  Accepts numeric dynamic ID, t.bilibili.com/<id>, or bilibili.com/opus/<id>.\n  --json  Return full dynamic item including images: [{url, width, height}] and origin")
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_DYNAMIC_DETAIL}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_DYNAMIC_DETAIL)
         if (!context.hasPermission(PERM_USER_DYNAMICS)) return denyPermission(PERM_USER_DYNAMICS)
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
-        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing dynamic ID or URL.\nUsage: $USAGE_DYNAMIC_DETAIL")
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing dynamic ID or URL.\nUsage: ${BiliCliHelp.USAGE_DYNAMIC_DETAIL}")
 
         return apiClient.getDynamicDetail(target, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { item ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(item))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(item))
                 else CliResult.ok(BiliCliFormatters.formatDynamicDetailOutput(item))
             },
             onFailure = { mapApiError(it, "Failed to fetch dynamic detail") },
         )
     }
 
+    private suspend fun handleDynamicComments(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        val parsed = ParsedCliArgs.parse(
+            args = args,
+            valueFlags = setOf("sort", "page", "limit"),
+            shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
+            booleanFlags = setOf("help", "h", "json"),
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_DYNAMIC_COMMENTS}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_DYNAMIC_COMMENTS)
+        if (!context.hasPermission(PERM_USER_DYNAMICS)) return denyPermission(PERM_USER_DYNAMICS)
+        val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
+        if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing dynamic ID or URL.\nUsage: ${BiliCliHelp.USAGE_DYNAMIC_COMMENTS}")
+
+        val sort = parsed.stringFlag("sort") ?: "hot"
+        val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20)
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+
+        return apiClient.getDynamicComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent).fold(
+            onSuccess = { res ->
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
+                else CliResult.ok(BiliCliFormatters.formatDynamicCommentsOutput(res))
+            },
+            onFailure = { mapApiError(it, "Failed to fetch dynamic comments") },
+        )
+    }
+
     private suspend fun handleMe(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (args.isEmpty() || args.first() == "-h" || args.first() == "--help" || args.first() == "help") {
-            return CliResult.ok(formatMeHelp(context))
+            return CliResult.ok(BiliCliHelp.formatMeHelp(context))
         }
         return when (val action = args.first().lowercase()) {
             "info" -> handleMeInfo(args.drop(1), context)
@@ -718,8 +691,8 @@ class BiliConnector(
             valueFlags = setOf("type", "offset", "limit", "since", "until", "keyword", "max-pages"),
             shortAliases = mapOf("t" to "type", "o" to "offset", "n" to "limit", "k" to "keyword"),
             booleanFlags = setOf("help", "h", "json"),
-        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE") }
-        if (parsed.wantsHelp) return CliResult.ok(HELP_ME_TIMELINE)
+        ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_ME_TIMELINE}") }
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_ME_TIMELINE)
         if (!context.hasPermission(PERM_ME_TIMELINE)) return denyPermission(PERM_ME_TIMELINE)
         val cookie = context.readCookie()
             ?: return CliResult.error(CliErrorCode.AUTH_REQUIRED, "Bilibili sign-in is required to view the following timeline. Ask the user to sign in under Settings -> Tools -> Connectors -> Bilibili.")
@@ -728,7 +701,7 @@ class BiliConnector(
         val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
         val scanParams = parseCursorScanParams(parsed, supportsType = true)
-            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE") }
+            .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_ME_TIMELINE}") }
 
         val rawType = scanParams.typeFilter
         val upstreamType = when (rawType) {
@@ -777,7 +750,7 @@ class BiliConnector(
 
         return result.fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(BiliCliFormatters.formatFollowingTimelineOutput(res))
             },
             onFailure = { mapApiError(it, "Failed to fetch following timeline") },
@@ -787,7 +760,7 @@ class BiliConnector(
     private suspend fun handleMeInfo(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(args, emptySet(), booleanFlags = setOf("help", "h", "json"))
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: bili me info [--json]")
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_ME_INFO)
         if (!context.hasPermission(PERM_ME_INFO)) return denyPermission(PERM_ME_INFO)
         val cookie = context.readCookie()
             ?: return CliResult.error(CliErrorCode.AUTH_REQUIRED, "Bilibili sign-in is required to view account info. Ask the user to sign in under Settings -> Tools -> Connectors -> Bilibili.")
@@ -797,7 +770,7 @@ class BiliConnector(
                 if (!nav.isLogin) {
                     CliResult.error(CliErrorCode.AUTH_REQUIRED, "Bilibili session expired; ask the user to sign in again.")
                 } else if (parsed.wantsJson) {
-                    CliResult.ok(CoreJson.Pretty.encodeToString(nav))
+                    CliResult.ok(CoreJson.Default.encodeToString(nav))
                 } else {
                     CliResult.ok(buildString {
                         appendLine("账号：${nav.uname.orEmpty()} (UID: ${nav.mid ?: 0})")
@@ -818,20 +791,20 @@ class BiliConnector(
             shortAliases = mapOf("n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: bili me history [--limit 20] [--json]\n  --json  Return JSON array [{bvid, title, author, progressSec, durationSec, viewAt}]")
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_ME_HISTORY)
         if (!context.hasPermission(PERM_ME_HISTORY)) return denyPermission(PERM_ME_HISTORY)
         val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getHistory(limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { items ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(items))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(items))
                 else if (items.isEmpty()) CliResult.ok("暂无观看历史记录。")
                 else CliResult.ok(buildString {
                     appendLine("最近观看历史（${items.size} 条）：")
                     items.forEachIndexed { idx, h ->
                         val prog = if (h.progressSec < 0) "已看完" else "${BiliCliFormatters.formatDurationSec(h.progressSec)}/${BiliCliFormatters.formatDurationSec(h.durationSec)}"
-                        appendLine("${idx + 1}. [${h.bvid}] ${h.title} | UP: ${h.author} | $prog | ${BiliCliFormatters.formatUnixDate(h.viewAt)}")
+                        appendLine("${idx + 1}. [${h.bvid}] ${h.title} | UP: ${h.author} | $prog | ${h.viewAt.ifBlank { "未知时间" }}")
                     }
                     append("提示：查看详情 -> bili video info <BV号>")
                 })
@@ -847,14 +820,14 @@ class BiliConnector(
             shortAliases = mapOf("p" to "page", "n" to "limit"),
             booleanFlags = setOf("help", "h", "json"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        if (parsed.wantsHelp) return CliResult.ok("Usage: bili me favorites [folder_id] [--page 1] [--limit 20] [--json]\n  --json  Without folder_id returns [{id, title, mediaCount}]; with folder_id returns {folderTitle, folderId, page, totalCount, items: [{bvid, title, upperName, durationSec, play}]}")
+        if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_ME_FAVORITES)
         if (!context.hasPermission(PERM_ME_FAVORITES)) return denyPermission(PERM_ME_FAVORITES)
 
         val folderIdArg = parsed.positionals.firstOrNull()?.trim()
         if (folderIdArg.isNullOrEmpty()) {
             return apiClient.getFavoriteFolders(context.readCookie(), context.defaultUserAgent).fold(
                 onSuccess = { folders ->
-                    if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(folders))
+                    if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(folders))
                     else if (folders.isEmpty()) CliResult.ok("暂无创建的收藏夹。")
                     else CliResult.ok(buildString {
                         appendLine("收藏夹列表（共 ${folders.size} 个）：")
@@ -877,7 +850,7 @@ class BiliConnector(
 
         return apiClient.getFavoriteItems(folderId, page, limit, context.readCookie(), context.defaultUserAgent).fold(
             onSuccess = { res ->
-                if (parsed.wantsJson) CliResult.ok(CoreJson.Pretty.encodeToString(res))
+                if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
                 else CliResult.ok(buildString {
                     appendLine("收藏夹「${res.folderTitle}」（id:${res.folderId}，第 ${res.page} 页，共 ${res.totalCount} 条）：")
                     res.items.forEachIndexed { idx, item ->
@@ -910,76 +883,6 @@ class BiliConnector(
         return CliResult.error(CliErrorCode.UPSTREAM_ERROR, "$fallback: ${(err.message ?: fallback).take(200)}")
     }
 
-    private fun stateTag(context: ConnectorExecutionContext, perm: String, authNote: Boolean = false): String = when {
-        !context.hasPermission(perm) -> "denied"
-        authNote && !context.isLoggedIn -> "allowed, sign-in required"
-        else -> "allowed"
-    }
-
-    private fun formatRootHelp(context: ConnectorExecutionContext): String {
-        val auth = if (context.isLoggedIn) "signed in" else "signed out"
-        return buildString {
-            appendLine("bili — Bilibili connector (status: $auth)")
-            appendLine()
-            appendLine("Discover & search:")
-            appendLine("  search           Search videos and creators [${stateTag(context, PERM_SEARCH)}]")
-            appendLine("  recommend        Home recommended videos [${stateTag(context, PERM_RECOMMEND)}]")
-            appendLine("  popular          Popular video feed [${stateTag(context, PERM_POPULAR)}]")
-            appendLine("Video (bili video -h):")
-            appendLine("  video info       Video details and parts [${stateTag(context, PERM_VIDEO_INFO)}]")
-            appendLine("  video related    Related videos [${stateTag(context, PERM_RECOMMEND)}]")
-            appendLine("  video subtitle   Video subtitles [${stateTag(context, PERM_VIDEO_SUBTITLE, authNote = true)}]")
-            appendLine("  video comments   Video comments [${stateTag(context, PERM_VIDEO_COMMENTS)}]")
-            appendLine("  video danmaku    Video danmaku [${stateTag(context, PERM_VIDEO_DANMAKU)}]")
-            appendLine("Creator (bili user -h):")
-            appendLine("  user info        Creator profile [${stateTag(context, PERM_USER_INFO)}]")
-            appendLine("  user videos      Creator videos [${stateTag(context, PERM_USER_VIDEOS)}]")
-            appendLine("  user search      Search creator videos [${stateTag(context, PERM_USER_VIDEOS)}]")
-            appendLine("  user dynamics    Creator dynamics & images [${stateTag(context, PERM_USER_DYNAMICS)}]")
-            appendLine("  user followings  User following list (subject to privacy) [${stateTag(context, PERM_USER_FOLLOWINGS)}]")
-            appendLine("  dynamic detail   Dynamic detail & images [${stateTag(context, PERM_USER_DYNAMICS)}]")
-            appendLine("Account (bili me -h):")
-            appendLine("  me info          Signed-in account info [${stateTag(context, PERM_ME_INFO, authNote = true)}]")
-            appendLine("  me timeline      Following timeline (dynamics/videos) [${stateTag(context, PERM_ME_TIMELINE, authNote = true)}]")
-            appendLine("  me history       Watch history [${stateTag(context, PERM_ME_HISTORY, authNote = true)}]")
-            appendLine("  me favorites     Favorite folders and items [${stateTag(context, PERM_ME_FAVORITES, authNote = true)}]")
-            appendLine()
-            append("Group usage: bili <search|recommend|popular|video|user|me> -h")
-        }
-    }
-
-    private fun formatVideoHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("bili video — Video commands")
-        appendLine("  info <id|url> [--json]                           [${stateTag(context, PERM_VIDEO_INFO)}] Video details, stats, and parts")
-        appendLine("  related <id|url> [--limit 10] [--json]           [${stateTag(context, PERM_RECOMMEND)}] Related videos")
-        appendLine("  subtitle <id|url> [flags]                        [${stateTag(context, PERM_VIDEO_SUBTITLE, true)}] Subtitle text (paginated)")
-        appendLine("  comments <id|url> [--sort hot|new] [--page 1]    [${stateTag(context, PERM_VIDEO_COMMENTS)}] Comments")
-        appendLine("  danmaku <id|url> [--part 1] [--limit 80]         [${stateTag(context, PERM_VIDEO_DANMAKU)}] Danmaku")
-        append("Detailed flags: bili video <subcommand> -h")
-    }
-
-    private fun formatUserHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("bili user — Creator commands")
-        appendLine("  info <mid|url> [--json]                          [${stateTag(context, PERM_USER_INFO)}] Creator profile and follower count")
-        appendLine("  videos <mid|url> [--keyword q] [--sort pubdate]  [${stateTag(context, PERM_USER_VIDEOS)}] Creator video list")
-        appendLine("  search <mid|url> \"<query>\" [--sort pubdate]      [${stateTag(context, PERM_USER_VIDEOS)}] Search creator videos")
-        appendLine("  followings <mid|url> [--page 1] [--limit 10]    [${stateTag(context, PERM_USER_FOLLOWINGS)}] Following list; respects user privacy")
-        append("  dynamics <mid|url> [--offset c] [--limit 10]     [${stateTag(context, PERM_USER_DYNAMICS)}] Creator dynamics and image URLs")
-    }
-
-    private fun formatDynamicHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("bili dynamic — Dynamic commands")
-        append("  detail <id|url> [--json]                         [${stateTag(context, PERM_USER_DYNAMICS)}] Dynamic detail, repost origin, and image URLs")
-    }
-
-    private fun formatMeHelp(context: ConnectorExecutionContext): String = buildString {
-        appendLine("bili me — Account commands (sign-in required)")
-        appendLine("  info [--json]                                    [${stateTag(context, PERM_ME_INFO, true)}] Signed-in account info")
-        appendLine("  timeline [--type all|video|pgc|article] [flags]  [${stateTag(context, PERM_ME_TIMELINE, true)}] Following timeline")
-        appendLine("  history [--limit 15] [--json]                    [${stateTag(context, PERM_ME_HISTORY, true)}] Watch history")
-        append("  favorites [folder_id] [--page 1] [--json]        [${stateTag(context, PERM_ME_FAVORITES, true)}] Favorite folders / items")
-    }
-
     companion object {
         const val GROUP_DISCOVER = "discover"
         const val GROUP_VIDEO = "video"
@@ -1001,63 +904,5 @@ class BiliConnector(
         const val PERM_ME_TIMELINE = "me.timeline"
         const val PERM_ME_HISTORY = "me.history"
         const val PERM_ME_FAVORITES = "me.favorites"
-
-        private const val USAGE_SEARCH = "bili search \"<query>\" [--type video|user] [--page 1] [--limit 10] [--sort default|pubdate|click|dm] [--json]"
-        private const val USAGE_RECOMMEND = "bili recommend [--page 1] [--limit 15] [--json]"
-        private const val USAGE_POPULAR = "bili popular [--page 1] [--limit 15] [--json]"
-        private const val USAGE_VIDEO_INFO = "bili video info <BV|av|url> [--json]"
-        private const val USAGE_VIDEO_RELATED = "bili video related <BV|av|url> [--limit 10] [--json]"
-        private const val USAGE_VIDEO_SUBTITLE = "bili video subtitle <BV|av|url> [--part 1] [--lang zh-CN] [--offset 0] [--limit 4000] [--timestamps] [--json]"
-        private const val USAGE_VIDEO_COMMENTS = "bili video comments <BV|av|url> [--sort hot|new] [--page 1] [--limit 15] [--json]"
-        private const val USAGE_VIDEO_DANMAKU = "bili video danmaku <BV|av|url> [--part 1] [--limit 80] [--json]"
-        private const val USAGE_USER_INFO = "bili user info <UID|space_url> [--json]"
-        private const val USAGE_USER_VIDEOS = "bili user videos <UID|space_url> [--keyword <query>] [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
-        private const val USAGE_USER_SEARCH = "bili user search <UID|space_url> \"<query>\" [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
-        private const val USAGE_USER_DYNAMICS = "bili user dynamics <UID|space_url> [--offset <cursor>] [--limit 10] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--type word|draw|av|forward|article] [--max-pages 5] [--json]"
-        private const val USAGE_DYNAMIC_DETAIL = "bili dynamic detail <dynamic_id|url> [--json]"
-        private const val USAGE_ME_TIMELINE = "bili me timeline [--type all|video|pgc|article|word|draw|forward] [--offset <cursor>] [--limit 10] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--max-pages 5] [--json]"
-
-        private const val HELP_ME_TIMELINE = """Usage: $USAGE_ME_TIMELINE
-Flags:
-  --type, -t      all (default) | video | pgc | article (server-side) | word | draw | forward (client-side)
-  --offset, -o    Pagination cursor returned by previous call
-  --limit, -n     Max matched items to return (1-20, default 10)
-  --since         Include items on/after date (YYYY-MM-DD)
-  --until         Include items on/before date (YYYY-MM-DD)
-  --keyword, -k   Client-side keyword filter across author/text/title/origin
-  --max-pages     Scan budget in pages (1-10; default 1 unfiltered, 5 client-filtered)
-  --json          Return {type, offset, hasMore, pagesScanned, scannedCount, hitScanLimit, items: [...]}"""
-
-        private const val HELP_USER_DYNAMICS = """Usage: $USAGE_USER_DYNAMICS
-Flags:
-  --offset, -o    Pagination cursor returned by previous call
-  --limit, -n     Max matched items to return (1-20, default 10)
-  --since         Include items on/after date (YYYY-MM-DD)
-  --until         Include items on/before date (YYYY-MM-DD)
-  --keyword, -k   Client-side keyword filter across text/title/origin
-  --type, -t      word | draw | av | forward | article
-  --max-pages     Scan budget in pages (1-10; default 1 unfiltered, 5 filtered)
-  --json          Return {mid, offset, hasMore, pagesScanned, scannedCount, hitScanLimit, items: [...]}"""
-
-        private const val HELP_SEARCH = """Usage: $USAGE_SEARCH
-Flags:
-  --type, -t    video (default) | user
-  --page, -p    Page number (default 1)
-  --limit, -n   Results per page (1-30, default 10)
-  --sort, -s    Video sort: default | pubdate | click | dm
-  --json        Return JSON: {query, page, totalResults, items: [{bvid, title, author, mid, duration, play, pubdate} | {mid, uname, fans, videos}]}"""
-
-        private const val HELP_VIDEO_INFO = """Usage: $USAGE_VIDEO_INFO
-Accepts BV ID, av ID, bilibili.com/video/... URLs, and b23.tv short URLs.
-  --json        Return JSON: {bvid, aid, title, ownerName, ownerMid, durationSec, desc, view, like, pages: [{page, cid, partTitle, durationSec}]}"""
-
-        private const val HELP_VIDEO_SUBTITLE = """Usage: $USAGE_VIDEO_SUBTITLE
-Accepts BV ID, av ID, bilibili.com/video/... URLs, and b23.tv short URLs.
-  --part, -p         Part number (default 1)
-  --lang, -l         Language code (e.g. zh-CN / ai-zh / en-US)
-  --offset, -o       Start character offset (default 0)
-  --limit, -n        Max characters per call (default 4000)
-  --timestamps, --ts Include timestamps
-  --json             Return JSON: {bvid, title, part, lang, availableLangs, lines: [{fromSec, toSec, content}]} (full subtitle)"""
     }
 }

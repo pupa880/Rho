@@ -128,7 +128,8 @@ class BiliApiClient(
                     duration = obj.str("duration").orEmpty(),
                     play = obj.long("play") ?: 0L,
                     danmaku = obj.long("video_review") ?: obj.long("danmaku") ?: 0L,
-                    pubdate = obj.long("pubdate") ?: 0L,
+                    pubdate = ConnectorTimeFormat.formatUnixSec(obj.long("pubdate") ?: 0L),
+                    cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
                     description = cleanHtmlText(obj.str("description").orEmpty()),
                 )
             }.take(limit.coerceIn(1, 50))
@@ -247,7 +248,8 @@ class BiliApiClient(
                     duration = formatMinSec(obj.int("duration") ?: 0),
                     play = stat?.long("view") ?: 0L,
                     danmaku = stat?.long("danmaku") ?: 0L,
-                    pubdate = obj.long("pubdate") ?: 0L,
+                    pubdate = ConnectorTimeFormat.formatUnixSec(obj.long("pubdate") ?: 0L),
+                    cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
                     description = obj.str("desc").orEmpty(),
                 )
             }.take(limit.coerceIn(1, 30))
@@ -332,8 +334,9 @@ class BiliApiClient(
                 ownerName = owner?.str("name").orEmpty(),
                 ownerMid = owner?.long("mid") ?: 0L,
                 tname = d.str("tname").orEmpty(),
-                pubdate = d.long("pubdate") ?: 0L,
+                pubdate = ConnectorTimeFormat.formatUnixSec(d.long("pubdate") ?: 0L),
                 durationSec = d.int("duration") ?: 0,
+                cover = BiliDynamicParser.normalizeHttpsUrl(d.str("pic")).orEmpty(),
                 desc = d.str("desc").orEmpty(),
                 view = stat?.long("view") ?: 0L,
                 like = stat?.long("like") ?: 0L,
@@ -404,10 +407,10 @@ class BiliApiClient(
                 val obj = elem as? JsonObject ?: return@mapNotNull null
                 val content = obj.str("content")?.trim().orEmpty()
                 if (content.isEmpty()) return@mapNotNull null
+                val fromSec = obj.str("from")?.toDoubleOrNull() ?: obj.int("from")?.toDouble() ?: 0.0
                 BiliSubtitleLine(
-                    fromSec = obj.str("from")?.toDoubleOrNull() ?: obj.int("from")?.toDouble() ?: 0.0,
-                    toSec = obj.str("to")?.toDoubleOrNull() ?: obj.int("to")?.toDouble() ?: 0.0,
-                    content = content,
+                    sec = fromSec.toInt().coerceAtLeast(0),
+                    text = content,
                 )
             }
             BiliSubtitleResult(
@@ -446,29 +449,7 @@ class BiliApiClient(
             ensureOkCode(root, "Failed to fetch comments")
             val data = root.asObjectOrNull("data")
             val totalCount = data?.asObjectOrNull("page")?.int("count") ?: 0
-            val items = data?.asArrayOrNull("replies").orEmpty().mapNotNull { elem ->
-                val obj = elem as? JsonObject ?: return@mapNotNull null
-                val member = obj.asObjectOrNull("member")
-                val content = obj.asObjectOrNull("content")
-                val msg = content?.str("message")?.trim().orEmpty()
-                if (msg.isEmpty()) return@mapNotNull null
-                val topSubs = obj.asArrayOrNull("replies").orEmpty().take(2).mapNotNull { sub ->
-                    val s = sub as? JsonObject ?: return@mapNotNull null
-                    val sAuthor = s.asObjectOrNull("member")?.str("uname").orEmpty()
-                    val sMsg = s.asObjectOrNull("content")?.str("message")?.trim().orEmpty()
-                    if (sMsg.isEmpty()) null else "$sAuthor: $sMsg"
-                }
-                BiliCommentItem(
-                    rpid = obj.long("rpid") ?: 0L,
-                    author = member?.str("uname").orEmpty(),
-                    mid = member?.long("mid") ?: 0L,
-                    message = msg,
-                    like = obj.long("like") ?: 0L,
-                    replyCount = obj.int("rcount") ?: 0,
-                    ctime = obj.long("ctime") ?: 0L,
-                    topReplies = topSubs,
-                )
-            }
+            val items = parseCommentItems(data?.asArrayOrNull("replies"))
             BiliCommentResult(
                 bvid = info.bvid,
                 title = info.title,
@@ -502,10 +483,10 @@ class BiliApiClient(
                 val sec = attr.substringBefore(',').toDoubleOrNull() ?: 0.0
                 val text = cleanHtmlText(m.groupValues[2])
                 if (text.isNotEmpty()) {
-                    all.add(BiliDanmakuItem(timeSec = sec, text = text))
+                    all.add(BiliDanmakuItem(sec = sec.toInt().coerceAtLeast(0), text = text))
                 }
             }
-            val sorted = all.sortedBy { it.timeSec }
+            val sorted = all.sortedBy { it.sec }
             BiliDanmakuResult(
                 bvid = info.bvid,
                 title = info.title,
@@ -639,7 +620,8 @@ class BiliApiClient(
                     length = obj.str("length").orEmpty(),
                     play = obj.long("play") ?: 0L,
                     comment = obj.long("comment") ?: 0L,
-                    created = obj.long("created") ?: 0L,
+                    created = ConnectorTimeFormat.formatUnixSec(obj.long("created") ?: 0L),
+                    cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
                 )
             }
             BiliUserVideosResult(
@@ -678,7 +660,7 @@ class BiliApiClient(
                     author = obj.str("author_name").orEmpty(),
                     progressSec = obj.int("progress") ?: 0,
                     durationSec = obj.int("duration") ?: 0,
-                    viewAt = obj.long("view_at") ?: 0L,
+                    viewAt = ConnectorTimeFormat.formatUnixSec(obj.long("view_at") ?: 0L),
                 )
             }
         }
@@ -743,7 +725,7 @@ class BiliApiClient(
                     upperName = obj.asObjectOrNull("upper")?.str("name").orEmpty(),
                     durationSec = obj.int("duration") ?: 0,
                     play = obj.asObjectOrNull("cnt_info")?.long("play") ?: 0L,
-                    favTime = obj.long("fav_time") ?: 0L,
+                    favTime = ConnectorTimeFormat.formatUnixSec(obj.long("fav_time") ?: 0L),
                 )
             }
             BiliFavoriteItemsResult(
@@ -859,7 +841,7 @@ class BiliApiClient(
                 put("features", BiliDynamicParser.DYNAMIC_FEATURES)
             }
             val root = getJson(
-                url = "$apiBaseUrl/x/polymer/web-dynamic/v1/feed/detail?${BiliWbiSigner.buildQueryString(params)}",
+                url = "$apiBaseUrl/x/polymer/web-dynamic/v1/detail?${BiliWbiSigner.buildQueryString(params)}",
                 cookie = effectiveCookie,
                 userAgent = userAgent,
                 referer = "https://t.bilibili.com/$dynId",
@@ -874,6 +856,84 @@ class BiliApiClient(
                 ?: throw BiliApiException(null, message = "Failed to parse dynamic detail")
         }
     }
+
+    suspend fun getDynamicComments(
+        rawDynamicId: String,
+        sort: String,
+        page: Int,
+        limit: Int,
+        cookie: String?,
+        userAgent: String,
+    ): Result<BiliDynamicCommentResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dynId = BiliDynamicIdParser.parse(rawDynamicId)
+                ?: throw BiliApiException(null, message = "Unrecognized dynamic identifier \"$rawDynamicId\". Expected a numeric dynamic ID, t.bilibili.com/<id>, or bilibili.com/opus/<id>.")
+            val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
+            val detailParams = LinkedHashMap<String, String>().apply {
+                put("id", dynId)
+                put("timezone_offset", "-480")
+                put("features", BiliDynamicParser.DYNAMIC_FEATURES)
+            }
+            val detailRoot = getJson(
+                url = "$apiBaseUrl/x/polymer/web-dynamic/v1/detail?${BiliWbiSigner.buildQueryString(detailParams)}",
+                cookie = effectiveCookie,
+                userAgent = userAgent,
+                referer = "https://t.bilibili.com/$dynId",
+                origin = "https://t.bilibili.com",
+            )
+            ensureOkCode(detailRoot, "Failed to fetch dynamic detail")
+            val detailData = detailRoot.asObjectOrNull("data")
+            ensureNoRiskVoucher(detailData)
+            val basic = detailData?.asObjectOrNull("item")?.asObjectOrNull("basic")
+            val commentType = basic?.int("comment_type")?.takeIf { it > 0 } ?: 17
+            val commentOid = basic?.str("comment_id_str")?.trim()?.takeIf { it.isNotEmpty() } ?: dynId
+            val sortCode = when (sort.lowercase()) {
+                "new", "time", "latest" -> 0
+                else -> 2
+            }
+            val root = getJson(
+                url = "$apiBaseUrl/x/v2/reply?type=$commentType&oid=$commentOid&sort=$sortCode&pn=${page.coerceAtLeast(1)}&ps=${limit.coerceIn(1, 20)}",
+                cookie = effectiveCookie,
+                userAgent = userAgent,
+                referer = "https://t.bilibili.com/$dynId",
+            )
+            ensureOkCode(root, "Failed to fetch dynamic comments")
+            val data = root.asObjectOrNull("data")
+            val totalCount = data?.asObjectOrNull("page")?.int("count") ?: 0
+            BiliDynamicCommentResult(
+                dynamicId = dynId,
+                page = page.coerceAtLeast(1),
+                totalCount = totalCount,
+                sort = if (sortCode == 0) "new" else "hot",
+                items = parseCommentItems(data?.asArrayOrNull("replies")),
+            )
+        }
+    }
+
+    private fun parseCommentItems(replies: JsonArray?): List<BiliCommentItem> =
+        replies.orEmpty().mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val member = obj.asObjectOrNull("member")
+            val content = obj.asObjectOrNull("content")
+            val msg = content?.str("message")?.trim().orEmpty()
+            if (msg.isEmpty()) return@mapNotNull null
+            val topSubs = obj.asArrayOrNull("replies").orEmpty().take(2).mapNotNull { sub ->
+                val s = sub as? JsonObject ?: return@mapNotNull null
+                val sAuthor = s.asObjectOrNull("member")?.str("uname").orEmpty()
+                val sMsg = s.asObjectOrNull("content")?.str("message")?.trim().orEmpty()
+                if (sMsg.isEmpty()) null else "$sAuthor: $sMsg"
+            }
+            BiliCommentItem(
+                rpid = obj.long("rpid") ?: 0L,
+                author = member?.str("uname").orEmpty(),
+                mid = member?.long("mid") ?: 0L,
+                message = msg,
+                like = obj.long("like") ?: 0L,
+                replyCount = obj.int("rcount") ?: 0,
+                ctime = ConnectorTimeFormat.formatUnixSec(obj.long("ctime") ?: 0L),
+                topReplies = topSubs,
+            )
+        }
 
     private fun pickPage(info: BiliVideoInfo, part: Int): BiliVideoPage {
         if (info.pages.isEmpty()) {
@@ -899,7 +959,8 @@ class BiliApiClient(
                 duration = formatMinSec(obj.int("duration") ?: 0),
                 play = stat?.long("view") ?: 0L,
                 danmaku = stat?.long("danmaku") ?: 0L,
-                pubdate = obj.long("pubdate") ?: 0L,
+                pubdate = ConnectorTimeFormat.formatUnixSec(obj.long("pubdate") ?: 0L),
+                cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
                 description = obj.str("desc").orEmpty(),
             )
         }.take(limit.coerceIn(1, 50))

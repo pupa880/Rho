@@ -184,7 +184,6 @@ internal data class ChatInputActions(
     val onToggleRecentPhoto: (RecentPhoto) -> Unit,
     val onInputFocused: () -> Unit,
     val onHideKeyboardAndClearFocus: () -> Unit,
-    val onHideKeyboard: () -> Unit,
     val onOverlayHeightChanged: (Int) -> Unit,
 )
 

@@ -82,33 +82,8 @@ class HupuConnector(
     }
 
     override fun quickPrompt(context: ConnectorExecutionContext): String {
-        val status = if (context.isLoggedIn) "signed in" else "anon"
-        val lines = buildList {
-            if (context.hasPermission(PERM_HOT)) {
-                add("hupu hot [--limit N] | topic <tagId> [--page N] [--limit N]")
-            }
-            if (context.hasPermission(PERM_HOME)) add("hupu home [--limit N]")
-            if (context.hasPermission(PERM_SEARCH)) add("hupu search <query> [--page N] [--limit N]")
-            if (context.hasPermission(PERM_ZONES)) {
-                add("hupu zones | zone <topicId> [--sort reply|post|hot] [--page N] [--cursor C] [--limit N]")
-            }
-            if (context.hasPermission(PERM_POST_INFO)) add("hupu post <tid>")
-            if (context.hasPermission(PERM_COMMENTS)) {
-                add("hupu comments <tid> [--page N] [--limit N] | replies <tid> <pid> [--limit N]")
-            }
-            if (context.hasPermission(PERM_ME) && context.isLoggedIn) add("hupu me info")
-        }
-        return buildString {
-            appendLine("### `hupu` ($status)")
-            if (lines.isEmpty()) {
-                append("No permissions enabled.")
-            } else {
-                lines.forEachIndexed { idx, line ->
-                    if (idx > 0) appendLine()
-                    append("- $line")
-                }
-            }
-        }
+        val status = if (context.isLoggedIn) "signed in" else "anonymous"
+        return "Hupu hot topics, home feed, search, zones, threads, comments, and account info ($status)."
     }
 
     override fun resolveCachePolicy(args: List<String>, context: ConnectorExecutionContext): ConnectorCachePolicy? =
@@ -340,7 +315,7 @@ class HupuConnector(
         if (!context.hasPermission(PERM_ME)) return denied(PERM_ME)
         val cookie = context.readCookie()
         if (!context.isLoggedIn || cookie.isNullOrBlank()) {
-            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "未登录虎扑账号，请先在「设置 → 连接器 → 虎扑」中登录。")
+            return CliResult.error(CliErrorCode.AUTH_REQUIRED, "Not signed in to Hupu. Ask the user to sign in under Settings -> Connectors -> Hupu.")
         }
         val wantJson = args.any { it == "--json" }
         return apiClient.fetchMyInfo(cookie).fold(
@@ -365,7 +340,7 @@ class HupuConnector(
             "invalid_id", "invalid_cookie" -> CliResult.error(CliErrorCode.INVALID_ARGS, err.message)
             else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, "${err.message} (code=${err.code})")
         }
-        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "虎扑请求失败")
+        else -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Hupu request failed.")
     }
 
     private fun formatHelp(context: ConnectorExecutionContext): String = buildString {
@@ -385,7 +360,7 @@ class HupuConnector(
         appendLine("Account:")
         appendLine("  me info          Signed-in account [${cliPermissionTag(context, PERM_ME, true)}]")
         appendLine()
-        append("Subcommand help: hupu <cmd> -h")
+        append("Detailed flags and output schema: hupu <cmd> -h")
     }
 
     companion object {
@@ -416,15 +391,16 @@ class HupuConnector(
         private const val USAGE_REPLIES = "hupu replies <tid> <pid> [--limit 20] [--json]"
         private const val USAGE_ME = "hupu me info [--json]"
 
-        private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{tagId, title, heat, ...}]"
-        private const val HELP_TOPIC = "Usage: $USAGE_TOPIC\nFlags:\n  --page, -p   Page number (1-100, default 1)\n  --limit, -n  Items (1-50, default 15)\n  --json       Return {tagId, name, page, hasMore, posts}"
-        private const val HELP_HOME = "Usage: $USAGE_HOME\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{tid, title, author, replies, lights, ...}]"
-        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {query, page, hasMore, posts}"
-        private const val HELP_ZONES = "Usage: $USAGE_ZONES\n  --json       Return [{topicId, name, desc, ...}]"
-        private const val HELP_ZONE = "Usage: $USAGE_ZONE\nFlags:\n  --sort       reply (default) | post | hot\n  --page, -p   Page number (1-20, default 1)\n  --cursor     Pagination cursor\n  --limit, -n  Items (1-50, default 15)\n  --json       Return {topicId, zoneName, page, nextCursor, hasMore, posts}"
-        private const val HELP_POST = "Usage: $USAGE_POST\n  --json       Return {tid, title, author, content, replies, lights, ...}"
-        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --page, -p   Page number (1-500, default 1)\n  --limit, -n  Items (1-50, default 20)\n  --json       Return {tid, page, hasMore, comments}"
-        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{pid, author, content, lights, ...}]"
-        private const val HELP_ME = "Usage: $USAGE_ME\n  --json       Return {uid, nickname, ...}"
+        private const val NO_CACHE = "  --no-cache   Bypass saved results"
+        private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{rank, tagId, tagName, heat, competitionType}]\n$NO_CACHE"
+        private const val HELP_TOPIC = "Usage: $USAGE_TOPIC\nFlags:\n  --page, -p   Page number (1-100, default 1)\n  --limit, -n  Items (1-50, default 15)\n  --json       Return {tagId, name, threadNum, followNum, page, hasNext, posts}\n$NO_CACHE"
+        private const val HELP_HOME = "Usage: $USAGE_HOME\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{tid, title, url, label, author, lights, recommendNum, replies, time, snippet}]"
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {query, page, totalCount, totalPage, hasNext, posts}\n$NO_CACHE"
+        private const val HELP_ZONES = "Usage: $USAGE_ZONES\nFlags:\n  --json       Return [{topicId, name, count, categoryName}]\n$NO_CACHE"
+        private const val HELP_ZONE = "Usage: $USAGE_ZONE\nFlags:\n  --sort       reply (default) | post | hot\n  --page, -p   Page number (1-20, default 1)\n  --cursor     Pagination cursor\n  --limit, -n  Items (1-50, default 15)\n  --json       Return {topicId, zoneName, desc, followedNum, threadNum, sort, page, nextCursor, posts}\n$NO_CACHE"
+        private const val HELP_POST = "Usage: $USAGE_POST\nFlags:\n  --json       Return {tid, title, content, author, time, views, replies, topicName, location, lightReplies, initialReplies, hasMoreReplies}\n$NO_CACHE"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --page, -p   Page number (1-500, default 1)\n  --limit, -n  Items (1-50, default 20)\n  --json       Return {tid, page, totalPages, totalCount, comments}\n$NO_CACHE"
+        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{pid, author, content, lights, replyCount, time, location, isLz, quoteAuthor, quoteContent}]\n$NO_CACHE"
+        private const val HELP_ME = "Usage: $USAGE_ME\nFlags:\n  --json       Return {puid, euid, nickname, levelDesc, followCount, fanCount, threadCount, lightCount, recommendCount, location, regTime}"
     }
 }

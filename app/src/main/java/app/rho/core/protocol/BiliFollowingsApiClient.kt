@@ -40,7 +40,8 @@ internal class BiliFollowingsApiClient(client: OkHttpClient, private val baseUrl
             BiliFollowingUser(uid, item.rString("uname"), "https://space.bilibili.com/$uid",
                 sign = ReadContentText.clean(item.rString("sign")).take(1000),
                 face = ReadContentText.https(item.rString("face")).orEmpty(),
-                followedAt = item.rLong("mtime"), officialTitle = item.rObject("official_verify").rString("desc"))
+                followedAt = ConnectorTimeFormat.formatUnixSec(item.rLong("mtime")),
+                officialTitle = item.rObject("official_verify").rString("desc"))
         }.take(limit)
         val hasMore = entries.isNotEmpty() && page.toLong() * limit < total
         Result.success(BiliUserFollowingsResult(mid, page, total, hasMore, if (hasMore) page + 1 else null, items))

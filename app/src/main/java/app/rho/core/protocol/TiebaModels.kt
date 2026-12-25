@@ -18,7 +18,7 @@ internal data class TiebaItem(
     val replyCount: Long = 0,
     val likeCount: Long = 0,
     val floor: Long = 0,
-    val createdAt: Long = 0,
+    val createdAt: String = "",
     val isPinned: Boolean = false,
     val isTruncated: Boolean = false,
 )

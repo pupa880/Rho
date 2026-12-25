@@ -17,8 +17,8 @@ internal data class ZhihuItem(
     val answerCount: Long = 0,
     val followerCount: Long = 0,
     val questionId: String = "",
-    val createdAt: Long = 0,
-    val updatedAt: Long = 0,
+    val createdAt: String = "",
+    val updatedAt: String = "",
     val isTruncated: Boolean = false,
 )
 

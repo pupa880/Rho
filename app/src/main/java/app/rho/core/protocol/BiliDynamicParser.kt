@@ -103,6 +103,21 @@ internal object BiliDynamicParser {
                     images.add(BiliDynamicImage(url = coverUrl))
                 }
             }
+
+            "MAJOR_TYPE_LIVE" -> {
+                val live = major?.asObjectOrNull("live")
+                title = live?.str("title")?.trim().orEmpty()
+                articleUrl = normalizeHttpsUrl(live?.str("jump_url")).orEmpty()
+                if (text.isEmpty()) {
+                    text = listOfNotNull(
+                        live?.str("desc_first")?.trim()?.takeIf { it.isNotEmpty() },
+                        live?.str("desc_second")?.trim()?.takeIf { it.isNotEmpty() },
+                    ).joinToString(" · ")
+                }
+                normalizeHttpsUrl(live?.str("cover"))?.let { coverUrl ->
+                    images.add(BiliDynamicImage(url = coverUrl))
+                }
+            }
         }
 
         val origin = if (includeOrigin) {
@@ -115,14 +130,19 @@ internal object BiliDynamicParser {
 
         val isTop = modules?.asObjectOrNull("module_tag")?.str("text")?.contains("置顶") == true
 
+        val pubTs = author?.long("pub_ts") ?: 0L
+        val pubTime = ConnectorTimeFormat.formatUnixSec(pubTs).ifBlank {
+            author?.str("pub_time").orEmpty()
+        }
+
         return BiliDynamicItem(
             id = id,
             type = type,
             typeLabel = dynamicTypeLabel(type),
             authorName = author?.str("name").orEmpty(),
             authorMid = author?.long("mid") ?: 0L,
-            pubTs = author?.long("pub_ts") ?: 0L,
-            pubTime = author?.str("pub_time").orEmpty(),
+            pubTs = pubTs,
+            pubTime = pubTime,
             title = title,
             text = text,
             images = images,
@@ -174,7 +194,7 @@ internal object BiliDynamicParser {
         "DYNAMIC_TYPE_FORWARD" -> "转发"
         "DYNAMIC_TYPE_ARTICLE" -> "专栏"
         "DYNAMIC_TYPE_PGC", "DYNAMIC_TYPE_PGC_UNION" -> "番剧"
-        "DYNAMIC_TYPE_LIVE_RCMD" -> "直播"
+        "DYNAMIC_TYPE_LIVE_RCMD", "DYNAMIC_TYPE_LIVE" -> "直播"
         "DYNAMIC_TYPE_COMMON_SQUARE" -> "卡片"
         "DYNAMIC_TYPE_MUSIC" -> "音频"
         else -> "动态"

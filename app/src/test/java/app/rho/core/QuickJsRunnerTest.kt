@@ -45,7 +45,7 @@ class QuickJsRunnerTest {
     }
 
     @Test
-    fun `batch searches videos and matches subtitles via cliJson bridge`() = runBlocking {
+    fun `batch searches videos and matches subtitles via cli bridge`() = runBlocking {
         val bridge = QuickJsBridgeContext(
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             cliExecutor = { cmd ->
@@ -77,13 +77,15 @@ class QuickJsRunnerTest {
         val progressEvents = mutableListOf<String>()
         val result = runner.execute(
             code = """
-                const search = await cliJson('bili search "Kotlin" --limit 3 --json');
+                const search = await cli('bili search "Kotlin" --limit 3 --json');
                 if (!search.ok) throw new Error(search.output);
+                const searchData = JSON.parse(search.output);
                 const matches = [];
-                for (const v of search.data.items) {
-                  const sub = await cliJson('bili video subtitle ' + v.bvid + ' --json');
+                for (const v of searchData.items) {
+                  const sub = await cli('bili video subtitle ' + v.bvid + ' --json');
                   if (!sub.ok) continue;
-                  const hits = sub.data.lines.filter(l => l.content.includes("协程调度"));
+                  const subData = JSON.parse(sub.output);
+                  const hits = subData.lines.filter(l => l.content.includes("协程调度"));
                   if (hits.length > 0) {
                     matches.push({ bvid: v.bvid, title: v.title, hits });
                   }
@@ -300,42 +302,34 @@ class QuickJsRunnerTest {
         )
         assertEquals(1, tools.size)
         assertEquals("run_js", tools.first().name)
-        assertFalse(tools.first().description.contains("bridged APIs"))
+        val pureComputeDesc = tools.first().description
+        assertFalse(pureComputeDesc.contains("Bridged APIs"))
+        assertFalse(pureComputeDesc.contains("await cli"))
+        assertFalse(pureComputeDesc.contains("await curl"))
+        assertFalse(pureComputeDesc.contains("await web_search"))
+        assertFalse(pureComputeDesc.contains("await web_fetch"))
+        assertFalse(pureComputeDesc.contains("external calls"))
+        assertFalse(pureComputeDesc.contains("See system prompt"))
+        assertTrue(pureComputeDesc.contains("mem 128 MB; out 32 KB."))
         assertTrue(tools.first().parametersJson.contains("timeout_seconds"))
         assertTrue(tools.first().parametersJson.contains("default 60s"))
 
-        val toolsWithBili = BuiltInToolDefinitions.forEnabledTools(
-            enabledTools = setOf(BuiltInToolId.RUN_JS),
-            activeProvider = null,
-            quickJsConfig = QuickJsConfig(defaultTimeoutSeconds = 60, maxTimeoutSeconds = 180),
-            enabledConnectors = setOf(ConnectorId.BILIBILI),
-        )
-        assertTrue(toolsWithBili.first().description.contains("bridged APIs"))
-        assertFalse(toolsWithBili.first().description.contains("await cli(command)"))
-        assertFalse(toolsWithBili.first().description.contains("`bili`"))
-
-        val prompt = QuickJsRunner.buildSystemPromptSection(
+        val toolsWithBiliAndSearch = BuiltInToolDefinitions.runJs(
             config = QuickJsConfig(defaultTimeoutSeconds = 90, maxExternalCalls = 150),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             webSearchEnabled = true,
             webFetchEnabled = false,
         )
-        assertTrue(prompt.contains("await cli(command)"))
-        assertTrue(prompt.contains("await cliJson(command)"))
-        assertTrue(prompt.contains("await web_search"))
-        assertFalse(prompt.contains("await web_fetch"))
-        assertTrue(prompt.contains("`bili`"))
-
-        val pureComputePrompt = QuickJsRunner.buildSystemPromptSection(
-            config = QuickJsConfig(defaultTimeoutSeconds = 60, maxExternalCalls = 100),
-            enabledConnectors = emptySet(),
-            webSearchEnabled = false,
-            webFetchEnabled = false,
-        )
-        assertFalse(pureComputePrompt.contains("await cli"))
-        assertFalse(pureComputePrompt.contains("await web_search"))
-        assertFalse(pureComputePrompt.contains("await web_fetch"))
-        assertFalse(pureComputePrompt.contains("external calls"))
+        val desc = toolsWithBiliAndSearch.description
+        assertTrue(desc.contains("Bridged APIs"))
+        assertFalse(desc.contains("See system prompt"))
+        assertTrue(desc.contains("await cli(command)"))
+        assertFalse(desc.contains("await cliJson(command)"))
+        assertTrue(desc.contains("await web_search"))
+        assertFalse(desc.contains("await web_fetch"))
+        assertFalse(desc.contains("Use for exact math"))
+        assertTrue(desc.contains("`bili`"))
+        assertTrue(desc.contains("max 150 external calls"))
 
         assertTrue(
             formatToolCategorySummary(

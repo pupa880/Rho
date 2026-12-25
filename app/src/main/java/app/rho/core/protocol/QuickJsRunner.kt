@@ -74,7 +74,7 @@ private data class JsWebFetchResponseDto(
 )
 
 /**
- * Sandboxed QuickJS script runner bridging Rho's virtual CLI (`cli` / `cliJson`)
+ * Sandboxed QuickJS script runner bridging Rho's virtual CLI (`cli`)
  * and enabled web tools (`web_search` / `web_fetch`).
  *
  * Each execution runs in a fresh isolated [QuickJs] instance with user-configurable
@@ -492,15 +492,6 @@ async function cli(command) {
   const raw = await __rho_cli(String(command ?? ""));
   return JSON.parse(raw);
 }
-async function cliJson(command) {
-  const res = await cli(command);
-  if (!res.ok) return { ok: false, data: null, output: res.output, errorCode: res.errorCode };
-  try {
-    return { ok: true, data: JSON.parse(res.output), output: res.output, errorCode: null };
-  } catch (e) {
-    return { ok: false, data: null, output: res.output, errorCode: "INVALID_JSON" };
-  }
-}
 async function curl(command) {
   const raw = await __rho_curl(String(command ?? ""));
   return JSON.parse(raw);
@@ -523,51 +514,6 @@ async function web_fetch(url) {
             appendLine("  (v) => { if (v !== undefined) __rho_set_return(__rho_format(v)); },")
             appendLine("  (e) => { __rho_set_error(__rho_format(e)); }")
             appendLine(");")
-        }
-
-        /**
-         * Builds the system prompt instructions explaining `run_js` and its bridged APIs
-         * (`cli` / `cliJson`, `web_search`, `web_fetch`) based on what is enabled in the chat.
-         */
-        fun buildSystemPromptSection(
-            config: QuickJsConfig,
-            enabledConnectors: Set<ConnectorId>,
-            webSearchEnabled: Boolean,
-            webFetchEnabled: Boolean,
-            curlEnabled: Boolean = false,
-        ): String {
-            val norm = config.normalized()
-            val bridgedApiLines = buildList {
-                if (enabledConnectors.isNotEmpty()) {
-                    val cliSummary = enabledConnectors
-                        .sortedBy { it.ordinal }
-                        .joinToString(", ") { "`${it.commandName}`" }
-                    add("- `await cli(command)` -> `{ok,output,errorCode}` ($cliSummary)")
-                    add("- `await cliJson(command)` -> `{ok,data,output,errorCode}`")
-                }
-                if (curlEnabled) {
-                    add("- `await curl(command)` -> `{ok,output,statusCode,finalUrl,contentType,truncated,errorCode}`")
-                }
-                if (webSearchEnabled) {
-                    add("- `await web_search(query, count?)` -> `{ok,data:{query,results:[{title,url,snippet,content,publishedAt,siteName}]},error}`")
-                }
-                if (webFetchEnabled) {
-                    add("- `await web_fetch(url)` -> `{ok,data:{url,title,content},error}`")
-                }
-            }
-            val hasBridgedApis = bridgedApiLines.isNotEmpty()
-            val intervalNote = if (norm.callIntervalMs > 0) ", >=${norm.callIntervalMs}ms" else ""
-            val externalLimitNote = if (hasBridgedApis) "max ${norm.maxExternalCalls} external calls$intervalNote; " else ""
-
-            return buildString {
-                appendLine("## Scripting (`run_js` · QuickJS)")
-                appendLine("Use for exact math, batch scanning, filtering, or aggregation. Return concise results.")
-                if (hasBridgedApis) {
-                    appendLine("Bridged APIs (errors -> `{ok:false,...}`):")
-                    bridgedApiLines.forEach { appendLine(it) }
-                }
-                append("Limits: ${externalLimitNote}mem ${norm.memoryLimitMb} MB; out ${norm.maxOutputKb} KB.")
-            }
         }
     }
 }

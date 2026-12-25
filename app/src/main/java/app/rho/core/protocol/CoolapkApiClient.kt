@@ -133,7 +133,8 @@ internal class CoolapkApiClient(
             else -> ReadContentText.https(raw.rString("url")).orEmpty()
         }
         return CoolapkItem(id, kind, title, url, raw.rString("username").ifBlank { user.rString("username") }, raw.rString("uid").ifBlank { user.rString("uid") },
-            text.take(cap), pictures.distinct(), raw.rLong("likenum"), raw.rLong("replynum").takeIf { it > 0 } ?: raw.rLong("commentnum"), raw.rLong("dateline"),
+            text.take(cap), pictures.distinct(), raw.rLong("likenum"), raw.rLong("replynum").takeIf { it > 0 } ?: raw.rLong("commentnum"),
+            ConnectorTimeFormat.formatUnixSec(raw.rLong("dateline")),
             raw.rString("apkname"), raw.rString("score"), raw.rString("apkversionname"), text.length > cap,
             if (depth < 2) raw.rObject("forwardSourceFeed").takeIf { it.isNotEmpty() }?.let { item(it, "feed", full, depth + 1) } else null)
     }

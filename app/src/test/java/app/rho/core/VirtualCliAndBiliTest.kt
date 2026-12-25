@@ -10,6 +10,9 @@ import app.rho.core.protocol.BiliDynamicFeedResult
 import app.rho.core.protocol.BiliDynamicIdParser
 import app.rho.core.protocol.BiliDynamicParser
 import app.rho.core.protocol.BiliFollowingTimelineResult
+import app.rho.core.protocol.BiliSubtitleJsonPage
+import app.rho.core.protocol.BiliSubtitleLine
+import app.rho.core.protocol.BiliSubtitleResult
 import app.rho.core.protocol.BiliUserIdParser
 import app.rho.core.protocol.BiliVideoIdParser
 import app.rho.core.protocol.BiliVideoRef
@@ -32,7 +35,11 @@ import app.rho.core.protocol.parseLooseTimestampSec
 import app.rho.core.protocol.scanCursorStream
 import java.time.ZoneId
 import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,12 +162,14 @@ class VirtualCliAndBiliTest {
 
         val prompt = router.buildSystemPromptSection(setOf(ConnectorId.BILIBILI)) { ctx }
         assertTrue(prompt.contains("run_command"))
-        assertTrue(prompt.contains("### `bili`"))
+        assertTrue(prompt.contains("- `bili`: "))
+        assertTrue(prompt.contains("Run `<cmd> -h`"))
         assertFalse(prompt.contains("**Common examples**"))
-        assertTrue(prompt.contains("bili search"))
-        assertTrue(prompt.contains("bili me"))
+        assertFalse(prompt.contains("bili search"))
+        assertFalse(prompt.contains("bili me"))
         assertFalse(prompt.contains("bili user"))
-        assertFalse(prompt.contains("-h"))
+        assertFalse(prompt.contains("Append `--json` when supported"))
+        assertFalse(prompt.contains("--json"))
         assertFalse(VirtualCliToolDefinition.RUN_COMMAND.description.contains("bili"))
         assertFalse(VirtualCliToolDefinition.RUN_COMMAND.parametersJson.contains("bili"))
         assertFalse(VirtualCliToolDefinition.RUN_COMMAND.description.contains("-h"))
@@ -346,7 +355,8 @@ class VirtualCliAndBiliTest {
         assertTrue(leafHelp.output.contains("--max-pages"))
         assertTrue(leafHelp.output.contains("--json"))
 
-        assertTrue(connector.quickPrompt(signedInCtx).contains("timeline"))
+        assertTrue(rootHelp.output.contains("[allowed]"))
+        assertFalse(connector.quickPrompt(signedInCtx).contains("timeline"))
 
         val signedOutCtx = ConnectorExecutionContext(
             isLoggedIn = false,
@@ -363,7 +373,7 @@ class VirtualCliAndBiliTest {
             cookieProvider = { "SESSDATA=abc" },
         )
         assertEquals(CliErrorCode.PERMISSION_DENIED, connector.execute(listOf("me", "timeline"), deniedCtx).errorCode)
-        assertFalse(connector.quickPrompt(deniedCtx).contains("timeline"))
+        assertTrue(connector.execute(listOf("me", "-h"), deniedCtx).output.contains("[denied]"))
     }
 
     @Test
@@ -465,5 +475,134 @@ class VirtualCliAndBiliTest {
         assertFalse(hupuLeaf.isError)
         assertTrue(hupuLeaf.output.contains("Usage:"))
         assertTrue(hupuLeaf.output.contains("--json"))
+    }
+
+    @Test
+    fun biliDynamicLiveParsingSubtitleJsonPagingAndDetailEndpointWork() = runTest {
+        val forwardLiveJson = CoreJson.parseObjectOrNull(
+            """
+            {
+              "id_str": "1285396111560802312",
+              "type": "DYNAMIC_TYPE_FORWARD",
+              "modules": {
+                "module_author": {"name": "UP甲", "mid": 1001, "pub_ts": 1735000000, "pub_time": "1小时前"},
+                "module_dynamic": {"desc": {"text": "转发评语"}},
+                "module_stat": {"forward": {"count": 1}, "comment": {"count": 9}, "like": {"count": 20}}
+              },
+              "orig": {
+                "id_str": "1279756553247784966",
+                "type": "DYNAMIC_TYPE_LIVE",
+                "modules": {
+                  "module_author": {"name": "主播乙", "mid": 2002, "pub_ts": 1734900000},
+                  "module_dynamic": {
+                    "major": {
+                      "type": "MAJOR_TYPE_LIVE",
+                      "live": {
+                        "id": "21988162",
+                        "title": "big 来了",
+                        "jump_url": "//live.bilibili.com/21988162",
+                        "cover": "http://i0.hdslb.com/bfs/live/cover.jpg",
+                        "desc_first": "手工绘画",
+                        "desc_second": "965人看过"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )!!
+        val parsedLive = BiliDynamicParser.parseItem(forwardLiveJson)!!
+        assertTrue(parsedLive.pubTime.matches(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")))
+        assertEquals("直播", parsedLive.origin?.typeLabel)
+        assertEquals("big 来了", parsedLive.origin?.title)
+        assertEquals("https://live.bilibili.com/21988162", parsedLive.origin?.articleUrl)
+        assertEquals("手工绘画 · 965人看过", parsedLive.origin?.text)
+        assertEquals("https://i0.hdslb.com/bfs/live/cover.jpg", parsedLive.origin?.images?.first()?.url)
+        val encodedDynamic = CoreJson.Default.encodeToString(app.rho.core.protocol.BiliDynamicItem.serializer(), parsedLive)
+        assertFalse(encodedDynamic.contains("pubTs"))
+        assertFalse(encodedDynamic.contains("\n"))
+
+        // Subtitle JSON slicing keeps integer seconds and paginates by character limit.
+        val sub = BiliSubtitleResult(
+            bvid = "BV1xx411c7mD",
+            title = "测试视频",
+            part = 1,
+            partTitle = "P1",
+            lang = "ai-zh",
+            langDoc = "中文",
+            availableLangs = listOf("ai-zh"),
+            lines = listOf(
+                BiliSubtitleLine(sec = 0, text = "第一句字幕内容"),
+                BiliSubtitleLine(sec = 5, text = "第二句字幕内容"),
+                BiliSubtitleLine(sec = 12, text = "第三句字幕内容"),
+            ),
+        )
+        val page1 = BiliCliFormatters.sliceSubtitleJsonPage(sub, offset = 0, limit = 12)
+        assertEquals(0, page1.offset)
+        assertTrue(page1.hasMore)
+        assertTrue(page1.nextOffset != null && page1.nextOffset > 0)
+        assertTrue(page1.lines.size < sub.lines.size)
+        val page2 = BiliCliFormatters.sliceSubtitleJsonPage(sub, offset = page1.nextOffset!!, limit = 100)
+        assertFalse(page2.hasMore)
+        assertEquals(null, page2.nextOffset)
+        assertEquals(sub.lines.last(), page2.lines.last())
+
+        // Dynamic comments cache key normalizes URL and bare ID.
+        val dynCtx = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = setOf(BiliConnector.PERM_USER_DYNAMICS),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+        )
+        assertEquals(
+            ConnectorCachePolicies.resolveBili(listOf("dynamic", "comments", "1285396111560802312"), dynCtx)?.canonicalKey,
+            ConnectorCachePolicies.resolveBili(listOf("dynamic", "comments", "https://t.bilibili.com/1285396111560802312", "-s", "hot", "-p", "1", "-n", "15"), dynCtx)?.canonicalKey,
+        )
+
+        // Mock HTTP: verify dynamic detail uses /v1/detail (not /v1/feed/detail), dynamic comments works, and video info includes cover + empty desc + formatted pubdate.
+        val paths = mutableListOf<String>()
+        val mockClient = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            paths.add(req.url.encodedPath)
+            val body = when (req.url.encodedPath) {
+                "/x/polymer/web-dynamic/v1/detail" -> """{"code":0,"data":{"item":{"id_str":"1285396111560802312","type":"DYNAMIC_TYPE_WORD","basic":{"comment_type":17,"comment_id_str":"1285396111560802312"},"modules":{"module_author":{"name":"UP甲","mid":1001,"pub_ts":1735000000},"module_dynamic":{"desc":{"text":"测试动态"}}}}}}"""
+                "/x/v2/reply" -> """{"code":0,"data":{"page":{"count":2},"replies":[{"rpid":1,"like":5,"rcount":0,"ctime":1735000100,"member":{"uname":"路人A","mid":9},"content":{"message":"热评一条"}}]}}"""
+                "/x/web-interface/view" -> """{"code":0,"data":{"bvid":"BV1xx411c7mD","aid":170001,"title":"测试视频","pic":"http://i2.hdslb.com/bfs/archive/abc.jpg","pubdate":1735000000,"duration":120,"desc":"","owner":{"name":"UP甲","mid":1001},"stat":{"view":100,"like":10,"coin":2,"favorite":3,"danmaku":4,"reply":5,"share":1},"pages":[{"page":1,"cid":555,"part":"P1","duration":120}]}}"""
+                "/x/frontend/finger/spi" -> """{"code":0,"data":{"b_3":"test_b3","b_4":"test_b4"}}"""
+                else -> """{"code":-404,"message":"not found"}"""
+            }
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val mockConnector = BiliConnector(BiliApiClient(mockClient))
+        val fullCtx = ConnectorExecutionContext(
+            isLoggedIn = true,
+            grantedPermissions = setOf(BiliConnector.PERM_USER_DYNAMICS, BiliConnector.PERM_VIDEO_INFO),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { "SESSDATA=ok; buvid3=b3" },
+        )
+
+        val detailRes = mockConnector.execute(listOf("dynamic", "detail", "1285396111560802312", "--json"), fullCtx)
+        assertFalse(detailRes.output, detailRes.isError)
+        assertTrue(paths.contains("/x/polymer/web-dynamic/v1/detail"))
+        assertFalse(paths.contains("/x/polymer/web-dynamic/v1/feed/detail"))
+
+        val dynCommentsRes = mockConnector.execute(listOf("dynamic", "comments", "1285396111560802312", "--json"), fullCtx)
+        assertFalse(dynCommentsRes.output, dynCommentsRes.isError)
+        assertTrue(dynCommentsRes.output.contains("热评一条"))
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""").containsMatchIn(dynCommentsRes.output))
+
+        val videoInfoRes = mockConnector.execute(listOf("video", "info", "BV1xx411c7mD", "--json"), fullCtx)
+        assertFalse(videoInfoRes.output, videoInfoRes.isError)
+        assertTrue(videoInfoRes.output.contains("\"cover\":\"https://i2.hdslb.com/bfs/archive/abc.jpg\""))
+        assertTrue(videoInfoRes.output.contains("\"desc\":\"\""))
+        assertTrue(Regex("\"pubdate\":\"\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\"").containsMatchIn(videoInfoRes.output))
+        assertFalse(videoInfoRes.output.contains("\n"))
     }
 }

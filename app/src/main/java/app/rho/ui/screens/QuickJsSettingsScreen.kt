@@ -161,7 +161,7 @@ fun QuickJsSettingsScreen(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
-                        text = "在本地运行 ES2020+ 脚本，可桥接当前会话已启用的虚拟 CLI 连接器（cli / cliJson）与联网工具（web_search / web_fetch），适合批量搜索字幕、聚合筛选与精确计算。",
+                        text = "在本地运行 ES2020+ 脚本，可桥接当前会话已启用的虚拟 CLI 连接器（cli）与联网工具（web_search / web_fetch），适合批量搜索字幕、聚合筛选与精确计算。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -275,7 +275,7 @@ fun QuickJsSettingsScreen(
                 Text(
                     text = "启用「脚本执行 (QuickJS)」后，模型可通过 `run_js` 工具在端侧独立沙箱中运行 JavaScript（ES2020+，支持顶层 await）。\n\n" +
                         "沙箱内不提供文件系统、原生网络或系统 shell，仅按当前会话授权桥接以下异步接口：\n" +
-                        "• `await cli(cmd)` / `await cliJson(cmd)`：调用当前会话已启用的虚拟 CLI 连接器（如 `bili`），完整继承权限开关与本地加密凭证。\n" +
+                        "• `await cli(cmd)`：调用当前会话已启用的虚拟 CLI 连接器（如 `bili`），完整继承权限开关与本地加密凭证。\n" +
                         "• `await web_search(query, count?)`：调用当前已启用的网络搜索。\n" +
                         "• `await web_fetch(url)`：调用当前已启用的网页抓取。\n\n" +
                         "每次调用结束后实例立即销毁；点击停止生成也会同步中断正在运行的脚本。",

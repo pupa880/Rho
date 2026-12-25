@@ -46,7 +46,7 @@
 | `web_fetch` | 网页抓取 | 提取指定 URL 的可读正文（博查仅搜索） |
 | `curl` | 受限直连 HTTP/HTTPS | 无 shell / 无文件 I/O；默认禁用写方法与私网，适合 `llms.txt`、Markdown 与公开 JSON API |
 | `read_image` | 图片读取 | 下载并在端侧压缩图片供视觉模型查看（仅视觉模型生效） |
-| `run_js` | QuickJS 脚本沙箱 | 端侧 ES2020+（支持顶层 `await`），可桥接 `cli` / `cliJson` / `curl` / `web_search` / `web_fetch`，适合批量筛选与聚合 |
+| `run_js` | QuickJS 脚本沙箱 | 端侧 ES2020+（支持顶层 `await`），可桥接 `cli` / `curl` / `web_search` / `web_fetch`，适合批量筛选与聚合 |
 
 ### 4. 内置连接器（虚拟 CLI `run_command`）
 

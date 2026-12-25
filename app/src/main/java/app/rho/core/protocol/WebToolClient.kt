@@ -37,8 +37,8 @@ class WebToolClient(
     private val json: Json = CoreJson.Default,
 ) {
     private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
-        .readTimeout(45, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     suspend fun search(

@@ -6,6 +6,7 @@ import app.rho.core.model.ConnectorPermission
 /** A separate command module keeps the legacy Bilibili router from growing another handler. */
 internal class BiliFollowingsCommand(private val api: BiliApiClient) : ReadOnlyConnector() {
     override val id = ConnectorId.BILIBILI
+    override val summary = "Bilibili user following list"
     override val permissions = listOf(ConnectorPermission(
         BiliConnector.PERM_USER_FOLLOWINGS, "用户关注列表", "查看指定用户公开的关注列表；遵循对方隐私设置",
         groupId = BiliConnector.GROUP_USER, groupLabel = "UP 主",
@@ -16,6 +17,7 @@ internal class BiliFollowingsCommand(private val api: BiliApiClient) : ReadOnlyC
         flags = listOf(pageFlag(), limitFlag()),
         schema = "{mid,page,totalCount,hasMore,nextPage,items:[{mid,name,url,sign,face,followedAt,officialTitle}]}",
         ttlMs = 0, // Recheck server privacy on every read, even if a previous list was public.
+        description = "Following list (subject to privacy)",
     ))
 
     override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {

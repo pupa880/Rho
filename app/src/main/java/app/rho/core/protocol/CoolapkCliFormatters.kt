@@ -4,7 +4,8 @@ internal object CoolapkCliFormatters {
     fun item(item: CoolapkItem): String = buildString {
         appendLine("${item.type} ${item.id}: ${item.title}")
         if (item.url.isNotBlank()) appendLine(item.url)
-        appendLine("Author: ${item.author} (${item.authorId}) | Likes: ${item.likeCount} | Replies: ${item.replyCount}")
+        val timePart = item.createdAt.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()
+        appendLine("Author: ${item.author} (${item.authorId}) | Likes: ${item.likeCount} | Replies: ${item.replyCount}$timePart")
         if (item.packageName.isNotBlank()) appendLine("Package: ${item.packageName} | Version: ${item.version} | Rating: ${item.rating}")
         appendLine(item.text)
         if (item.isTruncated) appendLine("[Content truncated]")

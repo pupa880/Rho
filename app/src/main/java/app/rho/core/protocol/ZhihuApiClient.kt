@@ -53,7 +53,8 @@ internal class ZhihuApiClient(client: OkHttpClient, private val baseUrl: String 
             raw.rString("id").takeIf { it.isNotBlank() }?.let {
                 ZhihuItem(it, "comment", author = raw.rObject("author").rObject("member").rString("name"),
                     text = ReadContentText.clean(raw.rString("content")), voteCount = raw.rLong("vote_count"),
-                    commentCount = raw.rLong("child_comment_count"), createdAt = raw.rLong("created_time"))
+                    commentCount = raw.rLong("child_comment_count"),
+                    createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("created_time")))
             }
         }
     }
@@ -93,7 +94,9 @@ internal class ZhihuApiClient(client: OkHttpClient, private val baseUrl: String 
         }
         return ZhihuItem(id, kind, title, url, raw.rObject("author").rString("name"), text.take(if (full) 50000 else 1200),
             ReadContentText.imageUrls(html), raw.rLong("voteup_count"), raw.rLong("comment_count"), raw.rLong("answer_count"),
-            raw.rLong("follower_count"), question.rString("id"), raw.rLong("created_time").takeIf { it > 0 } ?: raw.rLong("created"),
-            raw.rLong("updated_time"), text.length > if (full) 50000 else 1200)
+            raw.rLong("follower_count"), question.rString("id"),
+            ConnectorTimeFormat.formatUnixSec(raw.rLong("created_time").takeIf { it > 0 } ?: raw.rLong("created")),
+            ConnectorTimeFormat.formatUnixSec(raw.rLong("updated_time")),
+            text.length > if (full) 50000 else 1200)
     }
 }

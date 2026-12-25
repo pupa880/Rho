@@ -8,6 +8,7 @@ internal class CoolapkConnector(
     private val onVerificationRequired: suspend () -> Boolean = { false },
 ) : ReadOnlyConnector() {
     override val id = ConnectorId.COOLAPK
+    override val summary = "Coolapk search, feeds, comments, users, apps, and account info"
     override val permissions = listOf(
         ConnectorPermission("search", "搜索动态与内容", "搜索酷安动态、用户、话题和应用"),
         ConnectorPermission("feed.read", "动态全文与评论", "查看动态全文、评论及楼中楼回复"),
@@ -18,14 +19,21 @@ internal class CoolapkConnector(
     private val paging = listOf(pageFlag(), limitFlag(), ReadFlag("last-id", "", pattern = optionalId))
     override val commands = listOf(
         ReadCommand("search", "search", "query", query = true,
-            flags = listOf(ReadFlag("type", "feed", "t", choices = setOf("feed", "user", "feedTopic", "apk")), sortFlag("default", "default", "hot", "new")) + paging, schema = PAGE),
-        ReadCommand("feed", "feed.read", "id|url", CoolapkIdParser::feed, schema = ITEM),
+            flags = listOf(ReadFlag("type", "feed", "t", choices = setOf("feed", "user", "feedTopic", "apk")), sortFlag("default", "default", "hot", "new")) + paging, schema = PAGE,
+            description = "Search feeds, users, topics, and apps"),
+        ReadCommand("feed", "feed.read", "id|url", CoolapkIdParser::feed, schema = ITEM,
+            description = "Feed detail"),
         ReadCommand("comments", "feed.read", "feed-id|url", CoolapkIdParser::feed,
-            flags = listOf(sortFlag("lastupdate_desc", "lastupdate_desc", "dateline_desc", "popular")) + paging, schema = PAGE),
-        ReadCommand("replies", "feed.read", "reply-id", { it.takeIf(CoolapkIdParser.numeric::matches) }, flags = paging, schema = PAGE),
-        ReadCommand("user", "user.read", "uid|url", CoolapkIdParser::user, schema = ITEM),
-        ReadCommand("app", "app.read", "package|url", CoolapkIdParser::app, schema = ITEM),
-        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0),
+            flags = listOf(sortFlag("lastupdate_desc", "lastupdate_desc", "dateline_desc", "popular")) + paging, schema = PAGE,
+            description = "Feed comments"),
+        ReadCommand("replies", "feed.read", "reply-id", { it.takeIf(CoolapkIdParser.numeric::matches) }, flags = paging, schema = PAGE,
+            description = "Comment sub-replies"),
+        ReadCommand("user", "user.read", "uid|url", CoolapkIdParser::user, schema = ITEM,
+            description = "User profile"),
+        ReadCommand("app", "app.read", "package|url", CoolapkIdParser::app, schema = ITEM,
+            description = "App details"),
+        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0,
+            description = "Signed-in account info"),
     )
     override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {
         val cookie = context.readCookie()

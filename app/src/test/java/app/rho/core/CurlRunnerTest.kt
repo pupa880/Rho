@@ -226,6 +226,12 @@ class CurlRunnerTest {
         assertTrue(truncated.truncated)
         assertTrue(truncated.output.contains("Truncated"))
         assertTrue(truncated.output.contains("/llms.txt"))
+        assertFalse(truncated.output.contains("web_fetch"))
+
+        val piped = runner.execute("${baseUrl()}/llms.txt | head", cfg)
+        assertTrue(piped.isError)
+        assertEquals("UNSUPPORTED", piped.errorCode)
+        assertFalse(piped.output.contains("run_js"))
 
         val binary = runner.execute("${baseUrl()}/binary", cfg)
         assertFalse(binary.isError)
@@ -249,13 +255,14 @@ class CurlRunnerTest {
             curlConfig = CurlConfig(allowWriteMethods = false),
         )
         assertEquals(listOf("curl", "run_js"), defs.map { it.name })
-        assertTrue(defs.first { it.name == "run_js" }.description.contains("bridged APIs"))
-        val curlOnlyPrompt = CurlRunner.buildSystemPromptSection(webFetchEnabled = false, runJsEnabled = false)
-        assertFalse(curlOnlyPrompt.contains("web_fetch"))
-        assertFalse(curlOnlyPrompt.contains("run_js"))
-        val curlComboPrompt = CurlRunner.buildSystemPromptSection(webFetchEnabled = true, runJsEnabled = true)
-        assertTrue(curlComboPrompt.contains("web_fetch"))
-        assertTrue(curlComboPrompt.contains("run_js"))
+        val runJsDesc = defs.first { it.name == "run_js" }.description
+        assertTrue(runJsDesc.contains("Bridged APIs"))
+        assertTrue(runJsDesc.contains("await curl(command)"))
+        assertFalse(runJsDesc.contains("See system prompt"))
+        val curlPrompt = CurlRunner.buildSystemPromptSection()
+        assertFalse(curlPrompt.contains("web_fetch"))
+        assertFalse(curlPrompt.contains("run_js"))
+        assertFalse(curlPrompt.contains("Prefer"))
         assertEquals(
             listOf(BuiltInToolId.CURL),
             effectiveEnabledToolsInCategory(ToolCategory.NETWORK, setOf(BuiltInToolId.CURL), null),

@@ -5,6 +5,7 @@ import app.rho.core.model.ConnectorPermission
 
 internal class TiebaConnector(private val api: TiebaApiClient) : ReadOnlyConnector() {
     override val id = ConnectorId.TIEBA
+    override val summary = "Baidu Tieba search, forums, threads, floor replies, and account info"
     override val permissions = listOf(
         ConnectorPermission("search", "搜索帖子", "按关键词搜索贴吧帖子"),
         ConnectorPermission("forum.read", "吧内帖子列表", "浏览指定贴吧的帖子列表"),
@@ -12,13 +13,18 @@ internal class TiebaConnector(private val api: TiebaApiClient) : ReadOnlyConnect
         ConnectorPermission("me.info", "个人账号资料", "查看当前登录账号资料", requiresAuth = true),
     )
     override val commands = listOf(
-        ReadCommand("search", "search", "query", query = true, flags = listOf(pageFlag(), limitFlag(), sortFlag("relevance", "relevance", "time")), schema = PAGE),
-        ReadCommand("forum", "forum.read", "name|url", TiebaIdParser::forum, flags = listOf(pageFlag(), limitFlag(), sortFlag("reply", "reply", "time")), schema = PAGE),
+        ReadCommand("search", "search", "query", query = true, flags = listOf(pageFlag(), limitFlag(), sortFlag("relevance", "relevance", "time")), schema = PAGE,
+            description = "Search threads"),
+        ReadCommand("forum", "forum.read", "name|url", TiebaIdParser::forum, flags = listOf(pageFlag(), limitFlag(), sortFlag("reply", "reply", "time")), schema = PAGE,
+            description = "Forum thread list"),
         ReadCommand("thread", "thread.read", "id|url", TiebaIdParser::thread,
-            flags = listOf(pageFlag(), limitFlag(), ReadFlag("only-author", "0", choices = setOf("0", "1"))), schema = PAGE),
+            flags = listOf(pageFlag(), limitFlag(), ReadFlag("only-author", "0", choices = setOf("0", "1"))), schema = PAGE,
+            description = "Thread posts and floors"),
         ReadCommand("replies", "thread.read", "thread-id|url", TiebaIdParser::thread,
-            flags = listOf(ReadFlag("post", "", pattern = TiebaIdParser.numeric, required = true), pageFlag(), limitFlag()), schema = PAGE),
-        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0),
+            flags = listOf(ReadFlag("post", "", pattern = TiebaIdParser.numeric, required = true), pageFlag(), limitFlag()), schema = PAGE,
+            description = "Floor sub-replies"),
+        ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0,
+            description = "Signed-in account info"),
     )
     override suspend fun read(call: ReadCall, context: ConnectorExecutionContext): ReadOutput {
         val cookie = context.readCookie()

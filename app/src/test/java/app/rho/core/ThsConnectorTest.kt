@@ -112,10 +112,12 @@ class ThsConnectorTest {
         val c = connector()
         val ctx = context(c, setOf("board.read"))
         assertFalse(c.quickPrompt(ctx).contains("ths quote"))
-        assertTrue(c.quickPrompt(ctx).contains("ths board list"))
-        assertFalse(c.quickPrompt(ctx).contains("-h"))
+        assertFalse(c.quickPrompt(ctx).contains("ths board list"))
+        assertTrue(c.quickPrompt(ctx).contains("Tonghuashun"))
+        assertFalse(c.quickPrompt(ctx).contains("anonymous"))
         assertEquals(CliErrorCode.PERMISSION_DENIED, c.execute(listOf("quote", "600519"), ctx).errorCode)
         assertTrue(c.execute(emptyList(), ctx).output.contains("[denied]"))
+        assertTrue(c.execute(emptyList(), ctx).output.contains("board list"))
         assertTrue(c.execute(listOf("board", "-h"), ctx).output.contains("board kline"))
         val help = c.execute(listOf("kline", "-h"), ctx).output
         listOf("Usage:", "Flags:", "--json", "dataAsOf", "1..140", "sh000001").forEach { assertTrue(it, help.contains(it)) }

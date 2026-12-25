@@ -49,6 +49,7 @@ class BiliFollowingsTest {
         assertEquals("https://space.bilibili.com/42", item["url"]!!.jsonPrimitive.content)
         assertEquals("Bio & text", item["sign"]!!.jsonPrimitive.content)
         assertEquals("https://i0.hdslb.com/avatar.jpg", item["face"]!!.jsonPrimitive.content)
+        assertTrue(item["followedAt"]!!.jsonPrimitive.content.matches(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")))
         val request = f.requests.single()
         assertEquals("/x/relation/followings", request.url.encodedPath)
         assertEquals("123", request.url.queryParameter("vmid"))
@@ -102,8 +103,7 @@ class BiliFollowingsTest {
         val help = f.call("-h")
         assertFalse(help.isError)
         listOf("--page", "--limit", "default 10", "1..30", "--json", "nextPage", "items").forEach { assertTrue(it, help.output.contains(it)) }
-        assertTrue(f.connector.quickPrompt(f.context()).contains("followings"))
-        assertFalse(f.connector.quickPrompt(f.context(allowed = false)).contains("followings"))
+        assertTrue(f.connector.execute(listOf("user", "-h"), f.context()).output.contains("followings"))
         assertTrue(f.connector.execute(listOf("user", "-h"), f.context(allowed = false)).output.contains("[denied]"))
         assertEquals(CliErrorCode.PERMISSION_DENIED, f.connector.execute(listOf("user", "followings", "123"), f.context(allowed = false)).errorCode)
         for (args in listOf(emptyList(), listOf("invalid"), listOf("0"), listOf("-2"), listOf("123", "extra"), listOf("123", "--page", "0"), listOf("123", "--limit", "31"), listOf("123", "--sort", "other"))) {

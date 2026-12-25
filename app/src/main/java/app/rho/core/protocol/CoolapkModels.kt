@@ -40,7 +40,7 @@ internal data class CoolapkItem(
     val images: List<String> = emptyList(),
     val likeCount: Long = 0,
     val replyCount: Long = 0,
-    val createdAt: Long = 0,
+    val createdAt: String = "",
     val packageName: String = "",
     val rating: String = "",
     val version: String = "",

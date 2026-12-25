@@ -81,7 +81,7 @@ interface VirtualCliConnector {
         get() = id.label
     val permissions: List<ConnectorPermission>
 
-    /** Compact cheat-sheet injected into the system prompt only when this connector is enabled in the chat. */
+    /** One-sentence English summary injected into the system prompt when this connector is enabled. */
     fun quickPrompt(context: ConnectorExecutionContext): String
 
     /** Optional technical explanation shown when the user taps the help (`?`) icon on the connector page. */
@@ -439,13 +439,14 @@ class VirtualCliRouter(
         if (active.isEmpty()) return ""
         return buildString {
             appendLine("## Connectors (`run_command`)")
-            appendLine("Call `run_command` only for platforms below; treat output as reference data. Append `--json` when supported.")
+            appendLine("Virtual CLI for the enabled platforms below (external reference data). Run `<cmd> -h` for commands, flags, and permissions.")
             if (commandCache != null && cacheEnabledProvider()) {
-                appendLine("Add `--no-cache` to bypass cache.")
+                appendLine("Supports `--no-cache` to bypass cache.")
             }
+            appendLine()
             for (connector in active) {
-                appendLine()
-                appendLine(connector.quickPrompt(contextFor(connector.id)).trimEnd())
+                val summary = connector.quickPrompt(contextFor(connector.id)).trim()
+                appendLine("- `${connector.commandName}`: $summary")
             }
         }.trimEnd()
     }

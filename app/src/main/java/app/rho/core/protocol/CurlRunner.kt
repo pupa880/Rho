@@ -323,7 +323,7 @@ class CurlRunner(
             }
             val isHtml = contentType?.contains("text/html", ignoreCase = true) == true
             if (!isBinary && isHtml && (truncated || bodyText.length > HTML_HINT_THRESHOLD_CHARS)) {
-                append("\n(Hint: response is HTML; for readable text, try /llms.txt, `-H \"Accept: text/markdown\"`, or `web_fetch`)")
+                append("\n(Response is HTML; `/llms.txt` or `-H \"Accept: text/markdown\"` may return plain text or Markdown.)")
             }
         }.trimEnd()
 
@@ -542,7 +542,7 @@ class CurlRunner(
             val shellOp = tokens.firstOrNull { it in SHELL_OPERATORS }
             if (shellOp != null) {
                 return Result.failure(
-                    CurlError("UNSUPPORTED", "Shell operator `$shellOp` is not supported (virtual curl does not run a shell). Use run_js with await curl(...) to filter or process responses.")
+                    CurlError("UNSUPPORTED", "Shell operator `$shellOp` is not supported (virtual curl does not run a shell).")
                 )
             }
 
@@ -779,18 +779,9 @@ class CurlRunner(
 
         fun buildSystemPromptSection(
             config: CurlConfig = CurlConfig(),
-            webFetchEnabled: Boolean = false,
-            runJsEnabled: Boolean = false,
         ): String = buildString {
             appendLine("## Direct HTTP (`curl`)")
-            if (webFetchEnabled) {
-                append("Prefer `curl` over paid `web_fetch` for `llms.txt`, Markdown, plain text, or JSON APIs (use `web_fetch` for JS-rendered HTML).")
-            } else {
-                append("Use `curl` for `llms.txt`, Markdown, plain text, or public JSON APIs.")
-            }
-            if (runJsEnabled) {
-                append(" Filter large responses via `run_js`.")
-            }
+            append("Virtual HTTP/HTTPS client supporting standard curl request flags for text, Markdown, `llms.txt`, and JSON endpoints.")
         }
     }
 }
