@@ -109,6 +109,8 @@ internal sealed interface ChatListItem {
         override val messageId: String,
         val markdown: String,
         val isStreaming: Boolean,
+        val leadingKind: ProseBlockKind = ProseBlockKind.PARAGRAPH,
+        val trailingKind: ProseBlockKind = ProseBlockKind.PARAGRAPH,
     ) : ChatListItem {
         override val isMessageStart: Boolean = false
         override val contentType: String = "asst_prose"
@@ -278,14 +280,19 @@ internal suspend fun buildChatListItems(
                                 val baseKey = "a:${msg.id}:t:${segment.block.id}:$chunkIdx"
                                 val isTrailingChunk = isTrailingTextSegment && chunkIdx == chunks.lastIndex
                                 when (chunk) {
-                                    is MarkdownRenderChunk.Prose -> result.add(
-                                        ChatListItem.AssistantProse(
-                                            key = "$baseKey:p",
-                                            messageId = msg.id,
-                                            markdown = chunk.markdown,
-                                            isStreaming = isTrailingChunk,
+                                    is MarkdownRenderChunk.Prose -> {
+                                        val (leadingKind, trailingKind) = classifyProseEdges(chunk.markdown)
+                                        result.add(
+                                            ChatListItem.AssistantProse(
+                                                key = "$baseKey:p",
+                                                messageId = msg.id,
+                                                markdown = chunk.markdown,
+                                                isStreaming = isTrailingChunk,
+                                                leadingKind = leadingKind,
+                                                trailingKind = trailingKind,
+                                            )
                                         )
-                                    )
+                                    }
 
                                     is MarkdownRenderChunk.LatexBlock -> result.add(
                                         ChatListItem.AssistantLatex(

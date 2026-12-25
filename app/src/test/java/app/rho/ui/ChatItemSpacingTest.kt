@@ -1,0 +1,126 @@
+package app.rho.ui
+
+import androidx.compose.ui.unit.dp
+import app.rho.core.model.ChatMessage
+import app.rho.core.model.MessageRole
+import app.rho.ui.components.MessageSegment
+import app.rho.ui.screens.chat.CHAT_MESSAGE_START_SPACING
+import app.rho.ui.screens.chat.ChatListItem
+import app.rho.ui.screens.chat.ProseBlockKind
+import app.rho.ui.screens.chat.classifyProseEdges
+import app.rho.ui.screens.chat.computeChatItemTopSpacing
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatItemSpacingTest {
+
+    @Test
+    fun classifyProseEdges_handlesCommonMarkdownBlocksAndTrailingRefDefs() {
+        assertEquals(ProseBlockKind.HEADING_MAJOR to ProseBlockKind.HEADING_MAJOR, classifyProseEdges("# 标题"))
+        assertEquals(ProseBlockKind.HEADING_MAJOR to ProseBlockKind.HEADING_MAJOR, classifyProseEdges("## 二级标题"))
+        assertEquals(ProseBlockKind.HEADING_MINOR to ProseBlockKind.HEADING_MINOR, classifyProseEdges("### 三级标题"))
+        assertEquals(ProseBlockKind.DIVIDER to ProseBlockKind.DIVIDER, classifyProseEdges("---"))
+        assertEquals(ProseBlockKind.LIST to ProseBlockKind.LIST, classifyProseEdges("- 第一项\n  - 子项\n- 第二项"))
+        assertEquals(ProseBlockKind.LIST to ProseBlockKind.LIST, classifyProseEdges("1. 第一项\n2. 第二项"))
+        assertEquals(ProseBlockKind.QUOTE to ProseBlockKind.QUOTE, classifyProseEdges("> 引用内容"))
+        assertEquals(
+            ProseBlockKind.TABLE to ProseBlockKind.TABLE,
+            classifyProseEdges("| A | B |\n| :--- | ---: |\n| 1 | 2 |"),
+        )
+        assertEquals(
+            ProseBlockKind.IMAGE to ProseBlockKind.IMAGE,
+            classifyProseEdges("![图](https://example.com/a.png)\n\n[ref]: https://example.com"),
+        )
+        assertEquals(
+            ProseBlockKind.PARAGRAPH to ProseBlockKind.PARAGRAPH,
+            classifyProseEdges("普通段落，含 [引用][ref]\n\n[ref]: https://example.com"),
+        )
+    }
+
+    @Test
+    fun headingSpacing_isLooserAboveThanBelow() {
+        val para = prose("正文段落")
+        val h2 = prose("## 二级标题")
+        val h3 = prose("### 三级标题")
+        val list = prose("- 项目一\n- 项目二")
+        val code = ChatListItem.AssistantCode("c1", "a1", "kotlin", "val x = 1", isStreaming = false)
+
+        val aboveH2 = computeChatItemTopSpacing(para, h2)
+        val belowH2ToPara = computeChatItemTopSpacing(h2, para)
+        val belowH2ToList = computeChatItemTopSpacing(h2, list)
+        val aboveH3 = computeChatItemTopSpacing(code, h3)
+        val belowH3ToCode = computeChatItemTopSpacing(h3, code)
+
+        assertEquals(18.dp, aboveH2)
+        assertEquals(6.dp, belowH2ToPara)
+        // Compensates for 4dp listItemTop so effective visual gap is 6dp.
+        assertEquals(2.dp, belowH2ToList)
+        assertEquals(14.dp, aboveH3)
+        assertEquals(8.dp, belowH3ToCode)
+        assertTrue(aboveH2 > belowH2ToPara)
+        assertTrue(aboveH3 > belowH3ToCode)
+    }
+
+    @Test
+    fun dividerSpacing_isSymmetricAboveAndBelow() {
+        val quote = prose("> 引用")
+        val divider = prose("---")
+        val h3 = prose("### 小节")
+        val list = prose("- A")
+
+        assertEquals(14.dp, computeChatItemTopSpacing(quote, divider))
+        assertEquals(14.dp, computeChatItemTopSpacing(divider, h3))
+        // Effective visual gap = 10dp + 4dp listItemTop = 14dp.
+        assertEquals(10.dp, computeChatItemTopSpacing(divider, list))
+    }
+
+    @Test
+    fun visualCardsAndTurnBoundaries_keepExpectedSpacing() {
+        val para = prose("过渡段落")
+        val code = ChatListItem.AssistantCode("c1", "a1", "kotlin", "fun f() {}", isStreaming = false)
+        val widget1 = ChatListItem.AssistantWidget("w1", "a1", "<div/>", "W1", 140, isStreaming = false)
+        val widget2 = ChatListItem.AssistantWidget("w2", "a1", "<div/>", "W2", 120, isStreaming = false)
+        val footer = ChatListItem.AssistantFooter(
+            key = "f1",
+            messageId = "a1",
+            message = ChatMessage(id = "a1", role = MessageRole.ASSISTANT),
+            isLastAssistant = false,
+            contextWindow = null,
+            branchInfo = null,
+        )
+        val nextUser = ChatListItem.UserMessage(
+            key = "u2",
+            messageId = "u2",
+            message = ChatMessage(id = "u2", role = MessageRole.USER),
+            branchInfo = null,
+        )
+        val header = ChatListItem.AssistantHeader("h1", "a1", "model", "provider")
+        val activity = ChatListItem.AssistantActivity(
+            key = "act1",
+            messageId = "a1",
+            group = MessageSegment.ActivityGroup(id = "g1", items = emptyList(), isActive = false, durationMs = 1000L),
+            isInterrupted = false,
+        )
+
+        assertEquals(0.dp, computeChatItemTopSpacing(null, nextUser))
+        assertEquals(CHAT_MESSAGE_START_SPACING, computeChatItemTopSpacing(footer, nextUser))
+        assertEquals(8.dp, computeChatItemTopSpacing(header, activity))
+        assertEquals(12.dp, computeChatItemTopSpacing(para, code))
+        assertEquals(12.dp, computeChatItemTopSpacing(code, para))
+        assertEquals(12.dp, computeChatItemTopSpacing(widget1, widget2))
+        assertEquals(10.dp, computeChatItemTopSpacing(para, footer))
+    }
+
+    private fun prose(markdown: String): ChatListItem.AssistantProse {
+        val (lead, trail) = classifyProseEdges(markdown)
+        return ChatListItem.AssistantProse(
+            key = "p:${markdown.hashCode()}",
+            messageId = "a1",
+            markdown = markdown,
+            isStreaming = false,
+            leadingKind = lead,
+            trailingKind = trail,
+        )
+    }
+}

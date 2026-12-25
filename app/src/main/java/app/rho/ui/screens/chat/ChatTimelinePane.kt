@@ -343,11 +343,10 @@ internal fun ChatTimelinePane(
                             ) { index, item ->
                                 val isInLastTurn = lastUserItemIndex >= 0 && index >= lastUserItemIndex
                                 val animateLastTurnItem = isInLastTurn && item !is ChatListItem.UserMessage
-                                val topSpacing = when {
-                                    index == 0 -> 0.dp
-                                    item.isMessageStart -> CHAT_MESSAGE_START_SPACING
-                                    else -> 8.dp
-                                }
+                                val topSpacing = computeChatItemTopSpacing(
+                                    prev = chatItems.getOrNull(index - 1),
+                                    current = item,
+                                )
                                 val isActivityExpanded = item is ChatListItem.AssistantActivity &&
                                     item.group.id in expandedActivityGroupIds
                                 Box(

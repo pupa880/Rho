@@ -6,5 +6,10 @@
         <activity android:name=".debug.CommunityConnectorHarnessActivity" android:exported="true" />
         <activity android:name=".debug.ThsConnectorHarnessActivity" android:exported="true" />
         <activity android:name=".debug.ChatUxHarnessActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".debug.LlmRenderHarnessActivity"
+            android:exported="true"
+            android:label="Rho 渲染测试"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

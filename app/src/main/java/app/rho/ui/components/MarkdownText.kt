@@ -244,11 +244,14 @@ fun ProvideRhoMarkdownEnvironment(
     )
     val rememberedTypography = remember(appTypography, textColor, mutedColor, primaryColor) { rawTypography }
 
+    // Keeping list = 0.dp and listItemBottom = 0.dp prevents nested sublists from stacking
+    // multiple bottom paddings when returning to an outer list level, keeping every list item
+    // gap uniform at listItemTop (4.dp).
     val rawPadding = markdownPadding(
         block = 6.dp,
-        list = 4.dp,
-        listItemTop = 3.dp,
-        listItemBottom = 3.dp,
+        list = 0.dp,
+        listItemTop = 4.dp,
+        listItemBottom = 0.dp,
     )
     val rememberedPadding = remember { rawPadding }
     val rawDimens = markdownDimens()
