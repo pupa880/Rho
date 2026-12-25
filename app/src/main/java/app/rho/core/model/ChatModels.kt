@@ -141,7 +141,7 @@ data class ChatMessage(
 
     /**
      * Text after the last thinking/tool block for copying clean final assistant replies without
-     * intermediate process commentary; falls back to [plainText] when no trailing reply exists.
+     * folded progress reports; falls back to [plainText] when no trailing reply exists.
      */
     val finalReplyText: String
         get() {

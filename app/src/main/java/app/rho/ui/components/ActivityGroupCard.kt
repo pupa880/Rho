@@ -4,8 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -184,10 +182,58 @@ fun StickyThinkingHeaderBar(
     }
 }
 
+private fun buildActivityGroupSegment(
+    items: List<ContentBlock>,
+    isActive: Boolean,
+    groupDurations: Map<String, Long>,
+): MessageSegment.ActivityGroup? {
+    val cleanItems = items.filterNot { it is ContentBlock.TextBlock && it.text.isBlank() }
+    val primaryId = cleanItems.firstNotNullOfOrNull { block ->
+        when (block) {
+            is ContentBlock.ThinkingBlock -> block.id
+            is ContentBlock.ToolCallBlock -> block.id
+            is ContentBlock.TextBlock,
+            is ContentBlock.QuoteBlock,
+            -> null
+        }
+    } ?: return null
+
+    val durationKeys = LinkedHashSet<String>()
+    durationKeys.add(primaryId)
+    var inNonTextRun = false
+    for (item in cleanItems) {
+        if (item is ContentBlock.TextBlock) {
+            inNonTextRun = false
+        } else if (item is ContentBlock.ThinkingBlock || item is ContentBlock.ToolCallBlock) {
+            if (!inNonTextRun) {
+                durationKeys.add(
+                    when (item) {
+                        is ContentBlock.ThinkingBlock -> item.id
+                        is ContentBlock.ToolCallBlock -> item.id
+                    }
+                )
+                inNonTextRun = true
+            }
+        }
+    }
+    val combinedDurationMs = durationKeys.sumOf { groupDurations[it] ?: 0L }.takeIf { it > 0L }
+
+    return MessageSegment.ActivityGroup(
+        id = primaryId,
+        items = cleanItems,
+        isActive = isActive,
+        durationMs = combinedDurationMs,
+    )
+}
+
 /**
- * Collapses all process steps (thinking, tool calls, and any intermediate commentary text appearing
- * before the final thinking/tool block) into a single collapsible [MessageSegment.ActivityGroup],
- * leaving only trailing final-reply text blocks in the main message flow.
+ * Groups ordered assistant content blocks for display:
+ * - Intermediate text emitted between thinking/tool rounds acts as a live progress report while
+ *   streaming: any prior process steps stay collapsed in a single summary bar above the latest
+ *   progress text, and newly active thinking/tool calls stream in their own group underneath it.
+ * - As soon as newer non-blank text arrives (or once streaming finishes without trailing text),
+ *   everything before that text collapses into one unified [MessageSegment.ActivityGroup] above
+ *   the trailing reply.
  */
 fun groupContentBlocks(
     blocks: List<ContentBlock>,
@@ -200,79 +246,47 @@ fun groupContentBlocks(
     }
     if (lastActivityIndex < 0) {
         return blocks.mapNotNull { block ->
-            (block as? ContentBlock.TextBlock)?.let { MessageSegment.Text(it) }
+            (block as? ContentBlock.TextBlock)?.takeIf { it.text.isNotBlank() }?.let { MessageSegment.Text(it) }
         }
     }
 
-    val activityItems = blocks.subList(0, lastActivityIndex + 1).toList()
-    val primaryId = activityItems.firstNotNullOf { block ->
-        when (block) {
-            is ContentBlock.ThinkingBlock -> block.id
-            is ContentBlock.ToolCallBlock -> block.id
-            is ContentBlock.TextBlock,
-            is ContentBlock.QuoteBlock,
-            -> null
-        }
+    val lastNonBlankTextIndex = blocks.indexOfLast {
+        it is ContentBlock.TextBlock && it.text.isNotBlank()
     }
+    val hasTrailingTextAfterActivity = lastNonBlankTextIndex > lastActivityIndex
 
-    // Compatible with both unified single-group durations and legacy multi-segment groupDurations maps.
-    val durationKeys = LinkedHashSet<String>()
-    durationKeys.add(primaryId)
-    var inNonTextRun = false
-    for (item in activityItems) {
-        if (item is ContentBlock.TextBlock || item is ContentBlock.QuoteBlock) {
-            inNonTextRun = false
-        } else if (!inNonTextRun) {
-            val id = when (item) {
-                is ContentBlock.ThinkingBlock -> item.id
-                is ContentBlock.ToolCallBlock -> item.id
-                is ContentBlock.TextBlock,
-                is ContentBlock.QuoteBlock,
-                -> null
-            }
-            if (id != null) durationKeys.add(id)
-            inNonTextRun = true
-        }
+    if (isMessageStreaming && !hasTrailingTextAfterActivity && lastNonBlankTextIndex >= 0) {
+        val result = ArrayList<MessageSegment>(3)
+        buildActivityGroupSegment(
+            items = blocks.subList(0, lastNonBlankTextIndex).toList(),
+            isActive = false,
+            groupDurations = groupDurations,
+        )?.let { result.add(it) }
+
+        result.add(MessageSegment.Text(blocks[lastNonBlankTextIndex] as ContentBlock.TextBlock))
+
+        buildActivityGroupSegment(
+            items = blocks.subList(lastNonBlankTextIndex + 1, lastActivityIndex + 1).toList(),
+            isActive = true,
+            groupDurations = groupDurations,
+        )?.let { result.add(it) }
+        return result
     }
-    val combinedDurationMs = durationKeys.sumOf { groupDurations[it] ?: 0L }.takeIf { it > 0L }
 
     val result = ArrayList<MessageSegment>()
-    result.add(
-        MessageSegment.ActivityGroup(
-            id = primaryId,
-            items = activityItems,
-            isActive = isMessageStreaming && lastActivityIndex == blocks.lastIndex,
-            durationMs = combinedDurationMs,
-        )
-    )
+    buildActivityGroupSegment(
+        items = blocks.subList(0, lastActivityIndex + 1).toList(),
+        isActive = isMessageStreaming && !hasTrailingTextAfterActivity,
+        groupDurations = groupDurations,
+    )?.let { result.add(it) }
+
     for (idx in (lastActivityIndex + 1) until blocks.size) {
         val block = blocks[idx]
-        if (block is ContentBlock.TextBlock) {
+        if (block is ContentBlock.TextBlock && block.text.isNotBlank()) {
             result.add(MessageSegment.Text(block))
         }
     }
     return result
-}
-
-internal fun findLatestActiveCommentary(items: List<ContentBlock>): String? {
-    var i = items.lastIndex
-    while (i >= 0 && items[i] is ContentBlock.ToolCallBlock) {
-        i--
-    }
-    while (i >= 0) {
-        when (val block = items[i]) {
-            is ContentBlock.TextBlock -> {
-                val trimmed = block.text.trim()
-                if (trimmed.isNotEmpty()) return trimmed
-                i--
-            }
-            is ContentBlock.ThinkingBlock,
-            is ContentBlock.ToolCallBlock,
-            is ContentBlock.QuoteBlock,
-            -> return null
-        }
-    }
-    return null
 }
 
 internal fun buildActiveSummaryText(
@@ -317,24 +331,8 @@ private data class ActivePreviewSnapshot(
         get() = !thinkingText.isNullOrBlank() || tools.isNotEmpty()
 }
 
-private data class TopHeaderSnapshot(
-    val summaryText: String = "",
-    val liveSpec: LiveSummarySpec? = null,
-    val isActive: Boolean = false,
-    val isThinkingIcon: Boolean = false,
-    val hasThinking: Boolean = false,
-    val errorToolCount: Int = 0,
-) {
-    val hasContent: Boolean
-        get() = summaryText.isNotEmpty() || liveSpec != null
-}
-
 private class ActivePreviewCache {
     var snapshot: ActivePreviewSnapshot = ActivePreviewSnapshot()
-    var leadingNote: String = ""
-    var topHeader: TopHeaderSnapshot = TopHeaderSnapshot()
-    var bottomLiveSpec: LiveSummarySpec? = null
-    var bottomTools: List<ContentBlock.ToolCallBlock> = emptyList()
 }
 
 @Composable
@@ -491,34 +489,6 @@ fun ActivityGroupCard(
         }
     }
 
-    val liveLeadingNote = if (group.isActive && !isExpanded && activeThinking == null) {
-        remember(group.items) { findLatestActiveCommentary(group.items) }
-    } else {
-        null
-    }
-    val showNoteWithBottomBar = !liveLeadingNote.isNullOrBlank()
-    if (!liveLeadingNote.isNullOrBlank()) {
-        previewCache.leadingNote = liveLeadingNote
-    }
-    val renderedLeadingNote = liveLeadingNote ?: previewCache.leadingNote
-
-    val currentTopHeader = TopHeaderSnapshot(
-        summaryText = staticSummaryText,
-        liveSpec = liveSummarySpec,
-        isActive = isActiveNow,
-        isThinkingIcon = isCurrentlyThinkingIcon,
-        hasThinking = thinkingBlocks.isNotEmpty(),
-        errorToolCount = errorToolCount,
-    )
-    if (!showNoteWithBottomBar) {
-        previewCache.topHeader = currentTopHeader
-    }
-    val renderedTopHeader = if (!showNoteWithBottomBar) {
-        currentTopHeader
-    } else {
-        previewCache.topHeader.takeIf { it.hasContent } ?: currentTopHeader
-    }
-
     val livePreview = if (group.isActive && !isExpanded) {
         if (activeThinking != null) {
             ActivePreviewSnapshot(thinkingText = activeThinking.text)
@@ -537,18 +507,6 @@ fun ActivityGroupCard(
         previewCache.snapshot = livePreview
     }
     val renderedPreview = livePreview ?: previewCache.snapshot
-    if (showNoteWithBottomBar && liveSummarySpec != null) {
-        previewCache.bottomLiveSpec = liveSummarySpec
-        if (renderedPreview.tools.isNotEmpty()) {
-            previewCache.bottomTools = renderedPreview.tools
-        }
-    }
-    val renderedBottomLiveSpec = if (showNoteWithBottomBar) liveSummarySpec else previewCache.bottomLiveSpec
-    val renderedBottomTools = if (showNoteWithBottomBar && renderedPreview.tools.isNotEmpty()) {
-        renderedPreview.tools
-    } else {
-        previewCache.bottomTools
-    }
 
     val onToggleExpandClick: () -> Unit = {
         val nextExpanded = !isExpanded
@@ -568,10 +526,21 @@ fun ActivityGroupCard(
             },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Top summary / thinking bar: smoothly collapses upward when an active progress note
-        // takes over with its own active work bar directly underneath.
+        ActivitySummaryHeaderRow(
+            summaryText = staticSummaryText,
+            liveSpec = liveSummarySpec,
+            isActiveNow = isActiveNow,
+            isCurrentlyThinkingIcon = isCurrentlyThinkingIcon,
+            hasThinking = thinkingBlocks.isNotEmpty(),
+            errorToolCount = errorToolCount,
+            isExpanded = isExpanded,
+            chevronRotation = chevronRotation,
+            onHeaderHeightMeasured = { measure.headerHeightPx = it },
+            onClick = onToggleExpandClick,
+        )
+
         AnimatedVisibility(
-            visible = !showNoteWithBottomBar,
+            visible = group.isActive && !isExpanded && livePreview != null && livePreview.hasContent,
             enter = verticalRevealEnter(durationMs = 240),
             exit = verticalRevealExit(durationMs = 240),
         ) {
@@ -579,152 +548,71 @@ fun ActivityGroupCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                ActivitySummaryHeaderRow(
-                    summaryText = renderedTopHeader.summaryText,
-                    liveSpec = renderedTopHeader.liveSpec,
-                    isActiveNow = renderedTopHeader.isActive,
-                    isCurrentlyThinkingIcon = renderedTopHeader.isThinkingIcon,
-                    hasThinking = renderedTopHeader.hasThinking,
-                    errorToolCount = renderedTopHeader.errorToolCount,
-                    isExpanded = isExpanded,
-                    chevronRotation = chevronRotation,
-                    onHeaderHeightMeasured = { measure.headerHeightPx = it },
-                    onClick = onToggleExpandClick,
-                )
-
-                AnimatedVisibility(
-                    visible = group.isActive && !isExpanded && !showNoteWithBottomBar && livePreview != null && livePreview.hasContent,
-                    enter = verticalRevealEnter(durationMs = 240),
-                    exit = verticalRevealExit(durationMs = 240),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (!renderedPreview.thinkingText.isNullOrBlank()) {
-                            ThinkingPreviewLines(text = renderedPreview.thinkingText)
-                        } else {
-                            for (tool in renderedPreview.tools) {
-                                ToolCallCompactRow(
-                                    tool = tool,
-                                    onClick = { detailTool = tool },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = isExpanded,
-                    enter = verticalRevealEnter(),
-                    exit = verticalRevealExit(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, top = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (item in group.items) {
-                            when (item) {
-                                is ContentBlock.ThinkingBlock -> {
-                                    if (!hasTools && !hasCommentary) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(
-                                                text = item.text.trim().ifEmpty { "（无思考内容）" },
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(12.dp),
-                                            )
-                                        }
-                                    } else {
-                                        ThinkingCompactRow(
-                                            block = item,
-                                            onClick = { detailThinking = item },
-                                        )
-                                    }
-                                }
-
-                                is ContentBlock.TextBlock -> {
-                                    if (item.text.isNotBlank()) {
-                                        ProcessNoteRow(
-                                            block = item,
-                                            onClick = { detailNote = item },
-                                        )
-                                    }
-                                }
-
-                                is ContentBlock.ToolCallBlock -> {
-                                    ToolCallCompactRow(
-                                        tool = item,
-                                        onClick = { detailTool = item },
-                                    )
-                                }
-
-                                is ContentBlock.QuoteBlock -> Unit
-                            }
-                        }
+                if (!renderedPreview.thinkingText.isNullOrBlank()) {
+                    ThinkingPreviewLines(text = renderedPreview.thinkingText)
+                } else {
+                    for (tool in renderedPreview.tools) {
+                        ToolCallCompactRow(
+                            tool = tool,
+                            onClick = { detailTool = tool },
+                        )
                     }
                 }
             }
         }
 
-        // Active progress commentary + work bar underneath: takes over the commentary smoothly while
-        // the top bar collapses upward, and collapses upward as one unit once new text arrives.
-        var bottomWorkBarVisible by remember(group.id) { mutableStateOf(false) }
-        LaunchedEffect(showNoteWithBottomBar) {
-            bottomWorkBarVisible = showNoteWithBottomBar
-        }
         AnimatedVisibility(
-            visible = showNoteWithBottomBar,
-            enter = fadeIn(tween(durationMillis = 100)),
-            exit = verticalRevealExit(durationMs = 240),
+            visible = isExpanded,
+            enter = verticalRevealEnter(),
+            exit = verticalRevealExit(),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (renderedLeadingNote.isNotBlank()) {
-                    Text(
-                        text = renderedLeadingNote,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp),
-                    )
-                }
-                AnimatedVisibility(
-                    visible = bottomWorkBarVisible,
-                    enter = verticalRevealEnter(),
-                    exit = fadeOut(tween(durationMillis = 120)),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        ActivitySummaryHeaderRow(
-                            summaryText = "",
-                            liveSpec = renderedBottomLiveSpec,
-                            isActiveNow = true,
-                            isCurrentlyThinkingIcon = true,
-                            hasThinking = thinkingBlocks.isNotEmpty(),
-                            errorToolCount = errorToolCount,
-                            isExpanded = false,
-                            chevronRotation = 0f,
-                            onHeaderHeightMeasured = {},
-                            onClick = onToggleExpandClick,
-                        )
-                        for (tool in renderedBottomTools) {
+                for (item in group.items) {
+                    when (item) {
+                        is ContentBlock.ThinkingBlock -> {
+                            if (!hasTools && !hasCommentary) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = item.text.trim().ifEmpty { "（无思考内容）" },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            } else {
+                                ThinkingCompactRow(
+                                    block = item,
+                                    onClick = { detailThinking = item },
+                                )
+                            }
+                        }
+
+                        is ContentBlock.TextBlock -> {
+                            if (item.text.isNotBlank()) {
+                                ProcessNoteRow(
+                                    block = item,
+                                    onClick = { detailNote = item },
+                                )
+                            }
+                        }
+
+                        is ContentBlock.ToolCallBlock -> {
                             ToolCallCompactRow(
-                                tool = tool,
-                                onClick = { detailTool = tool },
+                                tool = item,
+                                onClick = { detailTool = item },
                             )
                         }
+
+                        is ContentBlock.QuoteBlock -> Unit
                     }
                 }
             }

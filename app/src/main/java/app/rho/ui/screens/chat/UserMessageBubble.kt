@@ -2,6 +2,14 @@ package app.rho.ui.screens.chat
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -47,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -92,6 +101,10 @@ private data class ActiveQuotePopup(
 private class QuoteDismissTracker {
     var lastDismissedQuoteId: String? = null
     var lastDismissedUptimeMs: Long = 0L
+}
+
+private class QuotePopupSnapshotHolder {
+    var last: ActiveQuotePopup? = null
 }
 
 private class PressPointPopupPositionProvider(
@@ -214,6 +227,8 @@ private fun UserBubblePressSurface(
     val interactionSource = remember { MutableInteractionSource() }
     var showMenu by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf(Offset.Zero) }
+    val menuTransitionState = remember { MutableTransitionState(false) }
+    menuTransitionState.targetState = showMenu
 
     Box(modifier = modifier) {
         Surface(
@@ -258,7 +273,7 @@ private fun UserBubblePressSurface(
                 ),
             content = content,
         )
-        if (showMenu) {
+        if (menuTransitionState.currentState || menuTransitionState.targetState) {
             val positionProvider = remember(menuAnchor, edgeMarginPx) {
                 PressPointPopupPositionProvider(menuAnchor, edgeMarginPx)
             }
@@ -267,44 +282,65 @@ private fun UserBubblePressSurface(
                 onDismissRequest = { showMenu = false },
                 properties = PopupProperties(focusable = true),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                AnimatedVisibility(
+                    visibleState = menuTransitionState,
+                    enter = fadeIn(
+                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    ) + scaleIn(
+                        initialScale = 0.9f,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                        animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+                    ),
+                    exit = fadeOut(
+                        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                    ) + scaleOut(
+                        targetScale = 0.92f,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                    ),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .width(IntrinsicSize.Max)
-                            .padding(4.dp),
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 2.dp,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     ) {
-                        if (copyText.isNotBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .width(IntrinsicSize.Max)
+                                .padding(4.dp),
+                        ) {
+                            if (copyText.isNotBlank()) {
+                                CompactPopupMenuRow(
+                                    icon = Icons.Outlined.ContentCopy,
+                                    label = "复制",
+                                    onClick = {
+                                        if (!showMenu) return@CompactPopupMenuRow
+                                        clipboard.copyPlainText(copyText)
+                                        showMenu = false
+                                    },
+                                )
+                            }
                             CompactPopupMenuRow(
-                                icon = Icons.Outlined.ContentCopy,
-                                label = "复制",
+                                icon = Icons.Outlined.Edit,
+                                label = "编辑",
                                 onClick = {
-                                    clipboard.copyPlainText(copyText)
+                                    if (!showMenu) return@CompactPopupMenuRow
                                     showMenu = false
+                                    onEdit()
+                                },
+                            )
+                            CompactPopupMenuRow(
+                                icon = Icons.Outlined.Refresh,
+                                label = "重试",
+                                onClick = {
+                                    if (!showMenu) return@CompactPopupMenuRow
+                                    showMenu = false
+                                    onRetry()
                                 },
                             )
                         }
-                        CompactPopupMenuRow(
-                            icon = Icons.Outlined.Edit,
-                            label = "编辑",
-                            onClick = {
-                                showMenu = false
-                                onEdit()
-                            },
-                        )
-                        CompactPopupMenuRow(
-                            icon = Icons.Outlined.Refresh,
-                            label = "重试",
-                            onClick = {
-                                showMenu = false
-                                onRetry()
-                            },
-                        )
                     }
                 }
             }
@@ -345,6 +381,7 @@ private fun CompactPopupMenuRow(
 @Composable
 private fun QuotePreviewPopup(
     popup: ActiveQuotePopup,
+    visibleState: MutableTransitionState<Boolean>,
     onDismiss: () -> Unit,
 ) {
     val clipboard = LocalClipboard.current
@@ -359,7 +396,7 @@ private fun QuotePreviewPopup(
         )
     }
 
-    BackHandler(onBack = onDismiss)
+    BackHandler(enabled = visibleState.targetState, onBack = onDismiss)
 
     Popup(
         popupPositionProvider = positionProvider,
@@ -370,62 +407,80 @@ private fun QuotePreviewPopup(
             dismissOnClickOutside = true,
         ),
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 2.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            modifier = Modifier.widthIn(min = 152.dp, max = 310.dp),
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = fadeIn(
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+            ) + scaleIn(
+                initialScale = 0.92f,
+                transformOrigin = TransformOrigin(0.5f, 1f),
+                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+            ),
+            exit = fadeOut(
+                animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+            ) + scaleOut(
+                targetScale = 0.94f,
+                transformOrigin = TransformOrigin(0.5f, 1f),
+                animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+            ),
         ) {
-            Column(
-                modifier = Modifier
-                    .width(IntrinsicSize.Max)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.widthIn(min = 152.dp, max = 310.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(
-                        text = "引用内容",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = {
-                            clipboard.copyPlainText(popup.quoteText)
-                            onDismiss()
-                        },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = "复制引用",
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-                Box(
+                Column(
                     modifier = Modifier
-                        .heightIn(max = 240.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .width(IntrinsicSize.Max)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    SelectionContainer {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
                         Text(
-                            text = popup.quoteText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(vertical = 4.dp),
+                            text = "引用内容",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
+                        IconButton(
+                            onClick = {
+                                clipboard.copyPlainText(popup.quoteText)
+                                onDismiss()
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "复制引用",
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = popup.quoteText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -593,6 +648,12 @@ internal fun UserBubbleItem(
                 val dismissTracker = remember(message.id) { QuoteDismissTracker() }
                 var bubbleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
                 var activeQuotePopup by remember(message.id) { mutableStateOf<ActiveQuotePopup?>(null) }
+                val quotePopupSnapshot = remember(message.id) { QuotePopupSnapshotHolder() }
+                val quotePopupState = remember(message.id) { MutableTransitionState(false) }
+                if (activeQuotePopup != null) {
+                    quotePopupSnapshot.last = activeQuotePopup
+                }
+                quotePopupState.targetState = activeQuotePopup != null
 
                 Box(modifier = Modifier.widthIn(max = 310.dp)) {
                     UserBubblePressSurface(
@@ -656,11 +717,13 @@ internal fun UserBubbleItem(
                                 ),
                         )
                     }
-                    activeQuotePopup?.let { popup ->
+                    val shownQuotePopup = activeQuotePopup ?: quotePopupSnapshot.last
+                    if (shownQuotePopup != null && (quotePopupState.currentState || quotePopupState.targetState)) {
                         QuotePreviewPopup(
-                            popup = popup,
+                            popup = shownQuotePopup,
+                            visibleState = quotePopupState,
                             onDismiss = {
-                                dismissTracker.lastDismissedQuoteId = popup.quoteId
+                                dismissTracker.lastDismissedQuoteId = shownQuotePopup.quoteId
                                 dismissTracker.lastDismissedUptimeMs = SystemClock.uptimeMillis()
                                 activeQuotePopup = null
                             },

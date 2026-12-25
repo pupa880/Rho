@@ -80,4 +80,49 @@ class StreamingMessageAccumulatorTest {
         val tool = cancelled.single() as ContentBlock.ToolCallBlock
         assertEquals(ToolCallStatus.CANCELLED, tool.status)
     }
+
+    @Test
+    fun tracksSeparateActivityGroupDurationsAcrossNonBlankTextBoundaries() {
+        val acc = StreamingMessageAccumulator(startMs = 1_000L)
+        acc.appendReasoning("plan", now = 1_000L)
+        acc.applyToolCallDelta(
+            callId = "tc1",
+            name = "web_search",
+            argumentsDelta = "{}",
+            displayStatus = ToolCallStatus.RUNNING,
+            now = 1_500L,
+        )
+        acc.finishToolExecution(
+            callId = "tc1",
+            displayResult = "ok",
+            protocolOutput = "ok",
+            images = emptyList(),
+            durationMs = 500L,
+            isError = false,
+        )
+        acc.appendText("先说结论。", allowedToolNames = setOf("web_search"), now = 2_200L)
+
+        acc.applyToolCallDelta(
+            callId = "tc2",
+            name = "web_fetch",
+            argumentsDelta = "{}",
+            displayStatus = ToolCallStatus.RUNNING,
+            now = 3_000L,
+        )
+        acc.finishToolExecution(
+            callId = "tc2",
+            displayResult = "done",
+            protocolOutput = "done",
+            images = emptyList(),
+            durationMs = 800L,
+            isError = false,
+        )
+        acc.appendText("完整正文。", allowedToolNames = setOf("web_search", "web_fetch"), now = 4_100L)
+
+        val blocks = acc.snapshotBlocks(finalized = true, cancelled = false)
+        val firstThinkingId = (blocks[0] as ContentBlock.ThinkingBlock).id
+        val durations = acc.snapshotGroupDurations(now = 4_500L, pause = true)
+        assertEquals(1_200L, durations[firstThinkingId])
+        assertEquals(1_100L, durations["tc2"])
+    }
 }

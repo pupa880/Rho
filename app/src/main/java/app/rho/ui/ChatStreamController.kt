@@ -40,6 +40,8 @@ import java.util.concurrent.atomic.AtomicLong
 private const val STREAM_UI_THROTTLE_MS = 50L
 private const val STREAM_PERSIST_THROTTLE_MS = 500L
 
+private class QueueBoundaryPreemptException : CancellationException("Preempted at step boundary for queued user message")
+
 internal enum class StreamFinishReason {
     COMPLETED,
     ERROR,
@@ -54,6 +56,7 @@ internal class ChatStreamController(
     private val scope: CoroutineScope,
     private val encodeAttachmentToDataUrl: (Attachment) -> String?,
     private val resolveAttachmentText: (Attachment) -> String? = { null },
+    private val hasQueuedMessages: (conversationId: String) -> Boolean = { false },
     private val onStatusBanner: (String) -> Unit,
     private val onActiveStreamCountChanged: (Int) -> Unit = {},
     private val onStreamFinished: (conversationId: String, reason: StreamFinishReason) -> Unit = { _, _ -> },
@@ -163,17 +166,13 @@ internal class ChatStreamController(
     ) {
         stopStreaming(requestConv.id)
         val resumeState = extractToolLoopResumeState(targetMessage.blocks)
-        val primaryGroupId = firstActivityGroupId(resumeState.preservedBlocks)
-        val preservedGroupDurations = if (resumeState.hasCompletedToolRounds && primaryGroupId != null) {
-            val preservedGroupIds = collectActivityGroupIds(resumeState.preservedBlocks)
-            val totalPreservedMs = targetMessage.activityGroupDurations
-                .filterKeys { it in preservedGroupIds }
-                .values
-                .sum()
-            if (totalPreservedMs > 0L) mapOf(primaryGroupId to totalPreservedMs) else emptyMap()
+        val preservedGroupIds = collectActivityGroupIds(resumeState.preservedBlocks)
+        val preservedGroupDurations = if (resumeState.hasCompletedToolRounds) {
+            targetMessage.activityGroupDurations.filterKeys { it in preservedGroupIds }
         } else {
             emptyMap()
         }
+        val trailingGroupId = trailingActivityGroupId(resumeState.preservedBlocks)
         val now = System.currentTimeMillis()
         val latestConv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: requestConv
         repository.upsertConversation(
@@ -201,8 +200,8 @@ internal class ChatStreamController(
                 initialUsage = if (resumeState.hasCompletedToolRounds) targetMessage.usage else null,
                 initialDurationMs = if (resumeState.hasCompletedToolRounds) (targetMessage.durationMs ?: 0L) else 0L,
                 initialGroupDurations = preservedGroupDurations,
-                initialPrimaryGroupId = primaryGroupId,
-                initialTrailingActive = primaryGroupId != null && hasTrailingActivity(resumeState.preservedBlocks),
+                initialActiveGroupId = trailingGroupId,
+                initialTrailingActive = trailingGroupId != null,
                 forceInitialStateless = resumeState.hasCompletedToolRounds,
             )
         )
@@ -219,7 +218,7 @@ internal class ChatStreamController(
         val initialUsage: TokenUsage? = null,
         val initialDurationMs: Long = 0L,
         val initialGroupDurations: Map<String, Long> = emptyMap(),
-        val initialPrimaryGroupId: String? = null,
+        val initialActiveGroupId: String? = null,
         val initialTrailingActive: Boolean = false,
         val forceInitialStateless: Boolean = false,
     )
@@ -240,7 +239,7 @@ internal class ChatStreamController(
         val accumulator = StreamingMessageAccumulator(
             initialBlocks = initialBlocks,
             initialGroupDurations = params.initialGroupDurations,
-            initialPrimaryGroupId = params.initialPrimaryGroupId,
+            initialActiveGroupId = params.initialActiveGroupId,
             initialTrailingActive = params.initialTrailingActive,
             startMs = startMs,
         )
@@ -364,84 +363,102 @@ internal class ChatStreamController(
                     var roundResponseId: String? = null
                     var roundUsage: TokenUsage? = null
                     var roundError: String? = null
+                    var hasEmittedVisibleTextInRound = false
+                    var preemptedBeforeTool = false
 
-                    repository.streamReply(
-                        conversation = requestConv,
-                        provider = provider,
-                        model = model,
-                        messages = requestMessages,
-                        options = StreamReplyOptions(
-                            attachmentDataUrlResolver = encodeAttachmentToDataUrl,
-                            attachmentTextResolver = resolveAttachmentText,
-                            toolImageResolver = repository::loadToolImageAttachment,
-                            tools = availableTools,
-                            toolExchanges = toolExchanges.toList(),
-                            systemPromptOverride = effectiveSystemPrompt,
-                            previousResponseIdOverride = roundPrevResponseId,
-                            forceStateless = forceStatelessRound,
-                        ),
-                    ).collect { event ->
-                        val now = System.currentTimeMillis()
-                        when (event) {
-                            is LlmStreamEvent.ResponseStarted -> {
-                                roundResponseId = event.responseId
-                                responseId = event.responseId
-                            }
-
-                            is LlmStreamEvent.FallbackToStateless -> {
-                                onStatusBanner("有状态会话不可用，已自动回退无状态重发")
-                            }
-
-                            is LlmStreamEvent.ReasoningDelta -> {
-                                roundReasoning.append(event.text)
-                                accumulator.appendReasoning(event.text, now)
-                                flushMessageThrottled()
-                            }
-
-                            is LlmStreamEvent.ToolCallDelta -> {
-                                if (event.id !in roundToolOrder) roundToolOrder.add(event.id)
-                                if (event.name != null) roundToolNames[event.id] = event.name
-                                if (event.argumentsDelta.isNotEmpty()) {
-                                    roundToolArgs.getOrPut(event.id) { StringBuilder() }.append(event.argumentsDelta)
-                                }
-                                val isClientTool = (roundToolNames[event.id] ?: event.name) in allowedToolNames
-                                val displayStatus = if (isClientTool) ToolCallStatus.RUNNING else event.status
-                                val isNewToolOrStatusChanged = accumulator.applyToolCallDelta(
-                                    callId = event.id,
-                                    name = event.name,
-                                    argumentsDelta = event.argumentsDelta,
-                                    displayStatus = displayStatus,
-                                    now = now,
-                                )
-                                if (isNewToolOrStatusChanged) {
-                                    flushMessage()
-                                } else {
-                                    flushMessageThrottled()
-                                }
-                            }
-
-                            is LlmStreamEvent.TextDelta -> {
-                                roundText.append(event.text)
-                                accumulator.appendText(event.text, allowedToolNames, now)
-                                flushMessageThrottled()
-                            }
-
-                            is LlmStreamEvent.UsageReported -> {
-                                roundUsage = event.usage
-                            }
-
-                            is LlmStreamEvent.Completed -> {
-                                if (event.responseId != null) {
+                    try {
+                        repository.streamReply(
+                            conversation = requestConv,
+                            provider = provider,
+                            model = model,
+                            messages = requestMessages,
+                            options = StreamReplyOptions(
+                                attachmentDataUrlResolver = encodeAttachmentToDataUrl,
+                                attachmentTextResolver = resolveAttachmentText,
+                                toolImageResolver = repository::loadToolImageAttachment,
+                                tools = availableTools,
+                                toolExchanges = toolExchanges.toList(),
+                                systemPromptOverride = effectiveSystemPrompt,
+                                previousResponseIdOverride = roundPrevResponseId,
+                                forceStateless = forceStatelessRound,
+                            ),
+                        ).collect { event ->
+                            val now = System.currentTimeMillis()
+                            when (event) {
+                                is LlmStreamEvent.ResponseStarted -> {
                                     roundResponseId = event.responseId
                                     responseId = event.responseId
                                 }
-                            }
 
-                            is LlmStreamEvent.Error -> {
-                                roundError = event.message
-                                errorMsg = event.message
+                                is LlmStreamEvent.FallbackToStateless -> {
+                                    onStatusBanner("有状态会话不可用，已自动回退无状态重发")
+                                }
+
+                                is LlmStreamEvent.ReasoningDelta -> {
+                                    roundReasoning.append(event.text)
+                                    accumulator.appendReasoning(event.text, now)
+                                    flushMessageThrottled()
+                                }
+
+                                is LlmStreamEvent.ToolCallDelta -> {
+                                    // If non-thinking text in this round just finished and the user
+                                    // has queued a follow-up, hand off immediately before starting a
+                                    // new tool call.
+                                    if (roundToolOrder.isEmpty() &&
+                                        hasEmittedVisibleTextInRound &&
+                                        hasQueuedMessages(convId)
+                                    ) {
+                                        throw QueueBoundaryPreemptException()
+                                    }
+                                    if (event.id !in roundToolOrder) roundToolOrder.add(event.id)
+                                    if (event.name != null) roundToolNames[event.id] = event.name
+                                    if (event.argumentsDelta.isNotEmpty()) {
+                                        roundToolArgs.getOrPut(event.id) { StringBuilder() }.append(event.argumentsDelta)
+                                    }
+                                    val isClientTool = (roundToolNames[event.id] ?: event.name) in allowedToolNames
+                                    val displayStatus = if (isClientTool) ToolCallStatus.RUNNING else event.status
+                                    val isNewToolOrStatusChanged = accumulator.applyToolCallDelta(
+                                        callId = event.id,
+                                        name = event.name,
+                                        argumentsDelta = event.argumentsDelta,
+                                        displayStatus = displayStatus,
+                                        now = now,
+                                    )
+                                    if (isNewToolOrStatusChanged) {
+                                        flushMessage()
+                                    } else {
+                                        flushMessageThrottled()
+                                    }
+                                }
+
+                                is LlmStreamEvent.TextDelta -> {
+                                    roundText.append(event.text)
+                                    if (!hasEmittedVisibleTextInRound && event.text.any { !it.isWhitespace() }) {
+                                        hasEmittedVisibleTextInRound = true
+                                    }
+                                    accumulator.appendText(event.text, allowedToolNames, now)
+                                    flushMessageThrottled()
+                                }
+
+                                is LlmStreamEvent.UsageReported -> {
+                                    roundUsage = event.usage
+                                }
+
+                                is LlmStreamEvent.Completed -> {
+                                    if (event.responseId != null) {
+                                        roundResponseId = event.responseId
+                                        responseId = event.responseId
+                                    }
+                                }
+
+                                is LlmStreamEvent.Error -> {
+                                    roundError = event.message
+                                    errorMsg = event.message
+                                }
                             }
                         }
+                    } catch (_: QueueBoundaryPreemptException) {
+                        preemptedBeforeTool = true
                     }
 
                     roundUsage?.let {
@@ -459,6 +476,14 @@ internal class ChatStreamController(
                     }
 
                     accumulator.closeTrailingThinking(System.currentTimeMillis())
+
+                    if (preemptedBeforeTool) {
+                        // Clear responseId because the server-side stream was cut before tool execution;
+                        // the next queued user turn replays clean stateless history.
+                        responseId = null
+                        flushMessage(done = true, cancelled = false)
+                        break
+                    }
 
                     val executableCalls = roundToolOrder.mapNotNull { callId ->
                         val name = roundToolNames[callId] ?: return@mapNotNull null
@@ -514,6 +539,15 @@ internal class ChatStreamController(
                                 executed.protocolResult
                             }
                         }.awaitAll()
+                    }
+
+                    if (hasQueuedMessages(convId)) {
+                        // Hand off right after the current tool batch completes instead of running
+                        // another assistant round; clear responseId so Responses API replays the
+                        // completed tool exchange plus the new user message statelessly.
+                        responseId = null
+                        flushMessage(done = true, cancelled = false)
+                        break
                     }
 
                     toolExchanges.add(
@@ -611,30 +645,34 @@ internal class ChatStreamController(
         val ids = HashSet<String>()
         var inGroup = false
         for (block in blocks) {
-            if (block is ContentBlock.TextBlock) {
-                inGroup = false
-            } else if (!inGroup) {
-                ids.add(contentBlockId(block))
-                inGroup = true
+            when (block) {
+                is ContentBlock.TextBlock -> if (block.text.isNotBlank()) inGroup = false
+                is ContentBlock.ThinkingBlock,
+                is ContentBlock.ToolCallBlock,
+                -> if (!inGroup) {
+                    ids.add(contentBlockId(block))
+                    inGroup = true
+                }
+                is ContentBlock.QuoteBlock -> Unit
             }
         }
         return ids
     }
 
-    private fun firstActivityGroupId(blocks: List<ContentBlock>): String? =
-        blocks.firstNotNullOfOrNull { block ->
+    private fun trailingActivityGroupId(blocks: List<ContentBlock>): String? {
+        var currentGroupId: String? = null
+        for (block in blocks) {
             when (block) {
-                is ContentBlock.ThinkingBlock -> block.id
-                is ContentBlock.ToolCallBlock -> block.id
-                is ContentBlock.TextBlock,
-                is ContentBlock.QuoteBlock,
-                -> null
+                is ContentBlock.TextBlock -> if (block.text.isNotBlank()) currentGroupId = null
+                is ContentBlock.ThinkingBlock,
+                is ContentBlock.ToolCallBlock,
+                -> if (currentGroupId == null) {
+                    currentGroupId = contentBlockId(block)
+                }
+                is ContentBlock.QuoteBlock -> Unit
             }
         }
-
-    private fun hasTrailingActivity(blocks: List<ContentBlock>): Boolean {
-        val last = blocks.lastOrNull() ?: return false
-        return last is ContentBlock.ThinkingBlock || last is ContentBlock.ToolCallBlock
+        return currentGroupId
     }
 
     private fun mergeUsage(base: TokenUsage?, next: TokenUsage): TokenUsage {

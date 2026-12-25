@@ -9,20 +9,19 @@ import app.rho.core.model.ToolCallStatus
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.activity.formatDuration
 import app.rho.ui.components.activity.splitToolOutputChunks
-import app.rho.ui.components.findLatestActiveCommentary
 import app.rho.ui.components.groupContentBlocks
 import app.rho.ui.screens.chat.QueuedChatMessage
+import app.rho.ui.screens.chat.computeExactBottomSpacerPx
 import app.rho.ui.screens.chat.mergeQueuedMessages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatActivityAndQueueTest {
 
     @Test
-    fun groupContentBlocks_collapsesInterleavedCommentaryIntoSingleActivityGroup() {
+    fun groupContentBlocks_completedMessageCollapsesAllPriorProcessAndProgressReportsIntoOneGroup() {
         val blocks = listOf(
             ContentBlock.ThinkingBlock(id = "th1", text = "plan", durationMs = 3_800L),
             ContentBlock.TextBlock(id = "tx1", text = "先确认命令能力和字幕能不能拿到。"),
@@ -32,8 +31,7 @@ class ChatActivityAndQueueTest {
             ContentBlock.ToolCallBlock(id = "tc3", name = "run_command", status = ToolCallStatus.DONE, durationMs = 4_100L),
             ContentBlock.TextBlock(id = "tx_final", text = "一、系列地图\n完整总结在此。"),
         )
-        // Simulate legacy per-segment durations map.
-        val legacyDurations = mapOf(
+        val groupDurations = mapOf(
             "th1" to 3_800L,
             "tc1" to 9_000L,
             "tc3" to 4_100L,
@@ -42,7 +40,7 @@ class ChatActivityAndQueueTest {
         val segments = groupContentBlocks(
             blocks = blocks,
             isMessageStreaming = false,
-            groupDurations = legacyDurations,
+            groupDurations = groupDurations,
         )
 
         assertEquals(2, segments.size)
@@ -58,41 +56,84 @@ class ChatActivityAndQueueTest {
     }
 
     @Test
-    fun groupContentBlocks_streamingTextStaysVisibleUntilNextToolAbsorbsIt() {
-        val midStreamingBlocks = listOf(
+    fun groupContentBlocks_streamingKeepsPriorSummaryAboveProgressTextAndFoldsWhenNextTextArrives() {
+        val durations = mapOf(
+            "th1" to 1_800L,
+            "tc1" to 3_600L,
+            "tc3" to 2_800L,
+        )
+        val stage2Blocks = listOf(
             ContentBlock.ThinkingBlock(id = "th1", text = "thinking"),
-            ContentBlock.ToolCallBlock(id = "tc1", name = "run_command", status = ToolCallStatus.DONE),
-            ContentBlock.TextBlock(id = "tx1", text = "现在我抓其中最关键几期的完整字幕。"),
+            ContentBlock.TextBlock(id = "tx1", text = "先确认命令能力。"),
         )
-        val duringText = groupContentBlocks(midStreamingBlocks, isMessageStreaming = true)
-        assertEquals(2, duringText.size)
-        assertFalse((duringText[0] as MessageSegment.ActivityGroup).isActive)
-        assertEquals("tx1", (duringText[1] as MessageSegment.Text).block.id)
+        // Stage 2: thinking collapses above progress text 1.
+        val stage2 = groupContentBlocks(stage2Blocks, isMessageStreaming = true, groupDurations = durations)
+        assertEquals(2, stage2.size)
+        val s2Top = stage2[0] as MessageSegment.ActivityGroup
+        assertEquals("th1", s2Top.id)
+        assertFalse(s2Top.isActive)
+        assertEquals(1_800L, s2Top.durationMs)
+        assertEquals("tx1", (stage2[1] as MessageSegment.Text).block.id)
 
-        val afterNextTool = groupContentBlocks(
-            blocks = midStreamingBlocks + ContentBlock.ToolCallBlock(id = "tc2", name = "run_command", status = ToolCallStatus.RUNNING),
-            isMessageStreaming = true,
+        // Stage 3: tool runs below text 1; top summary stays visible above text 1 (NOT hidden!).
+        val stage3Blocks = stage2Blocks + listOf(
+            ContentBlock.ToolCallBlock(id = "tc1", name = "run_command", status = ToolCallStatus.RUNNING),
         )
-        assertEquals(1, afterNextTool.size)
-        val group = afterNextTool[0] as MessageSegment.ActivityGroup
-        assertTrue(group.isActive)
-        assertEquals(4, group.items.size)
-        assertEquals("现在我抓其中最关键几期的完整字幕。", findLatestActiveCommentary(group.items))
+        val stage3 = groupContentBlocks(stage3Blocks, isMessageStreaming = true, groupDurations = durations)
+        assertEquals(3, stage3.size)
+        val s3Top = stage3[0] as MessageSegment.ActivityGroup
+        assertEquals("th1", s3Top.id)
+        assertFalse(s3Top.isActive)
+        assertEquals(1_800L, s3Top.durationMs)
+        assertEquals("tx1", (stage3[1] as MessageSegment.Text).block.id)
+        val s3Active = stage3[2] as MessageSegment.ActivityGroup
+        assertEquals("tc1", s3Active.id)
+        assertTrue(s3Active.isActive)
+        assertEquals(3_600L, s3Active.durationMs)
+
+        // Stage 4: next progress text 2 arrives -> th1 + tx1 + tc1 merge into one collapsed bar above tx2.
+        val stage4Blocks = stage2Blocks + listOf(
+            ContentBlock.ToolCallBlock(id = "tc1", name = "run_command", status = ToolCallStatus.DONE),
+            ContentBlock.TextBlock(id = "tx2", text = "字幕能拿到，继续抓重点期数。"),
+        )
+        val stage4 = groupContentBlocks(stage4Blocks, isMessageStreaming = true, groupDurations = durations)
+        assertEquals(2, stage4.size)
+        val s4Top = stage4[0] as MessageSegment.ActivityGroup
+        assertEquals("th1", s4Top.id)
+        assertEquals(3, s4Top.items.size)
+        assertFalse(s4Top.isActive)
+        assertEquals(5_400L, s4Top.durationMs)
+        assertEquals("tx2", (stage4[1] as MessageSegment.Text).block.id)
+
+        // Stage 5: new tool runs below tx2 -> merged top bar stays above tx2, new active group below tx2.
+        val stage5Blocks = stage4Blocks + listOf(
+            ContentBlock.ToolCallBlock(id = "tc3", name = "run_command", status = ToolCallStatus.RUNNING),
+        )
+        val stage5 = groupContentBlocks(stage5Blocks, isMessageStreaming = true, groupDurations = durations)
+        assertEquals(3, stage5.size)
+        val s5Top = stage5[0] as MessageSegment.ActivityGroup
+        assertEquals("th1", s5Top.id)
+        assertEquals(3, s5Top.items.size)
+        assertFalse(s5Top.isActive)
+        assertEquals(5_400L, s5Top.durationMs)
+        assertEquals("tx2", (stage5[1] as MessageSegment.Text).block.id)
+        val s5Active = stage5[2] as MessageSegment.ActivityGroup
+        assertEquals("tc3", s5Active.id)
+        assertTrue(s5Active.isActive)
+        assertEquals(2_800L, s5Active.durationMs)
+
+        // Early stop / queue handoff at Stage 3 without trailing text -> collapses into ONE group.
+        val stoppedAtStage3 = groupContentBlocks(stage3Blocks, isMessageStreaming = false, groupDurations = durations)
+        assertEquals(1, stoppedAtStage3.size)
+        val merged = stoppedAtStage3.single() as MessageSegment.ActivityGroup
+        assertEquals("th1", merged.id)
+        assertEquals(3, merged.items.size)
+        assertFalse(merged.isActive)
+        assertEquals(5_400L, merged.durationMs)
     }
 
     @Test
-    fun findLatestActiveCommentary_ignoresStaleCommentaryAfterNewThinking() {
-        val items = listOf(
-            ContentBlock.TextBlock(id = "tx1", text = "旧旁白"),
-            ContentBlock.ToolCallBlock(id = "tc1", name = "run_command", status = ToolCallStatus.DONE),
-            ContentBlock.ThinkingBlock(id = "th2", text = "新一轮思考"),
-            ContentBlock.ToolCallBlock(id = "tc2", name = "run_command", status = ToolCallStatus.RUNNING),
-        )
-        assertNull(findLatestActiveCommentary(items))
-    }
-
-    @Test
-    fun finalReplyText_skipsIntermediateCommentaryAndFallsBackWhenEmpty() {
+    fun finalReplyText_skipsFoldedProgressReportsAndFallsBackWhenEmpty() {
         val completed = ChatMessage(
             role = MessageRole.ASSISTANT,
             blocks = listOf(
@@ -111,6 +152,70 @@ class ChatActivityAndQueueTest {
             ),
         )
         assertEquals("先查一下", interruptedMidway.finalReplyText)
+    }
+
+    @Test
+    fun groupContentBlocks_ignoresBlankTextBetweenActivityBlocks() {
+        val blocks = listOf(
+            ContentBlock.ThinkingBlock(id = "th1", text = "plan"),
+            ContentBlock.TextBlock(id = "tx_blank", text = "  \n "),
+            ContentBlock.ToolCallBlock(id = "tc1", name = "run_command", status = ToolCallStatus.RUNNING),
+        )
+        val segments = groupContentBlocks(blocks, isMessageStreaming = true)
+        assertEquals(1, segments.size)
+        val group = segments.single() as MessageSegment.ActivityGroup
+        assertEquals("th1", group.id)
+        assertEquals(2, group.items.size)
+        assertTrue(group.isActive)
+    }
+
+    @Test
+    fun computeExactBottomSpacerPx_neverAddsExtraBlankScrollSpace() {
+        // First turn in conversation: user message is already at index 0 -> zero spacer needed.
+        assertEquals(
+            0,
+            computeExactBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 0,
+                lastTurnItemKeysEmpty = false,
+                turnOuterHeightPx = 160,
+                lastUserTopSpacingPx = 0,
+            ),
+        )
+
+        // Multi-turn initial unmeasured frame: reserves full usableHeight so scrollToItem can reach top.
+        assertEquals(
+            1000,
+            computeExactBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                lastTurnItemKeysEmpty = false,
+                turnOuterHeightPx = 0,
+                lastUserTopSpacingPx = 54,
+            ),
+        )
+
+        // Multi-turn short reply: spacer is exact deficit (turnVisible + spacer == usableHeight).
+        val spacer = computeExactBottomSpacerPx(
+            usableHeightPx = 1000,
+            lastUserItemIndex = 4,
+            lastTurnItemKeysEmpty = false,
+            turnOuterHeightPx = 354, // 54px top spacing + 300px visible turn content
+            lastUserTopSpacingPx = 54,
+        )
+        assertEquals(700, spacer)
+
+        // Multi-turn reply exceeding viewport: zero spacer.
+        assertEquals(
+            0,
+            computeExactBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                lastTurnItemKeysEmpty = false,
+                turnOuterHeightPx = 1200,
+                lastUserTopSpacingPx = 54,
+            ),
+        )
     }
 
     @Test

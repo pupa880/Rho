@@ -21,14 +21,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal val CHAT_MESSAGE_START_SPACING = 18.dp
 internal val CHAT_LIST_TOP_PADDING = 12.dp
 internal val CHAT_LIST_BOTTOM_EXTRA_PADDING = 16.dp
-private const val STREAMING_SPACER_FLOOR_HOLD_MS = 320L
 private const val IME_DISMISS_WAIT_TIMEOUT_MS = 400L
 
 internal enum class ChatScrollMode {
@@ -38,27 +36,66 @@ internal enum class ChatScrollMode {
 }
 
 /**
+ * Pure, testable calculation of the exact bottom spacer height required so the latest user turn
+ * can sit at the top of the viewport without ever creating scrollable blank space below it.
+ *
+ * - First turn (`lastUserItemIndex <= 0`) needs zero spacer because nothing precedes it.
+ * - Multi-turn conversations pad only the exact deficit `usableHeight - turnVisibleHeight`.
+ * - Once the turn meets or exceeds `usableHeight`, the spacer is `0.dp`.
+ */
+internal fun computeExactBottomSpacerPx(
+    usableHeightPx: Int,
+    lastUserItemIndex: Int,
+    lastTurnItemKeysEmpty: Boolean,
+    turnOuterHeightPx: Int,
+    lastUserTopSpacingPx: Int,
+): Int {
+    if (lastUserItemIndex <= 0 || lastTurnItemKeysEmpty || usableHeightPx <= 0) return 0
+    if (turnOuterHeightPx <= 0) return usableHeightPx
+    val turnVisibleHeightPx = (turnOuterHeightPx - lastUserTopSpacingPx).coerceAtLeast(0)
+    return (usableHeightPx - turnVisibleHeightPx).coerceAtLeast(0)
+}
+
+internal fun computeChatListUsableHeightPx(
+    viewportHeight: Dp,
+    bottomOverlayHeightDp: Dp,
+    density: Density,
+): Int = with(density) {
+    (viewportHeight - CHAT_LIST_TOP_PADDING - bottomOverlayHeightDp - CHAT_LIST_BOTTOM_EXTRA_PADDING)
+        .coerceAtLeast(0.dp)
+        .roundToPx()
+}
+
+private data class PinGuardState(
+    val firstIndex: Int,
+    val firstOffset: Int,
+    val isScrolling: Boolean,
+    val turnOuterHeightPx: Int,
+    val bottomOverlayHeightPx: Int,
+)
+
+/**
  * Single source of truth for chat timeline scroll coordination:
  * - Cold/switch initial positioning (jump to latest user turn vs. restored scroll offset)
  * - Explicit mode transitions (user drag immediately releases pinning into [ChatScrollMode.FREE_BROWSING])
  * - Animated jump to newly sent user messages (including IME dismiss recalibration)
- * - Dynamic bottom spacer computation and anti-contraction pin guard
+ * - Exact bottom spacer computation and layout-contraction pin recovery
  */
 @Stable
 internal class ChatScrollController(
     val listState: LazyListState,
     initialMode: ChatScrollMode,
-    initialKeepStreamingSpacerFloor: Boolean,
 ) {
     var mode by mutableStateOf(initialMode)
         private set
 
-    var keepStreamingSpacerFloor by mutableStateOf(initialKeepStreamingSpacerFloor)
-        internal set
+    var userDragGeneration by mutableStateOf(0)
+        private set
 
     private val turnItemHeightsPx = mutableStateMapOf<String, Int>()
 
     fun onUserDragStarted() {
+        userDragGeneration++
         mode = ChatScrollMode.FREE_BROWSING
     }
 
@@ -82,25 +119,30 @@ internal class ChatScrollController(
         }
     }
 
+    fun measuredTurnOuterHeightPx(lastTurnItemKeys: Set<String>): Int =
+        lastTurnItemKeys.sumOf { turnItemHeightsPx[it] ?: 0 }
+
     fun computeBottomSpacerDp(
         viewportHeight: Dp,
         bottomOverlayHeightDp: Dp,
+        lastUserItemIndex: Int,
         lastTurnItemKeys: Set<String>,
         lastUserTopSpacingDp: Dp,
         density: Density,
     ): Dp {
-        if (lastTurnItemKeys.isEmpty()) return 0.dp
-        val usableHeightDp = (viewportHeight - CHAT_LIST_TOP_PADDING - bottomOverlayHeightDp - CHAT_LIST_BOTTOM_EXTRA_PADDING)
-            .coerceAtLeast(0.dp)
-        val turnOuterHeightPx = lastTurnItemKeys.sumOf { turnItemHeightsPx[it] ?: 0 }
-        if (turnOuterHeightPx == 0) return usableHeightDp
-        val turnVisibleHeightDp = (with(density) { turnOuterHeightPx.toDp() } - lastUserTopSpacingDp)
-            .coerceAtLeast(0.dp)
-        return if (keepStreamingSpacerFloor && turnVisibleHeightDp < usableHeightDp) {
-            usableHeightDp
-        } else {
-            (usableHeightDp - turnVisibleHeightDp).coerceAtLeast(0.dp)
-        }
+        val usableHeightPx = computeChatListUsableHeightPx(
+            viewportHeight = viewportHeight,
+            bottomOverlayHeightDp = bottomOverlayHeightDp,
+            density = density,
+        )
+        val spacerPx = computeExactBottomSpacerPx(
+            usableHeightPx = usableHeightPx,
+            lastUserItemIndex = lastUserItemIndex,
+            lastTurnItemKeysEmpty = lastTurnItemKeys.isEmpty(),
+            turnOuterHeightPx = measuredTurnOuterHeightPx(lastTurnItemKeys),
+            lastUserTopSpacingPx = with(density) { lastUserTopSpacingDp.roundToPx() },
+        )
+        return with(density) { spacerPx.toDp() }
     }
 }
 
@@ -110,9 +152,10 @@ internal fun rememberChatScrollController(
     waitingForChat: Boolean,
     chatItems: List<ChatListItem>,
     lastUserItemIndex: Int,
+    lastUserTopSpacingDp: Dp,
     lastTurnItemKeys: Set<String>,
+    bottomOverlayHeightPxProvider: () -> Int,
     hasMessages: Boolean,
-    isStreaming: Boolean,
     pendingJumpToLastUserTurn: Boolean,
     scrollToUserMessageId: String?,
     savedScrollPosition: Pair<Int, Int>?,
@@ -121,8 +164,7 @@ internal fun rememberChatScrollController(
     onAcknowledgeUserScroll: (String) -> Unit,
 ): ChatScrollController {
     val density = LocalDensity.current
-    val messageStartSpacingPx = with(density) { CHAT_MESSAGE_START_SPACING.roundToPx() }
-    val lastUserTopSpacingPx = if (lastUserItemIndex > 0) messageStartSpacingPx else 0
+    val lastUserTopSpacingPx = with(density) { lastUserTopSpacingDp.roundToPx() }
 
     val controller = remember(activeConvId, waitingForChat) {
         val initialIndex = when {
@@ -146,7 +188,6 @@ internal fun rememberChatScrollController(
                 firstVisibleItemScrollOffset = initialOffset,
             ),
             initialMode = initialMode,
-            initialKeepStreamingSpacerFloor = isStreaming,
         )
     }
 
@@ -154,6 +195,8 @@ internal fun rememberChatScrollController(
     val currentOnAckJump by rememberUpdatedState(onAcknowledgeJumpToLastUserTurn)
     val currentOnAckScroll by rememberUpdatedState(onAcknowledgeUserScroll)
     val currentChatItems by rememberUpdatedState(chatItems)
+    val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
+    val currentBottomOverlayHeightPx by rememberUpdatedState(bottomOverlayHeightPxProvider)
     val currentPendingScroll by rememberUpdatedState(scrollToUserMessageId != null || pendingJumpToLastUserTurn)
 
     DisposableEffect(activeConvId, controller.listState) {
@@ -181,27 +224,15 @@ internal fun rememberChatScrollController(
         }
     }
 
-    // Hold full bottom spacer while streaming (and briefly after while collapse animations finish)
-    // so shrinking activity previews never reduce LazyColumn scroll range and clamp the user turn downward.
-    LaunchedEffect(isStreaming, activeConvId, controller) {
-        if (isStreaming) {
-            controller.keepStreamingSpacerFloor = true
-        } else if (controller.keepStreamingSpacerFloor) {
-            delay(STREAMING_SPACER_FLOOR_HOLD_MS)
-            controller.keepStreamingSpacerFloor = false
-        }
-    }
-
     // Handle jump to latest user turn when opening a conversation from cold start / drawer.
-    LaunchedEffect(activeConvId, pendingJumpToLastUserTurn, chatItems.size, controller) {
+    LaunchedEffect(activeConvId, pendingJumpToLastUserTurn, chatItems.size, lastUserTopSpacingPx, controller) {
         if (!pendingJumpToLastUserTurn) return@LaunchedEffect
         if (lastUserItemIndex >= 0) {
-            val targetOffset = if (lastUserItemIndex > 0) messageStartSpacingPx else 0
             if (controller.listState.firstVisibleItemIndex != lastUserItemIndex ||
-                controller.listState.firstVisibleItemScrollOffset != targetOffset
+                controller.listState.firstVisibleItemScrollOffset != lastUserTopSpacingPx
             ) {
                 withFrameNanos { }
-                controller.listState.scrollToItem(index = lastUserItemIndex, scrollOffset = targetOffset)
+                controller.listState.scrollToItem(index = lastUserItemIndex, scrollOffset = lastUserTopSpacingPx)
             }
             controller.pinToLastUserTurn()
             currentOnAckJump()
@@ -219,32 +250,42 @@ internal fun rememberChatScrollController(
     LaunchedEffect(scrollToUserMessageId, controller.listState, waitingForChat) {
         if (waitingForChat) return@LaunchedEffect
         val targetId = scrollToUserMessageId ?: return@LaunchedEffect
+        val dragGenAtStart = controller.userDragGeneration
         try {
             val idx = snapshotFlow {
                 currentChatItems.indexOfFirst { it is ChatListItem.UserMessage && it.messageId == targetId }
             }.first { it >= 0 }
-            val targetOffset = if (idx > 0) messageStartSpacingPx else 0
+            val targetOffset = with(density) {
+                computeChatItemTopSpacing(
+                    prev = currentChatItems.getOrNull(idx - 1),
+                    current = currentChatItems[idx],
+                ).roundToPx()
+            }
             withFrameNanos { }
             controller.listState.animateScrollToItem(index = idx, scrollOffset = targetOffset)
-            if (!controller.listState.isScrollInProgress &&
+            if (controller.userDragGeneration == dragGenAtStart &&
+                !controller.listState.isScrollInProgress &&
                 (controller.listState.firstVisibleItemIndex != idx ||
                     controller.listState.firstVisibleItemScrollOffset != targetOffset)
             ) {
                 controller.listState.scrollToItem(index = idx, scrollOffset = targetOffset)
             }
-            if (isImeVisible) {
+            if (controller.userDragGeneration == dragGenAtStart && isImeVisible) {
                 withTimeoutOrNull(IME_DISMISS_WAIT_TIMEOUT_MS) {
                     snapshotFlow { isImeVisible }.first { !it }
                 }
                 withFrameNanos { }
-                if (!controller.listState.isScrollInProgress &&
+                if (controller.userDragGeneration == dragGenAtStart &&
+                    !controller.listState.isScrollInProgress &&
                     (controller.listState.firstVisibleItemIndex != idx ||
                         controller.listState.firstVisibleItemScrollOffset != targetOffset)
                 ) {
                     controller.listState.scrollToItem(index = idx, scrollOffset = targetOffset)
                 }
             }
-            if (idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }) {
+            if (controller.userDragGeneration == dragGenAtStart &&
+                idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }
+            ) {
                 controller.pinToLastUserTurn()
             }
         } finally {
@@ -252,40 +293,44 @@ internal fun rememberChatScrollController(
         }
     }
 
-    // Guard against non-streaming height contractions (e.g. collapsing activity timeline,
-    // switching preview/source, or image/LaTeX layout settling) clamping the list above the
-    // pinned latest user turn before __bottom_spacer__ recomposes on the next frame.
+    // Guard against layout contractions (collapsing activity timeline, switching preview/source,
+    // image/LaTeX settling, or IME/banner height transitions) clamping the list above the pinned
+    // latest user turn. Watching measured turn height and overlay height ensures recovery the
+    // moment the updated exact spacer becomes available on the next frame.
     val isPinned = controller.mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN
-    LaunchedEffect(controller.listState, activeConvId, lastUserItemIndex, waitingForChat, isPinned) {
+    LaunchedEffect(controller.listState, activeConvId, lastUserItemIndex, lastUserTopSpacingPx, waitingForChat, isPinned) {
         if (!isPinned || waitingForChat || lastUserItemIndex <= 0) return@LaunchedEffect
-        val targetOffset = messageStartSpacingPx
-        var lastAttemptedPos: Pair<Int, Int>? = null
+        var lastAttemptedState: PinGuardState? = null
         snapshotFlow {
-            Triple(
-                controller.listState.firstVisibleItemIndex,
-                controller.listState.firstVisibleItemScrollOffset,
-                controller.listState.isScrollInProgress,
+            PinGuardState(
+                firstIndex = controller.listState.firstVisibleItemIndex,
+                firstOffset = controller.listState.firstVisibleItemScrollOffset,
+                isScrolling = controller.listState.isScrollInProgress,
+                turnOuterHeightPx = controller.measuredTurnOuterHeightPx(currentLastTurnItemKeys),
+                bottomOverlayHeightPx = currentBottomOverlayHeightPx(),
             )
-        }.collect { (firstIdx, firstOffset, scrolling) ->
-            if (scrolling || currentPendingScroll) {
-                lastAttemptedPos = null
+        }.collect { snap ->
+            if (snap.isScrolling || currentPendingScroll) {
+                lastAttemptedState = null
                 return@collect
             }
-            val clampedAboveUser = firstIdx < lastUserItemIndex ||
-                (firstIdx == lastUserItemIndex && firstOffset < targetOffset)
+            val clampedAboveUser = snap.firstIndex < lastUserItemIndex ||
+                (snap.firstIndex == lastUserItemIndex && snap.firstOffset < lastUserTopSpacingPx)
             if (clampedAboveUser) {
-                val pos = firstIdx to firstOffset
-                if (pos != lastAttemptedPos) {
-                    lastAttemptedPos = pos
+                if (snap != lastAttemptedState) {
+                    lastAttemptedState = snap
                     withFrameNanos { }
                     if (controller.mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN &&
                         !controller.listState.isScrollInProgress
                     ) {
-                        controller.listState.scrollToItem(index = lastUserItemIndex, scrollOffset = targetOffset)
+                        controller.listState.scrollToItem(
+                            index = lastUserItemIndex,
+                            scrollOffset = lastUserTopSpacingPx,
+                        )
                     }
                 }
             } else {
-                lastAttemptedPos = null
+                lastAttemptedState = null
             }
         }
     }

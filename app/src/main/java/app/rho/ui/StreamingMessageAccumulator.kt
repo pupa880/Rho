@@ -14,7 +14,7 @@ import app.rho.core.model.ToolImageRef
 internal class StreamingMessageAccumulator(
     initialBlocks: List<ContentBlock> = emptyList(),
     initialGroupDurations: Map<String, Long> = emptyMap(),
-    initialPrimaryGroupId: String? = null,
+    initialActiveGroupId: String? = null,
     initialTrailingActive: Boolean = false,
     startMs: Long = System.currentTimeMillis(),
 ) {
@@ -87,9 +87,9 @@ internal class StreamingMessageAccumulator(
     private val entries = mutableListOf<Entry>()
     private val toolEntriesById = HashMap<String, Entry.ToolCall>()
     private val groupDurations = LinkedHashMap(initialGroupDurations)
-    private var primaryGroupId: String? = initialPrimaryGroupId
-    private var activeGroupBaseMs: Long = primaryGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
-    private var activeGroupStartMs: Long? = if (initialTrailingActive && primaryGroupId != null) startMs else null
+    private var activeGroupId: String? = if (initialTrailingActive) initialActiveGroupId else null
+    private var activeGroupBaseMs: Long = activeGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
+    private var activeGroupStartMs: Long? = if (initialTrailingActive && activeGroupId != null) startMs else null
 
     init {
         for (block in initialBlocks) {
@@ -127,7 +127,10 @@ internal class StreamingMessageAccumulator(
     }
 
     private fun ensureActiveGroupLocked(blockId: String, now: Long) {
-        val id = primaryGroupId ?: blockId.also { primaryGroupId = it }
+        val id = activeGroupId ?: blockId.also {
+            activeGroupId = it
+            activeGroupBaseMs = groupDurations[it] ?: 0L
+        }
         if (activeGroupStartMs == null) {
             activeGroupBaseMs = groupDurations[id] ?: 0L
             activeGroupStartMs = now
@@ -135,15 +138,19 @@ internal class StreamingMessageAccumulator(
     }
 
     private fun updateActiveGroupDurationLocked(now: Long) {
-        val id = primaryGroupId ?: return
+        val id = activeGroupId ?: return
         val started = activeGroupStartMs ?: return
         groupDurations[id] = activeGroupBaseMs + (now - started).coerceAtLeast(0L)
     }
 
-    private fun pauseActiveGroupLocked(now: Long) {
+    private fun pauseActiveGroupLocked(now: Long, closeGroup: Boolean = false) {
         updateActiveGroupDurationLocked(now)
-        activeGroupBaseMs = primaryGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
+        activeGroupBaseMs = activeGroupId?.let { groupDurations[it] ?: 0L } ?: 0L
         activeGroupStartMs = null
+        if (closeGroup) {
+            activeGroupId = null
+            activeGroupBaseMs = 0L
+        }
     }
 
     private fun closeTrailingThinkingLocked(now: Long) {
@@ -226,8 +233,13 @@ internal class StreamingMessageAccumulator(
         val tail = entries.lastOrNull()
         if (tail is Entry.Text) {
             tail.text.append(delta)
+            if (activeGroupId != null && tail.text.any { !it.isWhitespace() }) {
+                pauseActiveGroupLocked(now, closeGroup = true)
+            }
         } else {
-            pauseActiveGroupLocked(now)
+            if (delta.any { !it.isWhitespace() }) {
+                pauseActiveGroupLocked(now, closeGroup = true)
+            }
             entries.add(Entry.Text(id = java.util.UUID.randomUUID().toString(), text = StringBuilder(delta)))
         }
     }

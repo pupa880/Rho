@@ -126,16 +126,24 @@ internal fun ChatTimelinePane(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val listTopPaddingPx = with(density) { CHAT_LIST_TOP_PADDING.toPx() }
-    val lastUserTopSpacingDp = if (lastUserItemIndex > 0) CHAT_MESSAGE_START_SPACING else 0.dp
+    val lastUserTopSpacingDp = if (lastUserItemIndex > 0) {
+        computeChatItemTopSpacing(
+            prev = chatItems.getOrNull(lastUserItemIndex - 1),
+            current = chatItems[lastUserItemIndex],
+        )
+    } else {
+        0.dp
+    }
 
     val scrollController = rememberChatScrollController(
         activeConvId = activeConvId,
         waitingForChat = waitingForChat,
         chatItems = chatItems,
         lastUserItemIndex = lastUserItemIndex,
+        lastUserTopSpacingDp = lastUserTopSpacingDp,
         lastTurnItemKeys = lastTurnItemKeys,
+        bottomOverlayHeightPxProvider = { bottomOverlayMetrics.heightPx },
         hasMessages = hasMessages,
-        isStreaming = isStreaming,
         pendingJumpToLastUserTurn = state.pendingJumpToLastUserTurn,
         scrollToUserMessageId = state.scrollToUserMessageId,
         savedScrollPosition = state.savedScrollPosition,
@@ -387,6 +395,7 @@ internal fun ChatTimelinePane(
                                 val spacerDp = scrollController.computeBottomSpacerDp(
                                     viewportHeight = viewportHeight,
                                     bottomOverlayHeightDp = bottomOverlayHeightDp,
+                                    lastUserItemIndex = lastUserItemIndex,
                                     lastTurnItemKeys = lastTurnItemKeys,
                                     lastUserTopSpacingDp = lastUserTopSpacingDp,
                                     density = density,

@@ -195,8 +195,8 @@ private fun ChatUxHarnessScreen() {
         }
         val th1Done = ContentBlock.ThinkingBlock(id = "th1", text = think1, durationMs = 1_800L, isStreaming = false)
 
-        // Stage 2: Intermediate commentary 1 streaming (temporarily visible)
-        simStageLabel = "阶段2：临时展示旁白1"
+        // Stage 2: Intermediate text 1 streaming -> previous thinking collapses above it
+        simStageLabel = "阶段2：正文1（上方思考已折叠）"
         val note1 = "先确认命令能力和字幕能不能拿到，再把老视频全量拉出来。"
         for (len in 4..note1.length step 4) {
             simBlocks = listOf(th1Done, ContentBlock.TextBlock(id = "tx1", text = note1.take(len)))
@@ -205,8 +205,8 @@ private fun ChatUxHarnessScreen() {
         val tx1Done = ContentBlock.TextBlock(id = "tx1", text = note1)
         delay(900L)
 
-        // Stage 3: Tool call starts -> commentary 1 absorbed into ActivityGroup & shown above running tools
-        simStageLabel = "阶段3：调工具（旁白1已吸进过程条）"
+        // Stage 3: Tool call starts below text 1 as a new independent ActivityGroup
+        simStageLabel = "阶段3：正文1下方继续调工具"
         val tc1Run = ContentBlock.ToolCallBlock(
             id = "tc1",
             name = "run_command",
@@ -239,8 +239,8 @@ private fun ChatUxHarnessScreen() {
         simDurationMs = 5_400L
         delay(500L)
 
-        // Stage 4: Intermediate commentary 2 streaming (temporarily visible)
-        simStageLabel = "阶段4：临时展示旁白2"
+        // Stage 4: Progress text 2 arrives -> th1 + tx1 + tc1/tc2 collapse into one summary bar above text 2
+        simStageLabel = "阶段4：正文2（前序全部上收为1条）"
         val note2 = "字幕其实能拿到。之前我按 content 字段解析，老视频返回的是 text 字段，现在直接批量拉全量。"
         for (len in 6..note2.length step 6) {
             simBlocks = listOf(th1Done, tx1Done, tc1Err, tc2Done, ContentBlock.TextBlock(id = "tx2", text = note2.take(len)))
@@ -249,8 +249,8 @@ private fun ChatUxHarnessScreen() {
         val tx2Done = ContentBlock.TextBlock(id = "tx2", text = note2)
         delay(900L)
 
-        // Stage 5: Second tool round -> commentary 2 absorbed & replaces commentary 1 in preview
-        simStageLabel = "阶段5：再调工具（旁白2已吸进过程条）"
+        // Stage 5: Second tool round below text 2 while top summary bar stays visible above text 2
+        simStageLabel = "阶段5：正文2下方再调工具（上方总条保留）"
         val tc3Run = ContentBlock.ToolCallBlock(
             id = "tc3",
             name = "run_command",
@@ -280,14 +280,19 @@ private fun ChatUxHarnessScreen() {
         }
         simBlocks = listOf(th1Done, tx1Done, tc1Err, tc2Done, tx2Done, tc3Done, ContentBlock.TextBlock(id = "tx_final", text = finalReply))
         simStreaming = false
-        simStageLabel = "流式完成（仅剩1行总摘要+最终正文）"
+        simStageLabel = "流式完成（顶部1行总过程条 + 最终正文）"
     }
 
     val segments = remember(simBlocks, simStreaming, simDurationMs) {
         groupContentBlocks(
             blocks = simBlocks,
             isMessageStreaming = simStreaming,
-            groupDurations = mapOf("th1" to simDurationMs),
+            groupDurations = mapOf(
+                "th1" to 1_800L,
+                "tc1" to 3_600L,
+                "tc3" to 2_800L,
+                "tc4" to 79_200L,
+            ),
         )
     }
     val demoPair = remember {

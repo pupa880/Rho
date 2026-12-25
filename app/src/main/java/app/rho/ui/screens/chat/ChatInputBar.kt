@@ -206,12 +206,12 @@ internal fun ChatInputOverlay(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .onSizeChanged { actions.onOverlayHeightChanged(it.height) }
             .background(Color.Transparent)
             // A widget can open its own IME. Keep the composer behind that keyboard, while
             // staying attached during our own keyboard dismiss animation so it never snaps down early.
             .then(if (capabilities.applyImePadding && (inputFocused || keepImePaddingUntilClosed)) Modifier.imePadding() else Modifier)
-            .navigationBarsPadding()
-            .onSizeChanged { actions.onOverlayHeightChanged(it.height) },
+            .navigationBarsPadding(),
     ) {
         AnimatedVisibility(
             visible = queuedMessages.isNotEmpty(),

@@ -170,6 +170,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         scope = viewModelScope,
         encodeAttachmentToDataUrl = attachmentHelper::encodeImageToDataUrl,
         resolveAttachmentText = attachmentHelper::resolveTextContent,
+        hasQueuedMessages = { convId -> !_queuedMessagesByConv.value[convId].isNullOrEmpty() },
         onStatusBanner = { _statusBanner.value = it },
         onActiveStreamCountChanged = { count ->
             RhoStreamService.syncActiveStreams(appContext, count)
