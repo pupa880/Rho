@@ -40,6 +40,7 @@ internal object BiliCliFormatters {
         appendLine("标题：${info.title}")
         appendLine("标识：${info.bvid} (av${info.aid})")
         appendLine("UP主：${info.ownerName} (mid:${info.ownerMid})")
+        if (info.isUpowerExclusive) appendLine("Type: charging-exclusive (充电专属)")
         if (info.tname.isNotBlank()) appendLine("分区：${info.tname}")
         appendLine("发布：${info.pubdate.ifBlank { "未知时间" }} | 时长：${formatDurationSec(info.durationSec)}")
         if (info.cover.isNotBlank()) {

@@ -322,6 +322,7 @@ class QuickJsRunnerTest {
         )
         val desc = toolsWithBiliAndSearch.description
         assertTrue(desc.contains("Bridged APIs"))
+        assertTrue(desc.contains("Promise.all"))
         assertFalse(desc.contains("See system prompt"))
         assertTrue(desc.contains("await cli(command)"))
         assertFalse(desc.contains("await cliJson(command)"))

@@ -465,7 +465,7 @@ object BuiltInToolDefinitions {
             append("Run ES2020+ JS in QuickJS sandbox (top-level await). Output via console.log() or return.")
             if (hasBridgedApis) {
                 appendLine()
-                appendLine("Bridged APIs (errors -> `{ok:false,...}`):")
+                appendLine("Bridged APIs (concurrent via Promise.all; errors -> `{ok:false,...}`):")
                 bridgedApiLines.forEach { appendLine(it) }
             } else {
                 append(' ')

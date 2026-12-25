@@ -602,7 +602,68 @@ class VirtualCliAndBiliTest {
         assertFalse(videoInfoRes.output, videoInfoRes.isError)
         assertTrue(videoInfoRes.output.contains("\"cover\":\"https://i2.hdslb.com/bfs/archive/abc.jpg\""))
         assertTrue(videoInfoRes.output.contains("\"desc\":\"\""))
+        assertTrue(videoInfoRes.output.contains("\"isUpowerExclusive\":false"))
         assertTrue(Regex("\"pubdate\":\"\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\"").containsMatchIn(videoInfoRes.output))
         assertFalse(videoInfoRes.output.contains("\n"))
+
+        val videoInfoText = mockConnector.execute(listOf("video", "info", "BV1xx411c7mD"), fullCtx)
+        assertFalse(videoInfoText.output, videoInfoText.isError)
+        assertFalse(videoInfoText.output.contains("充电专属"))
+    }
+
+    @Test
+    fun biliChargingExclusiveVideoInfoAndSubtitleErrorsWork() = runTest {
+        val mockClient = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = when (req.url.encodedPath) {
+                "/x/web-interface/view" -> """{"code":0,"data":{"bvid":"BV1up411c7mD","aid":170002,"title":"充电视频","pic":"http://i2.hdslb.com/bfs/archive/up.jpg","pubdate":1735000000,"duration":300,"desc":"intro","is_upower_exclusive":true,"owner":{"name":"UP主","mid":1001},"stat":{"view":10,"like":1,"coin":0,"favorite":0,"danmaku":0,"reply":0,"share":0},"pages":[{"page":1,"cid":777,"part":"P1","duration":300}]}}"""
+                "/x/web-interface/nav" -> """{"code":0,"data":{"isLogin":true,"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                "/x/player/wbi/v2", "/x/player/v2" -> """{"code":0,"data":{"subtitle":{"subtitles":[]}}}"""
+                else -> """{"code":-404,"message":"not found"}"""
+            }
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val connector = BiliConnector(BiliApiClient(mockClient))
+        val signedInCtx = ConnectorExecutionContext(
+            isLoggedIn = true,
+            grantedPermissions = setOf(BiliConnector.PERM_VIDEO_INFO, BiliConnector.PERM_VIDEO_SUBTITLE),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { "SESSDATA=ok" },
+        )
+        val signedOutCtx = ConnectorExecutionContext(
+            isLoggedIn = false,
+            grantedPermissions = setOf(BiliConnector.PERM_VIDEO_INFO, BiliConnector.PERM_VIDEO_SUBTITLE),
+            defaultUserAgent = "TestUA/1.0",
+            cookieProvider = { null },
+        )
+
+        val infoJson = connector.execute(listOf("video", "info", "BV1up411c7mD", "--json"), signedInCtx)
+        assertFalse(infoJson.output, infoJson.isError)
+        assertTrue(infoJson.output.contains("\"isUpowerExclusive\":true"))
+
+        val infoText = connector.execute(listOf("video", "info", "BV1up411c7mD"), signedInCtx)
+        assertFalse(infoText.output, infoText.isError)
+        assertTrue(infoText.output.contains("Type: charging-exclusive (充电专属)"))
+
+        val subHelp = connector.execute(listOf("video", "info", "-h"), signedInCtx)
+        assertTrue(subHelp.output.contains("isUpowerExclusive"))
+
+        val subSignedIn = connector.execute(listOf("video", "subtitle", "BV1up411c7mD"), signedInCtx)
+        assertTrue(subSignedIn.isError)
+        assertEquals(CliErrorCode.UPSTREAM_ERROR, subSignedIn.errorCode)
+        assertTrue(subSignedIn.output, subSignedIn.output.contains("charging-exclusive (充电专属)"))
+        assertTrue(subSignedIn.output, subSignedIn.output.contains("P1"))
+
+        val subSignedOut = connector.execute(listOf("video", "subtitle", "BV1up411c7mD"), signedOutCtx)
+        assertTrue(subSignedOut.isError)
+        assertEquals(CliErrorCode.AUTH_REQUIRED, subSignedOut.errorCode)
+        assertTrue(subSignedOut.output, subSignedOut.output.contains("charging-exclusive (充电专属)"))
+        assertTrue(subSignedOut.output, subSignedOut.output.contains("sign in"))
     }
 }

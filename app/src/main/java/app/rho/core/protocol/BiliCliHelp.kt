@@ -53,7 +53,7 @@ $NO_CACHE_LINE"""
     const val HELP_VIDEO_INFO = """Usage: $USAGE_VIDEO_INFO
 Accepts BV ID, av ID, bilibili.com/video/... URLs, and b23.tv short URLs.
 Flags:
-  --json        Return {bvid, aid, title, ownerName, ownerMid, tname, pubdate, durationSec, cover, desc, view, like, coin, favorite, danmaku, reply, share, pages: [{page, cid, partTitle, durationSec}]}
+  --json        Return {bvid, aid, title, ownerName, ownerMid, tname, pubdate, durationSec, cover, desc, view, like, coin, favorite, danmaku, reply, share, isUpowerExclusive, pages: [{page, cid, partTitle, durationSec}]}
 $NO_CACHE_LINE"""
 
     const val HELP_VIDEO_RELATED = """Usage: $USAGE_VIDEO_RELATED

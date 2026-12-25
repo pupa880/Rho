@@ -155,6 +155,8 @@ data class BiliVideoInfo(
     val danmaku: Long = 0L,
     val reply: Long = 0L,
     val share: Long = 0L,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val isUpowerExclusive: Boolean = false,
     val pages: List<BiliVideoPage> = emptyList(),
 )
 

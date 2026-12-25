@@ -345,6 +345,7 @@ class BiliApiClient(
                 danmaku = stat?.long("danmaku") ?: 0L,
                 reply = stat?.long("reply") ?: 0L,
                 share = stat?.long("share") ?: 0L,
+                isUpowerExclusive = d.bool("is_upower_exclusive") == true,
                 pages = pages,
             )
         }
@@ -376,6 +377,19 @@ class BiliApiClient(
                 .filter { !it.str("subtitle_url").isNullOrBlank() }
 
             if (tracks.isEmpty()) {
+                if (info.isUpowerExclusive) {
+                    if (cookie.isNullOrBlank()) {
+                        throw BiliApiException(
+                            apiCode = null,
+                            requiresLoginHint = true,
+                            message = "No subtitles returned. This video is charging-exclusive (充电专属), which requires signing in and an active charging membership (or the video has no subtitles). Ask the user to sign in under Settings -> Tools -> Connectors -> Bilibili.",
+                        )
+                    }
+                    throw BiliApiException(
+                        apiCode = null,
+                        message = "No subtitle tracks available for P${selectedPage.page}. This video is charging-exclusive (充电专属); subtitles may be unavailable without an active charging membership, or the video has no subtitles.",
+                    )
+                }
                 if (cookie.isNullOrBlank()) {
                     throw BiliApiException(
                         apiCode = null,
