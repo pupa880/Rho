@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -352,6 +353,31 @@ fun ChatScreen(
         turnItemHeightsPx.keys.retainAll(lastTurnItemKeys)
     }
 
+    // Track whether the viewport is currently pinned at the top of the latest user turn.
+    // Any user drag immediately releases pinning so we never fight manual scrolling.
+    var pinnedToLastUserTurn by remember(activeConvId) { mutableStateOf(state.pendingJumpToLastUserTurn) }
+    LaunchedEffect(listState, activeConvId) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                pinnedToLastUserTurn = false
+            }
+        }
+    }
+
+    val selectedPair = state.selectedPair
+    val isStreaming = state.streamingMessageId != null
+    // Hold full bottom spacer while streaming (and briefly after while collapse animations finish)
+    // so shrinking activity previews never reduce LazyColumn scroll range and clamp the user turn downward.
+    var keepStreamingSpacerFloor by remember(activeConvId) { mutableStateOf(isStreaming) }
+    LaunchedEffect(isStreaming, activeConvId) {
+        if (isStreaming) {
+            keepStreamingSpacerFloor = true
+        } else if (keepStreamingSpacerFloor) {
+            delay(320L)
+            keepStreamingSpacerFloor = false
+        }
+    }
+
     LaunchedEffect(activeConvId, state.pendingJumpToLastUserTurn, chatItems.size) {
         if (!state.pendingJumpToLastUserTurn) return@LaunchedEffect
         if (lastUserItemIndex >= 0) {
@@ -360,6 +386,7 @@ fun ChatScreen(
                 withFrameNanos { }
                 listState.scrollToItem(index = lastUserItemIndex, scrollOffset = targetOffset)
             }
+            pinnedToLastUserTurn = true
             actions.onAcknowledgeJumpToLastUserTurn()
         } else if (hasMessages) {
             actions.onAcknowledgeJumpToLastUserTurn()
@@ -395,8 +422,47 @@ fun ChatScreen(
                     listState.scrollToItem(index = idx, scrollOffset = targetOffset)
                 }
             }
+            if (idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }) {
+                pinnedToLastUserTurn = true
+            }
         } finally {
             actions.onAcknowledgeUserScroll(targetId)
+        }
+    }
+
+    // Guard against non-streaming height contractions (e.g. collapsing activity timeline,
+    // switching preview/source, or image/LaTeX layout settling) clamping the list above the
+    // pinned latest user turn before __bottom_spacer__ recomposes on the next frame.
+    val currentPendingScroll by rememberUpdatedState(state.scrollToUserMessageId != null || state.pendingJumpToLastUserTurn)
+    LaunchedEffect(listState, activeConvId, lastUserItemIndex, waitingForChat, pinnedToLastUserTurn) {
+        if (!pinnedToLastUserTurn || waitingForChat || lastUserItemIndex <= 0) return@LaunchedEffect
+        val targetOffset = messageStartSpacingPx
+        var lastAttemptedPos: Pair<Int, Int>? = null
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress,
+            )
+        }.collect { (firstIdx, firstOffset, scrolling) ->
+            if (scrolling || currentPendingScroll) {
+                lastAttemptedPos = null
+                return@collect
+            }
+            val clampedAboveUser = firstIdx < lastUserItemIndex ||
+                (firstIdx == lastUserItemIndex && firstOffset < targetOffset)
+            if (clampedAboveUser) {
+                val pos = firstIdx to firstOffset
+                if (pos != lastAttemptedPos) {
+                    lastAttemptedPos = pos
+                    withFrameNanos { }
+                    if (pinnedToLastUserTurn && !listState.isScrollInProgress) {
+                        listState.scrollToItem(index = lastUserItemIndex, scrollOffset = targetOffset)
+                    }
+                }
+            } else {
+                lastAttemptedPos = null
+            }
         }
     }
 
@@ -443,8 +509,6 @@ fun ChatScreen(
         onDispose { quoteToolbar.hide() }
     }
 
-    val selectedPair = state.selectedPair
-    val isStreaming = state.streamingMessageId != null
     val currentEnabledTools = activeConversation?.enabledTools ?: state.draftEnabledTools
     val currentEnabledConnectors = activeConversation?.enabledConnectors ?: state.draftEnabledConnectors
     val configuredWebProviders = remember(state.webProviders) { state.webProviders.filter { it.isConfigured } }
@@ -657,6 +721,7 @@ fun ChatScreen(
                                     contentType = { _, item -> item.contentType },
                                 ) { index, item ->
                                     val isInLastTurn = lastUserItemIndex >= 0 && index >= lastUserItemIndex
+                                    val animateLastTurnItem = isInLastTurn && item !is ChatListItem.UserMessage
                                     val topSpacing = when {
                                         index == 0 -> 0.dp
                                         item.isMessageStart -> 18.dp
@@ -668,10 +733,16 @@ fun ChatScreen(
                                             .then(
                                                 if (isInLastTurn) {
                                                     Modifier
-                                                        .animateItem(
-                                                            fadeInSpec = null,
-                                                            placementSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                                            fadeOutSpec = tween(durationMillis = 150),
+                                                        .then(
+                                                            if (animateLastTurnItem) {
+                                                                Modifier.animateItem(
+                                                                    fadeInSpec = null,
+                                                                    placementSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                                                    fadeOutSpec = tween(durationMillis = 150),
+                                                                )
+                                                            } else {
+                                                                Modifier
+                                                            }
                                                         )
                                                         .onSizeChanged { size ->
                                                             if (turnItemHeightsPx[item.key] != size.height) {
@@ -696,6 +767,7 @@ fun ChatScreen(
                                     val spacerDp = when {
                                         lastTurnItemKeys.isEmpty() -> 0.dp
                                         turnOuterHeightPx == 0 -> usableHeightDp
+                                        keepStreamingSpacerFloor && turnVisibleHeightDp < usableHeightDp -> usableHeightDp
                                         else -> (usableHeightDp - turnVisibleHeightDp).coerceAtLeast(0.dp)
                                     }
                                     Spacer(modifier = Modifier.height(spacerDp))
