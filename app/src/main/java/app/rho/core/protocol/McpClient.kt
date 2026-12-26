@@ -235,7 +235,7 @@ class McpClient(
                     "clientInfo",
                     buildJsonObject {
                         put("name", "Rho")
-                        put("version", "0.1.0")
+                        put("version", "0.2.0")
                     }
                 )
             }
@@ -358,7 +358,7 @@ class McpClient(
                     "clientInfo",
                     buildJsonObject {
                         put("name", "Rho")
-                        put("version", "0.1.0")
+                        put("version", "0.2.0")
                     }
                 )
             }

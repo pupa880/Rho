@@ -270,7 +270,7 @@ fun SettingsScreen(
             ) { Text("数据备份与恢复") }
             HorizontalDivider()
             ListItem(
-                supportingContent = { Text("Rho v0.1.0") },
+                supportingContent = { Text("Rho v0.2.0") },
                 leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenAbout),
@@ -584,7 +584,7 @@ fun AboutScreen(
             RhoMark(size = 64.dp)
             Text("Rho", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "版本 0.1.0",
+                "版本 0.2.0",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
