@@ -329,17 +329,20 @@ class VirtualCliRouter(
         enabledConnectors: Set<ConnectorId>,
         contextFor: (ConnectorId) -> ConnectorExecutionContext,
     ): CliResult {
-        val trimmed = rawCommand.trim()
-        if (trimmed.isEmpty()) {
-            return CliResult.error(
-                CliErrorCode.INVALID_ARGS,
-                "Command cannot be empty.\n${formatGlobalHelp(enabledConnectors, contextFor)}",
-            )
-        }
+        val executor = VirtualShellExecutor(
+            connectorInvoker = { tokens ->
+                executeSingleConnectorCommand(tokens, enabledConnectors, contextFor)
+            },
+            globalHelpProvider = { formatGlobalHelp(enabledConnectors, contextFor) },
+        )
+        return executor.execute(rawCommand)
+    }
 
-        val tokens = CliArgvTokenizer.tokenize(trimmed).getOrElse { err ->
-            return CliResult.error(CliErrorCode.INVALID_ARGS, err.message ?: "Invalid command syntax")
-        }
+    private suspend fun executeSingleConnectorCommand(
+        tokens: List<String>,
+        enabledConnectors: Set<ConnectorId>,
+        contextFor: (ConnectorId) -> ConnectorExecutionContext,
+    ): CliResult {
         if (tokens.isEmpty()) {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "Command cannot be empty.")
         }
@@ -439,7 +442,7 @@ class VirtualCliRouter(
         if (active.isEmpty()) return ""
         return buildString {
             appendLine("## Connectors (`run_command`)")
-            appendLine("Virtual CLI for the enabled platforms below (external reference data). Run `<cmd> -h` for commands, flags, and permissions.")
+            appendLine("Virtual CLI for the enabled platforms below (external reference data). Supports basic shell syntax (`;`, `&&`, `||`, `|`, variables, `$(...)`) and filters (`grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `sed`, `jq`). Run `<cmd> -h` for commands, flags, and permissions.")
             if (commandCache != null && cacheEnabledProvider()) {
                 appendLine("Supports `--no-cache` to bypass cache.")
             }
