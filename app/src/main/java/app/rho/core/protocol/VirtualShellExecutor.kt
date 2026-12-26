@@ -66,6 +66,17 @@ internal class VirtualShellExecutor(
             val res = executeScript(script, state, substitutionDepth = 0)
             val truncatedOutput = truncateIfNeeded(res.stdout)
             if (res.exitCode != 0) {
+                if (res.errorCode == null && res.exitCode == 1) {
+                    val output = truncatedOutput.ifBlank { "(no output; exit status 1)" }
+                    return CliResult(
+                        output = output,
+                        isError = false,
+                        errorCode = null,
+                        displaySummary = res.displaySummary,
+                        fromCache = res.fromCache,
+                        cachedAtMs = res.cachedAtMs,
+                    )
+                }
                 val errCode = res.errorCode ?: CliErrorCode.INVALID_ARGS
                 val msg = truncatedOutput.ifBlank {
                     "ERR [${errCode.code}]: Command exited with status ${res.exitCode}."

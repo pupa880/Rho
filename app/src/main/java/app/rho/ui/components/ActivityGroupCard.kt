@@ -91,6 +91,8 @@ data class StickyThinkingHeader(
     val isThinking: Boolean,
     val onCollapse: () -> Unit,
     val liveSpec: LiveSummarySpec? = null,
+    val hasThinking: Boolean = true,
+    val hasError: Boolean = false,
 )
 
 @Composable
@@ -142,7 +144,14 @@ fun StickyThinkingHeaderBar(
                     .clickable(onClick = state.onCollapse)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                if (state.isThinking) {
+                if (state.hasError) {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = "存在工具调用失败",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                } else if (state.isThinking) {
                     Box(
                         modifier = Modifier.size(18.dp),
                         contentAlignment = Alignment.Center,
@@ -155,7 +164,7 @@ fun StickyThinkingHeaderBar(
                     }
                 } else {
                     Icon(
-                        imageVector = Icons.Outlined.Psychology,
+                        imageVector = if (state.hasThinking) Icons.Outlined.Psychology else Icons.Outlined.Build,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -164,7 +173,11 @@ fun StickyThinkingHeaderBar(
                 ActivitySummaryTitleText(
                     staticText = state.summaryText,
                     liveSpec = state.liveSpec,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (state.hasError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
@@ -321,6 +334,8 @@ private class StickyMeasureState {
     var lastPinnedSummary: String = ""
     var lastPinnedLiveSpec: LiveSummarySpec? = null
     var lastPinnedThinking: Boolean = false
+    var lastPinnedHasThinking: Boolean = true
+    var lastPinnedHasError: Boolean = false
 }
 
 private data class ActivePreviewSnapshot(
@@ -426,7 +441,8 @@ fun ActivityGroupCard(
         }
     }
 
-    val isThinkingOnlyExpanded = !hasTools && !hasCommentary && isExpanded
+    val hasThinking = thinkingBlocks.isNotEmpty()
+    val hasHeaderError = !isActiveNow && errorToolCount > 0
     val currentOnStickyChange by rememberUpdatedState(onStickyHeaderChange)
     val currentOnCollapseScroll by rememberUpdatedState(onCollapseScrollToHeader)
     val currentStickyThresholdProvider by rememberUpdatedState(stickyThresholdProvider)
@@ -434,19 +450,23 @@ fun ActivityGroupCard(
     val evaluateSticky = {
         val cb = currentOnStickyChange
         val thresholdY = currentStickyThresholdProvider()
-        if (cb != null && isThinkingOnlyExpanded && !thresholdY.isNaN() && !measure.headerTopInWindowY.isNaN() && measure.headerHeightPx > 0f) {
+        if (cb != null && isExpanded && !thresholdY.isNaN() && !measure.headerTopInWindowY.isNaN() && measure.headerHeightPx > 0f) {
             val shouldPin = measure.headerTopInWindowY < thresholdY &&
                 (measure.headerTopInWindowY + measure.cardHeightPx) > (thresholdY + measure.headerHeightPx)
             if (shouldPin) {
                 if (!measure.wasPinned ||
                     measure.lastPinnedSummary != staticSummaryText ||
                     measure.lastPinnedLiveSpec != liveSummarySpec ||
-                    measure.lastPinnedThinking != isCurrentlyThinkingIcon
+                    measure.lastPinnedThinking != isCurrentlyThinkingIcon ||
+                    measure.lastPinnedHasThinking != hasThinking ||
+                    measure.lastPinnedHasError != hasHeaderError
                 ) {
                     measure.wasPinned = true
                     measure.lastPinnedSummary = staticSummaryText
                     measure.lastPinnedLiveSpec = liveSummarySpec
                     measure.lastPinnedThinking = isCurrentlyThinkingIcon
+                    measure.lastPinnedHasThinking = hasThinking
+                    measure.lastPinnedHasError = hasHeaderError
                     cb(
                         group.id,
                         StickyThinkingHeader(
@@ -463,6 +483,8 @@ fun ActivityGroupCard(
                                 }
                             },
                             liveSpec = liveSummarySpec,
+                            hasThinking = hasThinking,
+                            hasError = hasHeaderError,
                         ),
                     )
                 }
@@ -476,7 +498,7 @@ fun ActivityGroupCard(
         }
     }
 
-    LaunchedEffect(isThinkingOnlyExpanded, staticSummaryText, liveSummarySpec, isCurrentlyThinkingIcon, stickyThresholdInWindowY) {
+    LaunchedEffect(isExpanded, staticSummaryText, liveSummarySpec, isCurrentlyThinkingIcon, hasThinking, hasHeaderError, stickyThresholdInWindowY) {
         evaluateSticky()
     }
 

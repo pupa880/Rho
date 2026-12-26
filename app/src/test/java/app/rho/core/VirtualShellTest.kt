@@ -138,6 +138,19 @@ class VirtualShellTest {
         val noMatch = router.execute("bili list | grep zzz || echo 'no match'", enabled) { testContext() }
         assertFalse(noMatch.output, noMatch.isError)
         assertEquals("no match\n", noMatch.output)
+
+        // Standalone grep no-match does not report INVALID_ARGS or error status, while preserving exit status 1 in `$?`.
+        val bareNoMatch = router.execute("bili list | grep zzz", enabled) { testContext() }
+        assertFalse(bareNoMatch.output, bareNoMatch.isError)
+        assertEquals("(no output; exit status 1)", bareNoMatch.output)
+
+        val countNoMatch = router.execute("bili list | grep -c zzz", enabled) { testContext() }
+        assertFalse(countNoMatch.output, countNoMatch.isError)
+        assertEquals("0\n", countNoMatch.output)
+
+        val badRegex = router.execute("bili list | grep '['", enabled) { testContext() }
+        assertTrue(badRegex.isError)
+        assertEquals(CliErrorCode.INVALID_ARGS, badRegex.errorCode)
     }
 
     @Test

@@ -31,6 +31,8 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -486,41 +488,16 @@ internal fun ToolCallDetailBottomSheet(
                 }
 
                 item(key = "result_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = if (showFullOutput && hasDistinctFullOutput) {
-                                "返回结果（完整 · ${formatCharCount(rawProtocolOutput.length)}）"
-                            } else {
-                                "返回结果"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (hasDistinctFullOutput) {
-                            Surface(
-                                onClick = { showFullOutput = !showFullOutput },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            ) {
-                                Text(
-                                    text = if (showFullOutput) {
-                                        "仅看摘要"
-                                    } else {
-                                        "查看完整（${formatCharCount(rawProtocolOutput.length)}）"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = when {
+                            !hasDistinctFullOutput -> "返回结果"
+                            showFullOutput -> "返回结果（完整 · ${formatCharCount(rawProtocolOutput.length)}）"
+                            else -> "返回结果（已截断 · 共 ${formatCharCount(rawProtocolOutput.length)}）"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
                 }
 
                 if (resultChunks.isEmpty()) {
@@ -541,7 +518,7 @@ internal fun ToolCallDetailBottomSheet(
                 } else {
                     itemsIndexed(
                         items = resultChunks,
-                        key = { idx, _ -> "res_${showFullOutput}_$idx" },
+                        key = { idx, _ -> "res_$idx" },
                     ) { idx, chunk ->
                         val isFirst = idx == 0
                         val isLast = idx == resultChunks.lastIndex
@@ -567,6 +544,47 @@ internal fun ToolCallDetailBottomSheet(
                                     }
                                 },
                             )
+                        }
+                    }
+                }
+
+                if (hasDistinctFullOutput) {
+                    item(key = "result_expand_footer") {
+                        Surface(
+                            onClick = { showFullOutput = !showFullOutput },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Icon(
+                                    imageVector = if (showFullOutput) {
+                                        Icons.Outlined.UnfoldLess
+                                    } else {
+                                        Icons.Outlined.UnfoldMore
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Text(
+                                    text = if (showFullOutput) {
+                                        "收起为摘要"
+                                    } else {
+                                        "展开全部（${formatCharCount(rawProtocolOutput.length)}）"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
                         }
                     }
                 }
