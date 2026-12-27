@@ -644,7 +644,7 @@ private fun UsageDetailsContent(
     val durationMs = message.durationMs?.takeIf { it > 0 }
     Column(
         modifier = Modifier
-            .widthIn(min = 216.dp, max = 288.dp)
+            .widthIn(min = 224.dp, max = 300.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -657,31 +657,66 @@ private fun UsageDetailsContent(
             UsageDetailRow("状态", "已手动停止")
         }
         if (usage != null) {
-            usage.inputTokens?.let { UsageDetailRow("输入 tokens", UsageFormatter.formatExact(it)) }
-            usage.cachedInputTokens?.takeIf { it > 0 }?.let { UsageDetailRow("缓存命中", UsageFormatter.formatExact(it)) }
-            usage.cacheMissTokens?.takeIf { it > 0 }?.let { UsageDetailRow("缓存未命中", UsageFormatter.formatExact(it)) }
-            usage.outputTokens?.let { UsageDetailRow("输出 tokens", UsageFormatter.formatExact(it)) }
-            usage.reasoningTokens?.let { UsageDetailRow("思考 tokens", UsageFormatter.formatExact(it)) }
-            usage.extraDetails.forEach { (key, value) ->
+            val latest = usage.latestRequest
+            val isMultiRequest = usage.isMultiRequest
+            if (isMultiRequest) {
+                Text(
+                    text = "最后一次请求",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            latest.inputTokens?.let { UsageDetailRow("输入 tokens", UsageFormatter.formatExact(it)) }
+            latest.cachedInputTokens?.takeIf { it > 0 }?.let { UsageDetailRow("缓存命中", UsageFormatter.formatExact(it)) }
+            latest.cacheMissTokens?.takeIf { it > 0 }?.let { UsageDetailRow("缓存未命中", UsageFormatter.formatExact(it)) }
+            latest.outputTokens?.let { UsageDetailRow("输出 tokens", UsageFormatter.formatExact(it)) }
+            latest.reasoningTokens?.let { UsageDetailRow("思考 tokens", UsageFormatter.formatExact(it)) }
+            latest.extraDetails.forEach { (key, value) ->
                 UsageDetailRow(UsageFormatter.extraDetailLabel(key), UsageFormatter.formatExact(value))
             }
-            usage.effectiveTotalTokens?.let { total ->
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            latest.effectiveTotalTokens?.let { total ->
+                if (!isMultiRequest) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                }
                 UsageDetailRow(label = "总计 tokens", value = UsageFormatter.formatExact(total), emphasize = true)
             }
-            estimatedCostText?.let { cost ->
-                UsageDetailRow(label = "预估费用", value = cost, emphasize = true)
+            if (!isMultiRequest) {
+                estimatedCostText?.let { cost ->
+                    UsageDetailRow(label = "预估费用", value = cost, emphasize = true)
+                }
             }
             if (contextWindow != null && contextWindow > 0) {
-                val occupied = usage.effectiveTotalTokens
+                val occupied = latest.effectiveTotalTokens
                 if (occupied != null) {
                     val pct = UsageFormatter.formatContextPercent(occupied, contextWindow)
                     val ctxText = "$pct (${UsageFormatter.formatExact(occupied)} / ${UsageFormatter.formatContextWindow(contextWindow)})"
                     UsageDetailRow("上下文占用", ctxText)
                 }
             }
+            if (isMultiRequest) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text(
+                    text = "本轮累计（${usage.requestCount} 次请求）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                usage.inputTokens?.let { UsageDetailRow("累计输入", UsageFormatter.formatExact(it)) }
+                usage.cachedInputTokens?.takeIf { it > 0 }?.let { UsageDetailRow("累计缓存命中", UsageFormatter.formatExact(it)) }
+                usage.cacheMissTokens?.takeIf { it > 0 }?.let { UsageDetailRow("累计缓存未命中", UsageFormatter.formatExact(it)) }
+                usage.outputTokens?.let { UsageDetailRow("累计输出", UsageFormatter.formatExact(it)) }
+                usage.reasoningTokens?.let { UsageDetailRow("累计思考", UsageFormatter.formatExact(it)) }
+                usage.effectiveTotalTokens?.let { total ->
+                    UsageDetailRow(label = "累计总计", value = UsageFormatter.formatExact(total), emphasize = true)
+                }
+                estimatedCostText?.let { cost ->
+                    UsageDetailRow(label = "预估费用", value = cost, emphasize = true)
+                }
+            }
         }
         if (durationMs != null) {
+            if (usage?.isMultiRequest == true) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            }
             UsageDetailRow("耗时", "${String.format(Locale.US, "%.2f", durationMs / 1000.0)}s")
             usage?.outputTokens?.takeIf { it > 0 }?.let { out ->
                 val speed = out / (durationMs / 1000.0)

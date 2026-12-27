@@ -23,12 +23,16 @@ internal data class ShellStepResult(
 internal class VirtualShellExecutor(
     private val connectorInvoker: suspend (argv: List<String>) -> CliResult,
     private val globalHelpProvider: () -> String,
+    private val workspaceFs: WorkspaceFs? = null,
+    private val pdfDriver: PdfToolDriver? = null,
     private val maxConnectorCalls: Int = DEFAULT_MAX_CONNECTOR_CALLS,
     private val maxSteps: Int = DEFAULT_MAX_STEPS,
     private val maxOutputChars: Int = DEFAULT_MAX_OUTPUT_CHARS,
     private val maxSubstitutionDepth: Int = DEFAULT_MAX_SUBSTITUTION_DEPTH,
 ) {
-    private class ShellRuntimeState {
+    private class ShellRuntimeState(
+        val workspace: ShellWorkspaceContext? = null,
+    ) {
         val env: MutableMap<String, String> = LinkedHashMap()
         var lastExitCode: Int = 0
         var connectorCalls: Int = 0
@@ -46,7 +50,7 @@ internal class VirtualShellExecutor(
             )
         }
 
-        val script = VirtualShellParser.parse(trimmed).getOrElse { err ->
+        val script = VirtualShellParser.parse(trimmed, allowFileRedirections = workspaceFs != null).getOrElse { err ->
             return CliResult.error(CliErrorCode.INVALID_ARGS, err.message ?: "Invalid command syntax.")
         }
         if (script.entries.isEmpty()) {
@@ -56,12 +60,14 @@ internal class VirtualShellExecutor(
         // Preserve exact single-command behavior (cache flags, displaySummary, errorCode) when no shell features are used.
         if (VirtualShellParser.isSinglePlainCommand(script)) {
             val argv = script.entries.first().pipeline.commands.first().words.map { it.plainLiteralOrNull().orEmpty() }
-            if (argv.isNotEmpty() && !VirtualShellBuiltins.isBuiltin(argv.first()) && argv.first() != "export") {
+            if (argv.isNotEmpty() && !VirtualShellBuiltins.isBuiltin(argv.first(), hasWorkspace = workspaceFs != null) && argv.first() != "export") {
                 return connectorInvoker(argv)
             }
         }
 
-        val state = ShellRuntimeState()
+        val state = ShellRuntimeState(
+            workspace = workspaceFs?.let { ShellWorkspaceContext(fs = it, pdfDriver = pdfDriver) },
+        )
         return try {
             val res = executeScript(script, state, substitutionDepth = 0)
             val truncatedOutput = truncateIfNeeded(res.stdout)
@@ -226,6 +232,8 @@ internal class VirtualShellExecutor(
 
         var discardStdout = false
         var discardStderr = false
+        var writeStdoutTarget: Pair<String, Boolean>? = null
+        var writeAllTarget: Pair<String, Boolean>? = null
         var effectiveStdin = pipelineStdin
         for (redir in cmd.redirects) {
             when (redir) {
@@ -238,6 +246,39 @@ internal class VirtualShellExecutor(
                 }
                 is ShellRedirect.HereString -> {
                     effectiveStdin = expandWordAsSingleString(redir.word, state, substitutionDepth) + "\n"
+                }
+                is ShellRedirect.HereDoc -> {
+                    effectiveStdin = if (redir.expandVars) {
+                        expandHereDocText(redir.body, state, substitutionDepth)
+                    } else {
+                        redir.body
+                    }
+                }
+                is ShellRedirect.ReadStdin -> {
+                    val ws = state.workspace
+                        ?: return ShellStepResult(
+                            stdout = "ERR [INVALID_ARGS]: File input redirection is not enabled.",
+                            exitCode = 2,
+                            errorCode = CliErrorCode.INVALID_ARGS,
+                        )
+                    val targetPath = expandWordAsSingleString(redir.target, state, substitutionDepth)
+                    effectiveStdin = try {
+                        ws.fs.readText(targetPath, ws.cwdRelative)
+                    } catch (e: SecurityException) {
+                        return VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.PERMISSION_DENIED, e.message ?: "Access denied.")
+                    } catch (e: NoSuchFileException) {
+                        return VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.NOT_FOUND, e.reason ?: "No such file: `$targetPath`.")
+                    } catch (e: Exception) {
+                        return VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.INVALID_ARGS, e.message ?: "Cannot read `$targetPath`.")
+                    }
+                }
+                is ShellRedirect.WriteStdout -> {
+                    val targetPath = expandWordAsSingleString(redir.target, state, substitutionDepth)
+                    writeStdoutTarget = targetPath to redir.append
+                }
+                is ShellRedirect.WriteAll -> {
+                    val targetPath = expandWordAsSingleString(redir.target, state, substitutionDepth)
+                    writeAllTarget = targetPath to redir.append
                 }
             }
         }
@@ -275,6 +316,28 @@ internal class VirtualShellExecutor(
             }
         }
 
+        val writeTarget = writeAllTarget ?: writeStdoutTarget
+        if (writeTarget != null) {
+            val shouldWrite = writeAllTarget != null || rawResult.exitCode == 0
+            if (shouldWrite) {
+                val ws = state.workspace
+                    ?: return ShellStepResult(
+                        stdout = "ERR [INVALID_ARGS]: File output redirection is not enabled.",
+                        exitCode = 2,
+                        errorCode = CliErrorCode.INVALID_ARGS,
+                    )
+                val (path, append) = writeTarget
+                try {
+                    ws.fs.writeText(path, rawResult.stdout, ws.cwdRelative, append = append)
+                } catch (e: SecurityException) {
+                    return VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.PERMISSION_DENIED, e.message ?: "Access denied.")
+                } catch (e: Exception) {
+                    return VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.INVALID_ARGS, e.message ?: "Cannot write `$path`.")
+                }
+                return rawResult.copy(stdout = "")
+            }
+        }
+
         val finalStdout = when {
             rawResult.exitCode == 0 && discardStdout -> ""
             rawResult.exitCode != 0 && discardStderr -> ""
@@ -294,8 +357,8 @@ internal class VirtualShellExecutor(
         if (head == "export") {
             return executeExport(args, state)
         }
-        if (VirtualShellBuiltins.isBuiltin(head)) {
-            return VirtualShellBuiltins.execute(head, args, stdin)
+        if (VirtualShellBuiltins.isBuiltin(head, hasWorkspace = state.workspace != null)) {
+            return VirtualShellBuiltins.execute(head, args, stdin, state.workspace)
         }
 
         val lowered = head.lowercase()
@@ -479,10 +542,14 @@ internal class VirtualShellExecutor(
                 "Command substitution nesting depth exceeded ($maxSubstitutionDepth).",
             )
         }
-        val nested = VirtualShellParser.parse(scriptText).getOrElse { err ->
+        val nested = VirtualShellParser.parse(scriptText, allowFileRedirections = workspaceFs != null).getOrElse { err ->
             throw IllegalArgumentException(err.message ?: "Invalid command substitution syntax.")
         }
-        val subState = ShellRuntimeState().apply {
+        val subState = ShellRuntimeState(
+            workspace = state.workspace?.let {
+                ShellWorkspaceContext(fs = it.fs, cwdRelative = it.cwdRelative, pdfDriver = it.pdfDriver)
+            },
+        ).apply {
             env.putAll(state.env)
             lastExitCode = state.lastExitCode
             connectorCalls = state.connectorCalls
@@ -494,6 +561,54 @@ internal class VirtualShellExecutor(
         state.lastExitCode = res.exitCode
         // Standard bash behavior: strip trailing newlines from command substitution output.
         return res.stdout.trimEnd('\n', '\r')
+    }
+
+    private suspend fun expandHereDocText(
+        body: String,
+        state: ShellRuntimeState,
+        substitutionDepth: Int,
+    ): String {
+        if ('$' !in body) return body
+        val sb = StringBuilder(body.length)
+        var i = 0
+        while (i < body.length) {
+            val ch = body[i]
+            if (ch == '\\' && i + 1 < body.length && (body[i + 1] == '$' || body[i + 1] == '\\')) {
+                sb.append(body[i + 1])
+                i += 2
+                continue
+            }
+            if (ch == '$' && i + 1 < body.length) {
+                val next = body[i + 1]
+                if (next == '?') {
+                    sb.append(state.lastExitCode)
+                    i += 2
+                    continue
+                }
+                if (next == '{') {
+                    val close = body.indexOf('}', i + 2)
+                    if (close > i + 2) {
+                        val name = body.substring(i + 2, close)
+                        sb.append(if (name == "?") state.lastExitCode.toString() else state.env[name].orEmpty())
+                        i = close + 1
+                        continue
+                    }
+                }
+                if (next == '_' || next in 'a'..'z' || next in 'A'..'Z') {
+                    var end = i + 2
+                    while (end < body.length && (body[end] == '_' || body[end] in 'a'..'z' || body[end] in 'A'..'Z' || body[end] in '0'..'9')) {
+                        end++
+                    }
+                    val name = body.substring(i + 1, end)
+                    sb.append(state.env[name].orEmpty())
+                    i = end
+                    continue
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
     }
 
     private fun joinOutputChunks(chunks: List<String>): String {

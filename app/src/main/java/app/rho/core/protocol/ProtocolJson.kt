@@ -99,20 +99,33 @@ internal object ProtocolJson {
         }
 
         val supportsVision = request.model.capabilities.supportsVision
+        val useWorkspaceOnDemand = request.workspaceEnabled
         val imageUrls = ArrayList<String>()
         val extraSections = ArrayList<String>()
+        val workspaceLines = ArrayList<String>()
 
         for (att in message.attachments) {
+            val wsPath = att.workspacePath?.takeIf { it.isNotBlank() }
+            if (useWorkspaceOnDemand && wsPath != null) {
+                workspaceLines.add(formatWorkspaceAttachmentLine(att, wsPath))
+                // Safety fallback: if vision model has workspace ON but read_image was manually disabled,
+                // keep image inline so the model can still see it while knowing its workspace path.
+                if (att.modality == Modality.IMAGE && supportsVision && !request.readImageEnabled) {
+                    request.attachmentDataUrlResolver(att)?.let { imageUrls.add(it) }
+                }
+                continue
+            }
+
             when (att.modality) {
                 Modality.IMAGE -> {
                     if (!supportsVision) {
-                        extraSections.add("[图片「${att.displayName}」因当前模型不支持图片输入，未发送图片内容]")
+                        extraSections.add("[Image \"${att.displayName}\" omitted: current model does not support image input.]")
                     } else {
                         val url = request.attachmentDataUrlResolver(att)
                         if (url != null) {
                             imageUrls.add(url)
                         } else {
-                            extraSections.add("[图片「${att.displayName}」无法读取，未附带图片内容]")
+                            extraSections.add("[Image \"${att.displayName}\" could not be read.]")
                         }
                     }
                 }
@@ -122,7 +135,8 @@ internal object ProtocolJson {
                     if (content != null) {
                         extraSections.add(formatTextAttachment(att.displayName, content))
                     } else {
-                        extraSections.add("[附件「${att.displayName}」无法读取，未附带文件内容]")
+                        val sizePart = att.sizeBytes?.let { ", ${WorkspaceFs.formatHumanSize(it)}" }.orEmpty()
+                        extraSections.add("[Attachment \"${att.displayName}\" (${att.mimeType.ifBlank { "application/octet-stream" }}$sizePart) cannot be inlined as text.]")
                     }
                 }
 
@@ -130,6 +144,16 @@ internal object ProtocolJson {
                 Modality.TEXT,
                 -> Unit
             }
+        }
+
+        if (workspaceLines.isNotEmpty()) {
+            extraSections.add(
+                0,
+                buildString {
+                    appendLine("[Workspace attachments]")
+                    for (line in workspaceLines) appendLine(line)
+                }.trimEnd(),
+            )
         }
 
         val combinedText = buildList {
@@ -141,6 +165,23 @@ internal object ProtocolJson {
             combinedText = combinedText,
             imageDataUrls = imageUrls,
         )
+    }
+
+    private fun formatWorkspaceAttachmentLine(att: app.rho.core.model.Attachment, wsPath: String): String {
+        val meta = ArrayList<String>()
+        att.mimeType.takeIf { it.isNotBlank() }?.let { meta.add(it) }
+        if (att.width != null && att.height != null && att.width > 0 && att.height > 0) {
+            meta.add("${att.width}x${att.height}")
+        }
+        att.durationMs?.takeIf { it > 0L }?.let { ms ->
+            val sec = (ms + 500L) / 1000L
+            meta.add("${sec}s")
+        }
+        att.pageCount?.takeIf { it > 0 }?.let { meta.add("$it pages") }
+        att.lineCount?.takeIf { it > 0 }?.let { meta.add("$it lines") }
+        att.sizeBytes?.let { meta.add(WorkspaceFs.formatHumanSize(it)) }
+        val metaSuffix = if (meta.isEmpty()) "" else " (${meta.joinToString(", ")})"
+        return "- $wsPath$metaSuffix"
     }
 
     private fun formatTextAttachment(displayName: String, content: String): String {

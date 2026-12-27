@@ -5,34 +5,34 @@ package app.rho.core.protocol
  * Kept separate from [BiliConnector] to keep command routing concise.
  */
 internal object BiliCliHelp {
-    const val USAGE_SEARCH = "bili search \"<query>\" [--type video|user] [--page 1] [--limit 10] [--sort default|pubdate|click|dm] [--json]"
-    const val USAGE_RECOMMEND = "bili recommend [--page 1] [--limit 15] [--json]"
-    const val USAGE_POPULAR = "bili popular [--page 1] [--limit 15] [--json]"
+    const val USAGE_SEARCH = "bili search \"<query>\" [--type video|user] [--page 1] [--limit 8] [--sort default|pubdate|click|dm] [--json]"
+    const val USAGE_RECOMMEND = "bili recommend [--page 1] [--limit 10] [--json]"
+    const val USAGE_POPULAR = "bili popular [--page 1] [--limit 10] [--json]"
     const val USAGE_VIDEO_INFO = "bili video info <BV|av|url> [--json]"
-    const val USAGE_VIDEO_RELATED = "bili video related <BV|av|url> [--limit 10] [--json]"
+    const val USAGE_VIDEO_RELATED = "bili video related <BV|av|url> [--limit 8] [--json]"
     const val USAGE_VIDEO_SUBTITLE = "bili video subtitle <BV|av|url> [--part 1] [--lang zh-CN] [--offset 0] [--limit 4000] [--timestamps] [--json]"
-    const val USAGE_VIDEO_COMMENTS = "bili video comments <BV|av|url> [--sort hot|new] [--page 1] [--limit 15] [--json]"
+    const val USAGE_VIDEO_COMMENTS = "bili video comments <BV|av|url> [--sort hot|new] [--page 1] [--limit 10] [--full] [--json]"
     const val USAGE_VIDEO_DANMAKU = "bili video danmaku <BV|av|url> [--part 1] [--limit 80] [--json]"
     const val USAGE_USER_INFO = "bili user info <UID|space_url> [--json]"
-    const val USAGE_USER_VIDEOS = "bili user videos <UID|space_url> [--keyword <query>] [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
-    const val USAGE_USER_SEARCH = "bili user search <UID|space_url> \"<query>\" [--page 1] [--limit 10] [--sort pubdate|click|stow] [--json]"
+    const val USAGE_USER_VIDEOS = "bili user videos <UID|space_url> [--keyword <query>] [--page 1] [--limit 8] [--sort pubdate|click|stow] [--json]"
+    const val USAGE_USER_SEARCH = "bili user search <UID|space_url> \"<query>\" [--page 1] [--limit 8] [--sort pubdate|click|stow] [--json]"
     const val USAGE_USER_DYNAMICS = "bili user dynamics <UID|space_url> [--offset <cursor>] [--limit 10] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--type word|draw|av|forward|article] [--max-pages 5] [--json]"
     const val USAGE_DYNAMIC_DETAIL = "bili dynamic detail <dynamic_id|url> [--json]"
-    const val USAGE_DYNAMIC_COMMENTS = "bili dynamic comments <dynamic_id|url> [--sort hot|new] [--page 1] [--limit 15] [--json]"
+    const val USAGE_DYNAMIC_COMMENTS = "bili dynamic comments <dynamic_id|url> [--sort hot|new] [--page 1] [--limit 10] [--full] [--json]"
     const val USAGE_ME_INFO = "bili me info [--json]"
     const val USAGE_ME_TIMELINE = "bili me timeline [--type all|video|pgc|article|word|draw|forward] [--offset <cursor>] [--limit 10] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--max-pages 5] [--json]"
-    const val USAGE_ME_HISTORY = "bili me history [--limit 15] [--json]"
-    const val USAGE_ME_FAVORITES = "bili me favorites [folder_id] [--page 1] [--limit 15] [--json]"
+    const val USAGE_ME_HISTORY = "bili me history [--limit 10] [--json]"
+    const val USAGE_ME_FAVORITES = "bili me favorites [folder_id] [--page 1] [--limit 10] [--json]"
 
-    private const val VIDEO_ITEM_SCHEMA = "{bvid, aid, title, author, mid, duration, play, danmaku, pubdate, cover, description}"
-    private const val COMMENT_ITEM_SCHEMA = "{rpid, author, mid, message, like, replyCount, ctime, topReplies}"
+    private const val VIDEO_ITEM_SCHEMA = "{bvid, title, author, mid, duration, play, danmaku, pubdate, description}"
+    private const val COMMENT_ITEM_SCHEMA = "{rpid, author, mid, message, like, replyCount, ctime, topReplies, isTruncated}"
     private const val NO_CACHE_LINE = "  --no-cache         Bypass saved results"
 
     const val HELP_SEARCH = """Usage: $USAGE_SEARCH
 Flags:
   --type, -t    video (default) | user
   --page, -p    Page number (1-50, default 1)
-  --limit, -n   Results per page (1-30, default 10)
+  --limit, -n   Results per page (1-20, default 8)
   --sort, -s    Video sort: default | pubdate | click | dm
   --json        Return {query, page, totalResults, items: [$VIDEO_ITEM_SCHEMA | {mid, uname, sign, fans, videos, level}]}
 $NO_CACHE_LINE"""
@@ -40,13 +40,13 @@ $NO_CACHE_LINE"""
     const val HELP_RECOMMEND = """Usage: $USAGE_RECOMMEND
 Flags:
   --page, -p    Page number (1-20, default 1)
-  --limit, -n   Items per page (1-30, default 15)
+  --limit, -n   Items per page (1-20, default 10)
   --json        Return [$VIDEO_ITEM_SCHEMA]"""
 
     const val HELP_POPULAR = """Usage: $USAGE_POPULAR
 Flags:
   --page, -p    Page number (1-20, default 1)
-  --limit, -n   Items per page (1-50, default 15)
+  --limit, -n   Items per page (1-20, default 10)
   --json        Return [$VIDEO_ITEM_SCHEMA]
 $NO_CACHE_LINE"""
 
@@ -58,7 +58,7 @@ $NO_CACHE_LINE"""
 
     const val HELP_VIDEO_RELATED = """Usage: $USAGE_VIDEO_RELATED
 Flags:
-  --limit, -n   Items (1-30, default 10)
+  --limit, -n   Items (1-20, default 8)
   --json        Return [$VIDEO_ITEM_SCHEMA]
 $NO_CACHE_LINE"""
 
@@ -77,7 +77,8 @@ $NO_CACHE_LINE"""
 Flags:
   --sort, -s    hot (default) | new
   --page, -p    Page number (1-50, default 1)
-  --limit, -n   Items per page (1-20, default 15)
+  --limit, -n   Items per page (1-20, default 10)
+  --full        Return untruncated comment text
   --json        Return {bvid, title, page, totalCount, sort, items: [$COMMENT_ITEM_SCHEMA]}
 $NO_CACHE_LINE"""
 
@@ -97,17 +98,17 @@ $NO_CACHE_LINE"""
 Flags:
   --keyword, -k Filter creator videos by keyword
   --page, -p    Page number (1-50, default 1)
-  --limit, -n   Items per page (1-30, default 10)
+  --limit, -n   Items per page (1-20, default 8)
   --sort, -s    pubdate (default) | click | stow
-  --json        Return {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created, cover}]}
+  --json        Return {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created}]}
 $NO_CACHE_LINE"""
 
     const val HELP_USER_SEARCH = """Usage: $USAGE_USER_SEARCH
 Flags:
   --page, -p    Page number (1-50, default 1)
-  --limit, -n   Items per page (1-30, default 10)
+  --limit, -n   Items per page (1-20, default 8)
   --sort, -s    pubdate (default) | click | stow
-  --json        Return {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created, cover}]}
+  --json        Return {mid, page, totalCount, keyword, items: [{bvid, title, length, play, comment, created}]}
 $NO_CACHE_LINE"""
 
     const val HELP_USER_DYNAMICS = """Usage: $USAGE_USER_DYNAMICS
@@ -132,7 +133,8 @@ $NO_CACHE_LINE"""
 Flags:
   --sort, -s    hot (default) | new
   --page, -p    Page number (1-50, default 1)
-  --limit, -n   Items per page (1-20, default 15)
+  --limit, -n   Items per page (1-20, default 10)
+  --full        Return untruncated comment text
   --json        Return {dynamicId, page, totalCount, sort, items: [$COMMENT_ITEM_SCHEMA]}
 $NO_CACHE_LINE"""
 
@@ -153,13 +155,13 @@ Flags:
 
     const val HELP_ME_HISTORY = """Usage: $USAGE_ME_HISTORY
 Flags:
-  --limit, -n   Items (1-30, default 15)
+  --limit, -n   Items (1-20, default 10)
   --json        Return [{bvid, title, author, progressSec, durationSec, viewAt}]"""
 
     const val HELP_ME_FAVORITES = """Usage: $USAGE_ME_FAVORITES
 Flags:
   --page, -p    Page number when folder_id is set (1-50, default 1)
-  --limit, -n   Items per page when folder_id is set (1-20, default 15)
+  --limit, -n   Items per page when folder_id is set (1-20, default 10)
   --json        Without folder_id: [{id, title, mediaCount}]; with folder_id: {folderTitle, folderId, page, totalCount, items: [{bvid, title, upperName, durationSec, play, favTime}]}
 $NO_CACHE_LINE"""
 

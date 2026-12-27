@@ -2,6 +2,7 @@ package app.rho.ui.screens.chat
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,7 +34,10 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
@@ -75,6 +79,8 @@ import app.rho.core.model.formatToolCategorySummary
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.WebProviderIcon
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -192,6 +198,7 @@ internal data class ToolsSheetActions(
     val onManageConnectors: () -> Unit = {},
     val onManageQuickJs: () -> Unit = {},
     val onManageCurl: () -> Unit = {},
+    val onOpenWorkspaceFiles: () -> Unit = {},
     val onDismiss: () -> Unit,
 )
 
@@ -222,9 +229,11 @@ internal fun ToolsQuickSheet(
             label = "tools_sheet_level",
         ) { category ->
             when (category) {
-                null, ToolCategory.SCRIPTING, ToolCategory.NETWORK, ToolCategory.VISION -> ToolsCategoryListContent(
+                null, ToolCategory.WORKSPACE, ToolCategory.SCRIPTING, ToolCategory.NETWORK, ToolCategory.VISION -> ToolsCategoryListContent(
                     state = state,
                     onSelectCategory = { selectedCategory = it },
+                    onToggleWorkspace = { actions.onToggleTool(BuiltInToolId.WORKSPACE) },
+                    onOpenWorkspaceFiles = actions.onOpenWorkspaceFiles,
                     onToggleQuickJs = { actions.onToggleTool(BuiltInToolId.RUN_JS) },
                     onManageQuickJs = actions.onManageQuickJs,
                     onToggleCurl = { actions.onToggleTool(BuiltInToolId.CURL) },
@@ -252,6 +261,8 @@ internal fun ToolsQuickSheet(
 private fun ToolsCategoryListContent(
     state: ToolsSheetState,
     onSelectCategory: (ToolCategory) -> Unit,
+    onToggleWorkspace: () -> Unit,
+    onOpenWorkspaceFiles: () -> Unit,
     onToggleQuickJs: () -> Unit,
     onManageQuickJs: () -> Unit,
     onToggleCurl: () -> Unit,
@@ -298,6 +309,24 @@ private fun ToolsCategoryListContent(
         }
 
         for (category in ToolCategory.entries) {
+            if (category == ToolCategory.WORKSPACE) {
+                StandaloneToolToggleCard(
+                    icon = Icons.Outlined.Folder,
+                    label = BuiltInToolId.WORKSPACE.label,
+                    summary = formatToolCategorySummary(
+                        category = category,
+                        enabledTools = enabledTools,
+                        activeProvider = activeProvider,
+                        hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                    ),
+                    isEnabled = BuiltInToolId.WORKSPACE in enabledTools,
+                    actionIcon = Icons.Outlined.FolderOpen,
+                    settingsContentDescription = "浏览工作区文件",
+                    onToggle = onToggleWorkspace,
+                    onOpenSettings = onOpenWorkspaceFiles,
+                )
+                continue
+            }
             if (category == ToolCategory.NETWORK) {
                 StandaloneToolToggleCard(
                     icon = Icons.Outlined.Terminal,
@@ -385,7 +414,7 @@ private fun ToolsCategoryListContent(
                     enabledConnectors = enabledConnectors,
                     connectorConfigs = connectorConfigs,
                 )
-                ToolCategory.NETWORK, ToolCategory.VISION, ToolCategory.SCRIPTING -> ""
+                ToolCategory.WORKSPACE, ToolCategory.NETWORK, ToolCategory.VISION, ToolCategory.SCRIPTING -> ""
             }
             val isHighlighted = summary.startsWith("已启用")
             Surface(
@@ -401,9 +430,11 @@ private fun ToolsCategoryListContent(
                 ) {
                     Icon(
                         imageVector = when (category) {
+                            ToolCategory.WORKSPACE -> Icons.Outlined.Folder
                             ToolCategory.INTERNET -> Icons.Outlined.Language
                             ToolCategory.NETWORK -> Icons.Outlined.Terminal
                             ToolCategory.CONNECTORS -> Icons.Outlined.Extension
+                            ToolCategory.VISION -> Icons.Outlined.Image
                             ToolCategory.SCRIPTING -> Icons.Outlined.Code
                         },
                         contentDescription = null,
@@ -449,6 +480,7 @@ private fun StandaloneToolToggleCard(
     settingsContentDescription: String,
     onToggle: () -> Unit,
     onOpenSettings: () -> Unit,
+    actionIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Outlined.Settings,
 ) {
     Surface(
         onClick = onToggle,
@@ -490,7 +522,7 @@ private fun StandaloneToolToggleCard(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Settings,
+                    imageVector = actionIcon,
                     contentDescription = settingsContentDescription,
                     modifier = Modifier.size(19.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -517,6 +549,7 @@ private fun InternetToolsDetailContent(
     val onSelectProvider = actions.onSelectProvider
     val onManageProviders = actions.onManageProviders
     val fetchSupported = activeProvider?.supportsFetch != false
+    val imageSearchSupported = activeProvider?.supportsImageSearch == true
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -571,6 +604,44 @@ private fun InternetToolsDetailContent(
                         checked = BuiltInToolId.WEB_SEARCH in enabledTools,
                         onCheckedChange = { onToggleTool(BuiltInToolId.WEB_SEARCH) },
                     )
+                }
+
+                AnimatedVisibility(
+                    visible = imageSearchSupported,
+                    enter = verticalRevealEnter(),
+                    exit = verticalRevealExit(),
+                ) {
+                    Column {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleTool(BuiltInToolId.WEB_IMAGE_SEARCH) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Column {
+                                    Text(BuiltInToolId.WEB_IMAGE_SEARCH.label, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        BuiltInToolId.WEB_IMAGE_SEARCH.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools,
+                                onCheckedChange = { onToggleTool(BuiltInToolId.WEB_IMAGE_SEARCH) },
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
@@ -667,7 +738,11 @@ private fun InternetToolsDetailContent(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(provider.name, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = if (provider.supportsFetch) "搜索 · 抓取" else "仅搜索",
+                                    text = buildList {
+                                        if (provider.supportsSearch) add("搜索")
+                                        if (provider.supportsImageSearch) add("搜图")
+                                        if (provider.supportsFetch) add("抓取")
+                                    }.let { caps -> if (caps.size == 1) "仅${caps.first()}" else caps.joinToString(" · ") },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

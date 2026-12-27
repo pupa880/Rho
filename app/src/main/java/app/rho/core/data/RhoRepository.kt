@@ -76,12 +76,16 @@ import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
 import app.rho.core.protocol.CurlRunner
+import app.rho.core.protocol.PdfToolDriver
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolImageAttachment
 import app.rho.core.protocol.ToolLoopExchange
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.WebToolClient
+import app.rho.core.protocol.WorkspaceFileInfo
+import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.WorkspaceUsageStats
 import app.rho.core.protocol.buildRhoInfoSystemPromptSection
 import app.rho.core.protocol.buildWidgetSystemPromptSection
 import kotlinx.coroutines.CoroutineDispatcher
@@ -139,6 +143,8 @@ data class StreamReplyOptions(
     val systemPromptOverride: String? = null,
     val previousResponseIdOverride: String? = null,
     val forceStateless: Boolean = false,
+    val workspaceEnabled: Boolean = false,
+    val readImageEnabled: Boolean = false,
 )
 
 /**
@@ -152,6 +158,7 @@ class RhoRepository(
     private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
     persistDispatcher: CoroutineDispatcher? = null,
     imageCompressor: ImageCompressor? = null,
+    private val pdfDriver: PdfToolDriver? = null,
     cacheDir: File = File(dataDir, "connector_cache"),
     deferModelCache: Boolean = false,
 ) {
@@ -205,8 +212,10 @@ class RhoRepository(
     private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
     private val toolImagesDir = File(dataDir, "tool_images")
     private val userAttachmentsDir = File(dataDir, "attachments")
+    private val workspacesDir = File(dataDir, "workspaces")
     private val toolImageStorage = ToolImageStorage(toolImagesDir)
     private val userAttachmentStorage = UserAttachmentStorage(userAttachmentsDir)
+    val workspaceStorage = SessionWorkspaceStorage(workspacesDir)
     private val connectorCommandCache = PersistentConnectorCache(
         cacheDir = cacheDir,
         ioDispatcher = persistDispatcher ?: Dispatchers.IO,
@@ -216,6 +225,7 @@ class RhoRepository(
         connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector, thsConnector) + communityConnectors.connectors + mcpConnector,
         commandCache = connectorCommandCache,
         cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
+        pdfDriver = pdfDriver,
     )
     private val toolExecutor = BuiltInToolExecutor(
         webToolClient = webToolClient,
@@ -223,6 +233,7 @@ class RhoRepository(
         curlRunner = curlRunner,
         imageReader = imageReader,
         toolImageStorage = toolImageStorage,
+        imageCompressor = imageCompressor,
     )
     private val connectivityTester = ModelConnectivityTester()
 
@@ -249,7 +260,19 @@ class RhoRepository(
         if (initialConversationsResult.second) {
             schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
         }
+        migrateWorkspaceDefaultIfNeeded()
         backfillUsageIfNeeded()
+    }
+
+    private fun migrateWorkspaceDefaultIfNeeded() {
+        val current = _settings.value
+        if (current.workspaceDefaultMigrated) return
+        val nextTools = current.defaultEnabledTools + BuiltInToolId.WORKSPACE
+        _settings.value = current.copy(
+            defaultEnabledTools = nextTools,
+            workspaceDefaultMigrated = true,
+        )
+        schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
     }
 
     private fun loadNormalizedConversations(): Pair<List<Conversation>, Boolean> {
@@ -404,6 +427,7 @@ class RhoRepository(
             quickJsConfig = _settings.value.quickJsConfig,
             curlConfig = _settings.value.curlConfig,
             conversationId = conversationId,
+            workspaceFs = if (BuiltInToolId.WORKSPACE in enabledTools) workspaceStorage.workspaceFsFor(conversationId) else null,
             onProgress = onProgress,
             onWebUsageRecorded = { kind, webProvider, source ->
                 recordWebUsage(
@@ -473,10 +497,14 @@ class RhoRepository(
         connectorCommandCache.invalidateConnector(id)
     }
 
-    fun buildConnectorSystemPrompt(enabledConnectors: Set<ConnectorId>): String =
+    fun buildConnectorSystemPrompt(
+        enabledConnectors: Set<ConnectorId>,
+        workspaceEnabled: Boolean = false,
+    ): String =
         cliRouter.buildSystemPromptSection(
             enabledConnectors = enabledConnectors,
             contextFor = ::connectorContextFor,
+            workspaceEnabled = workspaceEnabled,
         )
 
     /**
@@ -488,9 +516,10 @@ class RhoRepository(
         enabledConnectors: Set<ConnectorId>,
         includeToolsPrompts: Boolean = true,
     ): List<InjectedSystemPromptSection> {
+        val workspaceEnabled = includeToolsPrompts && BuiltInToolId.WORKSPACE in enabledTools
         val connectorsEnabled = includeToolsPrompts && enabledConnectors.isNotEmpty()
-        val connectorContent = if (connectorsEnabled) {
-            buildConnectorSystemPrompt(enabledConnectors).trim()
+        val cliContent = if (workspaceEnabled || connectorsEnabled) {
+            buildConnectorSystemPrompt(enabledConnectors, workspaceEnabled = workspaceEnabled).trim()
         } else {
             ""
         }
@@ -511,6 +540,18 @@ class RhoRepository(
         } else {
             ""
         }
+        val cliTitle = when {
+            workspaceEnabled && connectorsEnabled -> "会话工作区与连接器（$connectorNames）"
+            workspaceEnabled -> "会话工作区（run_command）"
+            connectorsEnabled -> "连接器（$connectorNames）"
+            else -> "会话工作区与连接器"
+        }
+        val cliHint = when {
+            workspaceEnabled && connectorsEnabled -> "如需移除，请在工具开关中关闭「会话工作区」及对应连接器"
+            workspaceEnabled -> "如需移除，请在工具开关中关闭「会话工作区」"
+            connectorsEnabled -> "如需移除，请在工具开关中关闭对应连接器"
+            else -> "未启用工作区与连接器；在工具开关中启用后自动注入"
+        }
         return listOf(
             InjectedSystemPromptSection(
                 id = "rho_info",
@@ -529,14 +570,10 @@ class RhoRepository(
             ),
             InjectedSystemPromptSection(
                 id = "connectors",
-                title = if (connectorsEnabled) "连接器（$connectorNames）" else "连接器",
-                sourceHint = if (connectorsEnabled) {
-                    "如需移除，请在工具开关中关闭对应连接器"
-                } else {
-                    "未启用连接器；在工具开关中启用后自动注入"
-                },
-                enabled = connectorsEnabled && connectorContent.isNotEmpty(),
-                content = connectorContent,
+                title = cliTitle,
+                sourceHint = cliHint,
+                enabled = (workspaceEnabled || connectorsEnabled) && cliContent.isNotEmpty(),
+                content = cliContent,
             ),
             InjectedSystemPromptSection(
                 id = "widget",
@@ -950,6 +987,49 @@ class RhoRepository(
     fun loadToolImageAttachment(ref: ToolImageRef): ToolImageAttachment? =
         toolImageStorage.loadAsAttachment(ref)
 
+    fun workspaceDirFor(conversationId: String?): File =
+        workspaceStorage.workspaceDirFor(conversationId)
+
+    fun workspaceFsFor(conversationId: String?): WorkspaceFs =
+        workspaceStorage.workspaceFsFor(conversationId)
+
+    fun listWorkspaceFiles(conversationId: String?): List<WorkspaceFileInfo> =
+        workspaceStorage.listFiles(conversationId)
+
+    fun workspaceUsage(conversationId: String?): WorkspaceUsageStats =
+        workspaceStorage.computeUsage(conversationId)
+
+    fun deleteWorkspaceFile(conversationId: String?, relativePath: String): Boolean =
+        runCatching { workspaceStorage.workspaceFsFor(conversationId).delete(relativePath, recursive = true, force = true) }
+            .getOrDefault(false)
+
+    fun probePdfPageCount(pdfFile: File): Int? =
+        runCatching { pdfDriver?.getInfo(pdfFile)?.pageCount }.getOrNull()
+
+    fun saveWorkspaceUploadBytes(
+        scopeId: String?,
+        bytes: ByteArray,
+        modality: Modality,
+        displayName: String,
+        mimeType: String,
+        width: Int? = null,
+        height: Int? = null,
+        lineCount: Int? = null,
+        pageCount: Int? = null,
+        durationMs: Long? = null,
+    ): Attachment? = workspaceStorage.saveUploadBytes(
+        scopeId = scopeId,
+        bytes = bytes,
+        modality = modality,
+        displayName = displayName,
+        mimeType = mimeType,
+        width = width,
+        height = height,
+        lineCount = lineCount,
+        pageCount = pageCount,
+        durationMs = durationMs,
+    )
+
     fun saveUserAttachmentBytes(
         scopeId: String?,
         bytes: ByteArray,
@@ -964,8 +1044,10 @@ class RhoRepository(
         mimeType = mimeType,
     )
 
-    fun promoteDraftAttachments(conversationId: String, attachments: List<Attachment>): List<Attachment> =
-        userAttachmentStorage.promoteDraftAttachments(conversationId, attachments)
+    fun promoteDraftAttachments(conversationId: String, attachments: List<Attachment>): List<Attachment> {
+        val afterWorkspace = workspaceStorage.promoteDraftWorkspace(conversationId, attachments)
+        return userAttachmentStorage.promoteDraftAttachments(conversationId, afterWorkspace)
+    }
 
     fun readStoredAttachmentBytes(path: String): ByteArray? =
         userAttachmentStorage.readLocalBytes(path)
@@ -981,9 +1063,11 @@ class RhoRepository(
         persistScope?.launch {
             toolImageStorage.deleteConversationImages(conversationId)
             userAttachmentStorage.deleteConversationAttachments(conversationId)
+            workspaceStorage.deleteConversationWorkspace(conversationId)
         } ?: run {
             toolImageStorage.deleteConversationImages(conversationId)
             userAttachmentStorage.deleteConversationAttachments(conversationId)
+            workspaceStorage.deleteConversationWorkspace(conversationId)
         }
     }
 
@@ -1045,6 +1129,7 @@ class RhoRepository(
         BackupArchiveSupport.exportArchive(
             snapshot = buildBackupSnapshot(),
             outputStream = outputStream,
+            workspacesRoot = workspacesDir,
         )
 
     fun stageImportBackup(inputStream: InputStream, stageDir: File): Result<StagedBackup> =
@@ -1068,6 +1153,7 @@ class RhoRepository(
                 stageDir = staged.stageDir,
                 attachmentsRoot = userAttachmentsDir,
                 toolImagesRoot = toolImagesDir,
+                workspacesRoot = workspacesDir,
             )
             val summary = importBackup(rewritten, mode)
             if (mode == BackupImportMode.REPLACE) {
@@ -1080,6 +1166,11 @@ class RhoRepository(
                 BackupArchiveSupport.pruneOrphanConversationDirs(
                     rootDir = toolImagesDir,
                     keepConversationIds = keepIds,
+                )
+                BackupArchiveSupport.pruneOrphanConversationDirs(
+                    rootDir = workspacesDir,
+                    keepConversationIds = keepIds,
+                    preserveDirName = SessionWorkspaceStorage.DRAFT_DIR,
                 )
             }
             summary.copy(mediaFileCount = restoredMediaCount)
@@ -1210,6 +1301,8 @@ class RhoRepository(
             toolImageResolver = options.toolImageResolver ?: ::loadToolImageAttachment,
             tools = options.tools,
             toolExchanges = options.toolExchanges,
+            workspaceEnabled = options.workspaceEnabled,
+            readImageEnabled = options.readImageEnabled,
         )
         return adapter.streamChat(request)
     }

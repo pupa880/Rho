@@ -557,7 +557,7 @@ class VirtualCliAndBiliTest {
         )
         assertEquals(
             ConnectorCachePolicies.resolveBili(listOf("dynamic", "comments", "1285396111560802312"), dynCtx)?.canonicalKey,
-            ConnectorCachePolicies.resolveBili(listOf("dynamic", "comments", "https://t.bilibili.com/1285396111560802312", "-s", "hot", "-p", "1", "-n", "15"), dynCtx)?.canonicalKey,
+            ConnectorCachePolicies.resolveBili(listOf("dynamic", "comments", "https://t.bilibili.com/1285396111560802312", "-s", "hot", "-p", "1", "-n", "10"), dynCtx)?.canonicalKey,
         )
 
         // Mock HTTP: verify dynamic detail uses /v1/detail (not /v1/feed/detail), dynamic comments works, and video info includes cover + empty desc + formatted pubdate.

@@ -9,8 +9,23 @@ internal object ZhihuCliFormatters {
         if (item.type == "question") appendLine("Answers: ${item.answerCount} | Followers: ${item.followerCount}")
         if (item.questionId.isNotBlank()) appendLine("Question ID: ${item.questionId}")
         appendLine(item.text)
-        if (item.isTruncated) appendLine("[Content truncated]")
-        ReadContentText.appendImages(this, item.images, "https://www.zhihu.com/")
+        if (item.hasMore && item.nextOffset != null) {
+            appendLine("[Showing chars ${item.offset}..${item.nextOffset} of ${item.totalChars}; continue with --offset ${item.nextOffset}]")
+        } else if (item.isTruncated) {
+            val how = when (item.type) {
+                "answer" -> "zhihu answer ${item.id}"
+                "article" -> "zhihu article ${item.id}"
+                "question" -> "zhihu question info ${item.id}"
+                "comment" -> "re-run with --full"
+                else -> "fetch detail"
+            }
+            appendLine("[Content truncated; full text: $how]")
+        }
+        if (item.images.isNotEmpty()) {
+            ReadContentText.appendImages(this, item.images, "https://www.zhihu.com/")
+        } else if (item.imageCount > 0) {
+            appendLine("Images: ${item.imageCount}")
+        }
     }.trimEnd()
 
     fun page(page: ZhihuPage): String = buildString {

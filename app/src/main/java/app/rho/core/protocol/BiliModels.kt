@@ -87,7 +87,6 @@ data class BiliNavInfo(
 @Serializable
 data class BiliSearchVideoItem(
     val bvid: String,
-    val aid: Long,
     val title: String,
     val author: String,
     val mid: Long,
@@ -95,7 +94,6 @@ data class BiliSearchVideoItem(
     val play: Long,
     val danmaku: Long,
     val pubdate: String = "",
-    val cover: String = "",
     val description: String = "",
 )
 
@@ -204,6 +202,7 @@ data class BiliCommentItem(
     val replyCount: Int,
     val ctime: String = "",
     val topReplies: List<String> = emptyList(),
+    val isTruncated: Boolean = false,
 )
 
 @Serializable
@@ -260,7 +259,6 @@ data class BiliUserVideoItem(
     val play: Long,
     val comment: Long,
     val created: String = "",
-    val cover: String = "",
 )
 
 @Serializable

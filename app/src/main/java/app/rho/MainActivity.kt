@@ -373,6 +373,9 @@ private fun ChatRootHost(
                 viewModel.navigateTo(RhoScreen.CodeViewer(code = code, language = language))
             },
             onResolveAttachment = viewModel::importAttachment,
+            onListWorkspaceFiles = viewModel::listActiveWorkspaceFiles,
+            onImportWorkspaceFile = viewModel::importFileToActiveWorkspace,
+            onDeleteWorkspaceFile = viewModel::deleteActiveWorkspaceFile,
         )
     }
     val selectedPair = remember(
@@ -410,6 +413,9 @@ private fun ChatRootHost(
         isForeground = isForeground,
         usageConvertToCny = settings.usageConvertToCny,
         usageUsdToCnyRate = settings.usageUsdToCnyRate,
+        activeWorkspaceDir = remember(activeConversation?.id) {
+            viewModel.workspaceDirFor(activeConversation?.id)
+        },
     )
     ChatScreen(
         state = chatState,
@@ -512,6 +518,7 @@ private fun OverlayScreenHost(
                 curlConfig = settings.curlConfig,
                 onOpenCategory = { category ->
                     when (category) {
+                        ToolCategory.WORKSPACE -> viewModel.showStatusBanner("「会话工作区」默认开启，可在对话工具面板随时开关或浏览工作区文件")
                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
                         ToolCategory.NETWORK -> viewModel.navigateTo(RhoScreen.CurlSettings)
                         ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)

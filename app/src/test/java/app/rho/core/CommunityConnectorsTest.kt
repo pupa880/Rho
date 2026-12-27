@@ -1,6 +1,7 @@
 package app.rho.core
 
 import app.rho.core.model.ConnectorId
+import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.CoreJson
 import app.rho.core.protocol.*
 import com.sun.net.httpserver.HttpExchange
@@ -62,7 +63,7 @@ class CommunityConnectorsTest {
         assertTrue(zhihu.execute(listOf("answer", "-h"), restricted).output.contains("images"))
         assertFalse(zhihu.execute(listOf("answer", "-h"), restricted).isError)
         val tieba = TiebaConnector(TiebaApiClient(client))
-        listOf(listOf("search", "q", "--page", "0"), listOf("search", "q", "--limit", "31"), listOf("search", "q", "--sort", "invalid"),
+        listOf(listOf("search", "q", "--page", "0"), listOf("search", "q", "--limit", "21"), listOf("search", "q", "--sort", "invalid"),
             listOf("thread", "123", "extra"), listOf("replies", "123"), listOf("search", "q", "--unknown")).forEach {
             val r = tieba.execute(it, context(tieba)); assertEquals(it.toString(), CliErrorCode.INVALID_ARGS, r.errorCode); assertTrue(r.output.contains("Usage:"))
         }
@@ -73,12 +74,12 @@ class CommunityConnectorsTest {
         val zhihu = ZhihuConnector(ZhihuApiClient(client))
         val zctx = context(zhihu, true, cookie = "d_c0=x; z_c0=never-in-key")
         assertEquals(zhihu.resolveCachePolicy(listOf("answer", "123"), zctx), zhihu.resolveCachePolicy(listOf("answer", "https://www.zhihu.com/question/99/answer/123"), zctx))
-        assertEquals(zhihu.resolveCachePolicy(listOf("search", "q", "-n", "10", "-o", "0"), zctx), zhihu.resolveCachePolicy(listOf("search", "q"), zctx))
+        assertEquals(zhihu.resolveCachePolicy(listOf("search", "q", "-n", "8", "-o", "0"), zctx), zhihu.resolveCachePolicy(listOf("search", "q"), zctx))
         assertFalse(zhihu.resolveCachePolicy(listOf("answer", "123"), zctx)!!.canonicalKey.contains("never-in-key"))
         assertNull(zhihu.resolveCachePolicy(listOf("answer", "123"), context(zhihu)))
         assertNull(zhihu.resolveCachePolicy(listOf("me", "info"), zctx))
         val tieba = TiebaConnector(TiebaApiClient(client)); val tctx = context(tieba)
-        assertEquals(tieba.resolveCachePolicy(listOf("thread", "123"), tctx), tieba.resolveCachePolicy(listOf("thread", "https://tieba.baidu.com/p/123", "-p", "1", "-n", "10"), tctx))
+        assertEquals(tieba.resolveCachePolicy(listOf("thread", "123"), tctx), tieba.resolveCachePolicy(listOf("thread", "https://tieba.baidu.com/p/123", "-p", "1", "-n", "8"), tctx))
         assertTrue(tieba.resolveCachePolicy(listOf("thread", "123"), tctx)!!.scopeByAuth)
         assertNull(tieba.resolveCachePolicy(listOf("search", "q", "--page", "-1"), tctx))
         assertNull(tieba.resolveCachePolicy(listOf("replies", "123"), tctx))
@@ -204,6 +205,68 @@ class CommunityConnectorsTest {
             assertEquals(CliErrorCode.UPSTREAM_ERROR, result.errorCode)
             assertFalse(result.output.contains("secret")); assertFalse(redirected)
         }
+    }
+
+    @Test fun connectorSlimmingPaginatesLongZhihuDetailsAndCapsRunawayCliOutput() = runTest {
+        val longBody = "A".repeat(450)
+        server({ ex ->
+            when (ex.requestURI.path) {
+                "/api/v4/answers/888" -> reply(ex, """{"id":888,"question":{"id":123,"title":"Q"},"author":{"name":"A"},"content":"<p>$longBody</p><img src=\"https://pic.zhimg.com/a.jpg\">"}""")
+                "/api/v4/answers/888/root_comments" -> reply(ex, """{"data":[{"id":"c1","author":{"member":{"name":"U"}},"content":"$longBody","vote_count":3,"child_comment_count":0,"created_time":1735000000}],"paging":{"is_end":true}}""")
+                else -> reply(ex, "{}")
+            }
+        }) { base ->
+            val zhihu = ZhihuConnector(ZhihuApiClient(client, base))
+            val ctx = context(zhihu, true, cookie = "d_c0=s; z_c0=t")
+            val p1 = obj(zhihu.execute(listOf("answer", "888", "--offset", "0", "--limit", "200", "--json"), ctx).output)
+            assertEquals(200, p1["text"]!!.jsonPrimitive.content.length)
+            assertEquals(true, p1["hasMore"]!!.jsonPrimitive.content.toBoolean())
+            assertEquals(200, p1["nextOffset"]!!.jsonPrimitive.int)
+            assertEquals(450, p1["totalChars"]!!.jsonPrimitive.int)
+            assertEquals(1, p1["images"]!!.jsonArray.size)
+
+            val p2 = obj(zhihu.execute(listOf("answer", "888", "--offset", "200", "--limit", "300", "--json"), ctx).output)
+            assertEquals(250, p2["text"]!!.jsonPrimitive.content.length)
+            assertFalse(p2["hasMore"]?.jsonPrimitive?.booleanOrNull ?: false)
+            assertEquals(0, p2["images"]?.jsonArray?.size ?: 0)
+            assertEquals(1, p2["imageCount"]!!.jsonPrimitive.int)
+
+            // Comments truncate by default with trailing --full hint, and --full returns full text.
+            val cShort = zhihu.execute(listOf("comments", "888"), ctx).output
+            assertTrue(cShort.contains("re-run with --full"))
+            val cFull = obj(zhihu.execute(listOf("comments", "888", "--full", "--json"), ctx).output)
+            assertEquals(450, cFull["items"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content.length)
+        }
+
+        val slim = WeiboStatus(
+            id = "1",
+            verifiedReason = "学者",
+            source = "学者",
+            text = "B".repeat(300),
+            picCount = 3,
+            picUrls = listOf("https://wx1.sinaimg.cn/large/a.jpg"),
+            pageTitle = "话题",
+            pageUrl = "https://m.weibo.cn/search?q=long",
+        ).toListSummary()
+        assertTrue(slim.isTruncated)
+        assertTrue(slim.text.length <= 241)
+        assertEquals("", slim.source)
+        assertTrue(slim.picUrls.isEmpty())
+        assertEquals(3, slim.picCount)
+        assertEquals("", slim.pageUrl)
+
+        val giantConnector = object : VirtualCliConnector {
+            override val id = ConnectorId.TIEBA
+            override val permissions = emptyList<ConnectorPermission>()
+            override fun quickPrompt(context: ConnectorExecutionContext) = "giant"
+            override suspend fun execute(args: List<String>, context: ConnectorExecutionContext) =
+                CliResult.ok("X".repeat(VirtualCliRouter.MAX_CONNECTOR_OUTPUT_CHARS + 5000))
+        }
+        val router = VirtualCliRouter(listOf(giantConnector))
+        val capped = router.execute("tieba dump", setOf(ConnectorId.TIEBA)) { context(giantConnector) }
+        assertFalse(capped.isError)
+        assertTrue(capped.output.length < VirtualCliRouter.MAX_CONNECTOR_OUTPUT_CHARS + 300)
+        assertTrue(capped.output.contains("Output truncated at"))
     }
 
     private suspend fun server(handler: (HttpExchange) -> Unit, block: suspend (String) -> Unit) {

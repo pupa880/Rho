@@ -26,7 +26,9 @@ import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
@@ -252,7 +254,9 @@ internal fun ToolCallDetailBottomSheet(
     val clipboard = LocalClipboard.current
     val toolId = BuiltInToolId.fromApiName(tool.name)
     val icon = when (toolId) {
+        BuiltInToolId.WORKSPACE -> Icons.Outlined.Folder
         BuiltInToolId.WEB_SEARCH -> Icons.Outlined.Search
+        BuiltInToolId.WEB_IMAGE_SEARCH -> Icons.Outlined.ImageSearch
         BuiltInToolId.WEB_FETCH -> Icons.Outlined.Language
         BuiltInToolId.CURL -> Icons.Outlined.Terminal
         BuiltInToolId.READ_IMAGE -> Icons.Outlined.Image

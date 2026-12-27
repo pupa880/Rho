@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
@@ -54,6 +55,7 @@ internal fun ChatTopBar(
     modelLabel: String,
     onOpenDrawer: () -> Unit,
     onOpenModelSheet: () -> Unit,
+    onOpenWorkspaceSheet: () -> Unit = {},
     onNewConversation: () -> Unit,
 ) {
     TopAppBar(
@@ -96,6 +98,9 @@ internal fun ChatTopBar(
             }
         },
         actions = {
+            IconButton(onClick = onOpenWorkspaceSheet) {
+                Icon(Icons.Outlined.FolderOpen, contentDescription = "工作区文件")
+            }
             IconButton(onClick = onNewConversation) {
                 Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
             }

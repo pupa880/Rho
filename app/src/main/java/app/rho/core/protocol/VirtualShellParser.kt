@@ -74,6 +74,10 @@ internal sealed interface ShellRedirect {
     data object DiscardStderr : ShellRedirect
     data object DiscardAll : ShellRedirect
     data class HereString(val word: ShellWord) : ShellRedirect
+    data class HereDoc(val body: String, val expandVars: Boolean) : ShellRedirect
+    data class WriteStdout(val target: ShellWord, val append: Boolean) : ShellRedirect
+    data class WriteAll(val target: ShellWord, val append: Boolean) : ShellRedirect
+    data class ReadStdin(val target: ShellWord) : ShellRedirect
 }
 
 internal object VirtualShellParser {
@@ -87,6 +91,7 @@ internal object VirtualShellParser {
         data class Word(val word: ShellWord, val startsWithUnquotedLiteral: Boolean) : Token
         data class Op(val text: String) : Token
         data class Redir(val kind: RedirKind) : Token
+        data class HereDocBody(val body: String, val expandVars: Boolean) : Token
         data object Newline : Token
     }
 
@@ -96,14 +101,18 @@ internal object VirtualShellParser {
         DISCARD_ERR,
         DISCARD_ALL,
         OUT_STDOUT,
+        OUT_STDOUT_APPEND,
         OUT_STDERR,
         OUT_ALL,
+        OUT_ALL_APPEND,
+        IN_STDIN,
         HERE_STRING,
+        HERE_DOC,
     }
 
-    fun parse(input: String): Result<ShellScript> = runCatching {
-        val tokens = Lexer(input).tokenize()
-        Parser(tokens).parseScript()
+    fun parse(input: String, allowFileRedirections: Boolean = false): Result<ShellScript> = runCatching {
+        val tokens = Lexer(input, allowFileRedirections).tokenize()
+        Parser(tokens, allowFileRedirections).parseScript()
     }
 
     /**
@@ -119,11 +128,22 @@ internal object VirtualShellParser {
         return cmd.words.all { it.plainLiteralOrNull() != null }
     }
 
-    private class Lexer(private val src: String) {
+    private class Lexer(
+        private val src: String,
+        private val allowFileRedirections: Boolean = false,
+    ) {
         private var pos = 0
+
+        private data class PendingHereDoc(
+            val tokenIndex: Int,
+            val delimiter: String,
+            val stripTabs: Boolean,
+            val expandVars: Boolean,
+        )
 
         fun tokenize(): List<Token> {
             val tokens = ArrayList<Token>()
+            val pendingHereDocs = ArrayList<PendingHereDoc>()
             while (pos < src.length) {
                 skipHorizontalWhitespace()
                 if (pos >= src.length) break
@@ -134,6 +154,14 @@ internal object VirtualShellParser {
                     continue
                 }
                 if (ch == '\n' || ch == '\r') {
+                    consumeSingleNewline()
+                    if (pendingHereDocs.isNotEmpty()) {
+                        for (hd in pendingHereDocs) {
+                            val body = readHereDocBody(hd.delimiter, hd.stripTabs)
+                            tokens[hd.tokenIndex] = Token.HereDocBody(body = body, expandVars = hd.expandVars)
+                        }
+                        pendingHereDocs.clear()
+                    }
                     consumeNewlines()
                     tokens.add(Token.Newline)
                     continue
@@ -159,10 +187,60 @@ internal object VirtualShellParser {
                     continue
                 }
                 if (startsWith("<<")) {
-                    throw IllegalArgumentException("Heredoc (`<<`) is not supported in virtual CLI; use quotes or `<<<`.")
+                    if (!allowFileRedirections) {
+                        throw IllegalArgumentException("Heredoc (`<<`) is not supported in virtual CLI; use quotes or `<<<`.")
+                    }
+                    pos += 2
+                    val stripTabs = if (pos < src.length && src[pos] == '-') {
+                        pos++
+                        true
+                    } else {
+                        false
+                    }
+                    skipHorizontalWhitespace()
+                    if (pos >= src.length || src[pos] == '\n' || src[pos] == '\r') {
+                        throw IllegalArgumentException("Expected heredoc delimiter after `<<`.")
+                    }
+                    val rawDelimWord = readWord(stopAtNewline = true)
+                    val delimText = rawDelimWord.plainLiteralOrNull()?.takeIf { it.isNotEmpty() }
+                        ?: throw IllegalArgumentException("Heredoc delimiter must be a literal word.")
+                    val wasQuoted = rawDelimWord.parts.any { it is ShellWordPart.Literal && it.quoted }
+                    tokens.add(Token.Redir(RedirKind.HERE_DOC))
+                    val placeholderIdx = tokens.size
+                    tokens.add(Token.HereDocBody(body = "", expandVars = !wasQuoted))
+                    pendingHereDocs.add(
+                        PendingHereDoc(
+                            tokenIndex = placeholderIdx,
+                            delimiter = delimText,
+                            stripTabs = stripTabs,
+                            expandVars = !wasQuoted,
+                        )
+                    )
+                    continue
                 }
-                if (startsWith("&>>") || startsWith(">>")) {
-                    throw IllegalArgumentException("File append redirection (`>>`) is not supported in virtual CLI.")
+                if (startsWith("&>>")) {
+                    if (!allowFileRedirections) {
+                        throw IllegalArgumentException("File append redirection (`>>`) is not supported in virtual CLI.")
+                    }
+                    pos += 3
+                    tokens.add(Token.Redir(RedirKind.OUT_ALL_APPEND))
+                    continue
+                }
+                if (startsWith("1>>") && isFdRedirStart(pos)) {
+                    if (!allowFileRedirections) {
+                        throw IllegalArgumentException("File append redirection (`>>`) is not supported in virtual CLI.")
+                    }
+                    pos += 3
+                    tokens.add(Token.Redir(RedirKind.OUT_STDOUT_APPEND))
+                    continue
+                }
+                if (startsWith(">>")) {
+                    if (!allowFileRedirections) {
+                        throw IllegalArgumentException("File append redirection (`>>`) is not supported in virtual CLI.")
+                    }
+                    pos += 2
+                    tokens.add(Token.Redir(RedirKind.OUT_STDOUT_APPEND))
+                    continue
                 }
                 if (startsWith("2>&1") || startsWith("1>&2")) {
                     pos += 4
@@ -202,7 +280,14 @@ internal object VirtualShellParser {
                         tokens.add(Token.Redir(RedirKind.OUT_STDOUT))
                         continue
                     }
-                    '<' -> throw IllegalArgumentException("File input redirection (`<`) is not supported in virtual CLI; pipe input or use `<<<`.")
+                    '<' -> {
+                        if (!allowFileRedirections) {
+                            throw IllegalArgumentException("File input redirection (`<`) is not supported in virtual CLI; pipe input or use `<<<`.")
+                        }
+                        pos++
+                        tokens.add(Token.Redir(RedirKind.IN_STDIN))
+                        continue
+                    }
                 }
 
                 // Read a shell word.
@@ -211,7 +296,33 @@ internal object VirtualShellParser {
                 val word = readWord(stopAtNewline = true)
                 tokens.add(Token.Word(word, startsUnquoted))
             }
+            if (pendingHereDocs.isNotEmpty()) {
+                throw IllegalArgumentException("Unterminated heredoc (missing `${pendingHereDocs.first().delimiter}`).")
+            }
             return tokens
+        }
+
+        private fun consumeSingleNewline() {
+            if (pos < src.length && src[pos] == '\r') pos++
+            if (pos < src.length && src[pos] == '\n') pos++
+        }
+
+        private fun readHereDocBody(delimiter: String, stripTabs: Boolean): String {
+            val sb = StringBuilder()
+            while (pos < src.length) {
+                val lineStart = pos
+                while (pos < src.length && src[pos] != '\n' && src[pos] != '\r') pos++
+                val rawLine = src.substring(lineStart, pos)
+                val line = if (stripTabs) rawLine.trimStart('\t') else rawLine
+                val hadNewline = pos < src.length
+                if (hadNewline) consumeSingleNewline()
+                if (line == delimiter) {
+                    return sb.toString()
+                }
+                sb.append(line)
+                if (hadNewline) sb.append('\n')
+            }
+            throw IllegalArgumentException("Unterminated heredoc (missing `$delimiter`).")
         }
 
         private fun isFdRedirStart(index: Int): Boolean {
@@ -612,7 +723,10 @@ internal object VirtualShellParser {
         }
     }
 
-    private class Parser(private val tokens: List<Token>) {
+    private class Parser(
+        private val tokens: List<Token>,
+        private val allowFileRedirections: Boolean = false,
+    ) {
         private var idx = 0
 
         fun parseScript(): ShellScript {
@@ -687,6 +801,10 @@ internal object VirtualShellParser {
                         idx++
                         redirects.add(parseRedirect(tok.kind))
                     }
+                    is Token.HereDocBody -> {
+                        // Consumed by parseRedirect(HERE_DOC)
+                        idx++
+                    }
                     is Token.Word -> {
                         if (words.isEmpty()) {
                             val plain = tok.word.plainLiteralOrNull()
@@ -726,16 +844,43 @@ internal object VirtualShellParser {
                     idx++
                     ShellRedirect.HereString(wordTok.word)
                 }
-                RedirKind.OUT_STDOUT, RedirKind.OUT_STDERR, RedirKind.OUT_ALL -> {
+                RedirKind.HERE_DOC -> {
+                    val bodyTok = tokens.getOrNull(idx) as? Token.HereDocBody
+                        ?: throw IllegalArgumentException("Expected heredoc body after `<<`.")
+                    idx++
+                    ShellRedirect.HereDoc(body = bodyTok.body, expandVars = bodyTok.expandVars)
+                }
+                RedirKind.IN_STDIN -> {
+                    val targetTok = tokens.getOrNull(idx) as? Token.Word
+                        ?: throw IllegalArgumentException("Expected input file path after `<`.")
+                    idx++
+                    ShellRedirect.ReadStdin(targetTok.word)
+                }
+                RedirKind.OUT_STDOUT,
+                RedirKind.OUT_STDOUT_APPEND,
+                RedirKind.OUT_STDERR,
+                RedirKind.OUT_ALL,
+                RedirKind.OUT_ALL_APPEND,
+                -> {
                     val targetTok = tokens.getOrNull(idx) as? Token.Word
                         ?: throw IllegalArgumentException("Expected redirection target.")
                     idx++
                     val target = targetTok.word.plainLiteralOrNull()
                     if (target == "/dev/null") {
                         when (kind) {
-                            RedirKind.OUT_STDOUT -> ShellRedirect.DiscardStdout
+                            RedirKind.OUT_STDOUT, RedirKind.OUT_STDOUT_APPEND -> ShellRedirect.DiscardStdout
                             RedirKind.OUT_STDERR -> ShellRedirect.DiscardStderr
-                            RedirKind.OUT_ALL -> ShellRedirect.DiscardAll
+                            RedirKind.OUT_ALL, RedirKind.OUT_ALL_APPEND -> ShellRedirect.DiscardAll
+                        }
+                    } else if (allowFileRedirections) {
+                        when (kind) {
+                            RedirKind.OUT_STDOUT -> ShellRedirect.WriteStdout(targetTok.word, append = false)
+                            RedirKind.OUT_STDOUT_APPEND -> ShellRedirect.WriteStdout(targetTok.word, append = true)
+                            RedirKind.OUT_ALL -> ShellRedirect.WriteAll(targetTok.word, append = false)
+                            RedirKind.OUT_ALL_APPEND -> ShellRedirect.WriteAll(targetTok.word, append = true)
+                            RedirKind.OUT_STDERR -> throw IllegalArgumentException(
+                                "Stderr file redirection (`2>`) is only supported for `/dev/null`; use `2>&1` or `&>` instead.",
+                            )
                         }
                     } else {
                         throw IllegalArgumentException(

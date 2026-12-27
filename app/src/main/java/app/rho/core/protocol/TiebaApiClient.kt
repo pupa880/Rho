@@ -31,11 +31,15 @@ internal class TiebaApiClient(
             if (!TiebaIdParser.numeric.matches(tid)) return@mapNotNull null
             val user = raw.rObject("user").ifEmpty { main.rObject("user") }
             val text = clean(raw.rString("content"))
+            val mediaCount = raw.rArray("media").count { ReadContentText.https(it.rString("big_pic").ifBlank { it.rString("src") }) != null }
+            val truncated = text.length > MAX_LIST_TEXT_CHARS
             TiebaItem(tid, "thread", clean(main.rString("title").ifBlank { raw.rString("title") }), "https://tieba.baidu.com/p/$tid",
                 clean(raw.rString("forum_name").ifBlank { raw.rObject("forum_info").rString("forum_name") }),
-                clean(user.rString("show_nickname").ifBlank { user.rString("user_name") }), user.rString("user_id"), text.take(1500),
-                raw.rArray("media").mapNotNull { ReadContentText.https(it.rString("big_pic").ifBlank { it.rString("src") }) },
-                raw.rLong("post_num"), raw.rLong("like_num"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("time")), isTruncated = text.length > 1500)
+                clean(user.rString("show_nickname").ifBlank { user.rString("user_name") }), user.rString("user_id"),
+                if (truncated) text.take(MAX_LIST_TEXT_CHARS).trimEnd() + "…" else text,
+                images = emptyList(), imageCount = mediaCount,
+                replyCount = raw.rLong("post_num"), likeCount = raw.rLong("like_num"),
+                createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("time")), isTruncated = truncated)
         }
         return TiebaPage(query, items = items, page = page, nextPage = page + 1, hasMore = data.rBool("has_more"))
     }
@@ -48,41 +52,52 @@ internal class TiebaApiClient(
             val id = raw.rString("id").takeIf(TiebaIdParser.numeric::matches) ?: return@mapNotNull null
             val user = raw.rObject("author").ifEmpty { users[raw.rString("author_id")] ?: JsonObject(emptyMap()) }
             val text = raw.rArray("abstract").joinToString("\n") { clean(it.rString("text")) }
+            val mediaCount = raw.rArray("media").count { ReadContentText.https(it.rString("big_pic").ifBlank { it.rString("src_pic") }) != null }
+            val truncated = text.length > MAX_LIST_TEXT_CHARS
             TiebaItem(id, "thread", clean(raw.rString("title")), "https://tieba.baidu.com/p/$id", forum.rString("name").ifBlank { name },
-                user.rString("name_show").ifBlank { user.rString("name") }, user.rString("id"), text,
-                raw.rArray("media").mapNotNull { ReadContentText.https(it.rString("big_pic").ifBlank { it.rString("src_pic") }) },
-                raw.rLong("reply_num"), raw.rObject("agree").rLong("agree_num"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("create_time")), isPinned = raw.rBool("is_top"))
+                user.rString("name_show").ifBlank { user.rString("name") }, user.rString("id"),
+                if (truncated) text.take(MAX_LIST_TEXT_CHARS).trimEnd() + "…" else text,
+                images = emptyList(), imageCount = mediaCount,
+                replyCount = raw.rLong("reply_num"), likeCount = raw.rObject("agree").rLong("agree_num"),
+                createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("create_time")), isPinned = raw.rBool("is_top"), isTruncated = truncated)
         }
         return page(root, forum.rString("name").ifBlank { name }, forum.rString("id"), items, page)
     }
 
-    suspend fun thread(id: String, page: Int, limit: Int, onlyAuthor: Boolean, cookie: String?, ua: String): TiebaPage {
+    suspend fun thread(id: String, page: Int, limit: Int, onlyAuthor: Boolean, cookie: String?, ua: String, full: Boolean = false): TiebaPage {
         val root = app("/c/f/pb/page", mapOf("kz" to id, "pn" to "$page", "rn" to "$limit", "lz" to if (onlyAuthor) "1" else "0", "with_floor" to "1"), cookie, ua)
         val title = clean(root.rObject("thread").rString("title"))
         val forum = root.rObject("forum").rString("name")
         return page(root, title, id, root.rArray("post_list").take(limit).mapIndexedNotNull { index, raw ->
-            post(raw, forum, if (page == 1 && index == 0) 30000 else 1000)
+            val maxText = if (full) Int.MAX_VALUE else if (page == 1 && index == 0) MAX_FIRST_FLOOR_CHARS else MAX_FLOOR_CHARS
+            val maxImages = if (full) Int.MAX_VALUE else MAX_FLOOR_IMAGES
+            post(raw, forum, maxText = maxText, maxImages = maxImages)
         }, page)
     }
 
-    suspend fun replies(id: String, postId: String, page: Int, limit: Int, cookie: String?, ua: String): TiebaPage {
+    suspend fun replies(id: String, postId: String, page: Int, limit: Int, cookie: String?, ua: String, full: Boolean = false): TiebaPage {
         val root = app("/c/f/pb/floor", mapOf("kz" to id, "pid" to postId, "pn" to "$page", "rn" to "$limit"), cookie, ua)
+        val maxText = if (full) Int.MAX_VALUE else MAX_REPLY_CHARS
+        val maxImages = if (full) Int.MAX_VALUE else MAX_REPLY_IMAGES
         return page(root, clean(root.rObject("thread").rString("title")), postId,
-            root.rArray("subpost_list").take(limit).mapNotNull { post(it, root.rObject("forum").rString("name")) }, page)
+            root.rArray("subpost_list").take(limit).mapNotNull { post(it, root.rObject("forum").rString("name"), maxText = maxText, maxImages = maxImages) }, page)
     }
 
-    private fun post(raw: JsonObject, forum: String, maxText: Int = 1500): TiebaItem? {
+    private fun post(raw: JsonObject, forum: String, maxText: Int = MAX_REPLY_CHARS, maxImages: Int = MAX_FLOOR_IMAGES): TiebaItem? {
         val id = raw.rString("id").takeIf(TiebaIdParser.numeric::matches) ?: return null
         val parts = raw.rArray("content")
         val text = parts.filter { it.rString("type") != "3" }.joinToString("") { clean(it.rString("text")) }
-        val images = parts.filter { it.rString("type") == "3" }.mapNotNull {
+        val allImages = parts.filter { it.rString("type") == "3" }.mapNotNull {
             ReadContentText.https(it.rString("origin_src").ifBlank { it.rString("big_cdn_src").ifBlank { it.rString("src") } })
         }.distinct()
         val user = raw.rObject("author")
+        val truncated = text.length > maxText
         return TiebaItem(id, "post", clean(raw.rString("title")), forum = forum,
             author = user.rString("name_show").ifBlank { user.rString("name") }, authorId = user.rString("id"),
-            text = text.take(maxText), images = images, replyCount = raw.rLong("sub_post_number"), likeCount = raw.rObject("agree").rLong("agree_num"),
-            floor = raw.rLong("floor"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("time")), isTruncated = text.length > maxText)
+            text = if (truncated) text.take(maxText).trimEnd() + "…" else text,
+            images = allImages.take(maxImages), imageCount = allImages.size,
+            replyCount = raw.rLong("sub_post_number"), likeCount = raw.rObject("agree").rLong("agree_num"),
+            floor = raw.rLong("floor"), createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("time")), isTruncated = truncated)
     }
 
     private fun page(root: JsonObject, title: String, id: String, items: List<TiebaItem>, current: Int): TiebaPage {
@@ -117,4 +132,13 @@ internal class TiebaApiClient(
         return root
     }
     private fun clean(value: String): String = ReadContentText.clean(ReadContentText.unescape(value))
+
+    private companion object {
+        const val MAX_LIST_TEXT_CHARS = 240
+        const val MAX_FIRST_FLOOR_CHARS = 3_000
+        const val MAX_FLOOR_CHARS = 400
+        const val MAX_REPLY_CHARS = 280
+        const val MAX_FLOOR_IMAGES = 6
+        const val MAX_REPLY_IMAGES = 4
+    }
 }

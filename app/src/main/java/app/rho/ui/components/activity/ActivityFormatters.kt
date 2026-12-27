@@ -37,9 +37,20 @@ internal fun formatToolCompactLabel(tool: ContentBlock.ToolCallBlock): String {
     }
     val toolId = BuiltInToolId.fromApiName(tool.name) ?: return "调用 ${tool.name}"
     return when (toolId) {
+        BuiltInToolId.WORKSPACE -> "会话工作区"
         BuiltInToolId.WEB_SEARCH -> {
             val query = argsObj?.str("query")?.trim()
             if (!query.isNullOrEmpty()) "搜索「$query」" else "网络搜索"
+        }
+        BuiltInToolId.WEB_IMAGE_SEARCH -> {
+            val query = argsObj?.str("query")?.trim()
+            val imageUrl = argsObj?.str("image_url")?.trim()
+            when {
+                !imageUrl.isNullOrEmpty() && !query.isNullOrEmpty() -> "以图搜图「$query」"
+                !imageUrl.isNullOrEmpty() -> "以图搜图"
+                !query.isNullOrEmpty() -> "搜图「$query」"
+                else -> "图片搜索"
+            }
         }
         BuiltInToolId.WEB_FETCH -> {
             val url = argsObj?.str("url")?.trim()

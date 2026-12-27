@@ -74,6 +74,10 @@ data class LlmChatRequest(
     val toolImageResolver: ToolImageResolver = { null },
     val tools: List<ToolDefinition> = emptyList(),
     val toolExchanges: List<ToolLoopExchange> = emptyList(),
+    /** When true, user attachments with workspace paths are delivered on-demand as metadata manifests. */
+    val workspaceEnabled: Boolean = false,
+    /** When true alongside [workspaceEnabled], vision models inspect images on-demand instead of inline. */
+    val readImageEnabled: Boolean = false,
 )
 
 interface LlmProtocolAdapter {

@@ -3,6 +3,7 @@ package app.rho.ui.components
 import android.content.Context
 import android.os.Build
 import app.rho.core.model.AppSettings
+import app.rho.core.protocol.WorkspaceFs
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -115,25 +116,81 @@ internal fun toCoilImageModel(uriString: String): Any {
 }
 
 /**
- * Restricts Markdown-referenced images to remote HTTP(S) URLs and base64 `data:image/...` URIs
- * so model outputs cannot trigger local `file://` or `content://` reads.
+ * Resolved Markdown media target after security validation.
+ * Only remote HTTP(S) images, base64 `data:image/...` URIs, and files strictly inside the
+ * active conversation's sandboxed workspace directory are permitted (`file://` and `content://` remain blocked).
  */
-internal fun isSafeMarkdownImageUrl(raw: String): Boolean {
+internal sealed interface ResolvedMarkdownMedia {
+    data class RemoteImage(val url: String) : ResolvedMarkdownMedia
+    data class DataImage(val dataUrl: String) : ResolvedMarkdownMedia
+    data class LocalImage(val file: File) : ResolvedMarkdownMedia
+    data class LocalVideo(val file: File) : ResolvedMarkdownMedia
+}
+
+private val WORKSPACE_VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "m4v", "3gp")
+private val WORKSPACE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "heic", "heif")
+
+internal fun resolveSafeMarkdownMedia(
+    raw: String,
+    workspaceRoot: File?,
+): ResolvedMarkdownMedia? {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return false
+    if (trimmed.isEmpty()) return null
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         val afterScheme = trimmed.substringAfter("://")
         val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        return host.isNotBlank() && !host.any { it.isWhitespace() }
+        return if (host.isNotBlank() && !host.any { it.isWhitespace() }) {
+            ResolvedMarkdownMedia.RemoteImage(trimmed)
+        } else {
+            null
+        }
     }
     if (trimmed.startsWith("data:", ignoreCase = true)) {
         val commaIdx = trimmed.indexOf(',')
-        if (commaIdx <= 5) return false
+        if (commaIdx <= 5) return null
         val meta = trimmed.substring(5, commaIdx)
         val payload = trimmed.substring(commaIdx + 1)
-        return meta.startsWith("image/", ignoreCase = true) &&
+        return if (meta.startsWith("image/", ignoreCase = true) &&
             meta.contains(";base64", ignoreCase = true) &&
             payload.isNotBlank()
+        ) {
+            ResolvedMarkdownMedia.DataImage(trimmed)
+        } else {
+            null
+        }
     }
-    return false
+
+    // Strictly reject arbitrary schemes (`file://`, `content://`, `javascript:`, etc.) except `workspace://`.
+    val schemeIdx = trimmed.indexOf("://")
+    val isWorkspaceUri = trimmed.startsWith(WorkspaceFs.WORKSPACE_URI_SCHEME, ignoreCase = true)
+    if (schemeIdx > 0 && !isWorkspaceUri) return null
+    if (':' in trimmed.substringBefore('/') && !isWorkspaceUri) return null
+
+    if (workspaceRoot == null || !workspaceRoot.isDirectory) return null
+    val pathNoQuery = trimmed.substringBefore('?').substringBefore('#')
+    val resolved = runCatching {
+        WorkspaceFs(workspaceRoot).resolve(pathNoQuery)
+    }.getOrNull() ?: return null
+    if (!resolved.isFile) return null
+
+    val ext = resolved.extension.lowercase()
+    return when {
+        ext in WORKSPACE_VIDEO_EXTENSIONS -> ResolvedMarkdownMedia.LocalVideo(resolved)
+        ext in WORKSPACE_IMAGE_EXTENSIONS -> ResolvedMarkdownMedia.LocalImage(resolved)
+        else -> {
+            val mime = WorkspaceFs.sniffMime(resolved)
+            when {
+                mime.startsWith("video/") -> ResolvedMarkdownMedia.LocalVideo(resolved)
+                mime.startsWith("image/") -> ResolvedMarkdownMedia.LocalImage(resolved)
+                else -> null
+            }
+        }
+    }
 }
+
+/**
+ * Restricts Markdown-referenced images to remote HTTP(S) URLs and base64 `data:image/...` URIs
+ * so model outputs cannot trigger local `file://` or `content://` reads.
+ */
+internal fun isSafeMarkdownImageUrl(raw: String, workspaceRoot: File? = null): Boolean =
+    resolveSafeMarkdownMedia(raw, workspaceRoot) != null

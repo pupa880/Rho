@@ -38,16 +38,24 @@ internal object VirtualShellJq {
         val nullInput: Boolean = false,
         val filter: String = ".",
         val vars: Map<String, JsonElement> = emptyMap(),
+        val fileOperands: List<String> = emptyList(),
     )
 
-    fun execute(args: List<String>, stdin: String): ShellStepResult {
-        val opts = parseArgs(args).getOrElse { e ->
+    fun execute(args: List<String>, stdin: String, workspace: ShellWorkspaceContext? = null): ShellStepResult {
+        val opts = parseArgs(args, allowFiles = workspace != null).getOrElse { e ->
             return ShellStepResult(
                 stdout = "ERR [INVALID_ARGS]: jq: ${e.message}",
                 exitCode = 2,
                 errorCode = CliErrorCode.INVALID_ARGS,
             )
         }
+        val (resolvedInput, errRes) = if (opts.nullInput) {
+            "" to null
+        } else {
+            VirtualShellBuiltins.resolveTextInput("jq", opts.fileOperands, stdin, workspace)
+        }
+        if (errRes != null) return errRes
+        val effectiveStdin = resolvedInput.orEmpty()
         val expr = try {
             VirtualShellJqParser(opts.filter).parse()
         } catch (e: IllegalArgumentException) {
@@ -62,7 +70,7 @@ internal object VirtualShellJq {
             if (opts.nullInput) {
                 listOf<JsonElement>(JsonNull)
             } else {
-                val parsed = parseJsonStream(stdin)
+                val parsed = parseJsonStream(effectiveStdin)
                 if (opts.slurp) listOf(JsonArray(parsed)) else parsed
             }
         } catch (e: IllegalArgumentException) {
@@ -98,7 +106,7 @@ internal object VirtualShellJq {
         return ShellStepResult(stdout = stdout, exitCode = exitCode)
     }
 
-    private fun parseArgs(args: List<String>): Result<JqOptions> = runCatching {
+    private fun parseArgs(args: List<String>, allowFiles: Boolean): Result<JqOptions> = runCatching {
         var rawOutput = false
         var sortKeys = false
         var slurp = false
@@ -160,11 +168,12 @@ internal object VirtualShellJq {
         }
 
         val filter = positionals.firstOrNull() ?: "."
-        val files = positionals.drop(1).filter { it != "-" }
-        if (files.isNotEmpty()) {
-            throw IllegalArgumentException("file operand `${files.first()}` is not supported in virtual CLI; pipe input via stdin.")
+        val files = positionals.drop(1)
+        val nonStdinFiles = files.filter { it != "-" }
+        if (!allowFiles && nonStdinFiles.isNotEmpty()) {
+            throw IllegalArgumentException("file operand `${nonStdinFiles.first()}` is not supported in virtual CLI; pipe input via stdin.")
         }
-        JqOptions(rawOutput, sortKeys, slurp, exitStatus, nullInput, filter, vars)
+        JqOptions(rawOutput, sortKeys, slurp, exitStatus, nullInput, filter, vars, files)
     }
 
     private fun parseJsonStream(input: String): List<JsonElement> {

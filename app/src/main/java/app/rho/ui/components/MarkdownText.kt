@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.InlineCodePillPainter
 import app.rho.ui.components.markdown.LatexBlockCard
+import app.rho.ui.components.markdown.LocalWorkspaceRoot
 import app.rho.ui.components.markdown.MATH_FENCE_LANGUAGE
 import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.MarkdownTableCard
@@ -78,6 +79,7 @@ import kotlinx.coroutines.withContext
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
+import java.io.File
 
 private const val SYNC_PARSE_CHAR_THRESHOLD = 4000
 
@@ -194,6 +196,7 @@ private class LastSuccessHolder(var value: CachedMarkdownAst? = null)
 @Composable
 fun ProvideRhoMarkdownEnvironment(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
+    workspaceRoot: File? = null,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
     onOpenHtmlCode: ((html: String, title: String) -> Unit)? = null,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
@@ -488,6 +491,7 @@ fun ProvideRhoMarkdownEnvironment(
         LocalMarkdownExtendedSpans provides SHARED_EXTENDED_SPANS,
         LocalMarkdownComponents provides components,
         LocalMarkdownAnimations provides NO_OP_MARKDOWN_ANIMATIONS,
+        LocalWorkspaceRoot provides workspaceRoot,
         LocalReferenceLinkHandler provides EMPTY_REFERENCE_LINK_HANDLER,
         content = content,
     )

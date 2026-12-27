@@ -98,6 +98,7 @@ internal object UsageLedgerSupport {
         val cost = when {
             pricing == null -> null
             kind == UsageEventKind.WEB_SEARCH && pricing.searchPerThousand > 0.0 -> pricing.estimateSearchCost()
+            kind == UsageEventKind.WEB_IMAGE_SEARCH && pricing.effectiveImageSearchPerThousand > 0.0 -> pricing.estimateImageSearchCost()
             kind == UsageEventKind.WEB_FETCH && pricing.fetchPerThousand > 0.0 -> pricing.estimateFetchCost()
             else -> null
         }
@@ -165,8 +166,9 @@ internal object UsageLedgerSupport {
                     val toolId = BuiltInToolId.fromApiName(blk.name) ?: continue
                     val kind = when (toolId) {
                         BuiltInToolId.WEB_SEARCH -> UsageEventKind.WEB_SEARCH
+                        BuiltInToolId.WEB_IMAGE_SEARCH -> UsageEventKind.WEB_IMAGE_SEARCH
                         BuiltInToolId.WEB_FETCH -> UsageEventKind.WEB_FETCH
-                        BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> continue
+                        BuiltInToolId.WORKSPACE, BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> continue
                     }
                     events.add(
                         buildWebEvent(

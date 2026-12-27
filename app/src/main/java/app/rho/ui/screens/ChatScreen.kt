@@ -75,6 +75,7 @@ fun ChatScreen(
     val bottomOverlayMetrics = remember { BottomOverlayMetricsState() }
     var showModelSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
+    var showWorkspaceSheet by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DrawerConversationItem?>(null) }
     var imageViewerRequest by remember { mutableStateOf<ImageViewerRequest?>(null) }
     var unsupportedAttachmentDialog by remember { mutableStateOf<AttachmentImportResult.Unsupported?>(null) }
@@ -156,6 +157,11 @@ fun ChatScreen(
                         focusManager.clearFocus()
                         keyboard?.hide()
                         showModelSheet = true
+                    },
+                    onOpenWorkspaceSheet = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        showWorkspaceSheet = true
                     },
                     onNewConversation = actions.onNewConversation,
                 )
@@ -242,6 +248,10 @@ fun ChatScreen(
         onDismissModelSheet = { showModelSheet = false },
         showToolsSheet = showToolsSheet,
         onDismissToolsSheet = { showToolsSheet = false },
+        showWorkspaceSheet = showWorkspaceSheet,
+        onOpenWorkspaceSheet = { showWorkspaceSheet = true },
+        onDismissWorkspaceSheet = { showWorkspaceSheet = false },
+        onWorkspaceImportError = { unsupportedAttachmentDialog = it },
         currentEnabledTools = currentEnabledTools,
         configuredWebProviders = configuredWebProviders,
         activeWebProvider = activeWebProvider,

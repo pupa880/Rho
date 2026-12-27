@@ -243,11 +243,12 @@ internal fun computeActiveToolCount(
     else enabledTools.count { tool ->
         when (tool) {
             BuiltInToolId.WEB_SEARCH -> activeWebProvider.supportsSearch
+            BuiltInToolId.WEB_IMAGE_SEARCH -> activeWebProvider.supportsImageSearch
             BuiltInToolId.WEB_FETCH -> activeWebProvider.supportsFetch
-            BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> false
+            BuiltInToolId.WORKSPACE, BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> false
         }
     }
-    val standaloneCount = listOf(BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS)
+    val standaloneCount = listOf(BuiltInToolId.WORKSPACE, BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS)
         .count { it in enabledTools }
     return webCount + standaloneCount + enabledConnectors.size
 }

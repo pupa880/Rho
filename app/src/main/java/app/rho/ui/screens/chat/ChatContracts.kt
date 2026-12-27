@@ -14,7 +14,10 @@ import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.WebProviderConfig
+import app.rho.core.protocol.WorkspaceFileInfo
+import app.rho.core.protocol.WorkspaceUsageStats
 import app.rho.ui.data.AttachmentImportResult
+import java.io.File
 
 @Immutable
 data class ChatUiState(
@@ -42,6 +45,7 @@ data class ChatUiState(
     val usageUsdToCnyRate: Double = 7.2,
     val registryReady: Boolean = true,
     val registryUpdatedAt: Long = 0L,
+    val activeWorkspaceDir: File? = null,
 )
 
 @Immutable
@@ -87,4 +91,11 @@ data class ChatActions(
     val onOpenWidgetCode: (code: String, title: String) -> Unit = { code, title -> onOpenHtmlCode(code, title) },
     val onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
     val onResolveAttachment: suspend (uri: Uri, deleteTempCacheFile: Boolean) -> AttachmentImportResult,
+    val onListWorkspaceFiles: suspend () -> Pair<List<WorkspaceFileInfo>, WorkspaceUsageStats> = {
+        emptyList<WorkspaceFileInfo>() to WorkspaceUsageStats(0, 0L)
+    },
+    val onImportWorkspaceFile: suspend (uri: Uri) -> AttachmentImportResult = {
+        AttachmentImportResult.Unsupported("导入失败", "工作区未初始化")
+    },
+    val onDeleteWorkspaceFile: suspend (relativePath: String) -> Boolean = { false },
 )

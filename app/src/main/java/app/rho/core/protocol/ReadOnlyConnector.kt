@@ -13,8 +13,10 @@ internal data class ReadFlag(
     val choices: Set<String>? = null,
     val pattern: Regex? = null,
     val required: Boolean = false,
+    val isBoolean: Boolean = false,
 ) {
     fun normalize(raw: String): String {
+        if (isBoolean) return if (raw.equals("true", ignoreCase = true) || raw == "1") "true" else "false"
         if (range != null) require(raw.toIntOrNull() in range) { "--$name must be ${range.first}..${range.last}." }
         if (choices != null) require(raw in choices) { "--$name must be ${choices.joinToString("|")}." }
         if (pattern != null) require(pattern.matches(raw)) { "--$name has an invalid or missing value." }
@@ -44,6 +46,7 @@ internal data class ReadCall(
 ) {
     fun int(name: String): Int = flags.getValue(name).toInt()
     fun flag(name: String): String = flags.getValue(name)
+    fun bool(name: String): Boolean = flags[name] == "true"
 }
 
 internal data class ReadOutput(val json: JsonElement, val text: String)
@@ -116,9 +119,12 @@ internal abstract class ReadOnlyConnector : VirtualCliConnector {
     }
 
     private fun parse(spec: ReadCommand, args: List<String>): ReadCall {
+        val valueFlags = spec.flags.filterNot { it.isBoolean }.map { it.name }.toSet()
+        val boolFlags = setOf("help", "h", "json") + spec.flags.filter { it.isBoolean }.map { it.name }
         val parsed = ParsedCliArgs.parse(
-            args.drop(spec.path.split(' ').size), spec.flags.map { it.name }.toSet(),
+            args.drop(spec.path.split(' ').size), valueFlags,
             spec.flags.mapNotNull { f -> f.alias?.let { it to f.name } }.toMap(),
+            booleanFlags = boolFlags,
         ).getOrThrow()
         val raw = if (spec.query) parsed.positionals.joinToString(" ").trim() else {
             require(parsed.positionals.size <= if (spec.targetHint.isBlank()) 0 else 1) { "Unexpected positional arguments." }
@@ -126,14 +132,26 @@ internal abstract class ReadOnlyConnector : VirtualCliConnector {
         }
         if (spec.targetHint.isNotBlank()) require(raw.isNotBlank()) { "Missing ${spec.targetHint}." }
         val target = spec.normalizeTarget?.let { it(raw) ?: throw IllegalArgumentException("Invalid ${spec.targetHint}.") } ?: raw
-        return ReadCall(spec, target, spec.flags.associate { it.name to it.normalize(parsed.stringFlag(it.name) ?: it.default) }, parsed.wantsJson)
+        return ReadCall(
+            spec,
+            target,
+            spec.flags.associate { f ->
+                val rawVal = if (f.isBoolean) {
+                    if (parsed.hasFlag(f.name)) "true" else f.default
+                } else {
+                    parsed.stringFlag(f.name) ?: f.default
+                }
+                f.name to f.normalize(rawVal)
+            },
+            parsed.wantsJson,
+        )
     }
 
     private fun usage(spec: ReadCommand): String = buildString {
         append("$commandName ${spec.path}")
         if (spec.targetHint.isNotBlank()) append(" <${spec.targetHint}>")
         spec.flags.forEach {
-            val flag = "--${it.name} ${it.choices?.joinToString("|") ?: "<${it.name.uppercase()}>"}"
+            val flag = if (it.isBoolean) "--${it.name}" else "--${it.name} ${it.choices?.joinToString("|") ?: "<${it.name.uppercase()}>"}"
             append(if (it.required) " $flag" else " [$flag]")
         }
     }
@@ -143,7 +161,11 @@ internal abstract class ReadOnlyConnector : VirtualCliConnector {
         if (spec.helpNote.isNotBlank()) appendLine(spec.helpNote)
         appendLine("Flags:")
         spec.flags.forEach { f ->
-            appendLine("  --${f.name}${f.alias?.let { ", -$it" }.orEmpty()}: ${f.choices?.joinToString("|") ?: f.range?.let { "${it.first}..${it.last}" }.orEmpty()} (${if (f.required) "required" else "default ${f.default.ifBlank { "empty" }}"})")
+            if (f.isBoolean) {
+                appendLine("  --${f.name}${f.alias?.let { ", -$it" }.orEmpty()}: Return untruncated full text")
+            } else {
+                appendLine("  --${f.name}${f.alias?.let { ", -$it" }.orEmpty()}: ${f.choices?.joinToString("|") ?: f.range?.let { "${it.first}..${it.last}" }.orEmpty()} (${if (f.required) "required" else "default ${f.default.ifBlank { "empty" }}"})")
+            }
         }
         appendLine("  --json: Return ${spec.schema}")
         append("  --no-cache: Bypass saved results")
@@ -163,8 +185,9 @@ internal abstract class ReadOnlyConnector : VirtualCliConnector {
 }
 
 internal fun pageFlag() = ReadFlag("page", "1", "p", 1..100)
-internal fun limitFlag() = ReadFlag("limit", "10", "n", 1..30)
+internal fun limitFlag() = ReadFlag("limit", "8", "n", 1..20)
 internal fun offsetFlag() = ReadFlag("offset", "0", "o", 0..10000)
 internal fun sortFlag(default: String, vararg choices: String) = ReadFlag("sort", default, "s", choices = choices.toSet())
+internal fun fullFlag() = ReadFlag("full", "false", isBoolean = true)
 
 private fun isHelpToken(token: String): Boolean = token.lowercase() in setOf("help", "--help", "-h")

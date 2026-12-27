@@ -10,6 +10,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -42,6 +43,9 @@ internal data class ParsedCurlCommand(
     val explicitMethod: String? = null,
     val headers: List<Pair<String, String>> = emptyList(),
     val dataItems: List<Pair<String, Boolean>> = emptyList(),
+    val binaryDataFile: String? = null,
+    val formFields: List<Pair<String, String>> = emptyList(),
+    val outputFile: String? = null,
     val jsonBody: String? = null,
     val useGetForData: Boolean = false,
     val headOnly: Boolean = false,
@@ -66,10 +70,11 @@ class CurlRunner(
         command: String,
         config: CurlConfig = CurlConfig(),
         defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
+        workspaceFs: WorkspaceFs? = null,
     ): CurlExecutionResult = withContext(Dispatchers.IO) {
         val norm = config.normalized()
         val startMs = System.currentTimeMillis()
-        val parsed = parseCommand(command).getOrElse { err ->
+        val parsed = parseCommand(command, allowWorkspaceFiles = workspaceFs != null).getOrElse { err ->
             val code = (err as? CurlError)?.code ?: "INVALID_ARGS"
             return@withContext CurlExecutionResult(
                 output = "ERR [$code]: ${err.message}",
@@ -80,7 +85,7 @@ class CurlRunner(
         }
         if (parsed.showHelp) {
             return@withContext CurlExecutionResult(
-                output = buildHelpText(norm),
+                output = buildHelpText(norm, workspaceEnabled = workspaceFs != null),
                 isError = false,
                 durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
             )
@@ -113,7 +118,7 @@ class CurlRunner(
 
         try {
             val headers = buildHeaders(parsed, norm, defaultUserAgent)
-            val initialBody = buildRequestBody(parsed, initialMethod, headers)
+            val initialBody = buildRequestBody(parsed, initialMethod, headers, workspaceFs)
             runWithManualRedirects(
                 client = client,
                 parsed = parsed,
@@ -122,6 +127,7 @@ class CurlRunner(
                 initialMethod = initialMethod,
                 initialHeaders = headers,
                 initialBody = initialBody,
+                workspaceFs = workspaceFs,
                 startMs = startMs,
             )
         } catch (ce: CancellationException) {
@@ -153,6 +159,7 @@ class CurlRunner(
         initialMethod: String,
         initialHeaders: Headers,
         initialBody: RequestBody?,
+        workspaceFs: WorkspaceFs?,
         startMs: Long,
     ): CurlExecutionResult {
         var currentUrl = initialUrl
@@ -193,7 +200,7 @@ class CurlRunner(
                     val nextHeaders = stripSensitiveHeadersOnCrossOrigin(currentHeaders, currentUrl, nextUrl)
                     HopOutcome.Redirect(nextUrl, nextMethod, nextHeaders, nextBody)
                 } else {
-                    HopOutcome.Final(formatResponse(response, parsed, norm, currentUrl.toString(), isRedirect, location, startMs))
+                    HopOutcome.Final(formatResponse(response, parsed, norm, currentUrl.toString(), isRedirect, location, workspaceFs, startMs))
                 }
             }
 
@@ -262,6 +269,7 @@ class CurlRunner(
         finalUrl: String,
         isUnfollowedRedirect: Boolean,
         redirectLocation: String?,
+        workspaceFs: WorkspaceFs?,
         startMs: Long,
     ): CurlExecutionResult {
         val code = response.code
@@ -292,6 +300,49 @@ class CurlRunner(
                 contentType = contentType,
                 durationMs = durationMs,
                 errorCode = if (isErr) "HTTP_$code" else null,
+            )
+        }
+
+        if (parsed.outputFile != null && workspaceFs != null) {
+            val isFailError = parsed.failOnHttpError && code >= 400
+            if (isFailError) {
+                return CurlExecutionResult(
+                    output = "ERR [HTTP_$code]: HTTP $code ${response.message}".trim(),
+                    isError = true,
+                    statusCode = code,
+                    finalUrl = finalUrl,
+                    contentType = contentType,
+                    durationMs = durationMs,
+                    errorCode = "HTTP_$code",
+                )
+            }
+            val downloaded = readBodyBytesForFile(response, MAX_DOWNLOAD_FILE_BYTES)
+            val savedFile = try {
+                workspaceFs.writeBytes(parsed.outputFile, downloaded)
+            } catch (e: SecurityException) {
+                throw CurlError("PERMISSION_DENIED", e.message ?: "Workspace path denied.")
+            } catch (e: Exception) {
+                throw CurlError("WRITE_FAILED", e.message ?: "Failed to save response to `${parsed.outputFile}`.")
+            }
+            val rel = workspaceFs.toRelativePath(savedFile)
+            val ctClean = contentType?.substringBefore(';')?.trim().orEmpty().ifBlank { WorkspaceFs.sniffMime(savedFile) }
+            val summary = buildString {
+                if (includeHeaderBlock) {
+                    appendLine(headerBlock)
+                    appendLine()
+                }
+                append("Saved HTTP $code response ($ctClean, ${WorkspaceFs.formatHumanSize(downloaded.size.toLong())}) to $rel")
+                if (isUnfollowedRedirect) {
+                    append("\nLocation: $redirectLocation (pass -L to follow redirects)")
+                }
+            }
+            return CurlExecutionResult(
+                output = summary,
+                isError = false,
+                statusCode = code,
+                finalUrl = finalUrl,
+                contentType = contentType,
+                durationMs = durationMs,
             )
         }
 
@@ -377,6 +428,28 @@ class CurlRunner(
         return ReadBodyOutcome(text = String(bytes, charset), truncated = truncated, isBinary = false)
     }
 
+    private fun readBodyBytesForFile(response: Response, maxBytes: Long): ByteArray {
+        val declared = response.body.contentLength()
+        if (declared > maxBytes) {
+            throw CurlError("RESPONSE_TOO_LARGE", "Download exceeds limit (${WorkspaceFs.formatHumanSize(maxBytes)}).")
+        }
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        response.body.byteStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw CurlError("RESPONSE_TOO_LARGE", "Download exceeds limit (${WorkspaceFs.formatHumanSize(maxBytes)}).")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+
     private fun resolveCharset(contentType: String?): Charset {
         val media = contentType?.toMediaTypeOrNull()
         return media?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
@@ -429,7 +502,7 @@ class CurlRunner(
         parsed.explicitMethod?.let { return it.uppercase() }
         if (parsed.headOnly) return "HEAD"
         if (parsed.useGetForData) return "GET"
-        if (parsed.jsonBody != null || parsed.dataItems.isNotEmpty()) return "POST"
+        if (parsed.jsonBody != null || parsed.dataItems.isNotEmpty() || parsed.binaryDataFile != null || parsed.formFields.isNotEmpty()) return "POST"
         return "GET"
     }
 
@@ -481,14 +554,78 @@ class CurlRunner(
         parsed: ParsedCurlCommand,
         method: String,
         headers: Headers,
+        workspaceFs: WorkspaceFs?,
     ): RequestBody? {
         if (!HttpMethod.requiresRequestBody(method)) return null
+        if (parsed.formFields.isNotEmpty()) {
+            val mp = MultipartBody.Builder().setType(MultipartBody.FORM)
+            for ((name, rawVal) in parsed.formFields) {
+                if (rawVal.startsWith("@")) {
+                    val ws = workspaceFs
+                        ?: throw CurlError("UNSUPPORTED", "-F @file requires session workspace.")
+                    val filePath = rawVal.substring(1).substringBefore(';')
+                    val bytes = try {
+                        ws.readBytes(filePath, maxBytes = MAX_UPLOAD_FILE_BYTES)
+                    } catch (e: SecurityException) {
+                        throw CurlError("PERMISSION_DENIED", e.message ?: "Workspace path denied.")
+                    } catch (e: Exception) {
+                        throw CurlError("INVALID_ARGS", e.message ?: "Cannot read `$filePath`.")
+                    }
+                    val file = ws.resolve(filePath)
+                    val explicitType = rawVal.substringAfter(";type=", "").takeIf { it.isNotBlank() }
+                    val mime = explicitType ?: WorkspaceFs.sniffMime(file)
+                    mp.addFormDataPart(name, file.name, bytes.toRequestBody(mime.toMediaTypeOrNull()))
+                } else {
+                    mp.addFormDataPart(name, rawVal)
+                }
+            }
+            return mp.build()
+        }
+        if (parsed.binaryDataFile != null) {
+            val ws = workspaceFs
+                ?: throw CurlError("UNSUPPORTED", "--data-binary @file requires session workspace.")
+            val bytes = try {
+                ws.readBytes(parsed.binaryDataFile, maxBytes = MAX_UPLOAD_FILE_BYTES)
+            } catch (e: SecurityException) {
+                throw CurlError("PERMISSION_DENIED", e.message ?: "Workspace path denied.")
+            } catch (e: Exception) {
+                throw CurlError("INVALID_ARGS", e.message ?: "Cannot read `${parsed.binaryDataFile}`.")
+            }
+            val ct = (headers["Content-Type"] ?: WorkspaceFs.sniffMime(ws.resolve(parsed.binaryDataFile))).toMediaTypeOrNull()
+            return bytes.toRequestBody(ct)
+        }
         if (parsed.jsonBody != null) {
+            val bodyStr = if (parsed.jsonBody.startsWith("@") && workspaceFs != null) {
+                val path = parsed.jsonBody.substring(1)
+                try {
+                    workspaceFs.readText(path, maxBytes = MAX_UPLOAD_FILE_BYTES)
+                } catch (e: SecurityException) {
+                    throw CurlError("PERMISSION_DENIED", e.message ?: "Workspace path denied.")
+                } catch (e: Exception) {
+                    throw CurlError("INVALID_ARGS", e.message ?: "Cannot read `$path`.")
+                }
+            } else {
+                parsed.jsonBody
+            }
             val ct = (headers["Content-Type"] ?: "application/json; charset=utf-8").toMediaTypeOrNull()
-            return parsed.jsonBody.toRequestBody(ct)
+            return bodyStr.toRequestBody(ct)
         }
         if (parsed.dataItems.isNotEmpty() && !parsed.useGetForData) {
-            val joined = parsed.dataItems.joinToString("&") { it.first }
+            val resolved = parsed.dataItems.map { (raw, _) ->
+                if (raw.startsWith("@") && workspaceFs != null) {
+                    val path = raw.substring(1)
+                    try {
+                        workspaceFs.readText(path, maxBytes = MAX_UPLOAD_FILE_BYTES)
+                    } catch (e: SecurityException) {
+                        throw CurlError("PERMISSION_DENIED", e.message ?: "Workspace path denied.")
+                    } catch (e: Exception) {
+                        throw CurlError("INVALID_ARGS", e.message ?: "Cannot read `$path`.")
+                    }
+                } else {
+                    raw
+                }
+            }
+            val joined = resolved.joinToString("&")
             val ct = (headers["Content-Type"] ?: "application/x-www-form-urlencoded").toMediaTypeOrNull()
             return joined.toRequestBody(ct)
         }
@@ -525,10 +662,16 @@ class CurlRunner(
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val SHELL_OPERATORS = setOf("|", ">", ">>", "<", "&&", "||", ";")
         private val FILE_IO_FLAGS = setOf("-o", "--output", "-O", "--remote-name", "-T", "--upload-file", "-K", "--config", "-c", "--cookie-jar", "-F", "--form")
+        private val ALWAYS_BLOCKED_FILE_FLAGS = setOf("-O", "--remote-name", "-T", "--upload-file", "-K", "--config", "-c", "--cookie-jar")
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
         private const val HTML_HINT_THRESHOLD_CHARS = 8_000
+        private const val MAX_DOWNLOAD_FILE_BYTES = 20L * 1024L * 1024L
+        private const val MAX_UPLOAD_FILE_BYTES = 20L * 1024L * 1024L
 
-        internal fun parseCommand(rawCommand: String): Result<ParsedCurlCommand> {
+        internal fun parseCommand(
+            rawCommand: String,
+            allowWorkspaceFiles: Boolean = false,
+        ): Result<ParsedCurlCommand> {
             val trimmed = rawCommand.trim()
             if (trimmed.isEmpty()) {
                 return Result.failure(CurlError("INVALID_ARGS", "Command cannot be empty. Usage: curl [options] <URL>"))
@@ -557,6 +700,9 @@ class CurlRunner(
             var explicitMethod: String? = null
             val headers = mutableListOf<Pair<String, String>>()
             val dataItems = mutableListOf<Pair<String, Boolean>>()
+            var binaryDataFile: String? = null
+            val formFields = mutableListOf<Pair<String, String>>()
+            var outputFile: String? = null
             var jsonBody: String? = null
             var useGetForData = false
             var headOnly = false
@@ -594,7 +740,7 @@ class CurlRunner(
                         i++
                         continue
                     }
-                    if (tok in FILE_IO_FLAGS) {
+                    if ((!allowWorkspaceFiles && tok in FILE_IO_FLAGS) || (allowWorkspaceFiles && tok in ALWAYS_BLOCKED_FILE_FLAGS)) {
                         throw CurlError("UNSUPPORTED", "File I/O flag $tok is not supported in the sandbox")
                     }
 
@@ -612,6 +758,23 @@ class CurlRunner(
                         opt == "-G" || opt == "--get" -> useGetForData = true
                         opt == "-X" || opt == "--request" -> explicitMethod = nextValue(opt, eqVal).trim()
                         opt.startsWith("-X") && opt.length > 2 -> explicitMethod = opt.substring(2).trim()
+                        opt == "-o" || opt == "--output" -> {
+                            outputFile = nextValue(opt, eqVal).trim()
+                        }
+                        opt.startsWith("-o") && opt.length > 2 -> {
+                            if (!allowWorkspaceFiles) {
+                                throw CurlError("UNSUPPORTED", "File output flag $opt is not supported")
+                            }
+                            outputFile = opt.substring(2).trim()
+                        }
+                        opt == "-F" || opt == "--form" -> {
+                            val rawField = nextValue(opt, eqVal)
+                            val eq = rawField.indexOf('=')
+                            if (eq <= 0) {
+                                throw CurlError("INVALID_ARGS", "Invalid -F/--form field (expected key=value or key=@path): $rawField")
+                            }
+                            formFields.add(rawField.substring(0, eq) to rawField.substring(eq + 1))
+                        }
                         opt == "-H" || opt == "--header" -> {
                             val rawHeader = nextValue(opt, eqVal)
                             headers.add(parseHeaderPair(rawHeader))
@@ -627,9 +790,17 @@ class CurlRunner(
                         opt == "-d" || opt == "--data" || opt == "--data-raw" || opt == "--data-binary" -> {
                             val dataVal = nextValue(opt, eqVal)
                             if (opt != "--data-raw" && dataVal.startsWith("@")) {
-                                throw CurlError("UNSUPPORTED", "$opt @file is not supported; pass the request body inline")
+                                if (!allowWorkspaceFiles) {
+                                    throw CurlError("UNSUPPORTED", "$opt @file is not supported; pass the request body inline")
+                                }
+                                if (opt == "--data-binary") {
+                                    binaryDataFile = dataVal.substring(1)
+                                } else {
+                                    dataItems.add(dataVal to false)
+                                }
+                            } else {
+                                dataItems.add(dataVal to false)
                             }
-                            dataItems.add(dataVal to false)
                         }
                         opt == "--data-urlencode" -> {
                             val raw = nextValue(opt, eqVal)
@@ -644,13 +815,10 @@ class CurlRunner(
                         }
                         opt == "--json" -> {
                             val raw = nextValue(opt, eqVal)
-                            if (raw.startsWith("@")) {
+                            if (raw.startsWith("@") && !allowWorkspaceFiles) {
                                 throw CurlError("UNSUPPORTED", "--json @file is not supported; pass JSON inline")
                             }
                             jsonBody = raw
-                        }
-                        opt.startsWith("-o") && opt.length > 2 -> {
-                            throw CurlError("UNSUPPORTED", "File output flag $opt is not supported")
                         }
                         // Handle combined short flags like `-sL`, `-fsSL`, `-sI`, `-iL`.
                         !opt.startsWith("--") && opt.length > 2 && opt.drop(1).all { it in COMBINABLE_SHORT_FLAGS } -> {
@@ -692,6 +860,9 @@ class CurlRunner(
                     explicitMethod = explicitMethod,
                     headers = headers,
                     dataItems = dataItems,
+                    binaryDataFile = binaryDataFile,
+                    formFields = formFields,
+                    outputFile = outputFile,
                     jsonBody = jsonBody,
                     useGetForData = useGetForData,
                     headOnly = headOnly,
@@ -765,14 +936,22 @@ class CurlRunner(
             return false
         }
 
-        fun buildHelpText(config: CurlConfig = CurlConfig()): String {
+        fun buildHelpText(
+            config: CurlConfig = CurlConfig(),
+            workspaceEnabled: Boolean = false,
+        ): String {
             val norm = config.normalized()
             val methods = if (norm.allowWriteMethods) "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS" else "GET, HEAD"
             val net = if (norm.allowPrivateNetwork) "private/local hosts allowed" else "private/local hosts blocked"
             return buildString {
                 appendLine("Usage: curl [options] <http/https URL>")
-                appendLine("Supported flags: -X/--request, -H/--header, -d/--data/--data-raw, --data-urlencode, --json, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
-                appendLine("Unsupported: file I/O (-o/-O/-T/-K/-c/-F/@file), shell pipes and redirects (| > && ;)")
+                if (workspaceEnabled) {
+                    appendLine("Supported flags: -X/--request, -H/--header, -d/--data/--data-raw/--data-binary [@path], --data-urlencode, --json [@path], -F/--form key=@path, -o/--output path, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
+                    appendLine("Unsupported: shell pipes and redirects (| > && ;), host paths outside workspace")
+                } else {
+                    appendLine("Supported flags: -X/--request, -H/--header, -d/--data/--data-raw, --data-urlencode, --json, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
+                    appendLine("Unsupported: file I/O (-o/-O/-T/-K/-c/-F/@file), shell pipes and redirects (| > && ;)")
+                }
                 append("Limits: methods [$methods]; $net; redirects require -L (max ${norm.maxRedirects}); timeout ${norm.defaultTimeoutSeconds}s/${norm.maxTimeoutSeconds}s; max response ${norm.maxResponseKb} KB")
             }
         }

@@ -143,35 +143,39 @@ internal object BiliCliFormatters {
         }
     }
 
-    fun formatCommentsOutput(res: BiliCommentResult): String {
+    fun formatCommentsOutput(res: BiliCommentResult, full: Boolean = false): String {
         if (res.items.isEmpty()) return "该视频暂无评论（第 ${res.page} 页）。"
+        val anyTruncated = !full && res.items.any { it.isTruncated }
         return buildString {
             appendLine("评论：${res.title} [${res.bvid}]（${if (res.sort == "new") "最新" else "热门"} · 第 ${res.page} 页，共约 ${res.totalCount} 条）：")
             res.items.forEachIndexed { idx, c ->
-                val text = c.message.replace('\n', ' ').take(220)
+                val text = if (full) c.message else c.message.replace('\n', ' ')
                 val timePart = if (c.ctime.isNotBlank()) " · ${c.ctime}" else ""
                 appendLine("${idx + 1}. ${c.author} (👍${formatCount(c.like)}, ${c.replyCount}回复$timePart)：$text")
                 c.topReplies.forEach { sub ->
-                    appendLine("   ↳ ${sub.replace('\n', ' ').take(120)}")
+                    appendLine("   ↳ ${if (full) sub else sub.replace('\n', ' ')}")
                 }
             }
-            append("提示：翻页 -> bili video comments ${res.bvid} --sort ${res.sort} --page ${res.page + 1}")
+            val fullHint = if (anyTruncated) "；完整评论 -> bili video comments ${res.bvid} --sort ${res.sort} --page ${res.page} --full" else ""
+            append("提示：翻页 -> bili video comments ${res.bvid} --sort ${res.sort} --page ${res.page + 1}$fullHint")
         }
     }
 
-    fun formatDynamicCommentsOutput(res: BiliDynamicCommentResult): String {
+    fun formatDynamicCommentsOutput(res: BiliDynamicCommentResult, full: Boolean = false): String {
         if (res.items.isEmpty()) return "该动态暂无评论（第 ${res.page} 页）。"
+        val anyTruncated = !full && res.items.any { it.isTruncated }
         return buildString {
             appendLine("动态评论 [${res.dynamicId}]（${if (res.sort == "new") "最新" else "热门"} · 第 ${res.page} 页，共约 ${res.totalCount} 条）：")
             res.items.forEachIndexed { idx, c ->
-                val text = c.message.replace('\n', ' ').take(220)
+                val text = if (full) c.message else c.message.replace('\n', ' ')
                 val timePart = if (c.ctime.isNotBlank()) " · ${c.ctime}" else ""
                 appendLine("${idx + 1}. ${c.author} (👍${formatCount(c.like)}, ${c.replyCount}回复$timePart)：$text")
                 c.topReplies.forEach { sub ->
-                    appendLine("   ↳ ${sub.replace('\n', ' ').take(120)}")
+                    appendLine("   ↳ ${if (full) sub else sub.replace('\n', ' ')}")
                 }
             }
-            append("提示：翻页 -> bili dynamic comments ${res.dynamicId} --sort ${res.sort} --page ${res.page + 1}")
+            val fullHint = if (anyTruncated) "；完整评论 -> bili dynamic comments ${res.dynamicId} --sort ${res.sort} --page ${res.page} --full" else ""
+            append("提示：翻页 -> bili dynamic comments ${res.dynamicId} --sort ${res.sort} --page ${res.page + 1}$fullHint")
         }
     }
 

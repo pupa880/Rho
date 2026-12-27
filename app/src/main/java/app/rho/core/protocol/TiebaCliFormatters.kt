@@ -7,8 +7,15 @@ internal object TiebaCliFormatters {
         val timePart = item.createdAt.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()
         appendLine("Forum: ${item.forum} | Author: ${item.author} (${item.authorId}) | Replies: ${item.replyCount} | Likes: ${item.likeCount}$timePart${if (item.isPinned) " | Pinned" else ""}")
         appendLine(item.text)
-        if (item.isTruncated) appendLine("[Content truncated]")
-        ReadContentText.appendImages(this, item.images, "https://tieba.baidu.com/")
+        if (item.isTruncated) {
+            val how = if (item.type == "thread") "tieba thread ${item.id}" else "re-run with --full"
+            appendLine("[Content truncated; full text: $how]")
+        }
+        if (item.images.isNotEmpty()) {
+            ReadContentText.appendImages(this, item.images, "https://tieba.baidu.com/")
+        } else if (item.imageCount > 0) {
+            appendLine("Images: ${item.imageCount}")
+        }
     }.trimEnd()
     fun page(page: TiebaPage): String = buildString {
         appendLine("${page.title} | Target: ${page.targetId} | Page: ${page.page}")

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
@@ -123,6 +124,7 @@ fun ToolsSettingsScreen(
         ) {
             items(ToolCategory.entries, key = { it.name }) { category ->
                 val supporting = when (category) {
+                    ToolCategory.WORKSPACE -> "默认开启 · 每会话独立沙箱目录与附件按需读取"
                     ToolCategory.INTERNET -> when {
                         !activeWebProviderName.isNullOrBlank() -> "当前启用：$activeWebProviderName"
                         configuredWebProviderCount > 0 -> "已配置 $configuredWebProviderCount 个提供商（未启用）"
@@ -145,6 +147,7 @@ fun ToolsSettingsScreen(
                     leadingContent = {
                         Icon(
                             imageVector = when (category) {
+                                ToolCategory.WORKSPACE -> Icons.Outlined.Folder
                                 ToolCategory.INTERNET -> Icons.Outlined.Language
                                 ToolCategory.NETWORK -> Icons.Outlined.Terminal
                                 ToolCategory.CONNECTORS -> Icons.Outlined.Extension
@@ -205,7 +208,11 @@ fun WebToolsSettingsScreen(
                 val cfg = configByKind[preset.kind]
                 val isConfigured = cfg?.isConfigured == true
                 val isActive = isConfigured && cfg.id == activeWebProviderId
-                val capsLabel = if (preset.supportsFetch) "搜索 · 抓取" else "仅搜索"
+                val capsLabel = buildList {
+                    if (preset.supportsSearch) add("搜索")
+                    if (preset.supportsImageSearch) add("搜图")
+                    if (preset.supportsFetch) add("抓取")
+                }.let { caps -> if (caps.size == 1) "仅${caps.first()}" else caps.joinToString(" · ") }
                 val statusLabel = when {
                     isActive -> "使用中"
                     isConfigured -> "已配置"
@@ -392,7 +399,13 @@ fun WebProviderEditorScreen(
                     WebProviderIcon(kind = preset.kind, size = 28.dp)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (preset.supportsFetch) "支持：网络搜索 + 网页抓取" else "支持：仅网络搜索",
+                            text = buildList {
+                                if (preset.supportsSearch) add("网络搜索")
+                                if (preset.supportsImageSearch) add("图片搜索")
+                                if (preset.supportsFetch) add("网页抓取")
+                            }.let { caps ->
+                                if (caps.size == 1) "支持：仅${caps.first()}" else "支持：${caps.joinToString(" + ")}"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )

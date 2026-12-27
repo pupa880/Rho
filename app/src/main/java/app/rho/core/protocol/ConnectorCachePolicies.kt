@@ -47,7 +47,7 @@ internal object ConnectorCachePolicies {
         val rawType = (parsed.stringFlag("type") ?: "video").lowercase()
         val type = if (rawType == "user" || rawType == "up") "user" else "video"
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30).getOrNull() ?: return null
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrNull() ?: return null
         val sort = if (type == "video") (parsed.stringFlag("sort") ?: "default").lowercase() else ""
         return ConnectorCachePolicy(
             canonicalKey = "search|type=$type|q=$query|p=$page|n=$limit|s=$sort|json=${parsed.wantsJson}",
@@ -66,7 +66,7 @@ internal object ConnectorCachePolicies {
         ).getOrNull() ?: return null
         if (parsed.wantsHelp) return null
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20).getOrNull() ?: return null
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 50).getOrNull() ?: return null
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrNull() ?: return null
         return ConnectorCachePolicy(
             canonicalKey = "popular|p=$page|n=$limit|json=${parsed.wantsJson}",
             ttlMs = 5 * MIN_MS,
@@ -104,7 +104,7 @@ internal object ConnectorCachePolicies {
                 if (parsed.wantsHelp) return null
                 val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
                 if (target.isEmpty()) return null
-                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrNull() ?: return null
                 val normTarget = normalizeBiliVideoRef(target)
                 ConnectorCachePolicy(
                     canonicalKey = "video.related|t=$normTarget|n=$limit|json=${parsed.wantsJson}",
@@ -141,17 +141,18 @@ internal object ConnectorCachePolicies {
                     args = rest,
                     valueFlags = setOf("sort", "page", "limit"),
                     shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
-                    booleanFlags = setOf("help", "h", "json"),
+                    booleanFlags = setOf("help", "h", "json", "full"),
                 ).getOrNull() ?: return null
                 if (parsed.wantsHelp) return null
                 val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
                 if (target.isEmpty()) return null
                 val sort = (parsed.stringFlag("sort") ?: "hot").lowercase()
                 val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-                val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrNull() ?: return null
                 val normTarget = normalizeBiliVideoRef(target)
+                val fullSuffix = if (parsed.hasFlag("full")) "|full=true" else ""
                 ConnectorCachePolicy(
-                    canonicalKey = "video.comments|t=$normTarget|s=$sort|p=$page|n=$limit|json=${parsed.wantsJson}",
+                    canonicalKey = "video.comments|t=$normTarget|s=$sort|p=$page|n=$limit|json=${parsed.wantsJson}$fullSuffix",
                     ttlMs = 5 * MIN_MS,
                     scopeByAuth = false,
                 )
@@ -212,7 +213,7 @@ internal object ConnectorCachePolicies {
                 val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
                 if (target.isEmpty()) return null
                 val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrNull() ?: return null
                 val sort = (parsed.stringFlag("sort") ?: "pubdate").lowercase()
                 val keyword = parsed.stringFlag("keyword")?.trim().orEmpty()
                 val normTarget = normalizeBiliUserRef(target)
@@ -235,7 +236,7 @@ internal object ConnectorCachePolicies {
                 val query = parsed.positionals.drop(1).joinToString(" ").trim()
                 if (target.isEmpty() || query.isEmpty()) return null
                 val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrNull() ?: return null
                 val sort = (parsed.stringFlag("sort") ?: "pubdate").lowercase()
                 val normTarget = normalizeBiliUserRef(target)
                 ConnectorCachePolicy(
@@ -278,16 +279,17 @@ internal object ConnectorCachePolicies {
                 args = args.drop(1),
                 valueFlags = setOf("sort", "page", "limit"),
                 shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
-                booleanFlags = setOf("help", "h", "json"),
+                booleanFlags = setOf("help", "h", "json", "full"),
             ).getOrNull() ?: return null
             if (parsed.wantsHelp) return null
             val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
             val dynId = BiliDynamicIdParser.parse(target) ?: return null
             val sort = (parsed.stringFlag("sort") ?: "hot").lowercase()
             val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-            val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20).getOrNull() ?: return null
+            val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrNull() ?: return null
+            val fullSuffix = if (parsed.hasFlag("full")) "|full=true" else ""
             return ConnectorCachePolicy(
-                canonicalKey = "dynamic.comments|id=$dynId|s=$sort|p=$page|n=$limit|json=${parsed.wantsJson}",
+                canonicalKey = "dynamic.comments|id=$dynId|s=$sort|p=$page|n=$limit|json=${parsed.wantsJson}$fullSuffix",
                 ttlMs = 5 * MIN_MS,
                 scopeByAuth = false,
             )
@@ -707,7 +709,7 @@ internal object ConnectorCachePolicies {
                 if (query.isEmpty()) return null
                 val type = (parsed.stringFlag("type") ?: "all").lowercase()
                 val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-                val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrNull() ?: return null
                 ConnectorCachePolicy(
                     canonicalKey = "search|type=$type|q=$query|p=$page|n=$limit|json=${parsed.wantsJson}",
                     ttlMs = 5 * MIN_MS,
@@ -733,15 +735,17 @@ internal object ConnectorCachePolicies {
                     args = rest,
                     valueFlags = setOf("cursor", "max-id-type", "limit"),
                     shortAliases = mapOf("c" to "cursor", "n" to "limit"),
+                    booleanFlags = setOf("help", "h", "json", "full"),
                 ).getOrNull() ?: return null
                 if (parsed.wantsHelp) return null
                 val raw = parsed.positionals.firstOrNull()?.trim().orEmpty()
                 val ref = WeiboIdParser.parseStatusRef(raw) ?: return null
                 val cursor = parsed.stringFlag("cursor")?.toLongOrNull() ?: 0L
                 val maxIdType = parsed.intFlag("max-id-type", default = 0, min = 0, max = 10).getOrNull() ?: return null
-                val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrNull() ?: return null
+                val fullSuffix = if (parsed.hasFlag("full")) "|full=true" else ""
                 ConnectorCachePolicy(
-                    canonicalKey = "comments|ref=$ref|c=$cursor|t=$maxIdType|n=$limit|json=${parsed.wantsJson}",
+                    canonicalKey = "comments|ref=$ref|c=$cursor|t=$maxIdType|n=$limit|json=${parsed.wantsJson}$fullSuffix",
                     ttlMs = 5 * MIN_MS,
                     scopeByAuth = false,
                 )
@@ -752,15 +756,17 @@ internal object ConnectorCachePolicies {
                     args = rest,
                     valueFlags = setOf("cursor", "max-id-type", "limit"),
                     shortAliases = mapOf("c" to "cursor", "n" to "limit"),
+                    booleanFlags = setOf("help", "h", "json", "full"),
                 ).getOrNull() ?: return null
                 if (parsed.wantsHelp) return null
                 val cid = parsed.positionals.firstOrNull()?.trim()?.removePrefix("cid:").orEmpty()
                 if (!WeiboIdParser.isNumericId(cid)) return null
                 val cursor = parsed.stringFlag("cursor")?.toLongOrNull() ?: 0L
                 val maxIdType = parsed.intFlag("max-id-type", default = 0, min = 0, max = 10).getOrNull() ?: return null
-                val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrNull() ?: return null
+                val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrNull() ?: return null
+                val fullSuffix = if (parsed.hasFlag("full")) "|full=true" else ""
                 ConnectorCachePolicy(
-                    canonicalKey = "replies|cid=$cid|c=$cursor|t=$maxIdType|n=$limit|json=${parsed.wantsJson}",
+                    canonicalKey = "replies|cid=$cid|c=$cursor|t=$maxIdType|n=$limit|json=${parsed.wantsJson}$fullSuffix",
                     ttlMs = 5 * MIN_MS,
                     scopeByAuth = false,
                 )
@@ -791,7 +797,7 @@ internal object ConnectorCachePolicies {
                         if (parsed.wantsHelp) return null
                         val uid = WeiboIdParser.parseUid(parsed.positionals.firstOrNull().orEmpty()) ?: return null
                         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrNull() ?: return null
-                        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrNull() ?: return null
+                        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrNull() ?: return null
                         val scan = parseCursorScanParams(parsed).getOrNull() ?: return null
                         ConnectorCachePolicy(
                             canonicalKey = "user.posts|uid=$uid|p=$page|n=$limit|s=${scan.sinceSec}|un=${scan.untilSec}|k=${scan.keyword}|mp=${scan.maxPages}|json=${parsed.wantsJson}",

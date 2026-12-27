@@ -1117,4 +1117,25 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         conversationId = null,
         deleteSourceCacheFile = deleteTempCacheFile,
     )
+
+    fun workspaceDirFor(conversationId: String?): java.io.File =
+        repository.workspaceDirFor(conversationId)
+
+    suspend fun listActiveWorkspaceFiles(): Pair<List<app.rho.core.protocol.WorkspaceFileInfo>, app.rho.core.protocol.WorkspaceUsageStats> =
+        withContext(Dispatchers.IO) {
+            val convId = _activeConversationId.value
+            repository.listWorkspaceFiles(convId) to repository.workspaceUsage(convId)
+        }
+
+    suspend fun importFileToActiveWorkspace(uri: Uri): AttachmentImportResult =
+        attachmentHelper.importFromUri(
+            uri = uri,
+            conversationId = _activeConversationId.value,
+            deleteSourceCacheFile = false,
+        )
+
+    suspend fun deleteActiveWorkspaceFile(relativePath: String): Boolean =
+        withContext(Dispatchers.IO) {
+            repository.deleteWorkspaceFile(_activeConversationId.value, relativePath)
+        }
 }

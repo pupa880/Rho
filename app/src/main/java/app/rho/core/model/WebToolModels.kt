@@ -7,6 +7,10 @@ enum class ToolCategory(
     val label: String,
     val description: String,
 ) {
+    WORKSPACE(
+        label = "会话工作区",
+        description = "每个会话独立的本地沙箱目录，支持文件读写、管道处理与附件按需读取",
+    ),
     INTERNET(
         label = "联网搜索与网页抓取",
         description = "网络搜索、网页抓取与服务提供商",
@@ -36,10 +40,22 @@ enum class BuiltInToolId(
     val description: String,
     val category: ToolCategory,
 ) {
+    WORKSPACE(
+        apiName = "workspace",
+        label = "会话工作区",
+        description = "在当前会话沙箱目录中浏览、读写、检索与转换文件",
+        category = ToolCategory.WORKSPACE,
+    ),
     WEB_SEARCH(
         apiName = "web_search",
         label = "网络搜索",
         description = "搜索最新网页信息与来源摘要",
+        category = ToolCategory.INTERNET,
+    ),
+    WEB_IMAGE_SEARCH(
+        apiName = "web_image_search",
+        label = "图片搜索",
+        description = "以文搜图或以图搜图，返回匹配图片链接与来源摘要",
         category = ToolCategory.INTERNET,
     ),
     WEB_FETCH(
@@ -84,7 +100,7 @@ fun effectiveEnabledToolsInCategory(
     enabledTools: Set<BuiltInToolId>,
     activeProvider: WebProviderConfig?,
 ): List<BuiltInToolId> {
-    if (category == ToolCategory.SCRIPTING || category == ToolCategory.NETWORK || category == ToolCategory.VISION) {
+    if (category == ToolCategory.WORKSPACE || category == ToolCategory.SCRIPTING || category == ToolCategory.NETWORK || category == ToolCategory.VISION) {
         return BuiltInToolId.byCategory(category).filter { it in enabledTools }
     }
     if (activeProvider == null || !activeProvider.isConfigured) return emptyList()
@@ -92,8 +108,9 @@ fun effectiveEnabledToolsInCategory(
         if (tool !in enabledTools) return@filter false
         when (tool) {
             BuiltInToolId.WEB_SEARCH -> activeProvider.supportsSearch
+            BuiltInToolId.WEB_IMAGE_SEARCH -> activeProvider.supportsImageSearch
             BuiltInToolId.WEB_FETCH -> activeProvider.supportsFetch
-            BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> true
+            BuiltInToolId.WORKSPACE, BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> true
         }
     }
 }
@@ -107,6 +124,11 @@ fun formatToolCategorySummary(
     activeProvider: WebProviderConfig?,
     hasAnyConfiguredProvider: Boolean,
 ): String = when (category) {
+    ToolCategory.WORKSPACE -> if (BuiltInToolId.WORKSPACE in enabledTools) {
+        "已启用 · 沙箱文件读写与附件按需读取"
+    } else {
+        "未启用 · 开启后支持本地沙箱文件与 PDF 解析"
+    }
     ToolCategory.INTERNET -> when {
         !hasAnyConfiguredProvider -> "未配置提供商"
         activeProvider == null -> "未选择提供商"
@@ -236,6 +258,7 @@ data class WebProviderPreset(
     val name: String,
     val baseUrl: String,
     val supportsSearch: Boolean = true,
+    val supportsImageSearch: Boolean = false,
     val supportsFetch: Boolean = true,
     val hint: String = "",
     val brandHint: String = "",
@@ -259,8 +282,9 @@ object BuiltInWebProviderPresets {
             name = "DeepSeek",
             baseUrl = "https://api.deepseek.com",
             supportsSearch = true,
+            supportsImageSearch = true,
             supportsFetch = true,
-            hint = "支持搜索与抓取，5 元/千次成功请求，可复用 DeepSeek Key",
+            hint = "支持搜索、搜图与抓取，5 元/千次成功请求，可复用 DeepSeek Key",
             brandHint = "deepseek",
             llmMatchKeywords = listOf("deepseek", "api.deepseek.com"),
         ),
@@ -350,6 +374,9 @@ data class WebProviderConfig(
     val supportsSearch: Boolean
         get() = preset.supportsSearch
 
+    val supportsImageSearch: Boolean
+        get() = preset.supportsImageSearch
+
     val supportsFetch: Boolean
         get() = preset.supportsFetch
 
@@ -390,6 +417,35 @@ data class WebSearchResponse(
 )
 
 @Serializable
+data class WebImageSearchRegion(
+    val xMin: Double = 0.0,
+    val yMin: Double = 0.0,
+    val xMax: Double = 1.0,
+    val yMax: Double = 1.0,
+)
+
+@Serializable
+data class WebImageSearchResultItem(
+    val title: String,
+    val pageUrl: String,
+    val imageUrl: String = "",
+    val thumbnailUrl: String = "",
+    val originUrl: String = "",
+    val imageAlt: String = "",
+    val snippet: String = "",
+    val publishedAt: String? = null,
+    val siteName: String? = null,
+)
+
+@Serializable
+data class WebImageSearchResponse(
+    val mode: String,
+    val query: String = "",
+    val results: List<WebImageSearchResultItem>,
+    val providerName: String,
+)
+
+@Serializable
 data class WebFetchResponse(
     val url: String,
     val title: String = "",
@@ -410,25 +466,54 @@ object BuiltInToolDefinitions {
         parametersJson = """{"type":"object","properties":{"query":{"type":"string"},"count":{"type":"integer","description":"1-20"}},"required":["query"]}""",
     )
 
+    val WEB_IMAGE_SEARCH = webImageSearch(workspaceEnabled = false)
+
+    fun webImageSearch(workspaceEnabled: Boolean = false): ToolDefinition {
+        val sourceHint = if (workspaceEnabled) {
+            "HTTP(S) URL, data:image URI, or workspace relative path"
+        } else {
+            "HTTP(S) URL or data:image base64 URI"
+        }
+        return ToolDefinition(
+            name = BuiltInToolId.WEB_IMAGE_SEARCH.apiName,
+            description = "Search images by text or by an input image ($sourceHint). Omit image_url for text-to-image; pass image_url for image-to-image (with optional [0,1] region crop).",
+            parametersJson = """{"type":"object","properties":{"query":{"type":"string","description":"Search query (required without image_url; optional helper text for image-to-image)"},"image_url":{"type":"string","description":"Optional $sourceHint for image-to-image"},"region":{"type":"object","description":"Optional [0,1] crop region for image-to-image","properties":{"x_min":{"type":"number"},"y_min":{"type":"number"},"x_max":{"type":"number"},"y_max":{"type":"number"}}},"count":{"type":"integer","description":"1-20"}}}""",
+        )
+    }
+
     val WEB_FETCH = ToolDefinition(
         name = BuiltInToolId.WEB_FETCH.apiName,
         description = "Fetch readable text of an HTTP(S) URL.",
         parametersJson = """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}""",
     )
 
-    val READ_IMAGE = ToolDefinition(
-        name = BuiltInToolId.READ_IMAGE.apiName,
-        description = "Fetch and inspect an image via HTTP(S) URL or small data:image URI.",
-        parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string","description":"Optional Referer"},"detail":{"type":"string","enum":["auto","low","high"]}},"required":["url"]}""",
-    )
+    val READ_IMAGE = readImage(workspaceEnabled = false)
 
-    fun curl(config: CurlConfig = CurlConfig()): ToolDefinition {
+    fun readImage(workspaceEnabled: Boolean = false): ToolDefinition {
+        val desc = if (workspaceEnabled) {
+            "Inspect an image from an HTTP(S) URL, small data:image URI, or workspace file path."
+        } else {
+            "Fetch and inspect an image via HTTP(S) URL or small data:image URI."
+        }
+        return ToolDefinition(
+            name = BuiltInToolId.READ_IMAGE.apiName,
+            description = desc,
+            parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string","description":"Optional Referer"},"detail":{"type":"string","enum":["auto","low","high"]}},"required":["url"]}""",
+        )
+    }
+
+    fun curl(config: CurlConfig = CurlConfig(), workspaceEnabled: Boolean = false): ToolDefinition {
         val norm = config.normalized()
         val methods = if (norm.allowWriteMethods) "GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS" else "GET/HEAD only"
         val net = if (norm.allowPrivateNetwork) "private/local allowed" else "private/local blocked"
+        val ioNote = if (workspaceEnabled) {
+            "no shell/pipes; supports workspace -o <path>, -d/--data-binary @<path>, -F key=@<path>"
+        } else {
+            "no shell/file I/O/pipes"
+        }
         return ToolDefinition(
             name = BuiltInToolId.CURL.apiName,
-            description = "Virtual curl HTTP/HTTPS request (no shell/file I/O/pipes). Pass -L for redirects (max ${norm.maxRedirects}). Methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s); cap ${norm.maxResponseKb} KB.",
+            description = "Virtual curl HTTP/HTTPS request ($ioNote). Pass -L for redirects (max ${norm.maxRedirects}). Methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s (max ${norm.maxTimeoutSeconds}s); cap ${norm.maxResponseKb} KB.",
             parametersJson = """{"type":"object","properties":{"command":{"type":"string","description":"curl args (leading `curl` optional), e.g. `-sL https://example.com/llms.txt`."}},"required":["command"]}""",
         )
     }
@@ -437,22 +522,31 @@ object BuiltInToolDefinitions {
         config: QuickJsConfig = QuickJsConfig(),
         enabledConnectors: Set<ConnectorId> = emptySet(),
         webSearchEnabled: Boolean = false,
+        webImageSearchEnabled: Boolean = false,
         webFetchEnabled: Boolean = false,
         curlEnabled: Boolean = false,
+        workspaceEnabled: Boolean = false,
     ): ToolDefinition {
         val norm = config.normalized()
         val bridgedApiLines = buildList {
-            if (enabledConnectors.isNotEmpty()) {
-                val cliSummary = enabledConnectors
-                    .sortedBy { it.ordinal }
-                    .joinToString(", ") { "`${it.commandName}`" }
-                add("- `await cli(command)` -> `{ok,output,errorCode}` ($cliSummary)")
+            if (workspaceEnabled) {
+                add("- `await fs_read(path, {offset?,limit?,encoding?})` / `await fs_write(path, content, {append?,encoding?})` / `await fs_list(dir?)` / `await fs_stat(path)` / `await fs_mkdir(path)` / `await fs_rm(path, {recursive?,force?})`")
+            }
+            if (workspaceEnabled || enabledConnectors.isNotEmpty()) {
+                val cliTargets = buildList {
+                    if (workspaceEnabled) add("workspace")
+                    enabledConnectors.sortedBy { it.ordinal }.forEach { add("`${it.commandName}`") }
+                }.joinToString(", ")
+                add("- `await cli(command)` -> `{ok,output,errorCode}` ($cliTargets)")
             }
             if (curlEnabled) {
                 add("- `await curl(command)` -> `{ok,output,statusCode,finalUrl,contentType,truncated,errorCode}`")
             }
             if (webSearchEnabled) {
                 add("- `await web_search(query, count?)` -> `{ok,data:{query,results:[{title,url,snippet,content,publishedAt,siteName}]},error}`")
+            }
+            if (webImageSearchEnabled) {
+                add("- `await web_image_search(query, options?)` -> `{ok,data:{mode,query,results:[{title,pageUrl,imageUrl,thumbnailUrl,originUrl,imageAlt,snippet,publishedAt,siteName}]},error}`")
             }
             if (webFetchEnabled) {
                 add("- `await web_fetch(url)` -> `{ok,data:{url,title,content},error}`")
@@ -487,22 +581,28 @@ object BuiltInToolDefinitions {
         enabledConnectors: Set<ConnectorId> = emptySet(),
         supportsVision: Boolean = false,
     ): List<ToolDefinition> = buildList {
+        val workspaceEnabled = BuiltInToolId.WORKSPACE in enabledTools
         val searchEnabled = activeProvider != null && activeProvider.isConfigured &&
             BuiltInToolId.WEB_SEARCH in enabledTools && activeProvider.supportsSearch
+        val imageSearchEnabled = activeProvider != null && activeProvider.isConfigured &&
+            BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools && activeProvider.supportsImageSearch
         val fetchEnabled = activeProvider != null && activeProvider.isConfigured &&
             BuiltInToolId.WEB_FETCH in enabledTools && activeProvider.supportsFetch
         val curlEnabled = BuiltInToolId.CURL in enabledTools
         if (searchEnabled) {
             add(WEB_SEARCH)
         }
+        if (imageSearchEnabled) {
+            add(webImageSearch(workspaceEnabled))
+        }
         if (fetchEnabled) {
             add(WEB_FETCH)
         }
         if (curlEnabled) {
-            add(curl(curlConfig))
+            add(curl(curlConfig, workspaceEnabled))
         }
         if (supportsVision && BuiltInToolId.READ_IMAGE in enabledTools) {
-            add(READ_IMAGE)
+            add(readImage(workspaceEnabled))
         }
         if (BuiltInToolId.RUN_JS in enabledTools) {
             add(
@@ -510,8 +610,10 @@ object BuiltInToolDefinitions {
                     config = quickJsConfig,
                     enabledConnectors = enabledConnectors,
                     webSearchEnabled = searchEnabled,
+                    webImageSearchEnabled = imageSearchEnabled,
                     webFetchEnabled = fetchEnabled,
                     curlEnabled = curlEnabled,
+                    workspaceEnabled = workspaceEnabled,
                 )
             )
         }

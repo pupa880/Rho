@@ -49,11 +49,16 @@ data class ModelPricing(
 @Serializable
 data class WebProviderPricing(
     val searchPerThousand: Double = 0.0,
+    val imageSearchPerThousand: Double? = null,
     val fetchPerThousand: Double = 0.0,
     val currency: UsageCurrency = UsageCurrency.CNY,
     val isManual: Boolean = false,
 ) {
+    val effectiveImageSearchPerThousand: Double
+        get() = imageSearchPerThousand ?: searchPerThousand
+
     fun estimateSearchCost(): Double = (searchPerThousand / 1_000.0).coerceAtLeast(0.0)
+    fun estimateImageSearchCost(): Double = (effectiveImageSearchPerThousand / 1_000.0).coerceAtLeast(0.0)
     fun estimateFetchCost(): Double = (fetchPerThousand / 1_000.0).coerceAtLeast(0.0)
 }
 
@@ -65,6 +70,7 @@ object BuiltInWebPricing {
     fun defaultFor(kind: WebProviderKind): WebProviderPricing? = when (kind) {
         WebProviderKind.DEEPSEEK -> WebProviderPricing(
             searchPerThousand = 5.0,
+            imageSearchPerThousand = 5.0,
             fetchPerThousand = 5.0,
             currency = UsageCurrency.CNY,
             isManual = false,
@@ -88,6 +94,7 @@ object BuiltInWebPricing {
 enum class UsageEventKind {
     LLM,
     WEB_SEARCH,
+    WEB_IMAGE_SEARCH,
     WEB_FETCH,
 }
 

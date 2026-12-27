@@ -421,8 +421,12 @@ private fun UsageOverviewCard(
                     modifier = Modifier.weight(1f),
                 )
                 MetricCell(
-                    label = "搜索 / 抓取",
-                    value = "${overview.webSearches} / ${overview.webFetches}",
+                    label = if (overview.webImageSearches > 0) "搜索 / 搜图 / 抓取" else "搜索 / 抓取",
+                    value = if (overview.webImageSearches > 0) {
+                        "${overview.webSearches} / ${overview.webImageSearches} / ${overview.webFetches}"
+                    } else {
+                        "${overview.webSearches} / ${overview.webFetches}"
+                    },
                     sub = "共 ${overview.totalWebCalls} 次成功",
                     modifier = Modifier.weight(1f),
                 )
@@ -510,8 +514,11 @@ private fun ConversationUsageRow(
     )
     val metaParts = buildList {
         add("${UsageCostFormatter.formatCompactLong(summary.totalTokens)} tok")
-        val webTotal = summary.webSearches + summary.webFetches
-        if (webTotal > 0) add("搜索/抓取 $webTotal 次")
+        val webTotal = summary.webSearches + summary.webImageSearches + summary.webFetches
+        if (webTotal > 0) {
+            val label = if (summary.webImageSearches > 0) "联网/搜图" else "搜索/抓取"
+            add("$label $webTotal 次")
+        }
         if (summary.isDeleted) add("已删除")
     }.joinToString(" · ")
 
@@ -681,8 +688,15 @@ private fun WebUsageRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val countsText = buildList {
+                    add("搜索 ${summary.searchCount} 次")
+                    if (summary.imageSearchCount > 0 || kind == app.rho.core.model.WebProviderKind.DEEPSEEK) {
+                        add("搜图 ${summary.imageSearchCount} 次")
+                    }
+                    add("抓取 ${summary.fetchCount} 次")
+                }.joinToString(" · ")
                 Text(
-                    text = "搜索 ${summary.searchCount} 次 · 抓取 ${summary.fetchCount} 次$jsHint",
+                    text = "$countsText$jsHint",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

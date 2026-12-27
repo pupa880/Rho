@@ -12,6 +12,7 @@ internal data class ZhihuItem(
     val author: String = "",
     val text: String = "",
     val images: List<String> = emptyList(),
+    val imageCount: Int = images.size,
     val voteCount: Long = 0,
     val commentCount: Long = 0,
     val answerCount: Long = 0,
@@ -20,6 +21,10 @@ internal data class ZhihuItem(
     val createdAt: String = "",
     val updatedAt: String = "",
     val isTruncated: Boolean = false,
+    val offset: Int = 0,
+    val nextOffset: Int? = null,
+    val totalChars: Int = 0,
+    val hasMore: Boolean = false,
 )
 
 @Serializable

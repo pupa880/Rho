@@ -17,6 +17,7 @@ import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.installRhoImageLoader
 import app.rho.ui.data.AndroidImageCompressor
 import app.rho.ui.data.AndroidKeystoreCredentialStore
+import app.rho.ui.data.AndroidPdfToolDriver
 import app.rho.ui.theme.RhoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,7 @@ internal class StartupViewModel(application: Application) : AndroidViewModel(app
                     credentialStore = AndroidKeystoreCredentialStore(app),
                     persistDispatcher = Dispatchers.IO,
                     imageCompressor = AndroidImageCompressor,
+                    pdfDriver = AndroidPdfToolDriver(app),
                     cacheDir = File(app.cacheDir, "connector_cache"),
                     deferModelCache = true,
                 )

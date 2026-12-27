@@ -190,7 +190,7 @@ class BiliConnector(
         val type = (parsed.stringFlag("type") ?: "video").lowercase()
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return if (type == "user" || type == "up") {
@@ -226,7 +226,7 @@ class BiliConnector(
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30)
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getRecommendVideos(page, limit, context.readCookie(), context.defaultUserAgent).fold(
@@ -258,7 +258,7 @@ class BiliConnector(
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 50)
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getPopularVideos(page, limit, context.readCookie(), context.defaultUserAgent).fold(
@@ -300,7 +300,7 @@ class BiliConnector(
         val target = parsed.positionals.firstOrNull()?.trim().orEmpty()
         if (target.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing video identifier.\nUsage: ${BiliCliHelp.USAGE_VIDEO_RELATED}")
 
-        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getRelatedVideos(target, limit, context.readCookie(), context.defaultUserAgent).fold(
@@ -381,7 +381,7 @@ class BiliConnector(
             args = args,
             valueFlags = setOf("sort", "page", "limit"),
             shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
-            booleanFlags = setOf("help", "h", "json"),
+            booleanFlags = setOf("help", "h", "json", "full"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_VIDEO_COMMENTS}") }
         if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_VIDEO_COMMENTS)
         if (!context.hasPermission(PERM_VIDEO_COMMENTS)) return denyPermission(PERM_VIDEO_COMMENTS)
@@ -391,13 +391,14 @@ class BiliConnector(
         val sort = parsed.stringFlag("sort") ?: "hot"
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20)
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val full = parsed.hasFlag("full")
 
-        return apiClient.getVideoComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent).fold(
+        return apiClient.getVideoComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent, full = full).fold(
             onSuccess = { res ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
-                else CliResult.ok(BiliCliFormatters.formatCommentsOutput(res))
+                else CliResult.ok(BiliCliFormatters.formatCommentsOutput(res, full = full))
             },
             onFailure = { mapApiError(it, "Failed to fetch comments") },
         )
@@ -484,7 +485,7 @@ class BiliConnector(
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
         val sort = parsed.stringFlag("sort") ?: "pubdate"
         val keyword = parsed.stringFlag("keyword")
@@ -515,7 +516,7 @@ class BiliConnector(
 
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 30)
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
         val sort = parsed.stringFlag("sort") ?: "pubdate"
 
@@ -646,7 +647,7 @@ class BiliConnector(
             args = args,
             valueFlags = setOf("sort", "page", "limit"),
             shortAliases = mapOf("s" to "sort", "p" to "page", "n" to "limit"),
-            booleanFlags = setOf("help", "h", "json"),
+            booleanFlags = setOf("help", "h", "json", "full"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: ${BiliCliHelp.USAGE_DYNAMIC_COMMENTS}") }
         if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_DYNAMIC_COMMENTS)
         if (!context.hasPermission(PERM_USER_DYNAMICS)) return denyPermission(PERM_USER_DYNAMICS)
@@ -656,13 +657,14 @@ class BiliConnector(
         val sort = parsed.stringFlag("sort") ?: "hot"
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20)
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
+        val full = parsed.hasFlag("full")
 
-        return apiClient.getDynamicComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent).fold(
+        return apiClient.getDynamicComments(target, sort, page, limit, context.readCookie(), context.defaultUserAgent, full = full).fold(
             onSuccess = { res ->
                 if (parsed.wantsJson) CliResult.ok(CoreJson.Default.encodeToString(res))
-                else CliResult.ok(BiliCliFormatters.formatDynamicCommentsOutput(res))
+                else CliResult.ok(BiliCliFormatters.formatDynamicCommentsOutput(res, full = full))
             },
             onFailure = { mapApiError(it, "Failed to fetch dynamic comments") },
         )
@@ -793,7 +795,7 @@ class BiliConnector(
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
         if (parsed.wantsHelp) return CliResult.ok(BiliCliHelp.HELP_ME_HISTORY)
         if (!context.hasPermission(PERM_ME_HISTORY)) return denyPermission(PERM_ME_HISTORY)
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30)
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getHistory(limit, context.readCookie(), context.defaultUserAgent).fold(
@@ -845,7 +847,7 @@ class BiliConnector(
             ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Unrecognized favorite folder ID \"$folderIdArg\".")
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 20)
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20)
             .getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, it.message.orEmpty()) }
 
         return apiClient.getFavoriteItems(folderId, page, limit, context.readCookie(), context.defaultUserAgent).fold(

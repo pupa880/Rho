@@ -138,6 +138,10 @@ internal object WeiboCliFormatters {
             }
             val hints = buildList {
                 if (!isChild) add("楼中楼 -> weibo replies <cid>")
+                if (page.comments.any { it.isTruncated }) {
+                    val cmd = if (isChild) "weibo replies ${page.targetId} --full" else "weibo comments ${page.targetId} --full"
+                    add("完整评论 -> $cmd")
+                }
                 if (page.maxId > 0L) {
                     val cmd = if (isChild) {
                         "weibo replies ${page.targetId} --cursor ${page.maxId} --max-id-type ${page.maxIdType}"

@@ -32,6 +32,7 @@ internal object BackupArchiveSupport {
     const val BACKUP_JSON_ENTRY = "backup.json"
     const val ATTACHMENTS_PREFIX = "attachments/"
     const val TOOL_IMAGES_PREFIX = "tool_images/"
+    const val WORKSPACES_PREFIX = "workspaces/"
     const val BACKUP_URI_SCHEME = "backup://"
 
     private const val MAX_JSON_ENTRY_BYTES = 64L * 1024L * 1024L
@@ -41,11 +42,26 @@ internal object BackupArchiveSupport {
     fun exportArchive(
         snapshot: RhoBackupData,
         outputStream: OutputStream,
+        workspacesRoot: File? = null,
     ): BackupExportStats {
         val canonicalToEntry = LinkedHashMap<String, String>()
         val usedEntries = HashSet<String>()
         val entryToSource = LinkedHashMap<String, File>()
         var skippedExternal = 0
+
+        val workspacesCanonicalPrefix = workspacesRoot
+            ?.let { runCatching { it.canonicalPath + File.separator }.getOrNull() }
+
+        fun registerExactEntry(file: File, entryName: String): String? {
+            if (!file.isFile) return null
+            val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return null
+            canonicalToEntry[canonical]?.let { return "$BACKUP_URI_SCHEME$it" }
+            if (entryName in usedEntries) return "$BACKUP_URI_SCHEME$entryName"
+            usedEntries.add(entryName)
+            canonicalToEntry[canonical] = entryName
+            entryToSource[entryName] = file
+            return "$BACKUP_URI_SCHEME$entryName"
+        }
 
         fun registerLocalFile(rawPath: String, rootPrefix: String, convId: String): String {
             if (rawPath.isBlank() || rawPath.contains("://")) {
@@ -57,6 +73,14 @@ internal object BackupArchiveSupport {
             val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return rawPath
             canonicalToEntry[canonical]?.let { existing ->
                 return "$BACKUP_URI_SCHEME$existing"
+            }
+            if (workspacesCanonicalPrefix != null && canonical.startsWith(workspacesCanonicalPrefix)) {
+                val relInsideWorkspaces = canonical.removePrefix(workspacesCanonicalPrefix)
+                    .replace(File.separatorChar, '/')
+                val normEntry = normalizeEntryName("$WORKSPACES_PREFIX$relInsideWorkspaces")
+                if (normEntry != null) {
+                    return registerExactEntry(file, normEntry) ?: rawPath
+                }
             }
             val safeConv = sanitizeSegment(convId)
             val safeName = sanitizeSegment(file.name.ifBlank { UUID.randomUUID().toString() })
@@ -89,6 +113,26 @@ internal object BackupArchiveSupport {
                     }
                 }
                 nextNodes[id] = msg.copy(attachments = nextAttachments, blocks = nextBlocks)
+            }
+            // Also include all workspace files created in this conversation (even if not in attachments).
+            if (workspacesRoot != null) {
+                val safeConv = sanitizeSegment(conv.id)
+                val convWsDir = File(workspacesRoot, safeConv)
+                if (convWsDir.isDirectory) {
+                    val convPrefix = runCatching { convWsDir.canonicalPath + File.separator }.getOrNull()
+                    if (convPrefix != null) {
+                        convWsDir.walkTopDown().forEach { f ->
+                            if (f.isFile && !f.name.startsWith(".")) {
+                                val canon = runCatching { f.canonicalPath }.getOrNull() ?: return@forEach
+                                if (canon.startsWith(convPrefix)) {
+                                    val rel = canon.removePrefix(convPrefix).replace(File.separatorChar, '/')
+                                    val norm = normalizeEntryName("$WORKSPACES_PREFIX$safeConv/$rel")
+                                    if (norm != null) registerExactEntry(f, norm)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             conv.copy(nodes = nextNodes)
         }
@@ -169,7 +213,8 @@ internal object BackupArchiveSupport {
                         }
 
                         normalizedName.startsWith(ATTACHMENTS_PREFIX) ||
-                            normalizedName.startsWith(TOOL_IMAGES_PREFIX) -> {
+                            normalizedName.startsWith(TOOL_IMAGES_PREFIX) ||
+                            normalizedName.startsWith(WORKSPACES_PREFIX) -> {
                             val dest = File(stageDir, normalizedName)
                             if (!dest.canonicalPath.startsWith(stageCanonicalPrefix)) {
                                 error("备份包含非法文件路径：$normalizedName")
@@ -213,6 +258,7 @@ internal object BackupArchiveSupport {
         stageDir: File?,
         attachmentsRoot: File,
         toolImagesRoot: File,
+        workspacesRoot: File? = null,
     ): Pair<RhoBackupData, Int> {
         if (stageDir == null || !stageDir.isDirectory) {
             return backup to 0
@@ -258,7 +304,12 @@ internal object BackupArchiveSupport {
             val nextNodes = LinkedHashMap<String, app.rho.core.model.ChatMessage>(conv.nodes.size)
             conv.nodes.forEach { (id, msg) ->
                 val nextAttachments = msg.attachments.map { att ->
-                    val nextUri = restoreEntry(att.uri, ATTACHMENTS_PREFIX, attachmentsRoot)
+                    val nextUri = when {
+                        workspacesRoot != null && att.uri.startsWith("$BACKUP_URI_SCHEME$WORKSPACES_PREFIX") ->
+                            restoreEntry(att.uri, WORKSPACES_PREFIX, workspacesRoot)
+                        else ->
+                            restoreEntry(att.uri, ATTACHMENTS_PREFIX, attachmentsRoot)
+                    }
                     if (nextUri == att.uri) att else att.copy(uri = nextUri)
                 }
                 val nextBlocks = msg.blocks.map { blk ->
@@ -275,6 +326,22 @@ internal object BackupArchiveSupport {
                 nextNodes[id] = msg.copy(attachments = nextAttachments, blocks = nextBlocks)
             }
             conv.copy(nodes = nextNodes)
+        }
+
+        // Restore all remaining staged workspace files (including LLM-created files not attached to messages).
+        if (workspacesRoot != null) {
+            val stagedWorkspacesDir = File(stageDir, WORKSPACES_PREFIX.trimEnd('/'))
+            if (stagedWorkspacesDir.isDirectory) {
+                stagedWorkspacesDir.walkTopDown().forEach { f ->
+                    if (!f.isFile) return@forEach
+                    val canon = runCatching { f.canonicalPath }.getOrNull() ?: return@forEach
+                    if (!canon.startsWith(stageCanonicalPrefix)) return@forEach
+                    val entryRel = canon.removePrefix(stageCanonicalPrefix).replace(File.separatorChar, '/')
+                    if (entryRel.startsWith(WORKSPACES_PREFIX) && entryRel !in restoredPaths) {
+                        restoreEntry("$BACKUP_URI_SCHEME$entryRel", WORKSPACES_PREFIX, workspacesRoot)
+                    }
+                }
+            }
         }
 
         return backup.copy(conversations = rewrittenConvs) to restoredCount

@@ -195,12 +195,15 @@ internal fun UsagePricingBottomSheet(
                             "未定价"
                         } else {
                             val s = resolved.currency.symbol
-                            val fetchPart = if (wp.supportsFetch) {
-                                " · 抓取 $s${UsageCostFormatter.formatRateNumber(resolved.fetchPerThousand)}"
-                            } else {
-                                ""
-                            }
-                            "搜索 $s${UsageCostFormatter.formatRateNumber(resolved.searchPerThousand)}$fetchPart"
+                            buildList {
+                                add("搜索 $s${UsageCostFormatter.formatRateNumber(resolved.searchPerThousand)}")
+                                if (wp.supportsImageSearch) {
+                                    add("搜图 $s${UsageCostFormatter.formatRateNumber(resolved.effectiveImageSearchPerThousand)}")
+                                }
+                                if (wp.supportsFetch) {
+                                    add("抓取 $s${UsageCostFormatter.formatRateNumber(resolved.fetchPerThousand)}")
+                                }
+                            }.joinToString(" · ")
                         }
                         Surface(
                             onClick = { editingWebTarget = wp },
@@ -371,6 +374,7 @@ private fun EditWebPricingDialog(
     val fallbackCurrency = remember(provider.kind) { BuiltInWebPricing.defaultCurrencyFor(provider.kind) }
     var currency by remember { mutableStateOf(current?.currency ?: fallbackCurrency) }
     var searchText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.searchPerThousand)) }
+    var imageSearchText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.effectiveImageSearchPerThousand)) }
     var fetchText by remember { mutableStateOf(UsageCostFormatter.formatRateNumber(current?.fetchPerThousand)) }
 
     FormDialog(
@@ -395,6 +399,16 @@ private fun EditWebPricingDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (provider.supportsImageSearch) {
+                    OutlinedTextField(
+                        value = imageSearchText,
+                        onValueChange = { imageSearchText = it },
+                        label = { Text("搜图（/千次成功请求）") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 if (provider.supportsFetch) {
                     OutlinedTextField(
                         value = fetchText,
@@ -419,6 +433,11 @@ private fun EditWebPricingDialog(
             TextButton(
                 onClick = {
                     val search = searchText.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val imageSearch = if (provider.supportsImageSearch) {
+                        imageSearchText.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: search
+                    } else {
+                        null
+                    }
                     val fetch = if (provider.supportsFetch) {
                         fetchText.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                     } else {
@@ -427,6 +446,7 @@ private fun EditWebPricingDialog(
                     onSave(
                         WebProviderPricing(
                             searchPerThousand = search,
+                            imageSearchPerThousand = imageSearch,
                             fetchPerThousand = fetch,
                             currency = currency,
                             isManual = true,

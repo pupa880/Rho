@@ -3,6 +3,7 @@ package app.rho.core
 import app.rho.core.data.ModelRegistry
 import app.rho.core.data.RhoRepository
 import app.rho.core.data.UsageAggregator
+import app.rho.core.data.UsageLedgerSupport
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.CapabilitySource
@@ -21,6 +22,7 @@ import app.rho.core.model.UsageEvent
 import app.rho.core.model.UsageEventKind
 import app.rho.core.model.UsageTimeRange
 import app.rho.core.model.WebProviderKind
+import app.rho.core.model.WebProviderPricing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -182,5 +184,68 @@ class UsageLedgerAndAggregatorTest {
         assertTrue(upgradedRepo.usageEvents.value.all { it.isBackfilled })
         assertFalse(upgradedRepo.usageEvents.value.isEmpty())
         assertTrue(upgradedRepo.settings.value.usageBackfilled)
+    }
+
+    @Test
+    fun webImageSearchBillingIsTrackedSeparatelyFromTextSearch() {
+        val ds = BuiltInWebProviderPresets.byKind(WebProviderKind.DEEPSEEK)
+            .toDefaultConfig()
+            .copy(apiKey = "ds-key")
+        val now = System.currentTimeMillis()
+
+        val searchEv = UsageLedgerSupport.buildWebEvent(
+            kind = UsageEventKind.WEB_SEARCH,
+            provider = ds,
+            conversationId = "c1",
+            conversationTitle = "搜图测试",
+            source = UsageEvent.SOURCE_CHAT,
+            timestamp = now,
+        )
+        val imgEv = UsageLedgerSupport.buildWebEvent(
+            kind = UsageEventKind.WEB_IMAGE_SEARCH,
+            provider = ds,
+            conversationId = "c1",
+            conversationTitle = "搜图测试",
+            source = UsageEvent.SOURCE_CHAT,
+            timestamp = now + 1,
+        )
+        val customPriced = ds.copy(
+            pricing = WebProviderPricing(
+                searchPerThousand = 5.0,
+                imageSearchPerThousand = 10.0,
+                fetchPerThousand = 5.0,
+                currency = UsageCurrency.CNY,
+                isManual = true,
+            )
+        )
+        val customImgEv = UsageLedgerSupport.buildWebEvent(
+            kind = UsageEventKind.WEB_IMAGE_SEARCH,
+            provider = customPriced,
+            conversationId = "c1",
+            conversationTitle = "搜图测试",
+            source = UsageEvent.SOURCE_RUN_JS,
+            timestamp = now + 2,
+        )
+
+        assertEquals(0.005, searchEv.costAmount!!, 1e-9)
+        assertEquals(0.005, imgEv.costAmount!!, 1e-9)
+        assertEquals(0.010, customImgEv.costAmount!!, 1e-9)
+
+        val overview = UsageAggregator.aggregate(
+            events = listOf(searchEv, imgEv, customImgEv),
+            conversations = emptyList(),
+            range = UsageTimeRange.ALL,
+            nowMs = now + 10,
+        )
+        assertEquals(1, overview.webSearches)
+        assertEquals(2, overview.webImageSearches)
+        assertEquals(0, overview.webFetches)
+        assertEquals(3, overview.totalWebCalls)
+        assertEquals(0.020, overview.totals.cny, 1e-9)
+        val provSummary = overview.byWebProvider.single()
+        assertEquals(1, provSummary.searchCount)
+        assertEquals(2, provSummary.imageSearchCount)
+        assertEquals(1, provSummary.jsBridgeCount)
+        assertEquals(2, overview.byConversation.single().webImageSearches)
     }
 }

@@ -3,6 +3,9 @@ package app.rho.core.protocol
 import app.rho.core.model.AppSettings
 import app.rho.core.model.CoreJson
 import app.rho.core.model.WebFetchResponse
+import app.rho.core.model.WebImageSearchRegion
+import app.rho.core.model.WebImageSearchResponse
+import app.rho.core.model.WebImageSearchResultItem
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderKind
 import app.rho.core.model.WebSearchResponse
@@ -65,6 +68,51 @@ class WebToolClient(
                 .build()
             val raw = executePost(request)
             Result.success(parseSearchResponse(config, cleanedQuery, raw))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun imageSearch(
+        config: WebProviderConfig,
+        query: String? = null,
+        imageUrl: String? = null,
+        region: WebImageSearchRegion? = null,
+        count: Int? = null,
+        defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
+    ): Result<WebImageSearchResponse> = withContext(Dispatchers.IO) {
+        if (!config.supportsImageSearch) {
+            return@withContext Result.failure(IllegalStateException("${config.name} does not support image search"))
+        }
+        if (config.apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("API key is not configured for ${config.name}"))
+        }
+        val cleanedQuery = query?.trim().orEmpty()
+        val cleanedImage = imageUrl?.trim().orEmpty()
+        val mode = if (cleanedImage.isNotEmpty()) IMAGE_SEARCH_TYPE_I2I else IMAGE_SEARCH_TYPE_T2I
+        if (mode == IMAGE_SEARCH_TYPE_T2I && cleanedQuery.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Provide `query` for text-to-image search or `image_url` for image-to-image search"))
+        }
+        val effectiveCount = (count ?: config.searchCount).coerceIn(1, 20)
+        try {
+            val (url, bodyJson, useXApiKey) = buildImageSearchRequest(
+                config = config,
+                mode = mode,
+                query = cleanedQuery,
+                imageSource = cleanedImage,
+                region = region,
+                count = effectiveCount,
+            )
+            val headers = buildHeaders(config, defaultUserAgent, useXApiKey)
+            val request = Request.Builder()
+                .url(url)
+                .headers(headers)
+                .post(bodyJson.toRequestBody(ProtocolJson.JSON_MEDIA_TYPE))
+                .build()
+            val raw = executePost(request)
+            Result.success(parseImageSearchResponse(config, mode, cleanedQuery, raw))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -200,6 +248,126 @@ class WebToolClient(
                     }
                 }
             ),
+        )
+    }
+
+    private fun buildImageSearchRequest(
+        config: WebProviderConfig,
+        mode: String,
+        query: String,
+        imageSource: String,
+        region: WebImageSearchRegion?,
+        count: Int,
+    ): PreparedRequest = when (config.kind) {
+        WebProviderKind.DEEPSEEK -> {
+            val imageObj = if (mode == IMAGE_SEARCH_TYPE_I2I) {
+                buildDeepSeekSearchImage(imageSource, region)
+            } else {
+                null
+            }
+            PreparedRequest(
+                url = deepSeekEndpoint(config.baseUrl, "tools/search"),
+                bodyJson = encode(
+                    buildJsonObject {
+                        put("type", mode)
+                        if (query.isNotEmpty()) put("query", query)
+                        if (imageObj != null) put("image", imageObj)
+                        put("count", count)
+                        put("need_content", false)
+                    }
+                ),
+            )
+        }
+        else -> error("${config.name} does not support image search")
+    }
+
+    private fun buildDeepSeekSearchImage(
+        rawSource: String,
+        region: WebImageSearchRegion?,
+    ): JsonObject {
+        val isDataUri = rawSource.startsWith("data:", ignoreCase = true)
+        val isHttp = rawSource.startsWith("http://", ignoreCase = true) ||
+            rawSource.startsWith("https://", ignoreCase = true)
+        if (!isDataUri && !isHttp) {
+            throw IllegalArgumentException("`image_url` must be an http(s):// URL or a data:image/...;base64,... URI")
+        }
+        if (isHttp && rawSource.length > 8192) {
+            throw IllegalArgumentException("`image_url` exceeds the 8192-character limit")
+        }
+        val pureBase64 = if (isDataUri) {
+            val comma = rawSource.indexOf(',')
+            val header = if (comma > 0) rawSource.substring(0, comma) else ""
+            if (comma <= 0 || !header.contains(";base64", ignoreCase = true) || !header.startsWith("data:image/", ignoreCase = true)) {
+                throw IllegalArgumentException("data URI must be a base64-encoded image (data:image/...;base64,...)")
+            }
+            rawSource.substring(comma + 1).filterNot { it.isWhitespace() }.also {
+                if (it.isEmpty()) throw IllegalArgumentException("Base64 image payload cannot be empty")
+            }
+        } else {
+            null
+        }
+        val regionObj = region?.let { r ->
+            require(r.xMin in 0.0..1.0 && r.xMax in 0.0..1.0 && r.xMax > r.xMin) {
+                "region.x_min and region.x_max must satisfy 0 <= x_min < x_max <= 1"
+            }
+            require(r.yMin in 0.0..1.0 && r.yMax in 0.0..1.0 && r.yMax > r.yMin) {
+                "region.y_min and region.y_max must satisfy 0 <= y_min < y_max <= 1"
+            }
+            buildJsonObject {
+                put("x_min", r.xMin)
+                put("y_min", r.yMin)
+                put("x_max", r.xMax)
+                put("y_max", r.yMax)
+            }
+        }
+        return buildJsonObject {
+            if (pureBase64 != null) {
+                put("base64", pureBase64)
+            } else {
+                put("url", rawSource)
+            }
+            if (regionObj != null) {
+                put("region", regionObj)
+            }
+        }
+    }
+
+    private fun parseImageSearchResponse(
+        config: WebProviderConfig,
+        mode: String,
+        query: String,
+        raw: String,
+    ): WebImageSearchResponse {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val respMode = root.str("type")?.takeIf { it.isNotBlank() } ?: mode
+        val items = (root["results"] as? JsonArray).orEmpty().mapNotNull { elem ->
+            val o = elem as? JsonObject ?: return@mapNotNull null
+            val pageUrl = o.str("url") ?: return@mapNotNull null
+            val title = o.str("title").orEmpty().ifBlank { pageUrl }
+            val imgObj = o["image"]?.asObj()
+            val imageUrl = imgObj?.str("url").orEmpty()
+            val thumbUrl = imgObj?.str("thumbnail_url").orEmpty()
+            val originUrl = imgObj?.str("originurl").orEmpty()
+            val imageAlt = imgObj?.str("image_alt").orEmpty()
+            val snippet = o.str("snippet")?.takeIf { it.isNotBlank() }
+                ?: o.str("summary").orEmpty()
+            WebImageSearchResultItem(
+                title = title,
+                pageUrl = pageUrl,
+                imageUrl = imageUrl,
+                thumbnailUrl = thumbUrl,
+                originUrl = originUrl,
+                imageAlt = imageAlt,
+                snippet = snippet,
+                publishedAt = o.str("date"),
+                siteName = o.str("site_name"),
+            )
+        }
+        return WebImageSearchResponse(
+            mode = respMode,
+            query = query,
+            results = items,
+            providerName = config.name,
         )
     }
 
@@ -493,8 +661,11 @@ class WebToolClient(
 
     companion object {
         const val MAX_SEARCH_SNIPPET_CHARS = 800
+        const val MAX_IMAGE_SEARCH_SNIPPET_CHARS = 300
         const val MAX_SEARCH_CONTENT_CHARS = 2_000
         const val MAX_FETCH_CONTENT_CHARS = 12_000
+        const val IMAGE_SEARCH_TYPE_T2I = "text_to_image"
+        const val IMAGE_SEARCH_TYPE_I2I = "image_to_image"
 
         internal fun joinBaseAndPath(baseUrl: String, path: String): String {
             val cleanBase = baseUrl.trim().removeSuffix("#").trimEnd('/')
@@ -533,6 +704,37 @@ class WebToolClient(
                     if (item.content.isNotBlank()) {
                         val clipped = item.content.trim().take(MAX_SEARCH_CONTENT_CHARS)
                         appendLine("正文节选: $clipped")
+                    }
+                    appendLine()
+                }
+            }.trim()
+        }
+
+        fun formatImageSearchForModel(response: WebImageSearchResponse): String {
+            if (response.results.isEmpty()) {
+                val queryHint = response.query.takeIf { it.isNotBlank() }?.let { " for \"$it\"" }.orEmpty()
+                return "No matching images found$queryHint (${response.mode}, provider: ${response.providerName})."
+            }
+            return buildString {
+                val queryPart = response.query.takeIf { it.isNotBlank() }?.let { ", query: \"$it\"" }.orEmpty()
+                appendLine("Image search (${response.mode}$queryPart, provider: ${response.providerName}, ${response.results.size} results)")
+                appendLine()
+                response.results.forEachIndexed { idx, item ->
+                    appendLine("[${idx + 1}] ${item.title}")
+                    appendLine("Page: ${item.pageUrl}")
+                    val primaryImage = item.imageUrl.ifBlank { item.thumbnailUrl.ifBlank { item.originUrl } }
+                    if (primaryImage.isNotBlank()) appendLine("Image: $primaryImage")
+                    if (item.thumbnailUrl.isNotBlank() && item.thumbnailUrl != primaryImage) {
+                        appendLine("Thumbnail: ${item.thumbnailUrl}")
+                    }
+                    if (item.imageAlt.isNotBlank()) appendLine("Alt: ${item.imageAlt.trim().take(120)}")
+                    val meta = listOfNotNull(
+                        item.siteName?.takeIf { it.isNotBlank() },
+                        item.publishedAt?.takeIf { it.isNotBlank() },
+                    )
+                    if (meta.isNotEmpty()) appendLine("Meta: ${meta.joinToString(" | ")}")
+                    if (item.snippet.isNotBlank()) {
+                        appendLine("Snippet: ${item.snippet.trim().take(MAX_IMAGE_SEARCH_SNIPPET_CHARS)}")
                     }
                     appendLine()
                 }

@@ -32,13 +32,21 @@ internal class ZhihuApiClient(client: OkHttpClient, private val baseUrl: String 
         }
     }
 
-    suspend fun detail(kind: String, id: String, cookie: String, ua: String): ZhihuItem {
+    suspend fun detail(
+        kind: String,
+        id: String,
+        cookie: String,
+        ua: String,
+        offset: Int = 0,
+        limit: Int = DEFAULT_DETAIL_CHARS,
+    ): ZhihuItem {
         val include = when (kind) {
             "question" -> "detail,excerpt,answer_count,comment_count,follower_count,author,created,updated_time"
             else -> "author,content,excerpt,voteup_count,comment_count,question,created_time,updated_time"
         }
         val root = get("/api/v4/${kind}s/$id", mapOf("include" to include), cookie, ua)
-        return item(root, kind, true) ?: throw ReadApiException(CliErrorCode.UPSTREAM_ERROR, "Zhihu returned an incomplete $kind.")
+        return item(root, kind, full = true, offset = offset, maxChars = limit)
+            ?: throw ReadApiException(CliErrorCode.UPSTREAM_ERROR, "Zhihu returned an incomplete $kind.")
     }
 
     suspend fun answers(id: String, offset: Int, limit: Int, sort: String, cookie: String, ua: String): ZhihuPage {
@@ -46,15 +54,23 @@ internal class ZhihuApiClient(client: OkHttpClient, private val baseUrl: String 
         return page(root, offset, limit) { raw -> item(raw.rObject("target").ifEmpty { raw }, "answer", false) }
     }
 
-    suspend fun comments(id: String, page: Int, limit: Int, sort: String, cookie: String, ua: String): ZhihuPage {
+    suspend fun comments(id: String, page: Int, limit: Int, sort: String, cookie: String, ua: String, full: Boolean = false): ZhihuPage {
         val offset = (page - 1) * limit
         val root = get("/api/v4/answers/$id/root_comments", mapOf("offset" to "$offset", "limit" to "$limit", "order" to sort), cookie, ua)
         return page(root, offset, limit) { raw ->
             raw.rString("id").takeIf { it.isNotBlank() }?.let {
-                ZhihuItem(it, "comment", author = raw.rObject("author").rObject("member").rString("name"),
-                    text = ReadContentText.clean(raw.rString("content")), voteCount = raw.rLong("vote_count"),
+                val cleaned = ReadContentText.clean(raw.rString("content"))
+                val truncated = !full && cleaned.length > MAX_COMMENT_CHARS
+                ZhihuItem(
+                    id = it,
+                    type = "comment",
+                    author = raw.rObject("author").rObject("member").rString("name"),
+                    text = if (truncated) cleaned.take(MAX_COMMENT_CHARS).trimEnd() + "…" else cleaned,
+                    voteCount = raw.rLong("vote_count"),
                     commentCount = raw.rLong("child_comment_count"),
-                    createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("created_time")))
+                    createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("created_time")),
+                    isTruncated = truncated,
+                )
             }
         }
     }
@@ -81,7 +97,13 @@ internal class ZhihuApiClient(client: OkHttpClient, private val baseUrl: String 
             if (paging.containsKey("is_end")) !paging.rBool("is_end") else raw.size >= limit)
     }
 
-    private fun item(raw: JsonObject, kind: String, full: Boolean): ZhihuItem? {
+    private fun item(
+        raw: JsonObject,
+        kind: String,
+        full: Boolean,
+        offset: Int = 0,
+        maxChars: Int = DEFAULT_DETAIL_CHARS,
+    ): ZhihuItem? {
         val id = raw.rString("id").takeIf { it.isNotBlank() } ?: return null
         val question = raw.rObject("question")
         val html = if (full) raw.rString(if (kind == "question") "detail" else "content") else raw.rString("excerpt")
@@ -92,11 +114,65 @@ internal class ZhihuApiClient(client: OkHttpClient, private val baseUrl: String 
             "article" -> "https://zhuanlan.zhihu.com/p/$id"
             else -> if (question.rString("id").isNotBlank()) "https://www.zhihu.com/question/${question.rString("id")}/answer/$id" else "https://www.zhihu.com/answer/$id"
         }
-        return ZhihuItem(id, kind, title, url, raw.rObject("author").rString("name"), text.take(if (full) 50000 else 1200),
-            ReadContentText.imageUrls(html), raw.rLong("voteup_count"), raw.rLong("comment_count"), raw.rLong("answer_count"),
-            raw.rLong("follower_count"), question.rString("id"),
-            ConnectorTimeFormat.formatUnixSec(raw.rLong("created_time").takeIf { it > 0 } ?: raw.rLong("created")),
-            ConnectorTimeFormat.formatUnixSec(raw.rLong("updated_time")),
-            text.length > if (full) 50000 else 1200)
+        val allImages = ReadContentText.imageUrls(html)
+        val createdAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("created_time").takeIf { it > 0 } ?: raw.rLong("created"))
+        val updatedAt = ConnectorTimeFormat.formatUnixSec(raw.rLong("updated_time"))
+        if (!full) {
+            val truncated = text.length > MAX_LIST_EXCERPT_CHARS
+            val snippet = if (truncated) text.take(MAX_LIST_EXCERPT_CHARS).trimEnd() + "…" else text
+            return ZhihuItem(
+                id = id,
+                type = kind,
+                title = title,
+                url = url,
+                author = raw.rObject("author").rString("name"),
+                text = snippet,
+                images = emptyList(),
+                imageCount = allImages.size,
+                voteCount = raw.rLong("voteup_count"),
+                commentCount = raw.rLong("comment_count"),
+                answerCount = raw.rLong("answer_count"),
+                followerCount = raw.rLong("follower_count"),
+                questionId = question.rString("id"),
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+                isTruncated = truncated,
+            )
+        }
+        val totalChars = text.length
+        val safeOffset = offset.coerceIn(0, totalChars)
+        val safeLimit = maxChars.coerceIn(MIN_DETAIL_CHARS, MAX_DETAIL_CHARS)
+        val end = (safeOffset + safeLimit).coerceAtMost(totalChars)
+        val hasMore = end < totalChars
+        return ZhihuItem(
+            id = id,
+            type = kind,
+            title = title,
+            url = url,
+            author = raw.rObject("author").rString("name"),
+            text = text.substring(safeOffset, end),
+            images = if (safeOffset == 0) allImages else emptyList(),
+            imageCount = allImages.size,
+            voteCount = raw.rLong("voteup_count"),
+            commentCount = raw.rLong("comment_count"),
+            answerCount = raw.rLong("answer_count"),
+            followerCount = raw.rLong("follower_count"),
+            questionId = question.rString("id"),
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+            isTruncated = hasMore,
+            offset = safeOffset,
+            nextOffset = if (hasMore) end else null,
+            totalChars = totalChars,
+            hasMore = hasMore,
+        )
+    }
+
+    companion object {
+        const val DEFAULT_DETAIL_CHARS: Int = 4_000
+        const val MIN_DETAIL_CHARS: Int = 200
+        const val MAX_DETAIL_CHARS: Int = 12_000
+        private const val MAX_LIST_EXCERPT_CHARS: Int = 260
+        private const val MAX_COMMENT_CHARS: Int = 280
     }
 }

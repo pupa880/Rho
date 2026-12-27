@@ -121,7 +121,6 @@ class BiliApiClient(
                 val bvid = obj.str("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 BiliSearchVideoItem(
                     bvid = bvid,
-                    aid = obj.long("aid") ?: 0L,
                     title = cleanHtmlText(obj.str("title").orEmpty()),
                     author = obj.str("author").orEmpty(),
                     mid = obj.long("mid") ?: 0L,
@@ -129,8 +128,7 @@ class BiliApiClient(
                     play = obj.long("play") ?: 0L,
                     danmaku = obj.long("video_review") ?: obj.long("danmaku") ?: 0L,
                     pubdate = ConnectorTimeFormat.formatUnixSec(obj.long("pubdate") ?: 0L),
-                    cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
-                    description = cleanHtmlText(obj.str("description").orEmpty()),
+                    description = compactSnippet(cleanHtmlText(obj.str("description").orEmpty()), MAX_VIDEO_LIST_DESC_CHARS),
                 )
             }.take(limit.coerceIn(1, 50))
             BiliSearchResult(query = query, page = page.coerceAtLeast(1), totalResults = total, items = items)
@@ -241,7 +239,6 @@ class BiliApiClient(
                 val stat = obj.asObjectOrNull("stat")
                 BiliSearchVideoItem(
                     bvid = bvid,
-                    aid = obj.long("id") ?: obj.long("aid") ?: 0L,
                     title = cleanHtmlText(obj.str("title").orEmpty()),
                     author = owner?.str("name").orEmpty(),
                     mid = owner?.long("mid") ?: 0L,
@@ -249,8 +246,7 @@ class BiliApiClient(
                     play = stat?.long("view") ?: 0L,
                     danmaku = stat?.long("danmaku") ?: 0L,
                     pubdate = ConnectorTimeFormat.formatUnixSec(obj.long("pubdate") ?: 0L),
-                    cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
-                    description = obj.str("desc").orEmpty(),
+                    description = compactSnippet(obj.str("desc").orEmpty(), MAX_VIDEO_LIST_DESC_CHARS),
                 )
             }.take(limit.coerceIn(1, 30))
         }
@@ -447,6 +443,7 @@ class BiliApiClient(
         limit: Int,
         cookie: String?,
         userAgent: String,
+        full: Boolean = false,
     ): Result<BiliCommentResult> = withContext(Dispatchers.IO) {
         runCatching {
             val info = getVideoInfo(target, cookie, userAgent).getOrThrow()
@@ -463,7 +460,7 @@ class BiliApiClient(
             ensureOkCode(root, "Failed to fetch comments")
             val data = root.asObjectOrNull("data")
             val totalCount = data?.asObjectOrNull("page")?.int("count") ?: 0
-            val items = parseCommentItems(data?.asArrayOrNull("replies"))
+            val items = parseCommentItems(data?.asArrayOrNull("replies"), full = full)
             BiliCommentResult(
                 bvid = info.bvid,
                 title = info.title,
@@ -635,7 +632,6 @@ class BiliApiClient(
                     play = obj.long("play") ?: 0L,
                     comment = obj.long("comment") ?: 0L,
                     created = ConnectorTimeFormat.formatUnixSec(obj.long("created") ?: 0L),
-                    cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
                 )
             }
             BiliUserVideosResult(
@@ -878,6 +874,7 @@ class BiliApiClient(
         limit: Int,
         cookie: String?,
         userAgent: String,
+        full: Boolean = false,
     ): Result<BiliDynamicCommentResult> = withContext(Dispatchers.IO) {
         runCatching {
             val dynId = BiliDynamicIdParser.parse(rawDynamicId)
@@ -919,33 +916,47 @@ class BiliApiClient(
                 page = page.coerceAtLeast(1),
                 totalCount = totalCount,
                 sort = if (sortCode == 0) "new" else "hot",
-                items = parseCommentItems(data?.asArrayOrNull("replies")),
+                items = parseCommentItems(data?.asArrayOrNull("replies"), full = full),
             )
         }
     }
 
-    private fun parseCommentItems(replies: JsonArray?): List<BiliCommentItem> =
+    private fun parseCommentItems(replies: JsonArray?, full: Boolean = false): List<BiliCommentItem> =
         replies.orEmpty().mapNotNull { elem ->
             val obj = elem as? JsonObject ?: return@mapNotNull null
             val member = obj.asObjectOrNull("member")
             val content = obj.asObjectOrNull("content")
             val msg = content?.str("message")?.trim().orEmpty()
             if (msg.isEmpty()) return@mapNotNull null
+            var anySubTruncated = false
             val topSubs = obj.asArrayOrNull("replies").orEmpty().take(2).mapNotNull { sub ->
                 val s = sub as? JsonObject ?: return@mapNotNull null
                 val sAuthor = s.asObjectOrNull("member")?.str("uname").orEmpty()
-                val sMsg = s.asObjectOrNull("content")?.str("message")?.trim().orEmpty()
-                if (sMsg.isEmpty()) null else "$sAuthor: $sMsg"
+                val rawSub = s.asObjectOrNull("content")?.str("message")?.trim().orEmpty()
+                if (rawSub.isEmpty()) return@mapNotNull null
+                val sMsg = if (full) rawSub else {
+                    val flat = rawSub.replace(WHITESPACE_RE, " ").trim()
+                    if (flat.length > MAX_SUB_REPLY_CHARS) {
+                        anySubTruncated = true
+                        flat.take(MAX_SUB_REPLY_CHARS).trimEnd() + "…"
+                    } else {
+                        flat
+                    }
+                }
+                "$sAuthor: $sMsg"
             }
+            val msgTruncated = !full && msg.replace(WHITESPACE_RE, " ").trim().length > MAX_COMMENT_CHARS
+            val finalMsg = if (full) msg else compactSnippet(msg, MAX_COMMENT_CHARS)
             BiliCommentItem(
                 rpid = obj.long("rpid") ?: 0L,
                 author = member?.str("uname").orEmpty(),
                 mid = member?.long("mid") ?: 0L,
-                message = msg,
+                message = finalMsg,
                 like = obj.long("like") ?: 0L,
                 replyCount = obj.int("rcount") ?: 0,
                 ctime = ConnectorTimeFormat.formatUnixSec(obj.long("ctime") ?: 0L),
                 topReplies = topSubs,
+                isTruncated = msgTruncated || anySubTruncated,
             )
         }
 
@@ -966,7 +977,6 @@ class BiliApiClient(
             val stat = obj.asObjectOrNull("stat")
             BiliSearchVideoItem(
                 bvid = bvid,
-                aid = obj.long("aid") ?: 0L,
                 title = obj.str("title").orEmpty(),
                 author = owner?.str("name").orEmpty(),
                 mid = owner?.long("mid") ?: 0L,
@@ -974,10 +984,14 @@ class BiliApiClient(
                 play = stat?.long("view") ?: 0L,
                 danmaku = stat?.long("danmaku") ?: 0L,
                 pubdate = ConnectorTimeFormat.formatUnixSec(obj.long("pubdate") ?: 0L),
-                cover = BiliDynamicParser.normalizeHttpsUrl(obj.str("pic")).orEmpty(),
-                description = obj.str("desc").orEmpty(),
+                description = compactSnippet(obj.str("desc").orEmpty(), MAX_VIDEO_LIST_DESC_CHARS),
             )
         }.take(limit.coerceIn(1, 50))
+
+    private fun compactSnippet(raw: String, maxChars: Int): String {
+        val flat = raw.replace(WHITESPACE_RE, " ").trim()
+        return if (flat.length <= maxChars) flat else flat.take(maxChars).trimEnd() + "…"
+    }
 
     private fun ensureNoRiskVoucher(data: JsonObject?) {
         val voucher = data?.str("v_voucher")
@@ -1108,8 +1122,12 @@ class BiliApiClient(
     companion object {
         private const val WBI_CACHE_TTL_MS = 30L * 60L * 1000L
         private const val BUVID_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val MAX_VIDEO_LIST_DESC_CHARS = 120
+        private const val MAX_COMMENT_CHARS = 280
+        private const val MAX_SUB_REPLY_CHARS = 140
         private val HTML_TAG_RE = Regex("""<[^>]+>""")
         private val DANMAKU_TAG_RE = Regex("""<d\s+p="([^"]+)">([^<]*)</d>""")
+        private val WHITESPACE_RE = Regex("""\s+""")
 
         internal fun cleanHtmlText(raw: String): String = raw
             .replace(HTML_TAG_RE, "")

@@ -20,6 +20,10 @@ internal fun ChatOverlayDialogs(
     onDismissModelSheet: () -> Unit,
     showToolsSheet: Boolean,
     onDismissToolsSheet: () -> Unit,
+    showWorkspaceSheet: Boolean,
+    onOpenWorkspaceSheet: () -> Unit,
+    onDismissWorkspaceSheet: () -> Unit,
+    onWorkspaceImportError: (AttachmentImportResult.Unsupported) -> Unit,
     currentEnabledTools: Set<BuiltInToolId>,
     configuredWebProviders: List<WebProviderConfig>,
     activeWebProvider: WebProviderConfig?,
@@ -84,8 +88,24 @@ internal fun ChatOverlayDialogs(
                     onDismissToolsSheet()
                     actions.onOpenCurlSettings()
                 },
+                onOpenWorkspaceFiles = {
+                    onDismissToolsSheet()
+                    onOpenWorkspaceSheet()
+                },
                 onDismiss = onDismissToolsSheet,
             ),
+        )
+    }
+
+    if (showWorkspaceSheet) {
+        WorkspaceFilesSheet(
+            workspaceRoot = state.activeWorkspaceDir,
+            onListFiles = actions.onListWorkspaceFiles,
+            onImportFile = actions.onImportWorkspaceFile,
+            onDeleteFile = actions.onDeleteWorkspaceFile,
+            onOpenCodeViewer = actions.onOpenCodeViewer,
+            onImportError = onWorkspaceImportError,
+            onDismiss = onDismissWorkspaceSheet,
         )
     }
 

@@ -34,6 +34,7 @@ data class ConversationUsageSummary(
     val isDeleted: Boolean,
     val llmRequests: Int,
     val webSearches: Int,
+    val webImageSearches: Int = 0,
     val webFetches: Int,
     val inputTokens: Long,
     val outputTokens: Long,
@@ -65,6 +66,7 @@ data class WebProviderUsageSummary(
     val providerId: String?,
     val providerName: String,
     val searchCount: Int,
+    val imageSearchCount: Int = 0,
     val fetchCount: Int,
     val jsBridgeCount: Int,
     val totals: CurrencyTotals,
@@ -76,6 +78,7 @@ data class UsageOverview(
     val eventCount: Int,
     val llmRequests: Int,
     val webSearches: Int,
+    val webImageSearches: Int = 0,
     val webFetches: Int,
     val inputTokens: Long,
     val outputTokens: Long,
@@ -92,7 +95,7 @@ data class UsageOverview(
     val byWebProvider: List<WebProviderUsageSummary>,
 ) {
     val totalWebCalls: Int
-        get() = webSearches + webFetches
+        get() = webSearches + webImageSearches + webFetches
 
     val totalUnpricedCount: Int
         get() = unpricedLlmCount + unpricedWebCount
@@ -117,6 +120,7 @@ object UsageAggregator {
         val liveTitleById = conversations.associate { it.id to it.title }
         var llmRequests = 0
         var webSearches = 0
+        var webImageSearches = 0
         var webFetches = 0
         var inputTokens = 0L
         var outputTokens = 0L
@@ -166,14 +170,25 @@ object UsageAggregator {
                     if (isUnpriced) mAcc.unpricedCount++
                 }
                 UsageEventKind.WEB_SEARCH,
+                UsageEventKind.WEB_IMAGE_SEARCH,
                 UsageEventKind.WEB_FETCH,
                 -> {
-                    if (ev.kind == UsageEventKind.WEB_SEARCH) webSearches++ else webFetches++
+                    when (ev.kind) {
+                        UsageEventKind.WEB_SEARCH -> webSearches++
+                        UsageEventKind.WEB_IMAGE_SEARCH -> webImageSearches++
+                        UsageEventKind.WEB_FETCH -> webFetches++
+                        UsageEventKind.LLM -> Unit
+                    }
                     if (isUnpriced) unpricedWebCount++
                     val provName = ev.providerName?.takeIf { it.isNotBlank() } ?: "搜索提供商"
                     val wKey = ev.providerId ?: provName
                     val wAcc = webMap.getOrPut(wKey) { WebAcc(wKey, ev.providerId, provName) }
-                    if (ev.kind == UsageEventKind.WEB_SEARCH) wAcc.searchCount++ else wAcc.fetchCount++
+                    when (ev.kind) {
+                        UsageEventKind.WEB_SEARCH -> wAcc.searchCount++
+                        UsageEventKind.WEB_IMAGE_SEARCH -> wAcc.imageSearchCount++
+                        UsageEventKind.WEB_FETCH -> wAcc.fetchCount++
+                        UsageEventKind.LLM -> Unit
+                    }
                     if (ev.source == UsageEvent.SOURCE_RUN_JS) wAcc.jsBridgeCount++
                     wAcc.cny += evCny
                     wAcc.usd += evUsd
@@ -208,6 +223,7 @@ object UsageAggregator {
                     cAcc.totalTokens += if (ev.totalTokens > 0) ev.totalTokens else (ev.inputTokens + ev.outputTokens)
                 }
                 UsageEventKind.WEB_SEARCH -> cAcc.webSearches++
+                UsageEventKind.WEB_IMAGE_SEARCH -> cAcc.webImageSearches++
                 UsageEventKind.WEB_FETCH -> cAcc.webFetches++
             }
             cAcc.cny += evCny
@@ -223,6 +239,7 @@ object UsageAggregator {
                     isDeleted = it.isDeleted,
                     llmRequests = it.llmRequests,
                     webSearches = it.webSearches,
+                    webImageSearches = it.webImageSearches,
                     webFetches = it.webFetches,
                     inputTokens = it.inputTokens,
                     outputTokens = it.outputTokens,
@@ -235,7 +252,7 @@ object UsageAggregator {
             .sortedWith(
                 compareByDescending<ConversationUsageSummary> { it.totals.toConvertedCny(usdToCnyRate) }
                     .thenByDescending { it.totalTokens }
-                    .thenByDescending { it.webSearches + it.webFetches }
+                    .thenByDescending { it.webSearches + it.webImageSearches + it.webFetches }
                     .thenByDescending { it.lastTimestamp }
             )
 
@@ -267,6 +284,7 @@ object UsageAggregator {
                     providerId = it.providerId,
                     providerName = it.providerName,
                     searchCount = it.searchCount,
+                    imageSearchCount = it.imageSearchCount,
                     fetchCount = it.fetchCount,
                     jsBridgeCount = it.jsBridgeCount,
                     totals = CurrencyTotals(it.cny, it.usd),
@@ -275,7 +293,7 @@ object UsageAggregator {
             }
             .sortedWith(
                 compareByDescending<WebProviderUsageSummary> { it.totals.toConvertedCny(usdToCnyRate) }
-                    .thenByDescending { it.searchCount + it.fetchCount }
+                    .thenByDescending { it.searchCount + it.imageSearchCount + it.fetchCount }
             )
 
         return UsageOverview(
@@ -283,6 +301,7 @@ object UsageAggregator {
             eventCount = filtered.size,
             llmRequests = llmRequests,
             webSearches = webSearches,
+            webImageSearches = webImageSearches,
             webFetches = webFetches,
             inputTokens = inputTokens,
             outputTokens = outputTokens,
@@ -429,6 +448,7 @@ object UsageAggregator {
         var isDeleted: Boolean,
         var llmRequests: Int = 0,
         var webSearches: Int = 0,
+        var webImageSearches: Int = 0,
         var webFetches: Int = 0,
         var inputTokens: Long = 0L,
         var outputTokens: Long = 0L,
@@ -459,6 +479,7 @@ object UsageAggregator {
         val providerId: String?,
         val providerName: String,
         var searchCount: Int = 0,
+        var imageSearchCount: Int = 0,
         var fetchCount: Int = 0,
         var jsBridgeCount: Int = 0,
         var cny: Double = 0.0,

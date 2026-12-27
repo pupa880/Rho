@@ -61,7 +61,7 @@ class BiliFollowingsTest {
         assertEquals("TestFirefox/1", request.header("User-Agent"))
         assertTrue(request.header("Referer")!!.startsWith("https://space.bilibili.com/123/"))
         val text = f.call("123").output
-        assertTrue(text.contains("Creator (42)")); assertTrue(text.contains("--page 2 --limit 10"))
+        assertTrue(text.contains("Creator (42)")); assertTrue(text.contains("--page 2 --limit 8"))
     }
 
     @Test fun privacyChangeIsReturnedAsPermissionErrorWithoutServingCachedPublicList() = runBlocking {
@@ -102,11 +102,11 @@ class BiliFollowingsTest {
         val f = Fixture(publicList)
         val help = f.call("-h")
         assertFalse(help.isError)
-        listOf("--page", "--limit", "default 10", "1..30", "--json", "nextPage", "items").forEach { assertTrue(it, help.output.contains(it)) }
+        listOf("--page", "--limit", "default 8", "1..20", "--json", "nextPage", "items").forEach { assertTrue(it, help.output.contains(it)) }
         assertTrue(f.connector.execute(listOf("user", "-h"), f.context()).output.contains("followings"))
         assertTrue(f.connector.execute(listOf("user", "-h"), f.context(allowed = false)).output.contains("[denied]"))
         assertEquals(CliErrorCode.PERMISSION_DENIED, f.connector.execute(listOf("user", "followings", "123"), f.context(allowed = false)).errorCode)
-        for (args in listOf(emptyList(), listOf("invalid"), listOf("0"), listOf("-2"), listOf("123", "extra"), listOf("123", "--page", "0"), listOf("123", "--limit", "31"), listOf("123", "--sort", "other"))) {
+        for (args in listOf(emptyList(), listOf("invalid"), listOf("0"), listOf("-2"), listOf("123", "extra"), listOf("123", "--page", "0"), listOf("123", "--limit", "21"), listOf("123", "--sort", "other"))) {
             val result = f.connector.execute(listOf("user", "followings") + args, f.context())
             assertEquals(args.toString(), CliErrorCode.INVALID_ARGS, result.errorCode)
             assertTrue(result.output.contains("Usage:"))

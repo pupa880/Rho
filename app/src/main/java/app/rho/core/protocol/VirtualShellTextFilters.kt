@@ -5,7 +5,7 @@ package app.rho.core.protocol
  */
 internal object VirtualShellTextFilters {
 
-    fun execSort(args: List<String>, stdin: String): ShellStepResult {
+    fun execSort(args: List<String>, stdin: String, workspace: ShellWorkspaceContext? = null): ShellStepResult {
         var reverse = false
         var numeric = false
         var unique = false
@@ -41,7 +41,9 @@ internal object VirtualShellTextFilters {
             }
             i++
         }
-        VirtualShellBuiltins.rejectFileOperands("sort", operands)?.let { return it }
+        val (resolvedInput, errRes) = VirtualShellBuiltins.resolveTextInput("sort", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val input = resolvedInput.orEmpty()
 
         var keyFieldStart: Int? = null
         var keyFieldEnd: Int? = null
@@ -96,7 +98,7 @@ internal object VirtualShellTextFilters {
             if (directed != 0) directed else a.compareTo(b)
         }
 
-        val lines = VirtualShellBuiltins.splitLines(stdin).sortedWith(comparator)
+        val lines = VirtualShellBuiltins.splitLines(input).sortedWith(comparator)
         val finalLines = if (unique) {
             val dedup = ArrayList<String>()
             for (line in lines) {
@@ -117,7 +119,7 @@ internal object VirtualShellTextFilters {
         return m.groupValues[1].toDoubleOrNull() ?: 0.0
     }
 
-    fun execUniq(args: List<String>, stdin: String): ShellStepResult {
+    fun execUniq(args: List<String>, stdin: String, workspace: ShellWorkspaceContext? = null): ShellStepResult {
         var count = false
         var ignoreCase = false
         var onlyDuplicates = false
@@ -138,9 +140,9 @@ internal object VirtualShellTextFilters {
                 operands.add(a)
             }
         }
-        VirtualShellBuiltins.rejectFileOperands("uniq", operands)?.let { return it }
-
-        val lines = VirtualShellBuiltins.splitLines(stdin)
+        val (resolvedInput, errRes) = VirtualShellBuiltins.resolveTextInput("uniq", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val lines = VirtualShellBuiltins.splitLines(resolvedInput.orEmpty())
         if (lines.isEmpty()) return ShellStepResult(stdout = "", exitCode = 0)
 
         val groups = ArrayList<Pair<String, Int>>()
@@ -161,7 +163,7 @@ internal object VirtualShellTextFilters {
         return ShellStepResult(stdout = out, exitCode = 0)
     }
 
-    fun execCut(args: List<String>, stdin: String): ShellStepResult {
+    fun execCut(args: List<String>, stdin: String, workspace: ShellWorkspaceContext? = null): ShellStepResult {
         var delimiter = "\t"
         var fieldSpec: String? = null
         var charSpec: String? = null
@@ -188,7 +190,9 @@ internal object VirtualShellTextFilters {
             }
             i++
         }
-        VirtualShellBuiltins.rejectFileOperands("cut", operands)?.let { return it }
+        val (resolvedInput, errRes) = VirtualShellBuiltins.resolveTextInput("cut", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val input = resolvedInput.orEmpty()
         if (fieldSpec == null && charSpec == null) {
             return VirtualShellBuiltins.err("cut: specify either -f or -c.")
         }
@@ -196,7 +200,7 @@ internal object VirtualShellTextFilters {
         val ranges = parseRangeList(fieldSpec ?: charSpec!!)
             ?: return VirtualShellBuiltins.err("cut: invalid range specification `${fieldSpec ?: charSpec}`.")
 
-        val lines = VirtualShellBuiltins.splitLines(stdin)
+        val lines = VirtualShellBuiltins.splitLines(input)
         val outLines = ArrayList<String>(lines.size)
         for (line in lines) {
             if (charSpec != null) {

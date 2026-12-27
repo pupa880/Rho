@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,9 +46,11 @@ import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.isSafeMarkdownImageUrl
+import app.rho.ui.components.ResolvedMarkdownMedia
 import app.rho.ui.components.imageReferer
+import app.rho.ui.components.resolveSafeMarkdownMedia
 import coil3.compose.AsyncImagePainter
+import java.io.File
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import coil3.compose.rememberAsyncImagePainter
@@ -64,6 +67,9 @@ import org.intellij.markdown.ast.ASTNode
 
 private val BLOCKED_IMAGE = ImageData(ColorPainter(Color.Transparent))
 private val MAX_MARKDOWN_IMAGE_HEIGHT = 600.dp
+
+/** Active conversation's workspace root directory lifted outside the chat LazyColumn for safe local media resolution. */
+val LocalWorkspaceRoot = compositionLocalOf<File?> { null }
 
 /** A standalone image can reserve its card before the network response supplies dimensions. */
 internal fun standaloneImageNode(paragraph: ASTNode): ASTNode? =
@@ -89,13 +95,26 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
     override fun transform(link: String): ImageData {
         val source = remember(link) { decodeMarkdownImageKey(link) } ?: return BLOCKED_IMAGE
         val url = source.url.trim().removeSurrounding("<", ">")
-        if (!isSafeMarkdownImageUrl(url)) return BLOCKED_IMAGE
+        val workspaceRoot = LocalWorkspaceRoot.current
+        val media = remember(url, workspaceRoot) { resolveSafeMarkdownMedia(url, workspaceRoot) } ?: return BLOCKED_IMAGE
+        val coilData: Any = when (media) {
+            is ResolvedMarkdownMedia.RemoteImage -> media.url
+            is ResolvedMarkdownMedia.DataImage -> media.dataUrl
+            is ResolvedMarkdownMedia.LocalImage -> media.file
+            is ResolvedMarkdownMedia.LocalVideo -> return BLOCKED_IMAGE
+        }
         // Bound the probe to the largest card we can show, even for full-resolution photos.
         val context = LocalContext.current
         val maxHeight = with(LocalDensity.current) { MAX_MARKDOWN_IMAGE_HEIGHT.roundToPx() }
         val width = LocalWindowInfo.current.containerSize.width.takeIf { it > 0 } ?: maxHeight
-        val request = remember(context, url, source.referer, width, maxHeight) {
-            ImageRequest.Builder(context).data(url).imageReferer(url, source.referer).size(width, maxHeight).build()
+        val request = remember(context, coilData, source.referer, width, maxHeight) {
+            ImageRequest.Builder(context)
+                .data(coilData)
+                .apply {
+                    if (media is ResolvedMarkdownMedia.RemoteImage) imageReferer(media.url, source.referer)
+                }
+                .size(width, maxHeight)
+                .build()
         }
         return ImageData(rememberAsyncImagePainter(request))
     }
@@ -146,7 +165,12 @@ internal fun MarkdownImageCard(
     modifier: Modifier = Modifier,
     referer: String? = null,
 ) {
-    val isSafe = remember(url) { isSafeMarkdownImageUrl(url) }
+    val workspaceRoot = LocalWorkspaceRoot.current
+    val media = remember(url, workspaceRoot) { resolveSafeMarkdownMedia(url, workspaceRoot) }
+    if (media is ResolvedMarkdownMedia.LocalVideo) {
+        MarkdownVideoCard(file = media.file, alt = alt, modifier = modifier)
+        return
+    }
     var showViewer by remember(url) { mutableStateOf(false) }
     val title = alt.ifBlank { "图片" }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -156,12 +180,14 @@ internal fun MarkdownImageCard(
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth().heightIn(max = MAX_MARKDOWN_IMAGE_HEIGHT),
         ) {
-            if (isSafe) {
-                MarkdownAsyncImage(url, title, referer, onOpen = { showViewer = true })
-            } else if (isStreaming) {
-                ImageLoadingPlaceholder()
-            } else {
-                ImageFailure()
+            when (media) {
+                is ResolvedMarkdownMedia.RemoteImage ->
+                    MarkdownAsyncImage(data = media.url, remoteUrlForReferer = media.url, title = title, referer = referer, onOpen = { showViewer = true })
+                is ResolvedMarkdownMedia.DataImage ->
+                    MarkdownAsyncImage(data = media.dataUrl, remoteUrlForReferer = null, title = title, referer = null, onOpen = { showViewer = true })
+                is ResolvedMarkdownMedia.LocalImage ->
+                    MarkdownAsyncImage(data = media.file, remoteUrlForReferer = null, title = title, referer = null, onOpen = { showViewer = true })
+                null -> if (isStreaming) ImageLoadingPlaceholder() else ImageFailure()
             }
         }
         if (alt.isNotBlank()) {
@@ -175,10 +201,16 @@ internal fun MarkdownImageCard(
         }
     }
 
-    if (showViewer) {
+    if (showViewer && media != null) {
+        val viewerUri = when (media) {
+            is ResolvedMarkdownMedia.RemoteImage -> media.url
+            is ResolvedMarkdownMedia.DataImage -> media.dataUrl
+            is ResolvedMarkdownMedia.LocalImage -> media.file.absolutePath
+        }
+        val viewerReferer = if (media is ResolvedMarkdownMedia.RemoteImage) referer else null
         ImageViewerDialog(
-            request = remember(url, title, referer) {
-                ImageViewerRequest(listOf(ImageViewerItem(uri = url, title = title, referer = referer)), initialIndex = 0)
+            request = remember(viewerUri, title, viewerReferer) {
+                ImageViewerRequest(listOf(ImageViewerItem(uri = viewerUri, title = title, referer = viewerReferer)), initialIndex = 0)
             },
             onDismiss = { showViewer = false },
         )
@@ -186,10 +218,21 @@ internal fun MarkdownImageCard(
 }
 
 @Composable
-private fun MarkdownAsyncImage(url: String, title: String, referer: String?, onOpen: () -> Unit) {
+private fun MarkdownAsyncImage(
+    data: Any,
+    remoteUrlForReferer: String?,
+    title: String,
+    referer: String?,
+    onOpen: () -> Unit,
+) {
     val context = LocalContext.current
-    val request = remember(context, url, referer) {
-        ImageRequest.Builder(context).data(url).imageReferer(url, referer).build()
+    val request = remember(context, data, remoteUrlForReferer, referer) {
+        ImageRequest.Builder(context)
+            .data(data)
+            .apply {
+                if (remoteUrlForReferer != null) imageReferer(remoteUrlForReferer, referer)
+            }
+            .build()
     }
     SubcomposeAsyncImage(
         model = request,

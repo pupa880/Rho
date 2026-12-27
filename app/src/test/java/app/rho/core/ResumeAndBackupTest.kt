@@ -242,7 +242,7 @@ class ResumeAndBackupTest {
         val disabledConnectorsSection = disabledSections.first { it.id == "connectors" }
         assertFalse(disabledConnectorsSection.enabled)
         assertEquals("", disabledConnectorsSection.content)
-        assertEquals("连接器", disabledConnectorsSection.title)
+        assertEquals("会话工作区与连接器", disabledConnectorsSection.title)
 
         val widgetOff = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",

@@ -18,10 +18,10 @@ internal class TiebaConnector(private val api: TiebaApiClient) : ReadOnlyConnect
         ReadCommand("forum", "forum.read", "name|url", TiebaIdParser::forum, flags = listOf(pageFlag(), limitFlag(), sortFlag("reply", "reply", "time")), schema = PAGE,
             description = "Forum thread list"),
         ReadCommand("thread", "thread.read", "id|url", TiebaIdParser::thread,
-            flags = listOf(pageFlag(), limitFlag(), ReadFlag("only-author", "0", choices = setOf("0", "1"))), schema = PAGE,
+            flags = listOf(pageFlag(), limitFlag(), ReadFlag("only-author", "0", choices = setOf("0", "1")), fullFlag()), schema = PAGE,
             description = "Thread posts and floors"),
         ReadCommand("replies", "thread.read", "thread-id|url", TiebaIdParser::thread,
-            flags = listOf(ReadFlag("post", "", pattern = TiebaIdParser.numeric, required = true), pageFlag(), limitFlag()), schema = PAGE,
+            flags = listOf(ReadFlag("post", "", pattern = TiebaIdParser.numeric, required = true), pageFlag(), limitFlag(), fullFlag()), schema = PAGE,
             description = "Floor sub-replies"),
         ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0,
             description = "Signed-in account info"),
@@ -33,13 +33,13 @@ internal class TiebaConnector(private val api: TiebaApiClient) : ReadOnlyConnect
         val page = when (call.command.path) {
             "search" -> api.search(call.target, call.int("page"), call.int("limit"), call.flag("sort"), cookie, ua)
             "forum" -> api.forum(call.target, call.int("page"), call.int("limit"), call.flag("sort"), cookie, ua)
-            "thread" -> api.thread(call.target, call.int("page"), call.int("limit"), call.flag("only-author") == "1", cookie, ua)
-            else -> api.replies(call.target, call.flag("post"), call.int("page"), call.int("limit"), cookie, ua)
+            "thread" -> api.thread(call.target, call.int("page"), call.int("limit"), call.flag("only-author") == "1", cookie, ua, full = call.bool("full"))
+            else -> api.replies(call.target, call.flag("post"), call.int("page"), call.int("limit"), cookie, ua, full = call.bool("full"))
         }
         return readOutput(page, TiebaCliFormatters.page(page))
     }
     private companion object {
-        const val ITEM = "{id,type,title,url,forum,author,authorId,text,images,replyCount,likeCount,floor,createdAt,isPinned,isTruncated}"
+        const val ITEM = "{id,type,title,url,forum,author,authorId,text,images,imageCount,replyCount,likeCount,floor,createdAt,isPinned,isTruncated}"
         const val PAGE = "{title,targetId,items:[$ITEM],page,nextPage,hasMore,total}"
     }
 }

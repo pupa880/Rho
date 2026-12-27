@@ -1,9 +1,16 @@
 package app.rho.core.protocol
 
 import app.rho.core.model.ConnectorId
+import app.rho.core.model.CoreJson
 import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.WebFetchResponse
+import app.rho.core.model.WebImageSearchRegion
+import app.rho.core.model.WebImageSearchResponse
 import app.rho.core.model.WebSearchResponse
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.double
+import app.rho.core.model.int
+import app.rho.core.model.str
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.QuickJsException
 import com.dokar.quickjs.binding.asyncFunction
@@ -34,11 +41,38 @@ data class QuickJsBridgeContext(
     val cliExecutor: (suspend (String) -> CliResult)? = null,
     val curlExecutor: (suspend (String) -> CurlExecutionResult)? = null,
     val webSearchExecutor: (suspend (query: String, count: Int?) -> Result<WebSearchResponse>)? = null,
+    val webImageSearchExecutor: (suspend (query: String?, imageUrl: String?, region: WebImageSearchRegion?, count: Int?) -> Result<WebImageSearchResponse>)? = null,
     val webFetchExecutor: (suspend (url: String) -> Result<WebFetchResponse>)? = null,
+    val workspaceFs: WorkspaceFs? = null,
     val enabledConnectors: Set<ConnectorId> = emptySet(),
     val curlEnabled: Boolean = false,
     val webSearchEnabled: Boolean = false,
+    val webImageSearchEnabled: Boolean = false,
     val webFetchEnabled: Boolean = false,
+)
+
+@Serializable
+private data class JsFsEntryDto(
+    val path: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val mimeType: String,
+    val lastModifiedMs: Long,
+)
+
+@Serializable
+private data class JsFsResponseDto(
+    val ok: Boolean,
+    val content: String? = null,
+    val totalChars: Int? = null,
+    val nextOffset: Int? = null,
+    val hasMore: Boolean? = null,
+    val bytesWritten: Int? = null,
+    val path: String? = null,
+    val entries: List<JsFsEntryDto>? = null,
+    val stat: JsFsEntryDto? = null,
+    val error: String? = null,
 )
 
 @Serializable
@@ -63,6 +97,13 @@ private data class JsCliResponseDto(
 private data class JsWebSearchResponseDto(
     val ok: Boolean,
     val data: WebSearchResponse? = null,
+    val error: String? = null,
+)
+
+@Serializable
+private data class JsWebImageSearchResponseDto(
+    val ok: Boolean,
+    val data: WebImageSearchResponse? = null,
     val error: String? = null,
 )
 
@@ -199,11 +240,11 @@ class QuickJsRunner {
                     )
                 }
                 val executor = bridge.cliExecutor
-                if (executor == null || bridge.enabledConnectors.isEmpty()) {
+                if (executor == null || (bridge.workspaceFs == null && bridge.enabledConnectors.isEmpty())) {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
                         JsCliResponseDto(
                             ok = false,
-                            output = "ERR [PERMISSION_DENIED]: No virtual CLI connectors are enabled in this conversation.",
+                            output = "ERR [PERMISSION_DENIED]: Neither session workspace nor virtual CLI connectors are enabled in this conversation.",
                             errorCode = "PERMISSION_DENIED",
                         )
                     )
@@ -304,6 +345,59 @@ class QuickJsRunner {
                 )
             }
 
+            quickJs.asyncFunction("__rho_web_image_search") { args ->
+                val rawQuery = args.getOrNull(0)?.toString()?.trim().orEmpty()
+                val rawOptsJson = args.getOrNull(1)?.toString()?.trim().orEmpty()
+                if (!bridge.webImageSearchEnabled || bridge.webImageSearchExecutor == null) {
+                    return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsWebImageSearchResponseDto(
+                            ok = false,
+                            error = "ERR [PERMISSION_DENIED]: Image search is not enabled or not supported by the active provider.",
+                        )
+                    )
+                }
+                val opts = CoreJson.parseObjectOrNull(rawOptsJson)
+                val query = rawQuery.ifBlank { opts?.str("query")?.trim().orEmpty() }
+                val imageUrl = opts?.str("image_url")?.trim()
+                val count = opts?.int("count")?.takeIf { it > 0 }
+                val region = opts?.get("region")?.asObjectOrNull()?.let { r ->
+                    WebImageSearchRegion(
+                        xMin = r.double("x_min") ?: 0.0,
+                        yMin = r.double("y_min") ?: 0.0,
+                        xMax = r.double("x_max") ?: 1.0,
+                        yMax = r.double("y_max") ?: 1.0,
+                    )
+                }
+                if (query.isEmpty() && imageUrl.isNullOrBlank()) {
+                    return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsWebImageSearchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: Provide query or options.image_url.")
+                    )
+                }
+                val label = query.ifBlank { imageUrl.orEmpty() }.take(30)
+                val quotaErr = acquireExternalSlot("web_image_search $label")
+                if (quotaErr != null) {
+                    return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsWebImageSearchResponseDto(ok = false, error = "ERR [QUOTA_EXCEEDED]: $quotaErr")
+                    )
+                }
+                val res = bridge.webImageSearchExecutor.invoke(
+                    query.takeIf { it.isNotEmpty() },
+                    imageUrl?.takeIf { it.isNotEmpty() },
+                    region,
+                    count,
+                )
+                res.fold(
+                    onSuccess = { resp ->
+                        BRIDGE_JSON.encodeToString(JsWebImageSearchResponseDto(ok = true, data = resp))
+                    },
+                    onFailure = { err ->
+                        BRIDGE_JSON.encodeToString(
+                            JsWebImageSearchResponseDto(ok = false, error = "ERR [IMAGE_SEARCH_FAILED]: ${err.message ?: "Image search failed"}")
+                        )
+                    },
+                )
+            }
+
             quickJs.asyncFunction("__rho_web_fetch") { args ->
                 val url = args.getOrNull(0)?.toString()?.trim().orEmpty()
                 if (!bridge.webFetchEnabled || bridge.webFetchExecutor == null) {
@@ -336,6 +430,88 @@ class QuickJsRunner {
                         )
                     },
                 )
+            }
+
+            quickJs.asyncFunction("__rho_fs") { args ->
+                val op = args.getOrNull(0)?.toString()?.trim().orEmpty()
+                val path = args.getOrNull(1)?.toString()?.trim().orEmpty()
+                val arg2 = args.getOrNull(2)?.toString()
+                val arg3 = args.getOrNull(3)?.toString()
+                val ws = bridge.workspaceFs
+                    ?: return@asyncFunction BRIDGE_JSON.encodeToString(
+                        JsFsResponseDto(ok = false, error = "ERR [PERMISSION_DENIED]: Session workspace is not enabled.")
+                    )
+                val dto = try {
+                    when (op) {
+                        "read" -> {
+                            val opts = CoreJson.parseObjectOrNull(arg2.orEmpty())
+                            val encoding = opts?.str("encoding")?.lowercase() ?: "utf8"
+                            if (encoding == "base64") {
+                                val bytes = ws.readBytes(path)
+                                JsFsResponseDto(
+                                    ok = true,
+                                    content = java.util.Base64.getEncoder().encodeToString(bytes),
+                                    path = ws.toRelativePath(ws.resolve(path)),
+                                )
+                            } else {
+                                val full = ws.readText(path)
+                                val offset = (opts?.int("offset") ?: 0).coerceAtLeast(0)
+                                val limit = opts?.int("limit")?.coerceIn(1, 200_000)
+                                val end = if (limit != null) minOf(offset + limit, full.length) else full.length
+                                val slice = if (offset >= full.length) "" else full.substring(offset, end)
+                                JsFsResponseDto(
+                                    ok = true,
+                                    content = slice,
+                                    totalChars = full.length,
+                                    nextOffset = if (end < full.length) end else null,
+                                    hasMore = end < full.length,
+                                    path = ws.toRelativePath(ws.resolve(path)),
+                                )
+                            }
+                        }
+                        "write" -> {
+                            val content = arg2.orEmpty()
+                            val opts = CoreJson.parseObjectOrNull(arg3.orEmpty())
+                            val encoding = opts?.str("encoding")?.lowercase() ?: "utf8"
+                            val append = opts?.get("append")?.toString() == "true"
+                            val bytes = if (encoding == "base64") {
+                                java.util.Base64.getDecoder().decode(content.filterNot { it.isWhitespace() })
+                            } else {
+                                content.toByteArray(Charsets.UTF_8)
+                            }
+                            val written = ws.writeBytes(path, bytes, append = append)
+                            JsFsResponseDto(ok = true, bytesWritten = bytes.size, path = ws.toRelativePath(written))
+                        }
+                        "list" -> {
+                            val entries = ws.listEntries(path).map { e ->
+                                JsFsEntryDto(e.relativePath, e.name, e.isDirectory, e.sizeBytes, e.mimeType, e.lastModifiedMs)
+                            }
+                            JsFsResponseDto(ok = true, entries = entries)
+                        }
+                        "stat" -> {
+                            val s = ws.stat(path)
+                            JsFsResponseDto(
+                                ok = true,
+                                stat = JsFsEntryDto(s.relativePath, s.name, s.isDirectory, s.sizeBytes, s.mimeType, s.lastModifiedMs),
+                            )
+                        }
+                        "mkdir" -> {
+                            val dir = ws.mkdir(path, parents = true)
+                            JsFsResponseDto(ok = true, path = ws.toRelativePath(dir))
+                        }
+                        "rm" -> {
+                            val opts = CoreJson.parseObjectOrNull(arg2.orEmpty())
+                            val recursive = opts?.get("recursive")?.toString() == "true"
+                            val force = opts?.get("force")?.toString() == "true"
+                            ws.delete(path, recursive = recursive, force = force)
+                            JsFsResponseDto(ok = true, path = path)
+                        }
+                        else -> JsFsResponseDto(ok = false, error = "ERR [INVALID_ARGS]: Unknown fs op `$op`.")
+                    }
+                } catch (e: Exception) {
+                    JsFsResponseDto(ok = false, error = "ERR [FS_ERROR]: ${e.message ?: e.javaClass.simpleName}")
+                }
+                BRIDGE_JSON.encodeToString(dto)
             }
 
             val wrappedScript = buildWrappedScript(trimmedCode)
@@ -500,9 +676,42 @@ async function web_search(query, count) {
   const raw = await __rho_web_search(String(query ?? ""), count == null ? -1 : Number(count));
   return JSON.parse(raw);
 }
+async function web_image_search(query, options) {
+  let q = "";
+  let opts = options;
+  if (query && typeof query === "object") {
+    opts = query;
+  } else {
+    q = String(query ?? "");
+  }
+  const optsJson = (opts && typeof opts === "object") ? JSON.stringify(opts) : "";
+  const raw = await __rho_web_image_search(q, optsJson);
+  return JSON.parse(raw);
+}
 async function web_fetch(url) {
   const raw = await __rho_web_fetch(String(url ?? ""));
   return JSON.parse(raw);
+}
+async function fs_read(path, options) {
+  const optsJson = (options && typeof options === "object") ? JSON.stringify(options) : "";
+  return JSON.parse(await __rho_fs("read", String(path ?? ""), optsJson, ""));
+}
+async function fs_write(path, content, options) {
+  const optsJson = (options && typeof options === "object") ? JSON.stringify(options) : "";
+  return JSON.parse(await __rho_fs("write", String(path ?? ""), String(content ?? ""), optsJson));
+}
+async function fs_list(dir) {
+  return JSON.parse(await __rho_fs("list", String(dir ?? ""), "", ""));
+}
+async function fs_stat(path) {
+  return JSON.parse(await __rho_fs("stat", String(path ?? ""), "", ""));
+}
+async function fs_mkdir(path) {
+  return JSON.parse(await __rho_fs("mkdir", String(path ?? ""), "", ""));
+}
+async function fs_rm(path, options) {
+  const optsJson = (options && typeof options === "object") ? JSON.stringify(options) : "";
+  return JSON.parse(await __rho_fs("rm", String(path ?? ""), optsJson, ""));
 }
 """
 

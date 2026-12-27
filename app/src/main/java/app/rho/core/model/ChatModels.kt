@@ -29,6 +29,18 @@ data class Attachment(
     val uri: String,
     /** Optional size of the referenced attachment in bytes. */
     val sizeBytes: Long? = null,
+    /** Normalized path inside the conversation workspace (e.g. `uploads/report.pdf`). */
+    val workspacePath: String? = null,
+    /** Optional pixel width for image/video attachments. */
+    val width: Int? = null,
+    /** Optional pixel height for image/video attachments. */
+    val height: Int? = null,
+    /** Optional line count for text attachments. */
+    val lineCount: Int? = null,
+    /** Optional page count for PDF attachments. */
+    val pageCount: Int? = null,
+    /** Optional duration in milliseconds for video/audio attachments. */
+    val durationMs: Long? = null,
 )
 
 @Serializable
@@ -85,7 +97,7 @@ sealed interface ContentBlock {
 }
 
 @Serializable
-data class TokenUsage(
+data class RequestTokenUsage(
     val inputTokens: Int? = null,
     val outputTokens: Int? = null,
     val reasoningTokens: Int? = null,
@@ -106,6 +118,72 @@ data class TokenUsage(
         } else {
             null
         }
+}
+
+@Serializable
+data class TokenUsage(
+    val inputTokens: Int? = null,
+    val outputTokens: Int? = null,
+    val reasoningTokens: Int? = null,
+    val totalTokens: Int? = null,
+    val cachedInputTokens: Int? = null,
+    val cacheMissTokens: Int? = null,
+    /** Additional numeric usage fields returned by upstream (e.g. audio_tokens). */
+    val extraDetails: Map<String, Int> = emptyMap(),
+    /** Number of upstream LLM requests aggregated into this message (e.g. multi-round tool loops). */
+    val requestCount: Int = 1,
+    /** Usage reported by the final upstream request when [requestCount] > 1. */
+    val lastRequest: RequestTokenUsage? = null,
+) {
+    val hasAnyValue: Boolean
+        get() = inputTokens != null || outputTokens != null || reasoningTokens != null ||
+            totalTokens != null || cachedInputTokens != null || cacheMissTokens != null ||
+            extraDetails.isNotEmpty()
+
+    val effectiveTotalTokens: Int?
+        get() = totalTokens ?: if (inputTokens != null || outputTokens != null) {
+            (inputTokens ?: 0) + (outputTokens ?: 0)
+        } else {
+            null
+        }
+
+    val isMultiRequest: Boolean
+        get() = requestCount > 1 && lastRequest != null
+
+    /** Snapshot of the last upstream request (falls back to top-level fields for single-request or legacy messages). */
+    val latestRequest: RequestTokenUsage
+        get() = lastRequest ?: toRequestSnapshot()
+
+    fun toRequestSnapshot(): RequestTokenUsage = RequestTokenUsage(
+        inputTokens = inputTokens,
+        outputTokens = outputTokens,
+        reasoningTokens = reasoningTokens,
+        totalTokens = totalTokens,
+        cachedInputTokens = cachedInputTokens,
+        cacheMissTokens = cacheMissTokens,
+        extraDetails = extraDetails,
+    )
+
+    companion object {
+        fun merge(base: TokenUsage?, next: TokenUsage): TokenUsage {
+            if (base == null) return next
+            fun sumOpt(a: Int?, b: Int?): Int? =
+                if (a == null && b == null) null else (a ?: 0) + (b ?: 0)
+            val extras = LinkedHashMap(base.extraDetails)
+            next.extraDetails.forEach { (k, v) -> extras[k] = (extras[k] ?: 0) + v }
+            return TokenUsage(
+                inputTokens = sumOpt(base.inputTokens, next.inputTokens),
+                outputTokens = sumOpt(base.outputTokens, next.outputTokens),
+                reasoningTokens = sumOpt(base.reasoningTokens, next.reasoningTokens),
+                totalTokens = sumOpt(base.totalTokens, next.totalTokens),
+                cachedInputTokens = sumOpt(base.cachedInputTokens, next.cachedInputTokens),
+                cacheMissTokens = sumOpt(base.cacheMissTokens, next.cacheMissTokens),
+                extraDetails = extras,
+                requestCount = base.requestCount.coerceAtLeast(1) + next.requestCount.coerceAtLeast(1),
+                lastRequest = next.lastRequest ?: next.toRequestSnapshot(),
+            )
+        }
+    }
 }
 
 @Serializable
@@ -419,7 +497,9 @@ data class AppSettings(
     /** Globally single-selected web search/fetch provider ID. */
     val activeWebProviderId: String? = null,
     /** Default enabled tools inherited by new conversations. */
-    val defaultEnabledTools: Set<BuiltInToolId> = setOf(BuiltInToolId.READ_IMAGE),
+    val defaultEnabledTools: Set<BuiltInToolId> = setOf(BuiltInToolId.WORKSPACE, BuiltInToolId.READ_IMAGE),
+    /** One-time migration flag ensuring upgraded installs inherit [BuiltInToolId.WORKSPACE] by default. */
+    val workspaceDefaultMigrated: Boolean = false,
     /** Default enabled virtual CLI connectors inherited by new conversations. */
     val defaultEnabledConnectors: Set<ConnectorId> = emptySet(),
     /** Whether eligible read-only connector command results are cached across restarts. */

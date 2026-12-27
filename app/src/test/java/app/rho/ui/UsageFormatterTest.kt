@@ -96,4 +96,74 @@ class UsageFormatterTest {
             buildSummaryText(hasThinking = false, thinkingMs = 0L, toolCount = 2, groupDurationMs = 15_000L, errorToolCount = 1, cancelledToolCount = 1),
         )
     }
+
+    @Test
+    fun mergeAndFooterLabel_usesLastRequestForFooterAndContextWhilePreservingCumulativeTotals() {
+        val round1 = TokenUsage(
+            inputTokens = 85_000,
+            outputTokens = 1_200,
+            reasoningTokens = 900,
+            totalTokens = 86_200,
+            cachedInputTokens = 80_000,
+            extraDetails = mapOf("cached_read_tokens" to 80_000, "cached_write_tokens" to 4_000),
+        )
+        val round2 = TokenUsage(
+            inputTokens = 100_000,
+            outputTokens = 2_200,
+            reasoningTokens = 1_700,
+            totalTokens = 102_200,
+            cachedInputTokens = 94_000,
+            extraDetails = mapOf("cached_read_tokens" to 94_000, "cached_write_tokens" to 5_000),
+        )
+        val round3 = TokenUsage(
+            inputTokens = 113_000,
+            outputTokens = 10_000,
+            reasoningTokens = 6_600,
+            totalTokens = 123_000,
+            cachedInputTokens = 109_000,
+            extraDetails = mapOf("cached_read_tokens" to 109_000, "cached_write_tokens" to 3_000),
+        )
+
+        val single = TokenUsage.merge(null, round1)
+        assertEquals(1, single.requestCount)
+        assertEquals(false, single.isMultiRequest)
+        assertEquals(null, single.lastRequest)
+
+        val merged = TokenUsage.merge(TokenUsage.merge(single, round2), round3)
+        assertEquals(3, merged.requestCount)
+        assertEquals(true, merged.isMultiRequest)
+        // Cumulative totals preserved for billing / ledger / details cumulative section
+        assertEquals(298_000, merged.inputTokens)
+        assertEquals(13_400, merged.outputTokens)
+        assertEquals(9_200, merged.reasoningTokens)
+        assertEquals(311_400, merged.effectiveTotalTokens)
+        assertEquals(283_000, merged.cachedInputTokens)
+        assertEquals(283_000, merged.extraDetails["cached_read_tokens"])
+        assertEquals(12_000, merged.extraDetails["cached_write_tokens"])
+
+        // Last request snapshot drives footer & context occupancy
+        assertEquals(113_000, merged.latestRequest.inputTokens)
+        assertEquals(10_000, merged.latestRequest.outputTokens)
+        assertEquals(123_000, merged.latestRequest.effectiveTotalTokens)
+
+        val msg = ChatMessage(
+            role = MessageRole.ASSISTANT,
+            usage = merged,
+            durationMs = 168_400L,
+        )
+        assertEquals(
+            "12%/1M · ↑113k ↓10k tokens · 168.4s",
+            UsageFormatter.buildFooterLabel(msg, isLastAssistant = true, contextWindow = 1_048_000),
+        )
+        assertEquals(
+            "↑113k ↓10k tokens · 168.4s",
+            UsageFormatter.buildFooterLabel(msg, isLastAssistant = false, contextWindow = 1_048_000),
+        )
+    }
+
+    @Test
+    fun extraDetailLabel_mapsKimiCachedKeys() {
+        assertEquals("缓存写入", UsageFormatter.extraDetailLabel("cached_write_tokens"))
+        assertEquals("缓存读取", UsageFormatter.extraDetailLabel("cached_read_tokens"))
+    }
 }

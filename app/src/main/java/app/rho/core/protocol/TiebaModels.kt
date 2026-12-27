@@ -15,6 +15,7 @@ internal data class TiebaItem(
     val authorId: String = "",
     val text: String = "",
     val images: List<String> = emptyList(),
+    val imageCount: Int = images.size,
     val replyCount: Long = 0,
     val likeCount: Long = 0,
     val floor: Long = 0,

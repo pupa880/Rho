@@ -317,6 +317,7 @@ internal fun ChatTimelinePane(
             }
         } else {
             ProvideRhoMarkdownEnvironment(
+                workspaceRoot = state.activeWorkspaceDir,
                 onPreviewHtml = actions.onPreviewHtml,
                 onOpenHtmlCode = actions.onOpenHtmlCode,
                 onOpenCodeViewer = actions.onOpenCodeViewer,

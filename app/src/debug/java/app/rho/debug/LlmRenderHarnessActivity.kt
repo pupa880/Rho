@@ -69,6 +69,7 @@ import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.RequestTokenUsage
 import app.rho.core.model.ThemeMode
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolCallStatus
@@ -552,8 +553,22 @@ private fun buildSpacingFixtureMessages(streamingPlaceholders: Boolean): List<Ch
             role = MessageRole.ASSISTANT,
             providerId = "demo_provider",
             modelId = "claude-sonnet-4-5",
-            durationMs = 820L,
-            usage = TokenUsage(inputTokens = 2_200, outputTokens = 120, totalTokens = 2_320),
+            durationMs = 24_600L,
+            usage = TokenUsage(
+                inputTokens = 68_400,
+                outputTokens = 3_920,
+                reasoningTokens = 2_140,
+                totalTokens = 72_320,
+                cachedInputTokens = 58_600,
+                requestCount = 5,
+                lastRequest = RequestTokenUsage(
+                    inputTokens = 15_200,
+                    outputTokens = 1_180,
+                    reasoningTokens = 640,
+                    totalTokens = 16_380,
+                    cachedInputTokens = 13_800,
+                ),
+            ),
             blocks = listOf(
                 ContentBlock.TextBlock(
                     id = "a2_body",

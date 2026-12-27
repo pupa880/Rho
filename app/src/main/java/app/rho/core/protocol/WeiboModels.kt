@@ -49,12 +49,49 @@ data class WeiboStatus(
     val commentsCount: Int = 0,
     val attitudesCount: Int = 0,
     val isLongText: Boolean = false,
+    val isTruncated: Boolean = false,
     val picCount: Int = 0,
     val picUrls: List<String> = emptyList(),
     val pageTitle: String = "",
     val pageUrl: String = "",
     val retweeted: WeiboStatus? = null,
-)
+) {
+    /**
+     * Compact list-view projection: truncates body text, strips bulk image/card URLs (keeping
+     * counts and titles), deduplicates `source`, and trims nested reposts. Full fields remain on
+     * `weibo post <id|bid>`.
+     */
+    fun toListSummary(maxTextChars: Int = 240, maxRetweetChars: Int = 140): WeiboStatus {
+        val compactText = text.replace(LIST_WHITESPACE_RE, " ").trim()
+        val truncated = compactText.length > maxTextChars
+        val slimText = if (truncated) compactText.take(maxTextChars).trimEnd() + "…" else compactText
+        val slimRetweet = retweeted?.let { rt ->
+            val rtFlat = rt.text.replace(LIST_WHITESPACE_RE, " ").trim()
+            val rtTrunc = rtFlat.length > maxRetweetChars
+            rt.copy(
+                verifiedReason = "",
+                source = "",
+                text = if (rtTrunc) rtFlat.take(maxRetweetChars).trimEnd() + "…" else rtFlat,
+                isTruncated = rt.isTruncated || rtTrunc,
+                picUrls = emptyList(),
+                pageUrl = "",
+                retweeted = null,
+            )
+        }
+        return copy(
+            text = slimText,
+            source = if (source == verifiedReason) "" else source,
+            isTruncated = isTruncated || truncated,
+            picUrls = emptyList(),
+            pageUrl = "",
+            retweeted = slimRetweet,
+        )
+    }
+
+    companion object {
+        private val LIST_WHITESPACE_RE = Regex("""\s+""")
+    }
+}
 
 @Serializable
 data class WeiboStatusPage(
@@ -66,7 +103,9 @@ data class WeiboStatusPage(
     val pagesScanned: Int = 1,
     val scannedCount: Int = statuses.size,
     val hitScanLimit: Boolean = false,
-)
+) {
+    fun toListSummary(): WeiboStatusPage = copy(statuses = statuses.map { it.toListSummary() })
+}
 
 @Serializable
 data class WeiboUserSearchPage(
@@ -87,6 +126,7 @@ data class WeiboComment(
     val likeCount: Int = 0,
     val totalReplyCount: Int = 0,
     val replyToAuthor: String = "",
+    val isTruncated: Boolean = false,
 )
 
 @Serializable

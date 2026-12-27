@@ -334,6 +334,100 @@ class WebToolsTest {
         }
     }
 
+    @Test
+    fun deepSeekImageSearchSupportsTextToImageImageToImageRegionAndGating() = runTest {
+        val capturedBodies = mutableListOf<String>()
+        withLocalServer({ exchange ->
+            val body = exchange.requestBody.readBytes().decodeToString()
+            capturedBodies += body
+            val resp = """
+                {
+                  "type": "text_to_image",
+                  "results": [
+                    {
+                      "image": {
+                        "originurl": "https://origin.example.com/poster.png",
+                        "image_alt": "DeepSeek V4 poster",
+                        "url": "https://img.deepseek.com/tmp/full-token",
+                        "thumbnail_url": "https://img.deepseek.com/tmp/thumb-token"
+                      },
+                      "title": "DeepSeek V4 Poster",
+                      "url": "https://example.com/posters/v4",
+                      "snippet": "Official poster for DeepSeek V4 release.",
+                      "summary": "Long summary that should not be preferred over snippet",
+                      "site_name": "Example News",
+                      "date": "2026-06-01T08:00:00+08:00"
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }) { baseUrl ->
+            val ds = BuiltInWebProviderPresets.byKind(WebProviderKind.DEEPSEEK)
+                .toDefaultConfig()
+                .copy(baseUrl = baseUrl, apiKey = "ds-key", searchCount = 4)
+            val bocha = BuiltInWebProviderPresets.byKind(WebProviderKind.BOCHA)
+                .toDefaultConfig()
+                .copy(baseUrl = baseUrl, apiKey = "bocha-key")
+
+            // Gating: only DeepSeek exposes WEB_IMAGE_SEARCH.
+            val dsTools = BuiltInToolDefinitions.forEnabledTools(
+                enabledTools = setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_IMAGE_SEARCH, BuiltInToolId.WEB_FETCH),
+                activeProvider = ds,
+            ).map { it.name }
+            assertTrue("web_image_search" in dsTools)
+            val bochaTools = BuiltInToolDefinitions.forEnabledTools(
+                enabledTools = setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_IMAGE_SEARCH, BuiltInToolId.WEB_FETCH),
+                activeProvider = bocha,
+            ).map { it.name }
+            assertFalse("web_image_search" in bochaTools)
+
+            val client = WebToolClient(OkHttpClient())
+
+            // 1. text_to_image
+            val t2i = client.imageSearch(config = ds, query = "DeepSeek V4 poster", count = 3).getOrThrow()
+            assertEquals(1, t2i.results.size)
+            assertEquals("https://img.deepseek.com/tmp/full-token", t2i.results.first().imageUrl)
+            assertTrue(capturedBodies[0].contains(""""type":"text_to_image""""))
+            assertTrue(capturedBodies[0].contains(""""count":3"""))
+            assertFalse(capturedBodies[0].contains(""""image":"""))
+            val formatted = WebToolClient.formatImageSearchForModel(t2i)
+            assertTrue(formatted.contains("Image: https://img.deepseek.com/tmp/full-token"))
+            assertTrue(formatted.contains("Thumbnail: https://img.deepseek.com/tmp/thumb-token"))
+            assertTrue(formatted.contains("Official poster for DeepSeek V4 release."))
+
+            // 2. image_to_image with HTTP URL + region
+            val i2iUrl = client.imageSearch(
+                config = ds,
+                query = "similar style",
+                imageUrl = "https://example.com/query.png",
+                region = app.rho.core.model.WebImageSearchRegion(0.1, 0.2, 0.8, 0.9),
+            ).getOrThrow()
+            assertEquals(1, i2iUrl.results.size)
+            assertTrue(capturedBodies[1].contains(""""type":"image_to_image""""))
+            assertTrue(capturedBodies[1].contains(""""url":"https://example.com/query.png""""))
+            assertTrue(capturedBodies[1].contains(""""x_min":0.1"""))
+            assertTrue(capturedBodies[1].contains(""""y_max":0.9"""))
+
+            // 3. image_to_image with data:image URI strips prefix into pure base64
+            val i2iB64 = client.imageSearch(
+                config = ds,
+                imageUrl = "data:image/png;base64,iVBORw0KGgo=",
+            ).getOrThrow()
+            assertEquals(1, i2iB64.results.size)
+            assertTrue(capturedBodies[2].contains(""""type":"image_to_image""""))
+            assertTrue(capturedBodies[2].contains(""""base64":"iVBORw0KGgo=""""))
+            assertFalse(capturedBodies[2].contains("data:image/png"))
+
+            // 4. Non-DeepSeek provider rejects imageSearch
+            val unsupported = client.imageSearch(config = bocha, query = "cat")
+            assertTrue(unsupported.isFailure)
+        }
+    }
+
     private suspend fun withLocalServer(
         handler: (HttpExchange) -> Unit,
         block: suspend (String) -> Unit,

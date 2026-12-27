@@ -17,18 +17,21 @@ internal class ZhihuConnector(private val api: ZhihuApiClient) : ReadOnlyConnect
         ReadCommand("search", "search", "query", query = true, auth = true,
             flags = listOf(ReadFlag("type", "all", "t", choices = setOf("all", "answer", "question", "article")), offsetFlag(), limitFlag()), schema = PAGE,
             description = "Search questions, answers, and articles"),
-        ReadCommand("question info", "question.read", "id|url", ZhihuIdParser::question, auth = true, schema = ITEM,
+        ReadCommand("question info", "question.read", "id|url", ZhihuIdParser::question, auth = true,
+            flags = listOf(offsetFlag(), detailCharsFlag()), schema = ITEM,
             description = "Question details"),
         ReadCommand("question answers", "question.read", "id|url", ZhihuIdParser::question, auth = true,
             flags = listOf(offsetFlag(), limitFlag(), sortFlag("default", "default", "updated")), schema = PAGE,
             description = "Question answer list"),
-        ReadCommand("answer", "answer.read", "id|url", ZhihuIdParser::answer, auth = true, schema = ITEM,
-            description = "Full answer text"),
+        ReadCommand("answer", "answer.read", "id|url", ZhihuIdParser::answer, auth = true,
+            flags = listOf(offsetFlag(), detailCharsFlag()), schema = ITEM,
+            description = "Answer text (char-sliced by offset/limit)"),
         ReadCommand("comments", "answer.read", "answer-id|url", ZhihuIdParser::answer, auth = true,
-            flags = listOf(pageFlag(), limitFlag(), sortFlag("normal", "normal", "reverse")), schema = PAGE,
+            flags = listOf(pageFlag(), limitFlag(), sortFlag("normal", "normal", "reverse"), fullFlag()), schema = PAGE,
             description = "Answer comments"),
-        ReadCommand("article", "article.read", "id|url", ZhihuIdParser::article, auth = true, schema = ITEM,
-            description = "Column article text"),
+        ReadCommand("article", "article.read", "id|url", ZhihuIdParser::article, auth = true,
+            flags = listOf(offsetFlag(), detailCharsFlag()), schema = ITEM,
+            description = "Column article text (char-sliced by offset/limit)"),
         ReadCommand("me info", "me.info", auth = true, schema = ITEM, ttlMs = 0,
             description = "Signed-in account info"),
     )
@@ -39,17 +42,24 @@ internal class ZhihuConnector(private val api: ZhihuApiClient) : ReadOnlyConnect
         return when (call.command.path) {
             "search" -> api.search(call.target, call.flag("type"), call.int("offset"), call.int("limit"), cookie, ua).let { readOutput(it, ZhihuCliFormatters.page(it)) }
             "question answers" -> api.answers(call.target, call.int("offset"), call.int("limit"), call.flag("sort"), cookie, ua).let { readOutput(it, ZhihuCliFormatters.page(it)) }
-            "comments" -> api.comments(call.target, call.int("page"), call.int("limit"), call.flag("sort"), cookie, ua).let { readOutput(it, ZhihuCliFormatters.page(it)) }
+            "comments" -> api.comments(call.target, call.int("page"), call.int("limit"), call.flag("sort"), cookie, ua, full = call.bool("full")).let { readOutput(it, ZhihuCliFormatters.page(it)) }
             else -> {
                 val item = if (call.command.path == "me info") api.me(cookie, ua)
-                else api.detail(call.command.path.substringBefore(' '), call.target, cookie, ua)
+                else api.detail(call.command.path.substringBefore(' '), call.target, cookie, ua, call.int("offset"), call.int("limit"))
                 readOutput(item, ZhihuCliFormatters.item(item))
             }
         }
     }
 
     private companion object {
-        const val ITEM = "{id,type,title,url,author,text,images,voteCount,commentCount,answerCount,followerCount,questionId,createdAt,updatedAt,isTruncated}"
+        fun detailCharsFlag() = ReadFlag(
+            "limit",
+            ZhihuApiClient.DEFAULT_DETAIL_CHARS.toString(),
+            "n",
+            ZhihuApiClient.MIN_DETAIL_CHARS..ZhihuApiClient.MAX_DETAIL_CHARS,
+        )
+
+        const val ITEM = "{id,type,title,url,author,text,images,imageCount,voteCount,commentCount,answerCount,followerCount,questionId,createdAt,updatedAt,isTruncated,offset,nextOffset,totalChars,hasMore}"
         const val PAGE = "{items:[$ITEM],offset,nextOffset,hasMore}"
     }
 }

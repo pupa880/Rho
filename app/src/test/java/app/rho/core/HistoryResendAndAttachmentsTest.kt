@@ -217,7 +217,7 @@ class HistoryResendAndAttachmentsTest {
         assertTrue(body.contains("\"type\":\"function_call_output\""))
         assertTrue(body.contains("search_result_body"))
         assertTrue(body.contains("gone.jpg"))
-        assertTrue(body.contains("无法读取"))
+        assertTrue(body.contains("could not be read"))
     }
 
     @Test

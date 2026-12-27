@@ -110,6 +110,9 @@ dependencies {
     implementation(libs.quickjs.kt)
     implementation(libs.zxing.core)
     implementation(libs.bcrypt)
+    implementation(libs.pdfbox.android)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

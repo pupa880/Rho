@@ -16,27 +16,43 @@ internal object VirtualShellBuiltins {
         "head", "tail", "wc", "sort", "uniq", "cut", "tr", "sed", "jq",
     )
 
-    fun isBuiltin(name: String): Boolean = name in BUILTIN_NAMES
+    fun isBuiltin(name: String, hasWorkspace: Boolean = false): Boolean =
+        name in BUILTIN_NAMES || (hasWorkspace && (VirtualShellWorkspaceBuiltins.isBuiltin(name) || VirtualShellDocumentBuiltins.isBuiltin(name)))
 
-    fun execute(name: String, args: List<String>, stdin: String): ShellStepResult = when (name) {
-        "true" -> ShellStepResult(stdout = "", exitCode = 0)
-        "false" -> ShellStepResult(stdout = "", exitCode = 1)
-        "echo" -> execEcho(args)
-        "printf" -> execPrintf(args)
-        "cat" -> execCat(args, stdin)
-        "grep" -> execGrep(args, stdin, defaultFixed = false)
-        "egrep" -> execGrep(args, stdin, defaultFixed = false)
-        "fgrep" -> execGrep(args, stdin, defaultFixed = true)
-        "head" -> execHead(args, stdin)
-        "tail" -> execTail(args, stdin)
-        "wc" -> execWc(args, stdin)
-        "sort" -> VirtualShellTextFilters.execSort(args, stdin)
-        "uniq" -> VirtualShellTextFilters.execUniq(args, stdin)
-        "cut" -> VirtualShellTextFilters.execCut(args, stdin)
-        "tr" -> VirtualShellTextFilters.execTr(args, stdin)
-        "sed" -> VirtualShellSed.execute(args, stdin)
-        "jq" -> VirtualShellJq.execute(args, stdin)
-        else -> err("Unknown built-in `$name`.")
+    fun execute(
+        name: String,
+        args: List<String>,
+        stdin: String,
+        workspace: ShellWorkspaceContext? = null,
+    ): ShellStepResult {
+        if (workspace != null) {
+            if (VirtualShellWorkspaceBuiltins.isBuiltin(name)) {
+                return VirtualShellWorkspaceBuiltins.execute(name, args, stdin, workspace)
+            }
+            if (VirtualShellDocumentBuiltins.isBuiltin(name)) {
+                return VirtualShellDocumentBuiltins.execute(name, args, workspace)
+            }
+        }
+        return when (name) {
+            "true" -> ShellStepResult(stdout = "", exitCode = 0)
+            "false" -> ShellStepResult(stdout = "", exitCode = 1)
+            "echo" -> execEcho(args)
+            "printf" -> execPrintf(args)
+            "cat" -> execCat(args, stdin, workspace)
+            "grep" -> execGrep(args, stdin, defaultFixed = false, workspace = workspace)
+            "egrep" -> execGrep(args, stdin, defaultFixed = false, workspace = workspace)
+            "fgrep" -> execGrep(args, stdin, defaultFixed = true, workspace = workspace)
+            "head" -> execHead(args, stdin, workspace)
+            "tail" -> execTail(args, stdin, workspace)
+            "wc" -> execWc(args, stdin, workspace)
+            "sort" -> VirtualShellTextFilters.execSort(args, stdin, workspace)
+            "uniq" -> VirtualShellTextFilters.execUniq(args, stdin, workspace)
+            "cut" -> VirtualShellTextFilters.execCut(args, stdin, workspace)
+            "tr" -> VirtualShellTextFilters.execTr(args, stdin)
+            "sed" -> VirtualShellSed.execute(args, stdin, workspace)
+            "jq" -> VirtualShellJq.execute(args, stdin, workspace)
+            else -> err("Unknown built-in `$name`.")
+        }
     }
 
     internal fun err(message: String, exitCode: Int = 2): ShellStepResult = ShellStepResult(
@@ -58,6 +74,39 @@ internal object VirtualShellBuiltins {
             return err("$cmd: file operand `$bad` is not supported in virtual CLI; pipe input via stdin.")
         }
         return null
+    }
+
+    internal fun resolveTextInput(
+        cmd: String,
+        operands: List<String>,
+        stdin: String,
+        workspace: ShellWorkspaceContext?,
+    ): Pair<String?, ShellStepResult?> {
+        if (operands.isEmpty()) return stdin to null
+        if (workspace == null) {
+            rejectFileOperands(cmd, operands)?.let { return null to it }
+            return stdin to null
+        }
+        val sb = StringBuilder()
+        for (op in operands) {
+            if (op == "-") {
+                sb.append(stdin)
+                continue
+            }
+            val text = try {
+                workspace.fs.readText(op, workspace.cwdRelative)
+            } catch (e: SecurityException) {
+                return null to VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.PERMISSION_DENIED, "$cmd: ${e.message}")
+            } catch (e: NoSuchFileException) {
+                return null to VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.NOT_FOUND, "$cmd: ${e.reason ?: "No such file: `$op`."}")
+            } catch (e: BinaryFileException) {
+                return null to VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.INVALID_ARGS, "$cmd: ${e.message}")
+            } catch (e: Exception) {
+                return null to VirtualShellWorkspaceBuiltins.errWithCode(CliErrorCode.INVALID_ARGS, "$cmd: ${e.message ?: "Cannot read `$op`."}")
+            }
+            sb.append(text)
+        }
+        return sb.toString() to null
     }
 
     private fun execEcho(args: List<String>): ShellStepResult {
@@ -144,7 +193,7 @@ internal object VirtualShellBuiltins {
         return ShellStepResult(stdout = out.toString(), exitCode = 0)
     }
 
-    private fun execCat(args: List<String>, stdin: String): ShellStepResult {
+    private fun execCat(args: List<String>, stdin: String, workspace: ShellWorkspaceContext?): ShellStepResult {
         var numberLines = false
         val operands = ArrayList<String>()
         var endOpts = false
@@ -159,14 +208,21 @@ internal object VirtualShellBuiltins {
                 operands.add(arg)
             }
         }
-        rejectFileOperands("cat", operands)?.let { return it }
-        if (!numberLines) return ShellStepResult(stdout = stdin, exitCode = 0)
-        val lines = splitLines(stdin)
+        val (resolvedInput, errRes) = resolveTextInput("cat", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val input = resolvedInput.orEmpty()
+        if (!numberLines) return ShellStepResult(stdout = input, exitCode = 0)
+        val lines = splitLines(input)
         val numbered = lines.mapIndexed { idx, line -> "${idx + 1}\t$line" }.joinToString("\n")
         return ShellStepResult(stdout = if (numbered.isEmpty()) "" else "$numbered\n", exitCode = 0)
     }
 
-    private fun execGrep(args: List<String>, stdin: String, defaultFixed: Boolean): ShellStepResult {
+    private fun execGrep(
+        args: List<String>,
+        stdin: String,
+        defaultFixed: Boolean,
+        workspace: ShellWorkspaceContext?,
+    ): ShellStepResult {
         var ignoreCase = false
         var invertMatch = false
         var fixedStrings = defaultFixed
@@ -263,7 +319,9 @@ internal object VirtualShellBuiltins {
         } else {
             positionals
         }
-        rejectFileOperands("grep", fileOperands)?.let { return it }
+        val (resolvedInput, errRes) = resolveTextInput("grep", fileOperands, stdin, workspace)
+        if (errRes != null) return errRes
+        val effectiveInput = resolvedInput.orEmpty()
 
         val regexes = try {
             val opts = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
@@ -276,7 +334,7 @@ internal object VirtualShellBuiltins {
             return err("grep: invalid regex: ${e.message}")
         }
 
-        val lines = splitLines(stdin)
+        val lines = splitLines(effectiveInput)
         val matchedIndices = LinkedHashSet<Int>()
         val onlyMatchesOut = ArrayList<String>()
         var matchCount = 0
@@ -329,7 +387,7 @@ internal object VirtualShellBuiltins {
         return ShellStepResult(stdout = out, exitCode = if (matchCount > 0) 0 else 1)
     }
 
-    private fun execHead(args: List<String>, stdin: String): ShellStepResult {
+    private fun execHead(args: List<String>, stdin: String, workspace: ShellWorkspaceContext?): ShellStepResult {
         var lineSpec: String? = null
         var byteCount: Int? = null
         val operands = ArrayList<String>()
@@ -360,13 +418,15 @@ internal object VirtualShellBuiltins {
             }
             i++
         }
-        rejectFileOperands("head", operands)?.let { return it }
+        val (resolvedInput, errRes) = resolveTextInput("head", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val input = resolvedInput.orEmpty()
 
         if (byteCount != null) {
-            return ShellStepResult(stdout = stdin.take(byteCount), exitCode = 0)
+            return ShellStepResult(stdout = input.take(byteCount), exitCode = 0)
         }
         val spec = lineSpec ?: "10"
-        val lines = splitLines(stdin)
+        val lines = splitLines(input)
         val resultLines = if (spec.startsWith("-")) {
             val dropCount = spec.substring(1).toIntOrNull()?.coerceAtLeast(0)
                 ?: return err("head: invalid line count `$spec`.")
@@ -380,9 +440,9 @@ internal object VirtualShellBuiltins {
         return ShellStepResult(stdout = out, exitCode = 0)
     }
 
-    private fun execTail(args: List<String>, stdin: String): ShellStepResult {
+    private fun execTail(args: List<String>, stdin: String, workspace: ShellWorkspaceContext?): ShellStepResult {
         var lineSpec: String? = null
-        var byteCount: Int? = null
+        var byteSpec: String? = null
         val operands = ArrayList<String>()
         var i = 0
         while (i < args.size) {
@@ -398,12 +458,10 @@ internal object VirtualShellBuiltins {
                 a.startsWith("-n") && a.length > 2 -> lineSpec = a.substring(2)
                 a.startsWith("--lines=") -> lineSpec = a.substringAfter('=')
                 a == "-c" -> {
-                    val v = args.getOrNull(++i) ?: return err("tail: flag -c requires an argument.")
-                    byteCount = v.toIntOrNull()?.coerceAtLeast(0) ?: return err("tail: invalid -c value `$v`.")
+                    byteSpec = args.getOrNull(++i) ?: return err("tail: flag -c requires an argument.")
                 }
                 a.startsWith("-c") && a.length > 2 -> {
-                    val v = a.substring(2)
-                    byteCount = v.toIntOrNull()?.coerceAtLeast(0) ?: return err("tail: invalid -c value `$v`.")
+                    byteSpec = a.substring(2)
                 }
                 a.length >= 2 && a[0] == '-' && a[1].isDigit() -> lineSpec = a.substring(1)
                 a.startsWith("-") && a != "-" -> return err("tail: unsupported flag `$a`.")
@@ -411,13 +469,24 @@ internal object VirtualShellBuiltins {
             }
             i++
         }
-        rejectFileOperands("tail", operands)?.let { return it }
+        val (resolvedInput, errRes) = resolveTextInput("tail", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val input = resolvedInput.orEmpty()
 
-        if (byteCount != null) {
-            return ShellStepResult(stdout = stdin.takeLast(byteCount), exitCode = 0)
+        if (byteSpec != null) {
+            val out = if (byteSpec.startsWith("+")) {
+                val startPos = byteSpec.substring(1).toIntOrNull()?.coerceAtLeast(1)
+                    ?: return err("tail: invalid -c value `$byteSpec`.")
+                input.drop(startPos - 1)
+            } else {
+                val n = byteSpec.removePrefix("-").toIntOrNull()?.coerceAtLeast(0)
+                    ?: return err("tail: invalid -c value `$byteSpec`.")
+                input.takeLast(n)
+            }
+            return ShellStepResult(stdout = out, exitCode = 0)
         }
         val spec = lineSpec ?: "10"
-        val lines = splitLines(stdin)
+        val lines = splitLines(input)
         val resultLines = if (spec.startsWith("+")) {
             val startLine = spec.substring(1).toIntOrNull()?.coerceAtLeast(1)
                 ?: return err("tail: invalid line count `$spec`.")
@@ -431,7 +500,7 @@ internal object VirtualShellBuiltins {
         return ShellStepResult(stdout = out, exitCode = 0)
     }
 
-    private fun execWc(args: List<String>, stdin: String): ShellStepResult {
+    private fun execWc(args: List<String>, stdin: String, workspace: ShellWorkspaceContext?): ShellStepResult {
         var showLines = false
         var showWords = false
         var showChars = false
@@ -452,12 +521,14 @@ internal object VirtualShellBuiltins {
                 operands.add(a)
             }
         }
-        rejectFileOperands("wc", operands)?.let { return it }
+        val (resolvedInput, errRes) = resolveTextInput("wc", operands, stdin, workspace)
+        if (errRes != null) return errRes
+        val input = resolvedInput.orEmpty()
 
-        val lineCount = splitLines(stdin).size
-        val wordCount = stdin.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
-        val byteCount = stdin.toByteArray(Charsets.UTF_8).size
-        val charCount = stdin.length
+        val lineCount = splitLines(input).size
+        val wordCount = input.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
+        val byteCount = input.toByteArray(Charsets.UTF_8).size
+        val charCount = input.length
 
         if (!showLines && !showWords && !showChars && !showBytes) {
             return ShellStepResult(stdout = "$lineCount $wordCount $byteCount\n", exitCode = 0)

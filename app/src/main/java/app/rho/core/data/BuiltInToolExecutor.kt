@@ -7,11 +7,15 @@ import app.rho.core.model.CurlConfig
 import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.UsageEventKind
+import app.rho.core.model.WebImageSearchRegion
 import app.rho.core.model.WebProviderConfig
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.double
 import app.rho.core.model.int
 import app.rho.core.model.str
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.CurlRunner
+import app.rho.core.protocol.ImageCompressor
 import app.rho.core.protocol.ImageReader
 import app.rho.core.protocol.QuickJsBridgeContext
 import app.rho.core.protocol.QuickJsRunner
@@ -20,7 +24,9 @@ import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.WebToolClient
+import app.rho.core.protocol.WorkspaceFs
 import kotlinx.serialization.json.JsonObject
+import java.util.Base64
 
 private val WHITESPACE_RE = Regex("""\s+""")
 
@@ -35,6 +41,7 @@ internal class BuiltInToolExecutor(
     private val curlRunner: CurlRunner? = null,
     private val imageReader: ImageReader? = null,
     private val toolImageStorage: ToolImageStorage? = null,
+    private val imageCompressor: ImageCompressor? = null,
 ) {
     suspend fun execute(
         invocation: ToolCallInvocation,
@@ -46,6 +53,7 @@ internal class BuiltInToolExecutor(
         quickJsConfig: QuickJsConfig = QuickJsConfig(),
         curlConfig: CurlConfig = CurlConfig(),
         conversationId: String? = null,
+        workspaceFs: WorkspaceFs? = null,
         onProgress: ((String) -> Unit)? = null,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
     ): ExecutedToolResult {
@@ -58,6 +66,7 @@ internal class BuiltInToolExecutor(
                 argsObj = argsObj,
                 enabledConnectors = enabledConnectors,
                 connectorContextFor = connectorContextFor,
+                workspaceFs = workspaceFs,
             )
         }
 
@@ -78,6 +87,7 @@ internal class BuiltInToolExecutor(
                 argsObj = argsObj,
                 curlConfig = curlConfig,
                 defaultUserAgent = defaultUserAgent,
+                workspaceFs = workspaceFs,
             )
         }
 
@@ -87,6 +97,7 @@ internal class BuiltInToolExecutor(
                 argsObj = argsObj,
                 defaultUserAgent = defaultUserAgent,
                 conversationId = conversationId,
+                workspaceFs = workspaceFs,
             )
         }
 
@@ -101,6 +112,7 @@ internal class BuiltInToolExecutor(
                 connectorContextFor = connectorContextFor,
                 quickJsConfig = quickJsConfig,
                 curlConfig = curlConfig,
+                workspaceFs = workspaceFs,
                 onProgress = onProgress,
                 onWebUsageRecorded = onWebUsageRecorded,
             )
@@ -119,8 +131,9 @@ internal class BuiltInToolExecutor(
 
         return when (toolId) {
             BuiltInToolId.WEB_SEARCH -> executeSearch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
+            BuiltInToolId.WEB_IMAGE_SEARCH -> executeImageSearch(invocation, active, argsObj, defaultUserAgent, workspaceFs, onWebUsageRecorded)
             BuiltInToolId.WEB_FETCH -> executeFetch(invocation, active, argsObj, defaultUserAgent, onWebUsageRecorded)
-            BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> error("Handled above")
+            BuiltInToolId.WORKSPACE, BuiltInToolId.CURL, BuiltInToolId.READ_IMAGE, BuiltInToolId.RUN_JS -> error("Handled above")
         }
     }
 
@@ -129,6 +142,7 @@ internal class BuiltInToolExecutor(
         argsObj: JsonObject,
         defaultUserAgent: String,
         conversationId: String?,
+        workspaceFs: WorkspaceFs?,
     ): ExecutedToolResult {
         val reader = imageReader ?: return ExecutedToolResult(
             protocolResult = ToolCallExecutionResult(
@@ -147,6 +161,7 @@ internal class BuiltInToolExecutor(
             defaultUserAgent = defaultUserAgent,
             referer = referer,
             detail = detail,
+            workspaceFs = workspaceFs,
         )
         return result.fold(
             onSuccess = { loaded ->
@@ -157,7 +172,7 @@ internal class BuiltInToolExecutor(
                     height = loaded.height,
                     byteSize = loaded.byteSize,
                 )
-                val protocolText = "${loaded.summary}（${loaded.image.sourceLabel}）。图片内容已附在下一条消息中，请直接查看。"
+                val protocolText = "${loaded.summary} (${loaded.image.sourceLabel}). Image attached in the next message."
                 ExecutedToolResult(
                     protocolResult = ToolCallExecutionResult(
                         callId = invocation.id,
@@ -171,7 +186,7 @@ internal class BuiltInToolExecutor(
                 )
             },
             onFailure = { err ->
-                val msg = err.message ?: "读取图片失败"
+                val msg = err.message ?: "Failed to read image"
                 ExecutedToolResult(
                     protocolResult = ToolCallExecutionResult(
                         callId = invocation.id,
@@ -190,6 +205,7 @@ internal class BuiltInToolExecutor(
         argsObj: JsonObject,
         curlConfig: CurlConfig,
         defaultUserAgent: String,
+        workspaceFs: WorkspaceFs?,
     ): ExecutedToolResult {
         val runner = curlRunner ?: return ExecutedToolResult(
             protocolResult = ToolCallExecutionResult(
@@ -205,6 +221,7 @@ internal class BuiltInToolExecutor(
             command = command,
             config = curlConfig,
             defaultUserAgent = defaultUserAgent,
+            workspaceFs = workspaceFs,
         )
         val meta = buildList {
             result.statusCode?.let { add("HTTP $it") }
@@ -242,6 +259,7 @@ internal class BuiltInToolExecutor(
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
         quickJsConfig: QuickJsConfig,
         curlConfig: CurlConfig,
+        workspaceFs: WorkspaceFs?,
         onProgress: ((String) -> Unit)?,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
@@ -250,16 +268,19 @@ internal class BuiltInToolExecutor(
         val curlEnabled = BuiltInToolId.CURL in enabledTools && curlRunner != null
         val webSearchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools &&
             activeWebProvider != null && activeWebProvider.isConfigured && activeWebProvider.supportsSearch
+        val webImageSearchEnabled = BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools &&
+            activeWebProvider != null && activeWebProvider.isConfigured && activeWebProvider.supportsImageSearch
         val webFetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools &&
             activeWebProvider != null && activeWebProvider.isConfigured && activeWebProvider.supportsFetch
 
         val bridge = QuickJsBridgeContext(
-            cliExecutor = if (cliRouter != null && connectorContextFor != null && enabledConnectors.isNotEmpty()) {
+            cliExecutor = if (cliRouter != null && connectorContextFor != null && (workspaceFs != null || enabledConnectors.isNotEmpty())) {
                 { cmd ->
                     cliRouter.execute(
                         rawCommand = cmd,
                         enabledConnectors = enabledConnectors,
                         contextFor = connectorContextFor,
+                        workspaceFs = workspaceFs,
                     )
                 }
             } else {
@@ -271,6 +292,7 @@ internal class BuiltInToolExecutor(
                         command = cmd,
                         config = curlConfig,
                         defaultUserAgent = defaultUserAgent,
+                        workspaceFs = workspaceFs,
                     )
                 }
             },
@@ -286,6 +308,25 @@ internal class BuiltInToolExecutor(
                     }
                 }
             },
+            webImageSearchExecutor = activeWebProvider?.takeIf { webImageSearchEnabled }?.let { provider ->
+                { query, imageUrl, region, count ->
+                    val resolvedImage = resolveImageSearchSource(imageUrl, workspaceFs).getOrElse {
+                        return@let Result.failure(it)
+                    }
+                    webToolClient.imageSearch(
+                        config = provider,
+                        query = query,
+                        imageUrl = resolvedImage,
+                        region = region,
+                        count = count,
+                        defaultUserAgent = defaultUserAgent,
+                    ).onSuccess { resp ->
+                        if (resp.results.isNotEmpty()) {
+                            onWebUsageRecorded?.invoke(UsageEventKind.WEB_IMAGE_SEARCH, provider, UsageEvent.SOURCE_RUN_JS)
+                        }
+                    }
+                }
+            },
             webFetchExecutor = activeWebProvider?.takeIf { webFetchEnabled }?.let { provider ->
                 { url ->
                     webToolClient.fetch(
@@ -297,9 +338,11 @@ internal class BuiltInToolExecutor(
                     }
                 }
             },
+            workspaceFs = workspaceFs,
             enabledConnectors = enabledConnectors,
             curlEnabled = curlEnabled,
             webSearchEnabled = webSearchEnabled,
+            webImageSearchEnabled = webImageSearchEnabled,
             webFetchEnabled = webFetchEnabled,
         )
 
@@ -336,6 +379,7 @@ internal class BuiltInToolExecutor(
         argsObj: JsonObject,
         enabledConnectors: Set<ConnectorId>,
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
+        workspaceFs: WorkspaceFs?,
     ): ExecutedToolResult {
         val router = cliRouter
         val ctxProvider = connectorContextFor
@@ -344,10 +388,10 @@ internal class BuiltInToolExecutor(
                 protocolResult = ToolCallExecutionResult(
                     callId = invocation.id,
                     name = invocation.name,
-                    output = "ERR [PERMISSION_DENIED]: Connector runtime is not initialized.",
+                    output = "ERR [PERMISSION_DENIED]: Virtual CLI runtime is not initialized.",
                 ),
                 isError = true,
-                displayResult = "连接器运行时未初始化",
+                displayResult = "虚拟 CLI 运行时未初始化",
             )
         }
         val command = argsObj.str("command")?.trim().orEmpty()
@@ -355,6 +399,7 @@ internal class BuiltInToolExecutor(
             rawCommand = command,
             enabledConnectors = enabledConnectors,
             contextFor = ctxProvider,
+            workspaceFs = workspaceFs,
         )
         val preview = if (result.output.length > 1600) {
             result.output.take(1600) + "\n…"
@@ -418,6 +463,103 @@ internal class BuiltInToolExecutor(
                 )
             },
         )
+    }
+
+    private suspend fun executeImageSearch(
+        invocation: ToolCallInvocation,
+        active: WebProviderConfig,
+        argsObj: JsonObject,
+        defaultUserAgent: String,
+        workspaceFs: WorkspaceFs?,
+        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
+    ): ExecutedToolResult {
+        val query = argsObj.str("query")?.trim()
+        val rawImageUrl = argsObj.str("image_url")?.trim()
+        val count = argsObj.int("count")
+        val region = argsObj["region"]?.asObjectOrNull()?.let { r ->
+            WebImageSearchRegion(
+                xMin = r.double("x_min") ?: 0.0,
+                yMin = r.double("y_min") ?: 0.0,
+                xMax = r.double("x_max") ?: 1.0,
+                yMax = r.double("y_max") ?: 1.0,
+            )
+        }
+        val imageUrl = resolveImageSearchSource(rawImageUrl, workspaceFs).getOrElse { err ->
+            val msg = err.message ?: "Cannot read workspace image"
+            return ExecutedToolResult(
+                protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, "ERR [IMAGE_SEARCH_FAILED]: $msg"),
+                isError = true,
+                displayResult = "图片搜索失败：$msg",
+            )
+        }
+        val res = webToolClient.imageSearch(
+            config = active,
+            query = query,
+            imageUrl = imageUrl,
+            region = region,
+            count = count,
+            defaultUserAgent = defaultUserAgent,
+        )
+        return res.fold(
+            onSuccess = { resp ->
+                if (resp.results.isNotEmpty()) {
+                    onWebUsageRecorded?.invoke(UsageEventKind.WEB_IMAGE_SEARCH, active, UsageEvent.SOURCE_CHAT)
+                }
+                val modelText = WebToolClient.formatImageSearchForModel(resp)
+                val uiText = if (resp.results.isEmpty()) {
+                    "未找到相关图片"
+                } else {
+                    resp.results.joinToString("\n") { item ->
+                        val img = item.imageUrl.ifBlank { item.thumbnailUrl.ifBlank { item.originUrl } }
+                        buildString {
+                            append("- ${item.title}\n  ${item.pageUrl}")
+                            if (img.isNotBlank()) append("\n  $img")
+                        }
+                    }
+                }
+                ExecutedToolResult(
+                    protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, modelText),
+                    isError = false,
+                    displayResult = uiText,
+                )
+            },
+            onFailure = { err ->
+                val msg = err.message ?: "Image search failed"
+                ExecutedToolResult(
+                    protocolResult = ToolCallExecutionResult(invocation.id, invocation.name, "ERR [IMAGE_SEARCH_FAILED]: $msg"),
+                    isError = true,
+                    displayResult = "图片搜索失败：$msg",
+                )
+            },
+        )
+    }
+
+    private fun resolveImageSearchSource(
+        rawSource: String?,
+        workspaceFs: WorkspaceFs?,
+    ): Result<String?> = runCatching {
+        val trimmed = rawSource?.trim().orEmpty()
+        if (trimmed.isEmpty()) return@runCatching null
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("data:", ignoreCase = true)
+        ) {
+            return@runCatching trimmed
+        }
+        val ws = workspaceFs
+            ?: throw IllegalArgumentException("Local image path `$trimmed` requires session workspace.")
+        val file = ws.resolve(trimmed)
+        require(file.isFile) { "Workspace image file not found: $trimmed" }
+        val rawBytes = ws.readBytes(trimmed, maxBytes = ImageReader.MAX_RAW_IMAGE_BYTES.toLong())
+        val mime = WorkspaceFs.sniffMimeFromBytes(rawBytes, file.name)
+        require(mime.startsWith("image/", ignoreCase = true)) { "File `$trimmed` is not a recognized image ($mime)." }
+        val compressed = imageCompressor?.compress(
+            bytes = rawBytes,
+            sourceMimeType = mime,
+            maxLongEdgePx = ImageReader.DEFAULT_MAX_LONG_EDGE_PX,
+            jpegQuality = ImageReader.DEFAULT_JPEG_QUALITY,
+        )
+        compressed?.dataUrl ?: "data:$mime;base64,${Base64.getEncoder().encodeToString(rawBytes)}"
     }
 
     private suspend fun executeFetch(

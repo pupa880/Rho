@@ -4,6 +4,7 @@ import app.rho.core.data.RhoRepository
 import app.rho.core.data.StreamReplyOptions
 import app.rho.core.model.Attachment
 import app.rho.core.model.BuiltInToolDefinitions
+import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
@@ -267,6 +268,8 @@ internal class ChatStreamController(
             val modelSupportsTools = repository.effectiveSupportsTools(provider, model)
             val enabledTools = if (modelSupportsTools) requestConv.enabledTools else emptySet()
             val enabledConnectors = if (modelSupportsTools) requestConv.enabledConnectors else emptySet()
+            val workspaceEnabled = modelSupportsTools && BuiltInToolId.WORKSPACE in enabledTools
+            val readImageEnabled = modelSupportsTools && model.capabilities.supportsVision && BuiltInToolId.READ_IMAGE in enabledTools
             val availableTools = if (modelSupportsTools) {
                 buildList {
                     addAll(
@@ -279,8 +282,8 @@ internal class ChatStreamController(
                             supportsVision = model.capabilities.supportsVision,
                         )
                     )
-                    if (enabledConnectors.isNotEmpty()) {
-                        add(VirtualCliToolDefinition.RUN_COMMAND)
+                    if (workspaceEnabled || enabledConnectors.isNotEmpty()) {
+                        add(VirtualCliToolDefinition.runCommand(workspaceEnabled, enabledConnectors))
                     }
                 }
             } else {
@@ -381,6 +384,8 @@ internal class ChatStreamController(
                                 systemPromptOverride = effectiveSystemPrompt,
                                 previousResponseIdOverride = roundPrevResponseId,
                                 forceStateless = forceStatelessRound,
+                                workspaceEnabled = workspaceEnabled,
+                                readImageEnabled = readImageEnabled,
                             ),
                         ).collect { event ->
                             val now = System.currentTimeMillis()
@@ -462,7 +467,7 @@ internal class ChatStreamController(
                     }
 
                     roundUsage?.let {
-                        usage = mergeUsage(usage, it)
+                        usage = TokenUsage.merge(usage, it)
                         if (!repository.modelRegistry.cacheReady.value) {
                             withContext(Dispatchers.IO) { repository.modelRegistry.ensureCacheLoaded() }
                         }
@@ -673,21 +678,5 @@ internal class ChatStreamController(
             }
         }
         return currentGroupId
-    }
-
-    private fun mergeUsage(base: TokenUsage?, next: TokenUsage): TokenUsage {
-        if (base == null) return next
-        fun sumOpt(a: Int?, b: Int?): Int? = if (a == null && b == null) null else (a ?: 0) + (b ?: 0)
-        val extras = LinkedHashMap(base.extraDetails)
-        next.extraDetails.forEach { (k, v) -> extras[k] = (extras[k] ?: 0) + v }
-        return TokenUsage(
-            inputTokens = sumOpt(base.inputTokens, next.inputTokens),
-            outputTokens = sumOpt(base.outputTokens, next.outputTokens),
-            reasoningTokens = sumOpt(base.reasoningTokens, next.reasoningTokens),
-            totalTokens = sumOpt(base.totalTokens, next.totalTokens),
-            cachedInputTokens = sumOpt(base.cachedInputTokens, next.cachedInputTokens),
-            cacheMissTokens = sumOpt(base.cacheMissTokens, next.cacheMissTokens),
-            extraDetails = extras,
-        )
     }
 }

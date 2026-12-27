@@ -33,7 +33,7 @@ internal object VirtualShellSed {
         ) : SedCmd
     }
 
-    fun execute(args: List<String>, stdin: String): ShellStepResult {
+    fun execute(args: List<String>, stdin: String, workspace: ShellWorkspaceContext? = null): ShellStepResult {
         var quiet = false
         val scripts = ArrayList<String>()
         val positionals = ArrayList<String>()
@@ -73,7 +73,9 @@ internal object VirtualShellSed {
         } else {
             positionals
         }
-        VirtualShellBuiltins.rejectFileOperands("sed", fileOperands)?.let { return it }
+        val (resolvedInput, errRes) = VirtualShellBuiltins.resolveTextInput("sed", fileOperands, stdin, workspace)
+        if (errRes != null) return errRes
+        val effectiveStdin = resolvedInput.orEmpty()
 
         val commands = try {
             scripts.flatMap(::parseSedScript)
@@ -81,7 +83,7 @@ internal object VirtualShellSed {
             return VirtualShellBuiltins.err("sed: ${e.message}")
         }
 
-        val lines = VirtualShellBuiltins.splitLines(stdin)
+        val lines = VirtualShellBuiltins.splitLines(effectiveStdin)
         val outLines = ArrayList<String>()
         val rangeActive = BooleanArray(commands.size)
 

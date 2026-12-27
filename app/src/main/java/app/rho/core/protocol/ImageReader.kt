@@ -62,6 +62,7 @@ class ImageReader(
         defaultUserAgent: String,
         referer: String? = null,
         detail: String = "auto",
+        workspaceFs: WorkspaceFs? = null,
     ): Result<ReadImageResult> = withContext(Dispatchers.IO) {
         runCatching {
             val source = rawSource.trim()
@@ -71,10 +72,12 @@ class ImageReader(
                 if (it in setOf("low", "high", "auto")) it else "auto"
             }
 
-            val (rawBytes, declaredMime, sourceLabel) = if (source.startsWith("data:", ignoreCase = true)) {
-                decodeDataUrl(source)
-            } else {
-                downloadHttpImage(source, defaultUserAgent, referer)
+            val (rawBytes, declaredMime, sourceLabel) = when {
+                source.startsWith("data:", ignoreCase = true) -> decodeDataUrl(source)
+                source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true) ->
+                    downloadHttpImage(source, defaultUserAgent, referer)
+                workspaceFs != null -> readWorkspaceImage(source, workspaceFs)
+                else -> downloadHttpImage(source, defaultUserAgent, referer)
             }
 
             val sniffedMime = sniffImageMime(rawBytes)
@@ -105,7 +108,7 @@ class ImageReader(
 
             val sizeKb = ((byteSize + 512) / 1024).coerceAtLeast(1)
             val dimText = if (width > 0 && height > 0) "${width}x${height}, " else ""
-            val summary = "已读取图片（$dimText$finalMime, ${sizeKb}KB）"
+            val summary = "Loaded image ($dimText$finalMime, ${sizeKb}KB)"
 
             ReadImageResult(
                 image = ToolImageAttachment(
@@ -120,6 +123,16 @@ class ImageReader(
                 summary = summary,
             )
         }
+    }
+
+    private fun readWorkspaceImage(rawPath: String, workspaceFs: WorkspaceFs): Triple<ByteArray, String, String> {
+        val file = workspaceFs.resolve(rawPath)
+        require(file.isFile) { "Workspace image file not found: $rawPath" }
+        val bytes = workspaceFs.readBytes(rawPath, maxBytes = maxRawBytes.toLong())
+        require(bytes.isNotEmpty()) { "Workspace image file is empty: $rawPath" }
+        val mime = WorkspaceFs.sniffMimeFromBytes(bytes, file.name)
+        val rel = workspaceFs.toRelativePath(file)
+        return Triple(bytes, mime, rel)
     }
 
     private fun decodeDataUrl(dataUrl: String): Triple<ByteArray, String, String> {

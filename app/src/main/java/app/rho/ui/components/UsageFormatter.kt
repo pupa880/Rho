@@ -74,19 +74,20 @@ object UsageFormatter {
             parts.add("已停止")
         }
         val usage = message.usage
+        val latest = usage?.latestRequest
         if (isLastAssistant && contextWindow != null && contextWindow > 0) {
-            val occupied = usage?.effectiveTotalTokens
+            val occupied = latest?.effectiveTotalTokens
             if (occupied != null) {
                 parts.add("${formatContextPercent(occupied, contextWindow)}/${formatContextWindow(contextWindow)}")
             }
         }
-        if (usage != null) {
-            if (usage.inputTokens != null || usage.outputTokens != null) {
-                val inText = formatCompactCount(usage.inputTokens ?: 0)
-                val outText = formatCompactCount(usage.outputTokens ?: 0)
+        if (latest != null) {
+            if (latest.inputTokens != null || latest.outputTokens != null) {
+                val inText = formatCompactCount(latest.inputTokens ?: 0)
+                val outText = formatCompactCount(latest.outputTokens ?: 0)
                 parts.add("↑$inText ↓$outText tokens")
-            } else if (usage.totalTokens != null) {
-                parts.add("${formatCompactCount(usage.totalTokens)} tokens")
+            } else if (latest.totalTokens != null) {
+                parts.add("${formatCompactCount(latest.totalTokens)} tokens")
             }
         }
         message.durationMs?.takeIf { it > 0 }?.let { ms ->
@@ -99,8 +100,8 @@ object UsageFormatter {
         "audio_tokens" -> "音频 tokens"
         "accepted_prediction_tokens" -> "采纳预测"
         "rejected_prediction_tokens" -> "拒绝预测"
-        "cache_creation_input_tokens" -> "缓存写入"
-        "cache_read_input_tokens" -> "缓存读取"
+        "cache_creation_input_tokens", "cached_write_tokens" -> "缓存写入"
+        "cache_read_input_tokens", "cached_read_tokens" -> "缓存读取"
         "reasoning_tokens" -> "思考 tokens"
         "cached_tokens" -> "缓存命中"
         "text_tokens" -> "文本 tokens"

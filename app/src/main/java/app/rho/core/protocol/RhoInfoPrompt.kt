@@ -6,8 +6,8 @@ package app.rho.core.protocol
  */
 fun buildRhoInfoSystemPromptSection(): String = """
 ## Host: Rho (Android portrait)
-- Images: `![alt](url)` supports `http(s)` (GIF/WebP/SVG) & `data:image/...`; `file://`/`content://` blocked.
-  For images requiring a Referer, use the optional Markdown title: `![alt](url "referer: https://source.example/")`; Rho sends it when loading or opening the image. Keep the image URL unchanged.
+- Media: `![alt](url)` supports `http(s)` images (GIF/WebP/SVG), `data:image/...`, and current-workspace relative paths for images & videos (e.g. `uploads/photo.jpg`, `clip.mp4`); `file://`/`content://` blocked.
+  For remote images requiring a Referer, use the optional Markdown title: `![alt](url "referer: https://source.example/")`; Rho sends it when loading or opening the image. Keep the image URL unchanged.
 - SVG: ```` ```svg ```` (or `<svg` `xml`) renders inline on light card; static & animated SVGs (SMIL/CSS) ok, `<script>` stripped.
 - Math: LaTeX `${'$'}...${'$'}`, `\(...\)`, `${'$'}${'$'}...${'$'}${'$'}`, `\[...\]`, `latex`/`tex`/`math` fences.
 - Complete `html` fences have preview. Keep mobile layout concise & vertical.

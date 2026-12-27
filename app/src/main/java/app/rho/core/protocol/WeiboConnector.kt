@@ -167,7 +167,7 @@ class WeiboConnector(
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH")
         }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_SEARCH")
         }
         if (type == "user" || type == "users") {
@@ -188,7 +188,7 @@ class WeiboConnector(
                     null
                 }
                 val out = if (parsed.wantsJson) {
-                    CoreJson.Default.encodeToString(res)
+                    CoreJson.Default.encodeToString(res.toListSummary())
                 } else {
                     WeiboCliFormatters.formatStatusPage(res, nextHint)
                 }
@@ -210,14 +210,14 @@ class WeiboConnector(
         val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_FEED")
         }
-        val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
+        val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_FEED")
         }
         return apiClient.fetchHotFeed(page, limit, cookie).fold(
             onSuccess = { res ->
                 val nextHint = if (res.hasMore) "weibo feed --page ${res.page + 1}" else null
                 val out = if (parsed.wantsJson) {
-                    CoreJson.Default.encodeToString(res)
+                    CoreJson.Default.encodeToString(res.toListSummary())
                 } else {
                     WeiboCliFormatters.formatStatusPage(res, nextHint)
                 }
@@ -249,6 +249,7 @@ class WeiboConnector(
             args = args,
             valueFlags = setOf("cursor", "max-id-type", "limit"),
             shortAliases = mapOf("c" to "cursor", "n" to "limit"),
+            booleanFlags = setOf("help", "h", "json", "full"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS") }
         if (parsed.wantsHelp) return CliResult.ok(HELP_COMMENTS)
         if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
@@ -258,10 +259,10 @@ class WeiboConnector(
         val maxIdType = parsed.intFlag("max-id-type", default = 0, min = 0, max = 10).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS")
         }
-        val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_COMMENTS")
         }
-        return apiClient.fetchComments(ref, cursor, maxIdType, limit, context.readCookie()).fold(
+        return apiClient.fetchComments(ref, cursor, maxIdType, limit, context.readCookie(), full = parsed.hasFlag("full")).fold(
             onSuccess = { page ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(page) else WeiboCliFormatters.formatComments(page, isChild = false)
                 CliResult.ok(out, displaySummary = "微博评论（${page.comments.size} 条）")
@@ -275,6 +276,7 @@ class WeiboConnector(
             args = args,
             valueFlags = setOf("cursor", "max-id-type", "limit"),
             shortAliases = mapOf("c" to "cursor", "n" to "limit"),
+            booleanFlags = setOf("help", "h", "json", "full"),
         ).getOrElse { return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES") }
         if (parsed.wantsHelp) return CliResult.ok(HELP_REPLIES)
         if (!context.hasPermission(PERM_COMMENTS)) return denied(PERM_COMMENTS)
@@ -284,10 +286,10 @@ class WeiboConnector(
         val maxIdType = parsed.intFlag("max-id-type", default = 0, min = 0, max = 10).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES")
         }
-        val limit = parsed.intFlag("limit", default = 20, min = 1, max = 50).getOrElse {
+        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_REPLIES")
         }
-        return apiClient.fetchChildComments(cid, cursor, maxIdType, limit, context.readCookie()).fold(
+        return apiClient.fetchChildComments(cid, cursor, maxIdType, limit, context.readCookie(), full = parsed.hasFlag("full")).fold(
             onSuccess = { page ->
                 val out = if (parsed.wantsJson) CoreJson.Default.encodeToString(page) else WeiboCliFormatters.formatComments(page, isChild = true)
                 CliResult.ok(out, displaySummary = "微博楼中楼（${page.comments.size} 条）")
@@ -334,7 +336,7 @@ class WeiboConnector(
                 val page = parsed.intFlag("page", default = 1, min = 1, max = 50).getOrElse {
                     return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_POSTS")
                 }
-                val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
+                val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrElse {
                     return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_USER_POSTS")
                 }
                 val scanParams = parseCursorScanParams(parsed).getOrElse {
@@ -381,7 +383,7 @@ class WeiboConnector(
                     onSuccess = { res ->
                         val nextHint = if (res.hasMore) "weibo user posts $uid --page ${if (res.pagesScanned > 1) res.page else res.page + 1}" else null
                         val out = if (parsed.wantsJson) {
-                            CoreJson.Default.encodeToString(res)
+                            CoreJson.Default.encodeToString(res.toListSummary())
                         } else {
                             WeiboCliFormatters.formatStatusPage(res, nextHint)
                         }
@@ -429,14 +431,14 @@ class WeiboConnector(
                 if (!context.hasPermission(PERM_ME_TIMELINE)) return denied(PERM_ME_TIMELINE)
                 val cookie = requireAuthCookie(context) ?: return authRequired()
                 val cursor = parsed.stringFlag("cursor")
-                val limit = parsed.intFlag("limit", default = 15, min = 1, max = 30).getOrElse {
+                val limit = parsed.intFlag("limit", default = 8, min = 1, max = 20).getOrElse {
                     return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\nUsage: $USAGE_ME_TIMELINE")
                 }
                 apiClient.fetchFriendsTimeline(cursor, limit, cookie).fold(
                     onSuccess = { res ->
                         val nextHint = res.nextCursor?.let { "weibo me timeline --cursor $it" }
                         val out = if (parsed.wantsJson) {
-                            CoreJson.Default.encodeToString(res)
+                            CoreJson.Default.encodeToString(res.toListSummary())
                         } else {
                             WeiboCliFormatters.formatStatusPage(res, nextHint)
                         }
@@ -533,26 +535,26 @@ class WeiboConnector(
         )
 
         private const val USAGE_HOT = "weibo hot [--limit 20] [--json]"
-        private const val USAGE_SEARCH = "weibo search <query> [--type all|realtime|hot|user] [--page 1] [--limit 15] [--json]"
-        private const val USAGE_FEED = "weibo feed [--page 1] [--limit 15] [--json]"
+        private const val USAGE_SEARCH = "weibo search <query> [--type all|realtime|hot|user] [--page 1] [--limit 8] [--json]"
+        private const val USAGE_FEED = "weibo feed [--page 1] [--limit 8] [--json]"
         private const val USAGE_POST = "weibo post <id|bid|url> [--json]"
-        private const val USAGE_COMMENTS = "weibo comments <id|bid|url> [--cursor 0] [--max-id-type 0] [--limit 20] [--json]"
-        private const val USAGE_REPLIES = "weibo replies <cid> [--cursor 0] [--max-id-type 0] [--limit 20] [--json]"
+        private const val USAGE_COMMENTS = "weibo comments <id|bid|url> [--cursor 0] [--max-id-type 0] [--limit 10] [--full] [--json]"
+        private const val USAGE_REPLIES = "weibo replies <cid> [--cursor 0] [--max-id-type 0] [--limit 10] [--full] [--json]"
         private const val USAGE_USER_INFO = "weibo user info <uid|url> [--json]"
-        private const val USAGE_USER_POSTS = "weibo user posts <uid|url> [--page 1] [--limit 15] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--max-pages 5] [--json]"
+        private const val USAGE_USER_POSTS = "weibo user posts <uid|url> [--page 1] [--limit 8] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--keyword <q>] [--max-pages 5] [--json]"
         private const val USAGE_ME_INFO = "weibo me info [--json]"
-        private const val USAGE_ME_TIMELINE = "weibo me timeline [--cursor C] [--limit 15] [--json]"
+        private const val USAGE_ME_TIMELINE = "weibo me timeline [--cursor C] [--limit 8] [--json]"
 
         private const val NO_CACHE = "  --no-cache     Bypass saved results"
         private const val HELP_HOT = "Usage: $USAGE_HOT\nFlags:\n  --limit, -n  Items (1-50, default 20)\n  --json       Return [{rank, word, note, topic, heat, category, label}]\n$NO_CACHE"
-        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   all (default) | realtime | hot | user\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, nextCursor, hasMore, statuses} or {query, page, hasMore, users}\n$NO_CACHE"
-        private const val HELP_FEED = "Usage: $USAGE_FEED\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-30, default 15)\n  --json       Return {title, page, nextCursor, hasMore, statuses}"
-        private const val HELP_POST = "Usage: $USAGE_POST\nFlags:\n  --json       Return {id, bid, authorId, authorName, verifiedReason, text, createdAt, source, regionName, repostsCount, commentsCount, attitudesCount, isLongText, picCount, picUrls, pageTitle, pageUrl, retweeted}\n$NO_CACHE"
-        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}\n$NO_CACHE"
-        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-50, default 20)\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}\n$NO_CACHE"
+        private const val HELP_SEARCH = "Usage: $USAGE_SEARCH\nFlags:\n  --type, -t   all (default) | realtime | hot | user\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-20, default 8)\n  --json       Return {title, page, nextCursor, hasMore, statuses} (summary; use `weibo post` for full text/images) or {query, page, hasMore, users}\n$NO_CACHE"
+        private const val HELP_FEED = "Usage: $USAGE_FEED\nFlags:\n  --page, -p   Page number (1-50, default 1)\n  --limit, -n  Items (1-20, default 8)\n  --json       Return {title, page, nextCursor, hasMore, statuses}"
+        private const val HELP_POST = "Usage: $USAGE_POST\nFlags:\n  --json       Return {id, bid, authorId, authorName, verifiedReason, text, createdAt, source, regionName, repostsCount, commentsCount, attitudesCount, isLongText, isTruncated, picCount, picUrls, pageTitle, pageUrl, retweeted}\n$NO_CACHE"
+        private const val HELP_COMMENTS = "Usage: $USAGE_COMMENTS\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-20, default 10)\n  --full           Return untruncated comment text\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}\n$NO_CACHE"
+        private const val HELP_REPLIES = "Usage: $USAGE_REPLIES\nFlags:\n  --cursor, -c     Pagination cursor\n  --max-id-type    Cursor type returned by previous page\n  --limit, -n      Items (1-20, default 10)\n  --full           Return untruncated reply text\n  --json           Return {targetId, totalNumber, maxId, maxIdType, comments}\n$NO_CACHE"
         private const val HELP_USER_INFO = "Usage: $USAGE_USER_INFO\nFlags:\n  --json       Return {id, screenName, description, followersCount, followCount, statusesCount, verified, verifiedReason, gender, profileUrl}\n$NO_CACHE"
-        private const val HELP_USER_POSTS = "Usage: $USAGE_USER_POSTS\nFlags:\n  --page, -p     Start page (1-50, default 1)\n  --limit, -n    Max matched items (1-30, default 15)\n  --since        Include posts on/after YYYY-MM-DD\n  --until        Include posts on/before YYYY-MM-DD\n  --keyword, -k  Client-side keyword filter\n  --max-pages    Scan budget in pages (1-10; default 1 unfiltered, 5 filtered)\n  --json         Return {title, page, nextCursor, hasMore, pagesScanned, scannedCount, hitScanLimit, statuses}\n$NO_CACHE"
+        private const val HELP_USER_POSTS = "Usage: $USAGE_USER_POSTS\nFlags:\n  --page, -p     Start page (1-50, default 1)\n  --limit, -n    Max matched items (1-20, default 8)\n  --since        Include posts on/after YYYY-MM-DD\n  --until        Include posts on/before YYYY-MM-DD\n  --keyword, -k  Client-side keyword filter\n  --max-pages    Scan budget in pages (1-10; default 1 unfiltered, 5 filtered)\n  --json         Return {title, page, nextCursor, hasMore, pagesScanned, scannedCount, hitScanLimit, statuses}\n$NO_CACHE"
         private const val HELP_ME_INFO = "Usage: $USAGE_ME_INFO\nFlags:\n  --json       Return {id, screenName, description, followersCount, followCount, statusesCount, verified, verifiedReason, gender, profileUrl}"
-        private const val HELP_ME_TIMELINE = "Usage: $USAGE_ME_TIMELINE\nFlags:\n  --cursor, -c   Pagination cursor\n  --limit, -n    Items (1-30, default 15)\n  --json         Return {title, page, nextCursor, hasMore, statuses}"
+        private const val HELP_ME_TIMELINE = "Usage: $USAGE_ME_TIMELINE\nFlags:\n  --cursor, -c   Pagination cursor\n  --limit, -n    Items (1-20, default 8)\n  --json         Return {title, page, nextCursor, hasMore, statuses}"
     }
 }

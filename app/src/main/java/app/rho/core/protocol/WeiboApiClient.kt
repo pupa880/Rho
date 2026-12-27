@@ -210,6 +210,7 @@ class WeiboApiClient(
         maxIdType: Int = 0,
         limit: Int = 20,
         cookie: String? = null,
+        full: Boolean = false,
     ): Result<WeiboCommentPage> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanRef = WeiboIdParser.parseStatusRef(ref)
@@ -229,7 +230,7 @@ class WeiboApiClient(
             }
             checkMobileOk(root)
             val data = root.obj("data") ?: JsonObject(emptyMap())
-            val list = data.arr("data").mapNotNull { (it as? JsonObject)?.let(::parseComment) }.take(limit.coerceIn(1, 50))
+            val list = data.arr("data").mapNotNull { (it as? JsonObject)?.let { o -> parseComment(o, full = full) } }.take(limit.coerceIn(1, 50))
             WeiboCommentPage(
                 targetId = numericId,
                 totalNumber = data.int("total_number") ?: list.size,
@@ -246,6 +247,7 @@ class WeiboApiClient(
         maxIdType: Int = 0,
         limit: Int = 20,
         cookie: String? = null,
+        full: Boolean = false,
     ): Result<WeiboCommentPage> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanCid = cid.trim().removePrefix("cid:")
@@ -260,7 +262,7 @@ class WeiboApiClient(
                 return@runCatching WeiboCommentPage(targetId = cleanCid, comments = emptyList())
             }
             checkMobileOk(root)
-            val list = root.arr("data").mapNotNull { (it as? JsonObject)?.let(::parseComment) }.take(limit.coerceIn(1, 50))
+            val list = root.arr("data").mapNotNull { (it as? JsonObject)?.let { o -> parseComment(o, full = full) } }.take(limit.coerceIn(1, 50))
             WeiboCommentPage(
                 targetId = cleanCid,
                 totalNumber = root.int("total_number") ?: list.size,
@@ -463,15 +465,17 @@ class WeiboApiClient(
         val pageTitle = pageInfo?.str("page_title").orEmpty().ifBlank { pageInfo?.str("title").orEmpty() }
         val pageUrl = pageInfo?.str("page_url").orEmpty()
         val retweeted = obj.obj("retweeted_status")?.let { parseStatus(it) }
+        val verifiedReason = user?.str("verified_reason").orEmpty()
+        val rawSource = cleanWeiboHtml(obj.str("source").orEmpty())
         return WeiboStatus(
             id = obj.str("id").orEmpty().ifBlank { obj.str("mid").orEmpty() },
             bid = obj.str("bid").orEmpty().ifBlank { obj.str("mblogid").orEmpty() },
             authorId = user?.str("id").orEmpty(),
             authorName = user?.str("screen_name").orEmpty(),
-            verifiedReason = user?.str("verified_reason").orEmpty(),
+            verifiedReason = verifiedReason,
             text = cleanWeiboHtml(rawText),
             createdAt = obj.str("created_at").orEmpty(),
-            source = cleanWeiboHtml(obj.str("source").orEmpty()),
+            source = if (rawSource == verifiedReason) "" else rawSource,
             regionName = obj.str("region_name").orEmpty().removePrefix("发布于 ").trim(),
             repostsCount = obj.int("reposts_count") ?: 0,
             commentsCount = obj.int("comments_count") ?: 0,
@@ -485,19 +489,23 @@ class WeiboApiClient(
         )
     }
 
-    private fun parseComment(obj: JsonObject): WeiboComment {
+    private fun parseComment(obj: JsonObject, full: Boolean = false): WeiboComment {
         val user = obj.obj("user")
         val replyTo = obj.obj("reply_comment")?.obj("user")?.str("screen_name").orEmpty()
+        val cleanedComment = cleanWeiboHtml(obj.str("text").orEmpty())
+        val truncated = !full && cleanedComment.length > 280
+        val trimmedComment = if (truncated) cleanedComment.take(280).trimEnd() + "…" else cleanedComment
         return WeiboComment(
             id = obj.str("id").orEmpty(),
             authorId = user?.str("id").orEmpty(),
             authorName = user?.str("screen_name").orEmpty(),
-            text = cleanWeiboHtml(obj.str("text").orEmpty()),
+            text = trimmedComment,
             createdAt = obj.str("created_at").orEmpty(),
             source = cleanWeiboHtml(obj.str("source").orEmpty()).removePrefix("来自").trim(),
             likeCount = obj.int("like_count") ?: obj.int("like_counts") ?: 0,
             totalReplyCount = obj.int("total_number") ?: 0,
             replyToAuthor = replyTo,
+            isTruncated = truncated,
         )
     }
 
