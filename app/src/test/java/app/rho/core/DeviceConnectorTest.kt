@@ -52,6 +52,7 @@ class DeviceConnectorTest {
         var lastClipboardWrite: String? = null
         var lastOpenedDial: String? = null
         var lastOpenedApp: String? = null
+        var lastOpenedUri: Pair<String, String?>? = null
 
         override fun permissionStatuses(): List<DevicePermissionStatus> =
             DeviceOsPermission.entries.map {
@@ -163,6 +164,11 @@ class DeviceConnectorTest {
         override fun openApp(packageName: String): Result<String> {
             lastOpenedApp = packageName
             return Result.success("Opened app $packageName.")
+        }
+
+        override fun openUri(uri: String, packageName: String?): Result<String> {
+            lastOpenedUri = uri to packageName
+            return Result.success("Opened URI: $uri")
         }
 
         override fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?) = Result.success("Opened map app.")
@@ -300,6 +306,14 @@ class DeviceConnectorTest {
         assertFalse(listed.isError)
         assertTrue(listed.output.contains("com.tencent.mm"))
 
+        // Bare "list" / "ls" behaves as listing all apps rather than searching for substring "list"
+        val listedAll = connector.execute(
+            listOf("apps", "list", "--json"),
+            ctx(setOf(DevicePermissionIds.APPS_READ)),
+        )
+        assertFalse(listedAll.isError)
+        assertTrue(listedAll.output.contains("com.tencent.mm") && listedAll.output.contains("tv.danmaku.bili"))
+
         val job = async {
             connector.execute(
                 listOf("open", "app", "com.tencent.mm"),
@@ -313,6 +327,34 @@ class DeviceConnectorTest {
         val opened = job.await()
         assertFalse(opened.isError)
         assertEquals("com.tencent.mm", driver.lastOpenedApp)
+    }
+
+    @Test
+    fun openUriBlocksDangerousSchemesAndApprovesDeepLinks() = runTest {
+        val driver = FakeDeviceDriver()
+        val gate = DeviceInteractionGate()
+        val connector = DeviceConnector(driver, gate, nowMs = { fixedNowMs }, zoneId = { zone })
+        val perms = ctx(setOf(DevicePermissionIds.OPEN_ACTION))
+
+        for (bad in listOf("file:///etc/passwd", "content://media/external/images/1", "intent://scan/#Intent;end", "javascript:alert(1)")) {
+            val res = connector.execute(listOf("open", "uri", bad), perms)
+            assertTrue("Expected error for $bad", res.isError)
+            assertEquals(CliErrorCode.INVALID_ARGS, res.errorCode)
+        }
+
+        val job = async {
+            connector.execute(
+                listOf("open", "uri", "bilibili://video/BV1Y32Ez6ETc", "--package", "tv.danmaku.bili"),
+                perms,
+            )
+        }
+        val approval = gate.currentPrompt.filterNotNull().first() as DevicePendingPrompt.ActionApproval
+        assertTrue(approval.details.any { it.second == "bilibili://video/BV1Y32Ez6ETc" })
+        gate.resolve(approval.id, true)
+
+        val res = job.await()
+        assertFalse(res.isError)
+        assertEquals("bilibili://video/BV1Y32Ez6ETc" to "tv.danmaku.bili", driver.lastOpenedUri)
     }
 
     @Test

@@ -360,6 +360,15 @@ internal class AndroidDeviceDriver(
         "Opened app $packageName."
     }
 
+    override fun openUri(uri: String, packageName: String?): Result<String> = runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!packageName.isNullOrBlank()) setPackage(packageName)
+        }
+        appContext.startActivity(intent)
+        if (!packageName.isNullOrBlank()) "Opened URI with $packageName: $uri" else "Opened URI: $uri"
+    }
+
     override fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?): Result<String> = runCatching {
         val uri = when {
             latitude != null && longitude != null -> {

@@ -641,9 +641,11 @@ class DeviceConnector(
         val limit = parsed.intFlag("limit", default = 30, min = 1, max = 100).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
         }
-        val query = (parsed.stringFlag("query") ?: parsed.positionals.joinToString(" "))
-            .trim()
-            .takeIf { it.isNotEmpty() }
+        val rawPositional = parsed.positionals.joinToString(" ").trim()
+        val query = (parsed.stringFlag("query")
+            ?: rawPositional.takeUnless { it.equals("list", ignoreCase = true) || it.equals("ls", ignoreCase = true) })
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         return driver.listInstalledApps(query, limit).fold(
             onSuccess = { items ->
                 val out = if (parsed.wantsJson) {
@@ -683,6 +685,40 @@ class DeviceConnector(
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the app.")
                 finishOpenResult(driver.openApp(pkg), parsed.wantsJson, appLabel?.let { "已打开 $it" } ?: "已打开应用")
+            }
+            "uri", "url", "link" -> {
+                val parsed = ParsedCliArgs.parse(
+                    args = rest,
+                    valueFlags = setOf("package"),
+                    shortAliases = mapOf("p" to "package"),
+                ).getOrElse {
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${DeviceCliHelp.leaf("open", "uri")}")
+                }
+                if (parsed.wantsHelp) return CliResult.ok(DeviceCliHelp.leaf("open", "uri")!!)
+                checkToggle(context, DevicePermissionIds.OPEN_ACTION, "open.action")?.let { return it }
+                val rawUri = parsed.positionals.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing URI.\n${DeviceCliHelp.leaf("open", "uri")}")
+                validateOpenUri(rawUri).onFailure { err ->
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, err.message ?: "Invalid URI.")
+                }
+                val targetPkg = parsed.stringFlag("package")?.trim()?.takeIf { it.isNotEmpty() }
+                val appLabel = targetPkg?.let { pkg ->
+                    driver.listInstalledApps(pkg, 5).getOrNull()
+                        ?.firstOrNull { it.packageName.equals(pkg, ignoreCase = true) }
+                        ?.label
+                }
+                val approved = interactionGate.requestActionApproval(
+                    title = "打开链接 / 深链",
+                    summary = appLabel?.let { "请求通过「$it」打开链接" } ?: "请求打开外部链接或应用内页面",
+                    details = buildList {
+                        add("URI" to rawUri)
+                        if (targetPkg != null) {
+                            add("目标应用" to if (appLabel != null) "$appLabel ($targetPkg)" else targetPkg)
+                        }
+                    },
+                )
+                if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the URI.")
+                finishOpenResult(driver.openUri(rawUri, targetPkg), parsed.wantsJson, "已打开链接")
             }
             "map" -> {
                 val parsed = ParsedCliArgs.parse(
@@ -801,4 +837,23 @@ class DeviceConnector(
             },
             onFailure = { err -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Failed to launch intent.") },
         )
+
+    companion object {
+        private val SCHEME_RE = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):""")
+        private val BLOCKED_SCHEMES = setOf("file", "content", "intent", "javascript", "data", "android-app")
+
+        internal fun validateOpenUri(rawUri: String): Result<String> = runCatching {
+            val match = SCHEME_RE.find(rawUri)
+                ?: throw IllegalArgumentException("URI must include a valid scheme (e.g. https:// or bilibili://).")
+            val scheme = match.groupValues[1].lowercase()
+            if (scheme in BLOCKED_SCHEMES) {
+                throw IllegalArgumentException("URI scheme \"$scheme:\" is blocked for security reasons.")
+            }
+            val rest = rawUri.substring(match.value.length)
+            if (rest.isBlank()) {
+                throw IllegalArgumentException("URI is missing a target path after \"$scheme:\".")
+            }
+            scheme
+        }
+    }
 }

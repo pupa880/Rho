@@ -83,6 +83,7 @@ interface DeviceDriver {
 
     fun listInstalledApps(query: String?, limit: Int): Result<List<InstalledAppInfo>>
     fun openApp(packageName: String): Result<String>
+    fun openUri(uri: String, packageName: String?): Result<String>
     fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?): Result<String>
     fun openDialer(phone: String): Result<String>
     fun openSmsDraft(phone: String, body: String?): Result<String>
@@ -127,6 +128,7 @@ object UnavailableDeviceDriver : DeviceDriver {
     override suspend fun getCoarseLocation() = Result.failure<CoarseLocationInfo>(err)
     override fun listInstalledApps(query: String?, limit: Int) = Result.failure<List<InstalledAppInfo>>(err)
     override fun openApp(packageName: String) = Result.failure<String>(err)
+    override fun openUri(uri: String, packageName: String?) = Result.failure<String>(err)
     override fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?) = Result.failure<String>(err)
     override fun openDialer(phone: String) = Result.failure<String>(err)
     override fun openSmsDraft(phone: String, body: String?) = Result.failure<String>(err)

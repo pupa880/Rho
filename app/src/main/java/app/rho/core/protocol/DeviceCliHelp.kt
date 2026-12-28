@@ -60,6 +60,7 @@ internal object DeviceCliHelp {
             val tag = cliPermissionTag(context, DevicePermissionIds.OPEN_ACTION)
             appendLine("device open — Cross-app intents (confirmation required)")
             appendLine("  app      [$tag] Launch an installed app by package name")
+            appendLine("  uri      [$tag] Open an http(s) URL or app deep-link URI")
             appendLine("  map      [$tag] Open map app with query or coordinates")
             appendLine("  dial     [$tag] Open phone dialer with number (does not place call)")
             appendLine("  sms      [$tag] Open SMS composer draft")
@@ -216,6 +217,14 @@ internal object DeviceCliHelp {
             Usage: device open app <packageName> [--json]
             Flags:
               --json  Output compact JSON
+            JSON schema: {ok,message,id}
+        """.trimIndent()
+        "open" to "uri" -> """
+            Usage: device open uri <uri> [--package <pkg>] [--json]
+            Note: Supports http(s) URLs and app deep links (e.g. bilibili://video/BV...). Blocks file, content, intent, data, and javascript schemes.
+            Flags:
+              --package, -p <pkg>  Restrict handler to a specific package name
+              --json               Output compact JSON
             JSON schema: {ok,message,id}
         """.trimIndent()
         "open" to "map" -> """
