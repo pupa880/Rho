@@ -15,6 +15,7 @@ import app.rho.core.data.RhoRepository
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.installRhoImageLoader
+import app.rho.ui.data.AndroidDeviceDriver
 import app.rho.ui.data.AndroidImageCompressor
 import app.rho.ui.data.AndroidKeystoreCredentialStore
 import app.rho.ui.data.AndroidPdfToolDriver
@@ -54,6 +55,7 @@ internal class StartupViewModel(application: Application) : AndroidViewModel(app
                     persistDispatcher = Dispatchers.IO,
                     imageCompressor = AndroidImageCompressor,
                     pdfDriver = AndroidPdfToolDriver(app),
+                    deviceDriver = AndroidDeviceDriver(app),
                     cacheDir = File(app.cacheDir, "connector_cache"),
                     deferModelCache = true,
                 )

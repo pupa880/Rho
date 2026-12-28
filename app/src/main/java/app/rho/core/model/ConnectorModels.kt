@@ -59,6 +59,12 @@ enum class ConnectorId(
         label = "MCP",
         description = "连接自定义远程 MCP 服务器（Streamable HTTP / SSE），按需列出工具、查看 Schema 并调用",
         supportsAccountLogin = false,
+    ),
+    DEVICE(
+        commandName = "device",
+        label = "本机能力",
+        description = "读取时间/状态/位置与可启动应用列表，设置闹钟/计时器与定时提醒，读写日历与剪贴板，打开应用/导航/拨号盘/分享/系统设置",
+        supportsAccountLogin = false,
     );
 
     companion object {

@@ -140,12 +140,11 @@ fun ConnectorsSettingsScreen(
                 val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
                 val perms = permissionsFor(id)
                 val grantedCount = config.effectivePermissions(perms).size
-                val statusText = if (id == ConnectorId.MCP) {
-                    "自定义远程服务器 · 已开启 $grantedCount/${perms.size} 项权限"
-                } else if (!id.supportsAccountLogin) {
-                    "无需登录 · 已开启 $grantedCount/${perms.size} 项权限"
-                } else {
-                    buildString {
+                val statusText = when {
+                    id == ConnectorId.MCP -> "自定义远程服务器 · 已开启 $grantedCount/${perms.size} 项权限"
+                    id == ConnectorId.DEVICE -> "本机系统能力 · 已开启 $grantedCount/${perms.size} 项权限"
+                    !id.supportsAccountLogin -> "无需登录 · 已开启 $grantedCount/${perms.size} 项权限"
+                    else -> buildString {
                         if (config.isLoggedIn) {
                             append("已登录")
                             config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
@@ -369,6 +368,7 @@ fun ConnectorDetailScreen(
     permissions: List<ConnectorPermission>,
     howItWorksText: String,
     autoRefreshEnabled: Boolean = false,
+    devicePermissionsActions: DeviceOsPermissionsActions? = null,
     onTogglePermission: (String) -> Unit,
     onSetPermissions: (Collection<String>, Boolean) -> Unit,
     onLogin: () -> Unit,
@@ -414,7 +414,9 @@ fun ConnectorDetailScreen(
         ) {
             item {
                 Spacer(modifier = Modifier.height(2.dp))
-                if (!connectorId.supportsAccountLogin) PublicConnectorAccessCard() else Surface(
+                if (connectorId == ConnectorId.DEVICE && devicePermissionsActions != null) {
+                    DevicePermissionsAccessCard(actions = devicePermissionsActions)
+                } else if (!connectorId.supportsAccountLogin) PublicConnectorAccessCard() else Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -457,6 +459,7 @@ fun ConnectorDetailScreen(
                                 ConnectorId.COOLAPK -> "可搜索与读取动态、评论、用户和应用资料；部分内容需要登录或完成网站验证。"
                                 ConnectorId.TONGHUASHUN -> "通过公开接口查询行情与板块，无需登录。"
                                 ConnectorId.MCP -> "在 MCP 服务器管理页添加远程 HTTP MCP 地址与鉴权头。"
+                                ConnectorId.DEVICE -> "使用本机 Android 系统能力，无需登录。"
                             }
                             Text(
                                 text = hint,

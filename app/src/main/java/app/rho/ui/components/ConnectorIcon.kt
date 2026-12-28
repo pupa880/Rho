@@ -29,6 +29,7 @@ fun ConnectorIcon(
         ConnectorId.COOLAPK -> R.drawable.ic_connector_coolapk
         ConnectorId.TONGHUASHUN -> R.drawable.ic_connector_tonghuashun
         ConnectorId.MCP -> R.drawable.ic_connector_mcp
+        ConnectorId.DEVICE -> R.drawable.ic_connector_device
     }
     Image(
         painter = painterResource(id = resId),
