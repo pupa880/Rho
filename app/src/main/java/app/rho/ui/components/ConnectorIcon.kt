@@ -4,19 +4,27 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.rho.R
 import app.rho.core.model.ConnectorId
 
+private val GRAYSCALE_COLOR_FILTER = ColorFilter.colorMatrix(
+    ColorMatrix().apply { setToSaturation(0f) },
+)
+
 /**
- * Renders the official built-in brand icon for a connector in its original brand color.
+ * Renders the official built-in brand icon for a connector in its original brand color,
+ * or desaturated/muted when [enabled] is false.
  */
 @Composable
 fun ConnectorIcon(
     connectorId: ConnectorId,
     size: Dp = 22.dp,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val resId = when (connectorId) {
@@ -34,6 +42,8 @@ fun ConnectorIcon(
     Image(
         painter = painterResource(id = resId),
         contentDescription = connectorId.label,
+        alpha = if (enabled) 1f else 0.45f,
+        colorFilter = if (enabled) null else GRAYSCALE_COLOR_FILTER,
         modifier = modifier.size(size),
     )
 }

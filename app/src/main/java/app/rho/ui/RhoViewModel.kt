@@ -399,12 +399,25 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun toggleConnector(connectorId: ConnectorId) {
         val conv = activeConversation.value
         val current = conv?.enabledConnectors ?: _draftEnabledConnectors.value
-        val next = if (connectorId in current) current - connectorId else current + connectorId
-        repository.updateSettings { it.copy(defaultEnabledConnectors = next) }
+        setConnectorEnabled(connectorId, connectorId !in current)
+    }
+
+    fun setConnectorEnabled(connectorId: ConnectorId, enabled: Boolean) {
+        val conv = activeConversation.value
+        val current = conv?.enabledConnectors ?: _draftEnabledConnectors.value
+        val next = if (enabled) current + connectorId else current - connectorId
+        repository.updateSettings { settings ->
+            val nextDefault = if (enabled) {
+                settings.defaultEnabledConnectors + connectorId
+            } else {
+                settings.defaultEnabledConnectors - connectorId
+            }
+            settings.copy(defaultEnabledConnectors = nextDefault)
+        }
         if (conv != null) {
-            repository.upsertConversation(
-                conv.copy(enabledConnectors = next)
-            )
+            if (next != conv.enabledConnectors) {
+                repository.upsertConversation(conv.copy(enabledConnectors = next))
+            }
         } else {
             _draftEnabledConnectors.value = next
         }
@@ -471,21 +484,38 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     ): Result<BiliCredential> =
         repository.verifyBiliRiskSmsAndLogin(session, smsCode, captchaKey)
 
+    private suspend fun <T> saveConnectorLogin(
+        connectorId: ConnectorId,
+        action: suspend () -> Result<T>,
+    ): Result<T> {
+        val wasLoggedIn = connectorConfigs.value[connectorId]?.isLoggedIn == true
+        return action().onSuccess {
+            if (!wasLoggedIn) {
+                setConnectorEnabled(connectorId, true)
+            }
+        }
+    }
+
     suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> =
-        repository.saveBiliCredential(credential)
+        saveConnectorLogin(ConnectorId.BILIBILI) { repository.saveBiliCredential(credential) }
 
     suspend fun saveDoubanCookie(cookie: String): Result<String> =
-        repository.saveDoubanCookie(cookie)
+        saveConnectorLogin(ConnectorId.DOUBAN) { repository.saveDoubanCookie(cookie) }
 
     suspend fun saveHupuCookie(cookie: String): Result<String> =
-        repository.saveHupuCookie(cookie)
+        saveConnectorLogin(ConnectorId.HUPU) { repository.saveHupuCookie(cookie) }
 
     suspend fun saveWeiboCookie(cookie: String): Result<String> =
-        repository.saveWeiboCookie(cookie)
+        saveConnectorLogin(ConnectorId.WEIBO) { repository.saveWeiboCookie(cookie) }
 
-    suspend fun saveZhihuCookie(cookie: String): Result<String> = repository.saveZhihuCookie(cookie)
-    suspend fun saveTiebaCookie(cookie: String): Result<String> = repository.saveTiebaCookie(cookie)
-    suspend fun saveCoolapkCookie(cookie: String): Result<String> = repository.saveCoolapkCookie(cookie)
+    suspend fun saveZhihuCookie(cookie: String): Result<String> =
+        saveConnectorLogin(ConnectorId.ZHIHU) { repository.saveZhihuCookie(cookie) }
+
+    suspend fun saveTiebaCookie(cookie: String): Result<String> =
+        saveConnectorLogin(ConnectorId.TIEBA) { repository.saveTiebaCookie(cookie) }
+
+    suspend fun saveCoolapkCookie(cookie: String): Result<String> =
+        saveConnectorLogin(ConnectorId.COOLAPK) { repository.saveCoolapkCookie(cookie) }
 
     suspend fun prepareCoolapkVerification(): Result<app.rho.core.protocol.CoolapkAccessChallenge?> = repository.prepareCoolapkVerification()
     suspend fun completeCoolapkVerification(challenge: app.rho.core.protocol.CoolapkAccessChallenge, validate: String): Result<Unit> =
@@ -578,6 +608,19 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         savedScrollPositions.remove(conversationId)
         _activeConversationId.value = conversationId
         _pendingJumpToLastUserTurn.value = true
+        ReplyNotificationHelper.cancelForConversation(appContext, conversationId)
+    }
+
+    fun openConversationFromNotification(conversationId: String) {
+        navigateToChat()
+        ReplyNotificationHelper.cancelForConversation(appContext, conversationId)
+        if (conversationId != _activeConversationId.value &&
+            conversations.value.any { it.id == conversationId }
+        ) {
+            savedScrollPositions.remove(conversationId)
+            _activeConversationId.value = conversationId
+            _pendingJumpToLastUserTurn.value = true
+        }
     }
 
     fun renameConversation(conversationId: String, newTitle: String) {
@@ -653,6 +696,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun sendMessage(blocks: List<ContentBlock>, attachments: List<Attachment>) {
         if (blocks.isEmpty() && attachments.isEmpty()) return
+        ReplyNotificationHelper.onRequestNotificationPermission?.invoke()
 
         val existing = activeConversation.value
         if (existing != null && streamController.isConversationStreaming(existing.id)) {
@@ -724,22 +768,32 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     private fun handleStreamFinished(conversationId: String, reason: StreamFinishReason) {
         val queued = popQueuedMessages(conversationId)
-        if (queued.isEmpty()) return
-        val (mergedBlocks, mergedAttachments) = mergeQueuedMessages(queued)
-        if (mergedBlocks.isEmpty() && mergedAttachments.isEmpty()) return
-        when (reason) {
-            StreamFinishReason.COMPLETED -> {
-                sendMessageForConversation(conversationId, mergedBlocks, mergedAttachments)
-            }
-            StreamFinishReason.ERROR -> {
-                requestComposerRestore(
-                    conversationId = conversationId,
-                    blocks = mergedBlocks,
-                    attachments = mergedAttachments,
-                    focusInput = false,
-                )
+        if (queued.isNotEmpty()) {
+            val (mergedBlocks, mergedAttachments) = mergeQueuedMessages(queued)
+            if (mergedBlocks.isNotEmpty() || mergedAttachments.isNotEmpty()) {
+                when (reason) {
+                    StreamFinishReason.COMPLETED -> {
+                        sendMessageForConversation(conversationId, mergedBlocks, mergedAttachments)
+                        return
+                    }
+                    StreamFinishReason.ERROR -> {
+                        requestComposerRestore(
+                            conversationId = conversationId,
+                            blocks = mergedBlocks,
+                            attachments = mergedAttachments,
+                            focusInput = false,
+                        )
+                    }
+                }
             }
         }
+        val conversation = repository.conversations.value.firstOrNull { it.id == conversationId }
+        ReplyNotificationHelper.notifyIfBackground(
+            context = appContext,
+            conversationId = conversationId,
+            conversation = conversation,
+            reason = reason,
+        )
     }
 
     private fun sendMessageForConversation(

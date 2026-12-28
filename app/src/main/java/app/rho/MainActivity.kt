@@ -54,6 +54,7 @@ import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ToolCategory
+import app.rho.ui.ReplyNotificationHelper
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.StartupScreen
@@ -110,15 +111,17 @@ private const val NAV_POP_MS = 280
 class MainActivity : ComponentActivity() {
     private val startup: StartupViewModel by viewModels()
     private val pendingLocateAudioTrigger = MutableStateFlow(0)
+    private val pendingOpenConversationId = MutableStateFlow<String?>(null)
     private var notificationPermissionRequestedThisSession = false
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { /* playback proceeds regardless of user choice */ }
+    ) { /* playback and streaming proceed regardless of user choice */ }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeLocateAudioIntent(intent)
+        consumeOpenConversationIntent(intent)
     }
 
     private fun consumeLocateAudioIntent(intent: Intent?) {
@@ -128,13 +131,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun consumeOpenConversationIntent(intent: Intent?) {
+        if (intent?.action == ReplyNotificationHelper.ACTION_OPEN_CONVERSATION) {
+            val convId = intent.getStringExtra(ReplyNotificationHelper.EXTRA_CONVERSATION_ID)
+            intent.action = null
+            intent.removeExtra(ReplyNotificationHelper.EXTRA_CONVERSATION_ID)
+            if (!convId.isNullOrBlank()) {
+                pendingOpenConversationId.value = convId
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !notificationPermissionRequestedThisSession &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequestedThisSession = true
+            try {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ReplyNotificationHelper.setAppInForeground(true)
+    }
+
     override fun onStop() {
+        ReplyNotificationHelper.setAppInForeground(false)
         (startup.state.value as? StartupState.Ready)?.repository?.flushConversationsIfDirty()
         super.onStop()
     }
 
     override fun onDestroy() {
         AudioPlaybackController.onRequestNotificationPermission = null
+        ReplyNotificationHelper.onRequestNotificationPermission = null
         super.onDestroy()
     }
 
@@ -142,18 +176,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AudioPlaybackController.attach(applicationContext)
         consumeLocateAudioIntent(intent)
-        AudioPlaybackController.onRequestNotificationPermission = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !notificationPermissionRequestedThisSession &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermissionRequestedThisSession = true
-                try {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } catch (_: Throwable) {
-                }
-            }
-        }
+        consumeOpenConversationIntent(intent)
+        AudioPlaybackController.onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded
+        ReplyNotificationHelper.onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded
         val startupState = startup.state
         enableEdgeToEdge()
         // Removing a focused AndroidView makes Android synchronously refocus the window.
@@ -177,6 +202,12 @@ class MainActivity : ComponentActivity() {
                     pendingLocateAudioTrigger.value = 0
                     AudioPlaybackController.state.value.activeTrack?.let(viewModel::locateAudioTrack)
                 }
+            }
+            val openConvId by pendingOpenConversationId.collectAsState()
+            LaunchedEffect(openConvId, viewModel) {
+                val targetId = openConvId ?: return@LaunchedEffect
+                pendingOpenConversationId.value = null
+                viewModel.openConversationFromNotification(targetId)
             }
             // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
             val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }
@@ -667,8 +698,12 @@ private fun OverlayScreenHost(
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
             val settings by viewModel.settings.collectAsState()
             val cacheStats by viewModel.connectorCacheStats.collectAsState()
+            val activeConversation by viewModel.activeConversation.collectAsState()
+            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
+            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
             ConnectorsSettingsScreen(
                 connectorConfigs = connectorConfigs,
+                enabledConnectors = enabledConnectors,
                 permissionsFor = viewModel::permissionsForConnector,
                 cacheState = ConnectorCacheUiState(
                     enabled = settings.connectorCacheEnabled,
@@ -690,8 +725,15 @@ private fun OverlayScreenHost(
 
         RhoScreen.McpSettings -> {
             val mcpServers by viewModel.mcpServers.collectAsState()
+            val activeConversation by viewModel.activeConversation.collectAsState()
+            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
+            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
             McpSettingsScreen(
                 servers = mcpServers,
+                isConnectorEnabled = ConnectorId.MCP in enabledConnectors,
+                onToggleConnectorEnabled = { enabled ->
+                    viewModel.setConnectorEnabled(ConnectorId.MCP, enabled)
+                },
                 secretFor = viewModel::mcpSecretFor,
                 howItWorksText = viewModel.connectorHowItWorksText(ConnectorId.MCP),
                 onSaveServer = viewModel::saveMcpServer,
@@ -705,6 +747,9 @@ private fun OverlayScreenHost(
 
         is RhoScreen.ConnectorDetail -> {
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
+            val activeConversation by viewModel.activeConversation.collectAsState()
+            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
+            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
             val cfg = connectorConfigs[screen.connectorId] ?: ConnectorConfig(id = screen.connectorId)
             val deviceActions = remember(viewModel, screen.connectorId) {
                 if (screen.connectorId == ConnectorId.DEVICE) {
@@ -721,6 +766,10 @@ private fun OverlayScreenHost(
             ConnectorDetailScreen(
                 connectorId = screen.connectorId,
                 config = cfg,
+                isEnabled = screen.connectorId in enabledConnectors,
+                onToggleEnabled = { enabled ->
+                    viewModel.setConnectorEnabled(screen.connectorId, enabled)
+                },
                 permissions = viewModel.permissionsForConnector(screen.connectorId),
                 howItWorksText = viewModel.connectorHowItWorksText(screen.connectorId),
                 autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && viewModel.biliAutoRefreshEnabled(),

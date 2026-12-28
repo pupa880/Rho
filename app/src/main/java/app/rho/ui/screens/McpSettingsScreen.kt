@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.core.model.ConnectorId
 import app.rho.core.model.McpServerConfig
 import app.rho.core.model.McpServerSecret
 import app.rho.core.model.McpToolInfo
@@ -70,6 +71,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun McpSettingsScreen(
     servers: List<McpServerConfig>,
+    isConnectorEnabled: Boolean,
+    onToggleConnectorEnabled: (Boolean) -> Unit,
     secretFor: (String) -> McpServerSecret?,
     howItWorksText: String,
     onSaveServer: (McpServerConfig, McpServerSecret?) -> Unit,
@@ -124,9 +127,16 @@ fun McpSettingsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item(key = "mcp_connector_enable") {
+                Spacer(modifier = Modifier.height(2.dp))
+                ConnectorEnableCard(
+                    connectorId = ConnectorId.MCP,
+                    enabled = isConnectorEnabled,
+                    onToggle = onToggleConnectorEnabled,
+                )
+            }
             if (servers.isEmpty()) {
                 item {
-                    Spacer(modifier = Modifier.height(12.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(16.dp),

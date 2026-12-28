@@ -50,14 +50,25 @@ class ThsConnectorHarnessActivity : ComponentActivity() {
                     page == "list" -> {
                         val configs by repo.connectorConfigs.collectAsState()
                         val stats by repo.connectorCacheStats.collectAsState()
-                        ConnectorsSettingsScreen(configs, repo::permissionsForConnector, ConnectorCacheUiState(true, stats),
+                        ConnectorsSettingsScreen(
+                            connectorConfigs = configs,
+                            enabledConnectors = setOf(id),
+                            permissionsFor = repo::permissionsForConnector,
+                            cacheState = ConnectorCacheUiState(true, stats),
                             onToggleCacheEnabled = {}, onRefreshCacheStats = {}, onClearCache = {},
                             onOpenConnector = { if (it == id) page = "detail" }, onBack = { finish() })
                     }
                     else -> {
                         val perms = remember(repo) { repo.permissionsForConnector(id) }
                         var config by remember { mutableStateOf(ConnectorConfig(id)) }
-                        ConnectorDetailScreen(id, config, perms, repo.connectorHowItWorksText(id),
+                        var isEnabled by remember { mutableStateOf(true) }
+                        ConnectorDetailScreen(
+                            connectorId = id,
+                            config = config,
+                            isEnabled = isEnabled,
+                            onToggleEnabled = { isEnabled = it },
+                            permissions = perms,
+                            howItWorksText = repo.connectorHowItWorksText(id),
                             onTogglePermission = { permission ->
                                 val enabled = config.effectivePermissions(perms).toMutableSet()
                                 if (!enabled.add(permission)) enabled.remove(permission)

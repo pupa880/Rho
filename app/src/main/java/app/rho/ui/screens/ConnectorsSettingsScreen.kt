@@ -92,6 +92,7 @@ data class ConnectorCacheUiState(
 @Composable
 fun ConnectorsSettingsScreen(
     connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    enabledConnectors: Set<ConnectorId>,
     permissionsFor: (ConnectorId) -> List<ConnectorPermission>,
     cacheState: ConnectorCacheUiState,
     onToggleCacheEnabled: (Boolean) -> Unit,
@@ -118,6 +119,10 @@ fun ConnectorsSettingsScreen(
         }
     }
 
+    val sortedConnectors = remember(enabledConnectors) {
+        ConnectorId.entries.sortedBy { if (it in enabledConnectors) 0 else 1 }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -136,14 +141,15 @@ fun ConnectorsSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            items(ConnectorId.entries, key = { it.name }) { id ->
+            items(sortedConnectors, key = { it.name }) { id ->
                 val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
+                val isEnabled = id in enabledConnectors
                 val perms = permissionsFor(id)
                 val grantedCount = config.effectivePermissions(perms).size
-                val statusText = when {
-                    id == ConnectorId.MCP -> "自定义远程服务器 · 已开启 $grantedCount/${perms.size} 项权限"
-                    id == ConnectorId.DEVICE -> "本机系统能力 · 已开启 $grantedCount/${perms.size} 项权限"
-                    !id.supportsAccountLogin -> "无需登录 · 已开启 $grantedCount/${perms.size} 项权限"
+                val baseStatus = when {
+                    id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
+                    id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
+                    !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
                     else -> buildString {
                         if (config.isLoggedIn) {
                             append("已登录")
@@ -151,19 +157,34 @@ fun ConnectorsSettingsScreen(
                         } else {
                             append("未登录")
                         }
-                        append(" · 已开启 $grantedCount/${perms.size} 项权限")
+                        append(" · $grantedCount/${perms.size} 权限")
                     }
+                }
+                val statusText = if (isEnabled) baseStatus else "未启用 · $baseStatus"
+                val titleColor = if (isEnabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+                }
+                val subtitleColor = if (isEnabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f)
                 }
                 ListItem(
                     leadingContent = {
-                        ConnectorIcon(connectorId = id, size = 24.dp)
+                        ConnectorIcon(connectorId = id, size = 24.dp, enabled = isEnabled)
                     },
-                    supportingContent = { Text(statusText) },
+                    supportingContent = { Text(statusText, color = subtitleColor) },
                     trailingContent = {
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                        Icon(
+                            Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = subtitleColor,
+                        )
                     },
                     modifier = Modifier.clickable { onOpenConnector(id) },
-                ) { Text(id.label) }
+                ) { Text(id.label, color = titleColor) }
                 HorizontalDivider()
             }
 
@@ -365,6 +386,8 @@ private fun ConnectorCacheSettingsSection(
 fun ConnectorDetailScreen(
     connectorId: ConnectorId,
     config: ConnectorConfig,
+    isEnabled: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
     permissions: List<ConnectorPermission>,
     howItWorksText: String,
     autoRefreshEnabled: Boolean = false,
@@ -414,6 +437,14 @@ fun ConnectorDetailScreen(
         ) {
             item {
                 Spacer(modifier = Modifier.height(2.dp))
+                ConnectorEnableCard(
+                    connectorId = connectorId,
+                    enabled = isEnabled,
+                    onToggle = onToggleEnabled,
+                )
+            }
+
+            item {
                 if (connectorId == ConnectorId.DEVICE && devicePermissionsActions != null) {
                     DevicePermissionsAccessCard(actions = devicePermissionsActions)
                 } else if (!connectorId.supportsAccountLogin) PublicConnectorAccessCard() else Surface(
@@ -696,6 +727,54 @@ fun ConnectorDetailScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+internal fun ConnectorEnableCard(
+    connectorId: ConnectorId,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggle(!enabled) }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "在对话中启用${connectorId.label}",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = if (enabled) {
+                        "已启用 · 可通过 ${connectorId.commandName} 调用"
+                    } else {
+                        "未启用 · ${connectorId.commandName}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+            )
+        }
     }
 }
 

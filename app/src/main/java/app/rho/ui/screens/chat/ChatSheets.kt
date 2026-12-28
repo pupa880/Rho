@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.BuiltInToolId
@@ -778,10 +780,13 @@ private fun ConnectorsToolsDetailContent(
     val connectorConfigs = state.connectorConfigs
     val onToggleConnector = actions.onToggleConnector
     val onManageConnectors = actions.onManageConnectors
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val maxListHeight = remember(screenHeightDp) {
+        (screenHeightDp * 0.52f).dp.coerceIn(280.dp, 440.dp)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -804,8 +809,13 @@ private fun ConnectorsToolsDetailContent(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                ConnectorId.entries.forEachIndexed { idx, id ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxListHeight),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                itemsIndexed(ConnectorId.entries, key = { _, id -> id.name }) { idx, id ->
                     val cfg = connectorConfigs[id]
                     val isEnabled = id in enabledConnectors
                     val statusNote = when {
@@ -826,9 +836,17 @@ private fun ConnectorsToolsDetailContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ConnectorIcon(connectorId = id, size = 22.dp)
+                        ConnectorIcon(connectorId = id, size = 22.dp, enabled = isEnabled)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(id.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = id.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isEnabled) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                },
+                            )
                             Text(
                                 text = statusNote,
                                 style = MaterialTheme.typography.bodySmall,
