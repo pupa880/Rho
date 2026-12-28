@@ -615,6 +615,7 @@ private fun ChatInputTextFieldBox(
         baseBodyLarge.copy(
             color = inputTextColor,
             lineHeight = 21.sp,
+            letterSpacing = 0.3.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
             lineHeightStyle = LineHeightStyle(
                 alignment = LineHeightStyle.Alignment.Center,
