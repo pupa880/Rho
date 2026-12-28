@@ -60,7 +60,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -519,49 +518,26 @@ internal fun UserBubbleItem(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (imageAttachments.isNotEmpty()) {
-            if (imageAttachments.size == 1) {
-                val img = imageAttachments.first()
-                UserBubblePressSurface(
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    copyText = messageCopyText,
-                    onClick = { onImageClick(imageAttachments, 0) },
-                    showClickIndication = true,
-                    onEdit = onEdit,
-                    onRetry = onRetry,
-                    modifier = Modifier
-                        .widthIn(min = 100.dp, max = 220.dp)
-                        .heightIn(min = 80.dp, max = 280.dp),
-                ) {
-                    AttachmentThumbnailImage(
-                        attachment = img,
-                        maxSizePx = 720,
-                        preserveAspectRatio = true,
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.widthIn(max = 310.dp),
-                ) {
-                    imageAttachments.forEachIndexed { idx, img ->
-                        UserBubblePressSurface(
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            copyText = messageCopyText,
-                            onClick = { onImageClick(imageAttachments, idx) },
-                            showClickIndication = true,
-                            onEdit = onEdit,
-                            onRetry = onRetry,
-                        ) {
-                            AttachmentThumbnailImage(
-                                attachment = img,
-                                maxSizePx = 420,
-                                modifier = Modifier.size(96.dp),
-                            )
-                        }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.widthIn(max = 310.dp),
+            ) {
+                imageAttachments.forEachIndexed { idx, img ->
+                    UserBubblePressSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        copyText = messageCopyText,
+                        onClick = { onImageClick(imageAttachments, idx) },
+                        showClickIndication = true,
+                        onEdit = onEdit,
+                        onRetry = onRetry,
+                    ) {
+                        AttachmentThumbnailImage(
+                            attachment = img,
+                            maxSizePx = 420,
+                            modifier = Modifier.size(96.dp),
+                        )
                     }
                 }
             }
