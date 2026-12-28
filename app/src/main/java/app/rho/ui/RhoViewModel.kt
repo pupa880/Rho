@@ -81,6 +81,12 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun beginCoolapkVerification() = repository.beginCoolapkVerification()
     fun dismissCoolapkVerificationRequest() = repository.dismissCoolapkVerificationRequest()
     fun finishCoolapkVerification() = repository.finishCoolapkVerification()
+    val devicePendingPrompt = repository.devicePendingPrompt
+    fun resolveDevicePrompt(promptId: String, accepted: Boolean) = repository.resolveDevicePrompt(promptId, accepted)
+    fun devicePermissionStatuses() = repository.devicePermissionStatuses()
+    fun isDevicePermissionGranted(permission: app.rho.core.protocol.DeviceOsPermission) = repository.isDevicePermissionGranted(permission)
+    fun openExactAlarmSettings() = repository.openExactAlarmSettings()
+    fun openAppPermissionSettings() = repository.openAppPermissionSettings()
     val mcpServers: StateFlow<List<McpServerConfig>> = repository.mcpServers
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings

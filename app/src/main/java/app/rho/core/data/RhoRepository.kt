@@ -60,6 +60,12 @@ import app.rho.core.protocol.HupuApiClient
 import app.rho.core.protocol.HupuConnector
 import app.rho.core.protocol.CoolapkCredential
 import app.rho.core.protocol.CoolapkAccessChallenge
+import app.rho.core.protocol.DeviceConnector
+import app.rho.core.protocol.DeviceDriver
+import app.rho.core.protocol.DeviceInteractionGate
+import app.rho.core.protocol.DeviceOsPermission
+import app.rho.core.protocol.DevicePermissionStatus
+import app.rho.core.protocol.UnavailableDeviceDriver
 import app.rho.core.protocol.WeiboApiClient
 import app.rho.core.protocol.WeiboConnector
 import app.rho.core.protocol.ThsApiClient
@@ -159,6 +165,7 @@ class RhoRepository(
     persistDispatcher: CoroutineDispatcher? = null,
     imageCompressor: ImageCompressor? = null,
     private val pdfDriver: PdfToolDriver? = null,
+    private val deviceDriver: DeviceDriver? = null,
     cacheDir: File = File(dataDir, "connector_cache"),
     deferModelCache: Boolean = false,
 ) {
@@ -208,6 +215,18 @@ class RhoRepository(
         serversProvider = { _mcpServers.value },
         secretProvider = ::mcpSecretFor,
     )
+    private val deviceInteractionGate = DeviceInteractionGate()
+    private val activeDeviceDriver: DeviceDriver = deviceDriver ?: UnavailableDeviceDriver
+    private val deviceConnector = DeviceConnector(
+        driver = activeDeviceDriver,
+        interactionGate = deviceInteractionGate,
+    )
+    val devicePendingPrompt = deviceInteractionGate.currentPrompt
+    fun resolveDevicePrompt(promptId: String, accepted: Boolean) = deviceInteractionGate.resolve(promptId, accepted)
+    fun devicePermissionStatuses(): List<DevicePermissionStatus> = activeDeviceDriver.permissionStatuses()
+    fun isDevicePermissionGranted(permission: DeviceOsPermission): Boolean = activeDeviceDriver.isGranted(permission)
+    fun openExactAlarmSettings() = activeDeviceDriver.openExactAlarmSettings()
+    fun openAppPermissionSettings() = activeDeviceDriver.openAppPermissionSettings()
     private val biliRefreshMutex = Mutex()
     private val curlRunner = CurlRunner(standardHttpClient)
     private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
@@ -223,7 +242,7 @@ class RhoRepository(
     )
     val connectorCacheStats: StateFlow<ConnectorCacheStats> = connectorCommandCache.stats
     val cliRouter = VirtualCliRouter(
-        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector, thsConnector) + communityConnectors.connectors + mcpConnector,
+        connectors = listOf(biliConnector, doubanConnector, hupuConnector, weiboConnector, thsConnector) + communityConnectors.connectors + listOf(mcpConnector, deviceConnector),
         commandCache = connectorCommandCache,
         cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
         pdfDriver = pdfDriver,
@@ -479,7 +498,7 @@ class RhoRepository(
                     ConnectorId.HUPU -> credentialStore.getSecret(id)
                     ConnectorId.WEIBO -> credentialStore.getSecret(id)
                     ConnectorId.ZHIHU, ConnectorId.TIEBA, ConnectorId.COOLAPK -> communityConnectors.cookieFor(id)
-                    ConnectorId.TONGHUASHUN, ConnectorId.MCP -> null
+                    ConnectorId.TONGHUASHUN, ConnectorId.MCP, ConnectorId.DEVICE -> null
                 }
             },
             beforeExecute = if (id == ConnectorId.BILIBILI) {
@@ -930,6 +949,7 @@ class RhoRepository(
         ConnectorId.COOLAPK -> !CoolapkCredential.decode(raw)?.cookie.isNullOrBlank()
         ConnectorId.TONGHUASHUN -> false
         ConnectorId.MCP -> McpSecretsBundle.decode(raw).servers.isNotEmpty()
+        ConnectorId.DEVICE -> false
     }
 
     private fun loadNormalizedConnectorConfigs(): Map<ConnectorId, ConnectorConfig> {

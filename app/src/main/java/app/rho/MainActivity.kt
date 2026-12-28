@@ -66,6 +66,8 @@ import app.rho.ui.screens.ConnectorDetailScreen
 import app.rho.ui.screens.ConnectorWebViewLoginConfigs
 import app.rho.ui.screens.ConnectorWebViewLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
+import app.rho.ui.screens.DeviceOsPermissionsActions
+import app.rho.ui.screens.DevicePendingPromptHost
 import app.rho.ui.screens.CurlSettingsScreen
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.McpSettingsScreen
@@ -147,6 +149,13 @@ class MainActivity : ComponentActivity() {
                         onDismiss = viewModel::dismissCoolapkVerificationRequest,
                     )
                 }
+                val devicePrompt by viewModel.devicePendingPrompt.collectAsState()
+                DevicePendingPromptHost(
+                    prompt = devicePrompt,
+                    onResolve = viewModel::resolveDevicePrompt,
+                    onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
+                    onOpenAppSettings = viewModel::openAppPermissionSettings,
+                )
                 val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
                 if (showOnboarding) {
                     OnboardingScreen(
@@ -621,12 +630,25 @@ private fun OverlayScreenHost(
         is RhoScreen.ConnectorDetail -> {
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
             val cfg = connectorConfigs[screen.connectorId] ?: ConnectorConfig(id = screen.connectorId)
+            val deviceActions = remember(viewModel, screen.connectorId) {
+                if (screen.connectorId == ConnectorId.DEVICE) {
+                    DeviceOsPermissionsActions(
+                        loadStatuses = viewModel::devicePermissionStatuses,
+                        isGranted = viewModel::isDevicePermissionGranted,
+                        openExactAlarmSettings = viewModel::openExactAlarmSettings,
+                        openAppPermissionSettings = viewModel::openAppPermissionSettings,
+                    )
+                } else {
+                    null
+                }
+            }
             ConnectorDetailScreen(
                 connectorId = screen.connectorId,
                 config = cfg,
                 permissions = viewModel.permissionsForConnector(screen.connectorId),
                 howItWorksText = viewModel.connectorHowItWorksText(screen.connectorId),
                 autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && viewModel.biliAutoRefreshEnabled(),
+                devicePermissionsActions = deviceActions,
                 onTogglePermission = { permId ->
                     viewModel.toggleConnectorPermission(screen.connectorId, permId)
                 },
@@ -696,7 +718,7 @@ private fun OverlayScreenHost(
                     onSuccess = { viewModel.navigateBack() },
                     onBack = { viewModel.navigateBack() },
                 )
-                ConnectorId.TONGHUASHUN, ConnectorId.MCP -> Unit
+                ConnectorId.TONGHUASHUN, ConnectorId.MCP, ConnectorId.DEVICE -> Unit
             }
         }
 
