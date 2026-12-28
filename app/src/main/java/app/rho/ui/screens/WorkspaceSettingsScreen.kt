@@ -3,27 +3,21 @@ package app.rho.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -37,11 +31,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.WorkspaceConfig
+import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
@@ -99,6 +93,10 @@ fun WorkspaceSettingsScreen(
     }
 
     val isDirty = parsedConfig != null && parsedConfig != norm
+    val defaultConfig = remember { WorkspaceConfig() }
+    val hasNonDefaultDraft = maxSingleFileText.trim() != defaultConfig.maxSingleFileMb.toString() ||
+        maxTotalText.trim() != defaultConfig.maxTotalMb.toString() ||
+        maxFileCountText.trim() != defaultConfig.maxFileCount.toString()
     val hasRawChanges = maxSingleFileText.trim() != norm.maxSingleFileMb.toString() ||
         maxTotalText.trim() != norm.maxTotalMb.toString() ||
         maxFileCountText.trim() != norm.maxFileCount.toString()
@@ -115,18 +113,39 @@ fun WorkspaceSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Text("会话工作区")
-                    }
-                },
+                title = { Text("会话工作区") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            SettingsSaveBottomBar(
+                primaryLabel = "保存设置",
+                primaryIcon = Icons.Outlined.Check,
+                primaryEnabled = isValid && isDirty,
+                onPrimaryClick = {
+                    val cfg = parsedConfig ?: return@SettingsSaveBottomBar
+                    maxSingleFileText = cfg.maxSingleFileMb.toString()
+                    maxTotalText = cfg.maxTotalMb.toString()
+                    maxFileCountText = cfg.maxFileCount.toString()
+                    onSave(cfg)
+                    scope.launch { snackbarHostState.showSnackbar("已保存工作区配额") }
+                },
+                secondaryLabel = "恢复默认",
+                secondaryIcon = Icons.Outlined.RestartAlt,
+                secondaryEnabled = hasNonDefaultDraft,
+                onSecondaryClick = {
+                    maxSingleFileText = defaultConfig.maxSingleFileMb.toString()
+                    maxTotalText = defaultConfig.maxTotalMb.toString()
+                    maxFileCountText = defaultConfig.maxFileCount.toString()
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            if (norm == defaultConfig) "当前已是默认配额" else "已填回默认配额，点击「保存设置」生效"
+                        )
                     }
                 },
             )
@@ -163,8 +182,8 @@ fun WorkspaceSettingsScreen(
 
             Text(
                 text = "存储配额",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
@@ -191,46 +210,6 @@ fun WorkspaceSettingsScreen(
                 supporting = "单个对话工作区允许保留的最大文件数（范围 ${WorkspaceConfig.MIN_FILE_COUNT}–${WorkspaceConfig.MAX_FILE_COUNT}，默认 ${WorkspaceConfig.DEFAULT_MAX_FILE_COUNT}）",
                 errorText = countError,
             )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        val def = WorkspaceConfig()
-                        maxSingleFileText = def.maxSingleFileMb.toString()
-                        maxTotalText = def.maxTotalMb.toString()
-                        maxFileCountText = def.maxFileCount.toString()
-                        onSave(def)
-                        scope.launch { snackbarHostState.showSnackbar("已恢复默认配额") }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("恢复默认")
-                }
-
-                Button(
-                    onClick = {
-                        val cfg = parsedConfig ?: return@Button
-                        maxSingleFileText = cfg.maxSingleFileMb.toString()
-                        maxTotalText = cfg.maxTotalMb.toString()
-                        maxFileCountText = cfg.maxFileCount.toString()
-                        onSave(cfg)
-                        scope.launch { snackbarHostState.showSnackbar("已保存工作区配额") }
-                    },
-                    enabled = isValid && isDirty,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("保存设置")
-                }
-            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

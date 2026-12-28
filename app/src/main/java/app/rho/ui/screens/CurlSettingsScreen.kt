@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -19,15 +17,12 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -48,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.CurlConfig
+import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
@@ -102,6 +98,14 @@ fun CurlSettingsScreen(
     }
 
     val isDirty = parsedConfig != null && parsedConfig != norm
+    val defaultConfig = remember { CurlConfig() }
+    val hasNonDefaultDraft = allowWriteMethods != defaultConfig.allowWriteMethods ||
+        allowPrivateNetwork != defaultConfig.allowPrivateNetwork ||
+        useDefaultUserAgent != defaultConfig.useDefaultUserAgent ||
+        defaultTimeoutText.trim() != defaultConfig.defaultTimeoutSeconds.toString() ||
+        maxTimeoutText.trim() != defaultConfig.maxTimeoutSeconds.toString() ||
+        maxResponseKbText.trim() != defaultConfig.maxResponseKb.toString() ||
+        maxRedirectsText.trim() != defaultConfig.maxRedirects.toString()
     val hasRawChanges = allowWriteMethods != norm.allowWriteMethods ||
         allowPrivateNetwork != norm.allowPrivateNetwork ||
         useDefaultUserAgent != norm.useDefaultUserAgent ||
@@ -122,15 +126,7 @@ fun CurlSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Outlined.Terminal, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Text("网络请求 (curl)")
-                    }
-                },
+                title = { Text("网络请求 (curl)") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -139,6 +135,43 @@ fun CurlSettingsScreen(
                 actions = {
                     IconButton(onClick = { showHelpDialog = true }) {
                         Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "使用说明")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            SettingsSaveBottomBar(
+                primaryLabel = "保存设置",
+                primaryIcon = Icons.Outlined.Check,
+                primaryEnabled = parsedConfig != null && isDirty,
+                onPrimaryClick = {
+                    val cfg = parsedConfig ?: return@SettingsSaveBottomBar
+                    allowWriteMethods = cfg.allowWriteMethods
+                    allowPrivateNetwork = cfg.allowPrivateNetwork
+                    useDefaultUserAgent = cfg.useDefaultUserAgent
+                    defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
+                    maxTimeoutText = cfg.maxTimeoutSeconds.toString()
+                    maxResponseKbText = cfg.maxResponseKb.toString()
+                    maxRedirectsText = cfg.maxRedirects.toString()
+                    onSave(cfg)
+                    scope.launch { snackbarHostState.showSnackbar("已保存 curl 配置") }
+                },
+                secondaryLabel = "恢复默认",
+                secondaryIcon = Icons.Outlined.RestartAlt,
+                secondaryEnabled = hasNonDefaultDraft,
+                onSecondaryClick = {
+                    allowWriteMethods = defaultConfig.allowWriteMethods
+                    allowPrivateNetwork = defaultConfig.allowPrivateNetwork
+                    useDefaultUserAgent = defaultConfig.useDefaultUserAgent
+                    defaultTimeoutText = defaultConfig.defaultTimeoutSeconds.toString()
+                    maxTimeoutText = defaultConfig.maxTimeoutSeconds.toString()
+                    maxResponseKbText = defaultConfig.maxResponseKb.toString()
+                    maxRedirectsText = defaultConfig.maxRedirects.toString()
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            if (norm == defaultConfig) "当前已是默认参数" else "已填回默认参数，点击「保存设置」生效"
+                        )
                     }
                 },
             )
@@ -175,8 +208,8 @@ fun CurlSettingsScreen(
 
             Text(
                 text = "权限与安全",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
@@ -211,8 +244,8 @@ fun CurlSettingsScreen(
 
             Text(
                 text = "运行限制",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
@@ -243,54 +276,6 @@ fun CurlSettingsScreen(
                 onValueChange = { maxRedirectsText = it.filter(Char::isDigit) },
                 supporting = "仅在模型显式传入 -L 时生效（范围 0–20，默认 ${CurlConfig.DEFAULT_MAX_REDIRECTS}）",
             )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        val def = CurlConfig()
-                        allowWriteMethods = def.allowWriteMethods
-                        allowPrivateNetwork = def.allowPrivateNetwork
-                        useDefaultUserAgent = def.useDefaultUserAgent
-                        defaultTimeoutText = def.defaultTimeoutSeconds.toString()
-                        maxTimeoutText = def.maxTimeoutSeconds.toString()
-                        maxResponseKbText = def.maxResponseKb.toString()
-                        maxRedirectsText = def.maxRedirects.toString()
-                        onSave(def)
-                        scope.launch { snackbarHostState.showSnackbar("已恢复默认设置") }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("恢复默认")
-                }
-
-                Button(
-                    onClick = {
-                        val cfg = parsedConfig ?: return@Button
-                        allowWriteMethods = cfg.allowWriteMethods
-                        allowPrivateNetwork = cfg.allowPrivateNetwork
-                        useDefaultUserAgent = cfg.useDefaultUserAgent
-                        defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
-                        maxTimeoutText = cfg.maxTimeoutSeconds.toString()
-                        maxResponseKbText = cfg.maxResponseKb.toString()
-                        maxRedirectsText = cfg.maxRedirects.toString()
-                        onSave(cfg)
-                        scope.launch { snackbarHostState.showSnackbar("已保存 curl 配置") }
-                    },
-                    enabled = parsedConfig != null && isDirty,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("保存设置")
-                }
-            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

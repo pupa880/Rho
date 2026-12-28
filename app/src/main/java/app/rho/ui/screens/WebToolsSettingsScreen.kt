@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
@@ -58,12 +59,15 @@ import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -75,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.CurlConfig
 import app.rho.core.model.ProviderConfig
@@ -87,31 +92,51 @@ import app.rho.core.model.WebProviderPreset
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.findMatchingLlmProviderForWebPreset
+import app.rho.ui.components.SettingsSectionHeader
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.WebProviderIcon
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
 
+@Immutable
+data class ToolsSettingsUiState(
+    val activeWebProviderName: String? = null,
+    val configuredWebProviderCount: Int = 0,
+    val enabledConnectorCount: Int = 0,
+    val totalConnectorCount: Int = 0,
+    val mcpServerCount: Int = 0,
+    val enabledMcpServerCount: Int = 0,
+    val defaultEnabledTools: Set<BuiltInToolId> = setOf(BuiltInToolId.WORKSPACE, BuiltInToolId.READ_IMAGE),
+    val quickJsConfig: QuickJsConfig = QuickJsConfig(),
+    val curlConfig: CurlConfig = CurlConfig(),
+    val workspaceConfig: WorkspaceConfig = WorkspaceConfig(),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ToolsSettingsScreen(
-    activeWebProviderName: String?,
-    configuredWebProviderCount: Int,
-    enabledConnectorCount: Int = 0,
-    totalConnectorCount: Int = 0,
-    quickJsConfig: QuickJsConfig = QuickJsConfig(),
-    curlConfig: CurlConfig = CurlConfig(),
-    workspaceConfig: WorkspaceConfig = WorkspaceConfig(),
+    state: ToolsSettingsUiState,
     onOpenCategory: (ToolCategory) -> Unit,
+    onOpenMcp: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val normJs = remember(quickJsConfig) { quickJsConfig.normalized() }
-    val normCurl = remember(curlConfig) { curlConfig.normalized() }
-    val normWs = remember(workspaceConfig) { workspaceConfig.normalized() }
+    val normJs = remember(state.quickJsConfig) { state.quickJsConfig.normalized() }
+    val normCurl = remember(state.curlConfig) { state.curlConfig.normalized() }
+    val normWs = remember(state.workspaceConfig) { state.workspaceConfig.normalized() }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val externalCategories = remember {
+        listOf(ToolCategory.INTERNET, ToolCategory.CONNECTORS)
+    }
+    val sandboxCategories = remember {
+        listOf(ToolCategory.WORKSPACE, ToolCategory.NETWORK, ToolCategory.SCRIPTING, ToolCategory.VISION)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("工具") },
+                title = { Text("工具与连接器") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -119,55 +144,138 @@ fun ToolsSettingsScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            items(ToolCategory.entries, key = { it.name }) { category ->
+            item(key = "section_external") {
+                SettingsSectionHeader(title = "外部服务", modifier = Modifier.padding(top = 4.dp))
+            }
+            items(externalCategories, key = { it.name }) { category ->
                 val supporting = when (category) {
-                    ToolCategory.WORKSPACE -> "默认开启 · 单文件 ${normWs.maxSingleFileMb}MB · 总配额 ${normWs.maxTotalMb}MB"
                     ToolCategory.INTERNET -> when {
-                        !activeWebProviderName.isNullOrBlank() -> "当前启用：$activeWebProviderName"
-                        configuredWebProviderCount > 0 -> "已配置 $configuredWebProviderCount 个提供商（未启用）"
+                        !state.activeWebProviderName.isNullOrBlank() -> "当前启用：${state.activeWebProviderName}"
+                        state.configuredWebProviderCount > 0 -> "已配置 ${state.configuredWebProviderCount} 个提供商（未启用）"
                         else -> "未配置提供商"
                     }
-                    ToolCategory.NETWORK -> {
-                        val methodPart = if (normCurl.allowWriteMethods) "允许写方法" else "仅 GET/HEAD"
-                        val netPart = if (normCurl.allowPrivateNetwork) "允许内网" else "禁内网"
-                        "curl · $methodPart · $netPart · 上限 ${normCurl.maxResponseKb}KB"
-                    }
                     ToolCategory.CONNECTORS -> when {
-                        enabledConnectorCount > 0 -> "已启用 $enabledConnectorCount 个连接器"
-                        totalConnectorCount > 0 -> "内置 $totalConnectorCount 个连接器"
+                        state.enabledConnectorCount > 0 -> "已默认启用 ${state.enabledConnectorCount} 项 · 内置 ${state.totalConnectorCount} 项（含 MCP）"
+                        state.totalConnectorCount > 0 -> "内置 ${state.totalConnectorCount} 项（含 MCP）· 在对话工具栏按需启用"
                         else -> "暂无可用连接器"
                     }
-                    ToolCategory.VISION -> "默认开启 · 支持 URL / Base64 · 仅视觉模型生效"
-                    ToolCategory.SCRIPTING -> "QuickJS · 默认超时 ${normJs.defaultTimeoutSeconds}s · 上限 ${normJs.maxExternalCalls} 次调用"
+                    else -> ""
+                }
+                ToolCategoryRow(
+                    category = category,
+                    supporting = supporting,
+                    showChevron = true,
+                    onClick = { onOpenCategory(category) },
+                )
+                HorizontalDivider()
+            }
+            item(key = "mcp_shortcut") {
+                val mcpSupporting = if (state.mcpServerCount == 0) {
+                    "未添加自定义远程服务器"
+                } else {
+                    "已启用 ${state.enabledMcpServerCount}/${state.mcpServerCount} 个远程服务器"
                 }
                 ListItem(
-                    leadingContent = {
-                        Icon(
-                            imageVector = when (category) {
-                                ToolCategory.WORKSPACE -> Icons.Outlined.Folder
-                                ToolCategory.INTERNET -> Icons.Outlined.Language
-                                ToolCategory.NETWORK -> Icons.Outlined.Terminal
-                                ToolCategory.CONNECTORS -> Icons.Outlined.Extension
-                                ToolCategory.VISION -> Icons.Outlined.Image
-                                ToolCategory.SCRIPTING -> Icons.Outlined.Code
-                            },
-                            contentDescription = null,
-                        )
-                    },
-                    supportingContent = { Text(supporting) },
+                    leadingContent = { Icon(Icons.Outlined.Hub, contentDescription = null) },
+                    supportingContent = { Text(mcpSupporting) },
                     trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable { onOpenCategory(category) },
-                ) { Text(category.label) }
-                HorizontalDivider()
+                    modifier = Modifier.clickable(onClick = onOpenMcp),
+                ) { Text("MCP 服务器") }
+            }
+
+            item(key = "section_sandbox") {
+                SettingsSectionHeader(title = "本地沙箱与运行限制")
+            }
+            items(sandboxCategories.size, key = { sandboxCategories[it].name }) { index ->
+                val category = sandboxCategories[index]
+                val isVision = category == ToolCategory.VISION
+                val supporting = when (category) {
+                    ToolCategory.WORKSPACE -> {
+                        val defaultState = if (BuiltInToolId.WORKSPACE in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                        "$defaultState · 单文件 ${normWs.maxSingleFileMb}MB · 总配额 ${normWs.maxTotalMb}MB"
+                    }
+                    ToolCategory.NETWORK -> {
+                        val defaultState = if (BuiltInToolId.CURL in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                        val methodPart = if (normCurl.allowWriteMethods) "允许写方法" else "仅 GET/HEAD"
+                        "$defaultState · $methodPart · 上限 ${normCurl.maxResponseKb}KB"
+                    }
+                    ToolCategory.SCRIPTING -> {
+                        val defaultState = if (BuiltInToolId.RUN_JS in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                        "$defaultState · 超时 ${normJs.defaultTimeoutSeconds}s · 上限 ${normJs.maxExternalCalls} 次调用"
+                    }
+                    ToolCategory.VISION -> {
+                        val defaultState = if (BuiltInToolId.READ_IMAGE in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                        "$defaultState · 仅视觉模型生效 · 在对话工具栏切换"
+                    }
+                    else -> ""
+                }
+                ToolCategoryRow(
+                    category = category,
+                    supporting = supporting,
+                    showChevron = !isVision,
+                    onClick = {
+                        if (isVision) {
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar("「读取图片」仅对支持视觉的模型生效，可在对话工具面板随时开关")
+                            }
+                        } else {
+                            onOpenCategory(category)
+                        }
+                    },
+                )
+                if (index < sandboxCategories.lastIndex) {
+                    HorizontalDivider()
+                }
+            }
+            item(key = "bottom_space") {
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
+}
+
+@Composable
+private fun ToolCategoryRow(
+    category: ToolCategory,
+    supporting: String,
+    showChevron: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = when (category) {
+        ToolCategory.NETWORK -> "网络请求 (curl)"
+        ToolCategory.SCRIPTING -> "脚本执行 (QuickJS)"
+        else -> category.label
+    }
+    ListItem(
+        leadingContent = {
+            Icon(
+                imageVector = when (category) {
+                    ToolCategory.WORKSPACE -> Icons.Outlined.Folder
+                    ToolCategory.INTERNET -> Icons.Outlined.Language
+                    ToolCategory.NETWORK -> Icons.Outlined.Terminal
+                    ToolCategory.CONNECTORS -> Icons.Outlined.Extension
+                    ToolCategory.VISION -> Icons.Outlined.Image
+                    ToolCategory.SCRIPTING -> Icons.Outlined.Code
+                },
+                contentDescription = null,
+            )
+        },
+        supportingContent = { Text(supporting) },
+        trailingContent = if (showChevron) {
+            { Icon(Icons.Outlined.ChevronRight, contentDescription = null) }
+        } else {
+            null
+        },
+        modifier = Modifier.clickable(onClick = onClick),
+    ) { Text(label) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -184,7 +292,7 @@ fun WebToolsSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("互联网工具") },
+                title = { Text("联网搜索与网页抓取") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")

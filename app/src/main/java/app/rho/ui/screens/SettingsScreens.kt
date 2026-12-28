@@ -75,11 +75,11 @@ import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ThemeMode
-import app.rho.core.model.ToolCategory
 import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.SettingsSectionHeader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,7 +106,7 @@ data class SettingsActions(
     val onApplyBackup: suspend (StagedBackup, BackupImportMode) -> BackupImportSummary = { _, _ -> BackupImportSummary(0, 0, 0, 0) },
     val onDiscardBackup: (StagedBackup?) -> Unit = {},
     val onOpenProviders: () -> Unit,
-    val onOpenWebTools: () -> Unit,
+    val onOpenTools: () -> Unit,
     val onOpenSystemPrompt: () -> Unit = {},
     val onOpenAbout: () -> Unit,
     val onBack: () -> Unit,
@@ -132,7 +132,7 @@ fun SettingsScreen(
     val onApplyBackup = actions.onApplyBackup
     val onDiscardBackup = actions.onDiscardBackup
     val onOpenProviders = actions.onOpenProviders
-    val onOpenWebTools = actions.onOpenWebTools
+    val onOpenTools = actions.onOpenTools
     val onOpenSystemPrompt = actions.onOpenSystemPrompt
     val onOpenAbout = actions.onOpenAbout
     val onBack = actions.onBack
@@ -214,31 +214,46 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState()),
         ) {
+            SettingsSectionHeader(title = "模型与对话", modifier = Modifier.padding(top = 4.dp))
             ListItem(
                 supportingContent = { Text("已配置 $providerCount 个提供商") },
                 leadingContent = { Icon(Icons.Outlined.Hub, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenProviders),
-            ) { Text("配置提供商") }
+            ) { Text("提供商与模型") }
             HorizontalDivider()
             ListItem(
                 supportingContent = {
-                    Text(ToolCategory.entries.joinToString("、") { it.label })
+                    val trimmedPrompt = systemPrompt.trim()
+                    Text(
+                        text = if (trimmedPrompt.isEmpty()) "未设置（仅注入内置规则）" else trimmedPrompt,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
+                leadingContent = { Icon(Icons.Outlined.Description, contentDescription = null) },
+                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onOpenSystemPrompt),
+            ) { Text("系统提示词") }
+
+            SettingsSectionHeader(title = "工具与能力")
+            ListItem(
+                supportingContent = { Text("联网搜索、连接器、MCP 与沙箱限制") },
                 leadingContent = { Icon(Icons.Outlined.Build, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenWebTools),
-            ) { Text("工具") }
-            HorizontalDivider()
+                modifier = Modifier.clickable(onClick = onOpenTools),
+            ) { Text("工具与连接器") }
+
+            SettingsSectionHeader(title = "外观与预览")
             ListItem(
                 supportingContent = { Text(themeLabel) },
                 leadingContent = { Icon(Icons.Outlined.Contrast, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable { showThemeDialog = true },
-            ) { Text("外观") }
+            ) { Text("外观主题") }
             HorizontalDivider()
             ListItem(
-                supportingContent = { Text("允许模型输出并交互渲染 rho-widget") },
+                supportingContent = { Text("允许模型输出并渲染内联交互组件") },
                 leadingContent = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
                 trailingContent = {
                     Switch(
@@ -250,26 +265,13 @@ fun SettingsScreen(
             ) { Text("交互可视化") }
             HorizontalDivider()
             ListItem(
-                supportingContent = { Text("$networkPolicyLabel · 控制组件（rho-widget、HTML 预览等）访问外部网络") },
+                supportingContent = { Text("$networkPolicyLabel · 控制交互组件与 HTML 预览联网") },
                 leadingContent = { Icon(Icons.Outlined.Language, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable { showNetworkPolicyDialog = true },
             ) { Text("组件网络权限") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = {
-                    val trimmedPrompt = systemPrompt.trim()
-                    Text(
-                        text = if (trimmedPrompt.isEmpty()) "未设置（仅注入已启用的内置规则）" else trimmedPrompt,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingContent = { Icon(Icons.Outlined.Description, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenSystemPrompt),
-            ) { Text("系统提示词") }
-            HorizontalDivider()
+
+            SettingsSectionHeader(title = "数据与关于")
             ListItem(
                 supportingContent = {
                     Text(
@@ -289,11 +291,12 @@ fun SettingsScreen(
             ) { Text("数据备份与恢复") }
             HorizontalDivider()
             ListItem(
-                supportingContent = { Text("Rho v0.2.0") },
+                supportingContent = { Text("Rho v0.2.0 · 能力库更新") },
                 leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenAbout),
             ) { Text("关于") }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
@@ -540,7 +543,7 @@ fun ProvidersListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("配置提供商") },
+                title = { Text("提供商与模型") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")

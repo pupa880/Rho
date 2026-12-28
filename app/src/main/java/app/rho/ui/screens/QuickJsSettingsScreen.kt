@@ -3,29 +3,23 @@ package app.rho.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -40,11 +34,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.QuickJsConfig
+import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
@@ -98,6 +92,13 @@ fun QuickJsSettingsScreen(
     }
 
     val isDirty = parsedConfig != null && parsedConfig != norm
+    val defaultConfig = remember { QuickJsConfig() }
+    val hasNonDefaultDraft = defaultTimeoutText.trim() != defaultConfig.defaultTimeoutSeconds.toString() ||
+        maxTimeoutText.trim() != defaultConfig.maxTimeoutSeconds.toString() ||
+        maxCallsText.trim() != defaultConfig.maxExternalCalls.toString() ||
+        callIntervalText.trim() != defaultConfig.callIntervalMs.toString() ||
+        memoryLimitText.trim() != defaultConfig.memoryLimitMb.toString() ||
+        maxOutputText.trim() != defaultConfig.maxOutputKb.toString()
     val hasRawChanges = defaultTimeoutText.trim() != norm.defaultTimeoutSeconds.toString() ||
         maxTimeoutText.trim() != norm.maxTimeoutSeconds.toString() ||
         maxCallsText.trim() != norm.maxExternalCalls.toString() ||
@@ -117,15 +118,7 @@ fun QuickJsSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Text("脚本执行 (QuickJS)")
-                    }
-                },
+                title = { Text("脚本执行 (QuickJS)") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -134,6 +127,41 @@ fun QuickJsSettingsScreen(
                 actions = {
                     IconButton(onClick = { showHelpDialog = true }) {
                         Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "运行原理")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            SettingsSaveBottomBar(
+                primaryLabel = "保存设置",
+                primaryIcon = Icons.Outlined.Check,
+                primaryEnabled = parsedConfig != null && isDirty,
+                onPrimaryClick = {
+                    val cfg = parsedConfig ?: return@SettingsSaveBottomBar
+                    defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
+                    maxTimeoutText = cfg.maxTimeoutSeconds.toString()
+                    maxCallsText = cfg.maxExternalCalls.toString()
+                    callIntervalText = cfg.callIntervalMs.toString()
+                    memoryLimitText = cfg.memoryLimitMb.toString()
+                    maxOutputText = cfg.maxOutputKb.toString()
+                    onSave(cfg)
+                    scope.launch { snackbarHostState.showSnackbar("已保存 QuickJS 配置") }
+                },
+                secondaryLabel = "恢复默认",
+                secondaryIcon = Icons.Outlined.RestartAlt,
+                secondaryEnabled = hasNonDefaultDraft,
+                onSecondaryClick = {
+                    defaultTimeoutText = defaultConfig.defaultTimeoutSeconds.toString()
+                    maxTimeoutText = defaultConfig.maxTimeoutSeconds.toString()
+                    maxCallsText = defaultConfig.maxExternalCalls.toString()
+                    callIntervalText = defaultConfig.callIntervalMs.toString()
+                    memoryLimitText = defaultConfig.memoryLimitMb.toString()
+                    maxOutputText = defaultConfig.maxOutputKb.toString()
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            if (norm == defaultConfig) "当前已是默认限制" else "已填回默认限制，点击「保存设置」生效"
+                        )
                     }
                 },
             )
@@ -170,8 +198,8 @@ fun QuickJsSettingsScreen(
 
             Text(
                 text = "运行限制（超限时自动中止）",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
@@ -216,52 +244,6 @@ fun QuickJsSettingsScreen(
                 onValueChange = { maxOutputText = it.filter(Char::isDigit) },
                 supporting = "console.log 与返回值合并后的截断上限（范围 4–256，默认 ${QuickJsConfig.DEFAULT_MAX_OUTPUT_KB}）",
             )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        val def = QuickJsConfig()
-                        defaultTimeoutText = def.defaultTimeoutSeconds.toString()
-                        maxTimeoutText = def.maxTimeoutSeconds.toString()
-                        maxCallsText = def.maxExternalCalls.toString()
-                        callIntervalText = def.callIntervalMs.toString()
-                        memoryLimitText = def.memoryLimitMb.toString()
-                        maxOutputText = def.maxOutputKb.toString()
-                        onSave(def)
-                        scope.launch { snackbarHostState.showSnackbar("已恢复默认限制") }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("恢复默认")
-                }
-
-                Button(
-                    onClick = {
-                        val cfg = parsedConfig ?: return@Button
-                        defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
-                        maxTimeoutText = cfg.maxTimeoutSeconds.toString()
-                        maxCallsText = cfg.maxExternalCalls.toString()
-                        callIntervalText = cfg.callIntervalMs.toString()
-                        memoryLimitText = cfg.memoryLimitMb.toString()
-                        maxOutputText = cfg.maxOutputKb.toString()
-                        onSave(cfg)
-                        scope.launch { snackbarHostState.showSnackbar("已保存 QuickJS 配置") }
-                    },
-                    enabled = parsedConfig != null && isDirty,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("保存设置")
-                }
-            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

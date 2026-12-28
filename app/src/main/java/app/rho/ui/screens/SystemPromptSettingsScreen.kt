@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -22,12 +21,10 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -48,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
@@ -86,6 +84,21 @@ fun SystemPromptSettingsScreen(
                 },
             )
         },
+        bottomBar = {
+            SettingsSaveBottomBar(
+                primaryLabel = "保存设置",
+                primaryIcon = Icons.Outlined.Check,
+                primaryEnabled = isDirty,
+                onPrimaryClick = {
+                    onSave(draft)
+                    scope.launch { snackbarHostState.showSnackbar("已保存系统提示词") }
+                },
+                secondaryLabel = "清空",
+                secondaryIcon = Icons.Outlined.DeleteOutline,
+                secondaryEnabled = draft.isNotEmpty(),
+                onSecondaryClick = { draft = "" },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         Column(
@@ -97,8 +110,8 @@ fun SystemPromptSettingsScreen(
         ) {
             Text(
                 text = "自定义系统提示词",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
             )
 
             OutlinedTextField(
@@ -117,33 +130,6 @@ fun SystemPromptSettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { draft = "" },
-                    enabled = draft.isNotEmpty(),
-                ) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("清空")
-                }
-
-                Button(
-                    onClick = {
-                        onSave(draft)
-                        scope.launch { snackbarHostState.showSnackbar("已保存系统提示词") }
-                    },
-                    enabled = isDirty,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("保存")
-                }
-            }
-
             Spacer(modifier = Modifier.height(6.dp))
 
             Row(
@@ -154,12 +140,12 @@ fun SystemPromptSettingsScreen(
                     imageVector = Icons.Outlined.Lock,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
                     text = "自动追加的系统提示词（只读）",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 

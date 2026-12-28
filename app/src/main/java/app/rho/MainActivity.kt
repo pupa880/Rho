@@ -88,6 +88,7 @@ import app.rho.ui.screens.SettingsScreen
 import app.rho.ui.screens.SettingsUiState
 import app.rho.ui.screens.SystemPromptSettingsScreen
 import app.rho.ui.screens.ToolsSettingsScreen
+import app.rho.ui.screens.ToolsSettingsUiState
 import app.rho.ui.screens.WebProviderEditorScreen
 import app.rho.ui.screens.WebToolsSettingsScreen
 import app.rho.ui.screens.WorkspaceSettingsScreen
@@ -569,7 +570,7 @@ private fun OverlayScreenHost(
                     onApplyBackup = viewModel::applyImportedBackup,
                     onDiscardBackup = viewModel::discardPendingBackup,
                     onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
-                    onOpenWebTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                    onOpenTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
                     onOpenSystemPrompt = { viewModel.navigateTo(RhoScreen.SystemPromptSettings) },
                     onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
                     onBack = { viewModel.navigateBack() },
@@ -580,29 +581,35 @@ private fun OverlayScreenHost(
         RhoScreen.ToolsSettings -> {
             val settings by viewModel.settings.collectAsState()
             val webProviders by viewModel.webProviders.collectAsState()
+            val mcpServers by viewModel.mcpServers.collectAsState()
             val configuredCount = webProviders.count { it.isConfigured }
             val activeWebName = webProviders
                 .firstOrNull { it.id == settings.activeWebProviderId && it.isConfigured }
                 ?.name
-            val enabledConnectors = settings.defaultEnabledConnectors.size
             ToolsSettingsScreen(
-                activeWebProviderName = activeWebName,
-                configuredWebProviderCount = configuredCount,
-                enabledConnectorCount = enabledConnectors,
-                totalConnectorCount = ConnectorId.entries.size,
-                quickJsConfig = settings.quickJsConfig,
-                curlConfig = settings.curlConfig,
-                workspaceConfig = settings.workspaceConfig,
+                state = ToolsSettingsUiState(
+                    activeWebProviderName = activeWebName,
+                    configuredWebProviderCount = configuredCount,
+                    enabledConnectorCount = settings.defaultEnabledConnectors.size,
+                    totalConnectorCount = ConnectorId.entries.size,
+                    mcpServerCount = mcpServers.size,
+                    enabledMcpServerCount = mcpServers.count { it.enabled },
+                    defaultEnabledTools = settings.defaultEnabledTools,
+                    quickJsConfig = settings.quickJsConfig,
+                    curlConfig = settings.curlConfig,
+                    workspaceConfig = settings.workspaceConfig,
+                ),
                 onOpenCategory = { category ->
                     when (category) {
                         ToolCategory.WORKSPACE -> viewModel.navigateTo(RhoScreen.WorkspaceSettings)
                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
                         ToolCategory.NETWORK -> viewModel.navigateTo(RhoScreen.CurlSettings)
                         ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)
-                        ToolCategory.VISION -> viewModel.showStatusBanner("「读取图片」默认开启，仅对支持视觉的模型生效，可在对话工具面板随时开关")
+                        ToolCategory.VISION -> Unit
                         ToolCategory.SCRIPTING -> viewModel.navigateTo(RhoScreen.QuickJsSettings)
                     }
                 },
+                onOpenMcp = { viewModel.navigateTo(RhoScreen.McpSettings) },
                 onBack = { viewModel.navigateBack() },
             )
         }
