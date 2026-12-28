@@ -4,10 +4,15 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.rho.core.data.AgentMemorySnapshot
+import app.rho.core.data.AgentCompactionService
 import app.rho.core.data.ModelTestResult
 import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.data.RhoRepository
 import app.rho.core.data.StagedBackup
+import app.rho.core.model.AgentSettings
+import app.rho.core.model.AgentTask
+import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
 import app.rho.core.model.BackupImportMode
@@ -51,10 +56,12 @@ import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.DiscoveredModel
+import app.rho.ui.data.AgentWorkScheduler
 import app.rho.ui.data.AndroidAttachmentHelper
 import app.rho.ui.data.AttachmentImportResult
 import app.rho.ui.screens.chat.ComposerRestoreRequest
 import app.rho.ui.screens.chat.DrawerConversationItem
+import app.rho.ui.screens.chat.PinnedAgentDrawerState
 import app.rho.ui.screens.chat.QueuedChatMessage
 import app.rho.ui.screens.chat.mergeQueuedMessages
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +99,18 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     val conversations: StateFlow<List<Conversation>> = repository.conversations
     val settings: StateFlow<AppSettings> = repository.settings
     val usageEvents: StateFlow<List<UsageEvent>> = repository.usageEvents
+    val agentSettings: StateFlow<AgentSettings> = repository.agentSettings
+    val agentTasks: StateFlow<List<AgentTask>> = repository.agentTasks
+    val agentTaskRunLogs: StateFlow<List<AgentTaskRunLog>> = repository.agentTaskRunLogs
+
+    private val _isCompactingAgent = MutableStateFlow(false)
+    val isCompactingAgent: StateFlow<Boolean> = _isCompactingAgent.asStateFlow()
+
+    private val _runningAgentTaskIds = MutableStateFlow<Set<String>>(emptySet())
+    val runningAgentTaskIds: StateFlow<Set<String>> = _runningAgentTaskIds.asStateFlow()
+
+    private val _isRunningCheckIn = MutableStateFlow(false)
+    val isRunningCheckIn: StateFlow<Boolean> = _isRunningCheckIn.asStateFlow()
 
     private val _screenStack = MutableStateFlow<List<RhoScreen>>(
         listOf(
@@ -206,7 +225,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         repository.conversations,
         streamController.streamingMessageIds,
     ) { list, streaming ->
-        list.map { conv ->
+        list.filterNot { it.isRhoAgent }.map { conv ->
             DrawerConversationItem(
                 id = conv.id,
                 title = conv.title,
@@ -217,7 +236,21 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val pinnedAgentState: StateFlow<PinnedAgentDrawerState> = combine(
+        streamController.streamingMessageIds,
+        repository.agentTasks,
+        repository.agentSettings,
+    ) { streaming, tasks, cfg ->
+        PinnedAgentDrawerState(
+            isStreaming = streaming.containsKey(Conversation.RHO_AGENT_ID),
+            activeTaskCount = tasks.count { it.enabled },
+            unreadProactiveCount = cfg.unreadProactiveCount,
+        )
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PinnedAgentDrawerState())
+
     init {
+        syncRhoAgentForegroundFlag()
         viewModelScope.launch(Dispatchers.IO) {
             if (repository.getBiliCredential()?.canAutoRefresh == true) {
                 repository.refreshBiliCookieIfNeeded(force = false)
@@ -241,12 +274,14 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun navigateTo(screen: RhoScreen) {
         _screenStack.value = _screenStack.value + screen
+        syncRhoAgentForegroundFlag()
     }
 
     fun navigateBack(): Boolean {
         val stack = _screenStack.value
         if (stack.size <= 1) return false
         _screenStack.value = stack.dropLast(1)
+        syncRhoAgentForegroundFlag()
         return true
     }
 
@@ -254,6 +289,16 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val stack = _screenStack.value
         if (RhoScreen.Chat in stack && stack.lastOrNull() != RhoScreen.Chat) {
             _screenStack.value = listOf(RhoScreen.Chat)
+            syncRhoAgentForegroundFlag()
+        }
+    }
+
+    private fun syncRhoAgentForegroundFlag() {
+        val onChat = _screenStack.value.lastOrNull() == RhoScreen.Chat
+        val isAgent = _activeConversationId.value == Conversation.RHO_AGENT_ID
+        repository.isRhoAgentActiveInForeground = onChat && isAgent
+        if (onChat && isAgent) {
+            repository.clearUnreadProactiveCount()
         }
     }
 
@@ -386,6 +431,13 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun toggleTool(toolId: BuiltInToolId) {
         val conv = activeConversation.value
+        if (conv?.isRhoAgent == true) {
+            if (toolId == BuiltInToolId.WORKSPACE) return
+            val current = conv.enabledTools + BuiltInToolId.WORKSPACE
+            val next = (if (toolId in current) current - toolId else current + toolId) + BuiltInToolId.WORKSPACE
+            repository.upsertConversation(conv.copy(enabledTools = next))
+            return
+        }
         val current = conv?.enabledTools ?: _draftEnabledTools.value
         val next = if (toolId in current) current - toolId else current + toolId
         repository.updateSettings { it.copy(defaultEnabledTools = next) }
@@ -404,6 +456,13 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun setConnectorEnabled(connectorId: ConnectorId, enabled: Boolean) {
         val conv = activeConversation.value
+        if (conv?.isRhoAgent == true) {
+            val next = if (enabled) conv.enabledConnectors + connectorId else conv.enabledConnectors - connectorId
+            if (next != conv.enabledConnectors) {
+                repository.upsertConversation(conv.copy(enabledConnectors = next))
+            }
+            return
+        }
         val current = conv?.enabledConnectors ?: _draftEnabledConnectors.value
         val next = if (enabled) current + connectorId else current - connectorId
         repository.updateSettings { settings ->
@@ -601,14 +660,30 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         _draftEnabledConnectors.value = settings.value.defaultEnabledConnectors
         _pendingJumpToLastUserTurn.value = false
         _emptyStateDismissed.value = false
+        syncRhoAgentForegroundFlag()
+    }
+
+    fun openRhoAgent() {
+        repository.ensureRhoAgentConversation()
+        savedScrollPositions.remove(Conversation.RHO_AGENT_ID)
+        _activeConversationId.value = Conversation.RHO_AGENT_ID
+        _pendingJumpToLastUserTurn.value = true
+        repository.clearUnreadProactiveCount()
+        ReplyNotificationHelper.cancelForConversation(appContext, Conversation.RHO_AGENT_ID)
+        syncRhoAgentForegroundFlag()
     }
 
     fun openConversation(conversationId: String) {
+        if (conversationId == Conversation.RHO_AGENT_ID) {
+            openRhoAgent()
+            return
+        }
         // Keep other conversations streaming in the background while switching views.
         savedScrollPositions.remove(conversationId)
         _activeConversationId.value = conversationId
         _pendingJumpToLastUserTurn.value = true
         ReplyNotificationHelper.cancelForConversation(appContext, conversationId)
+        syncRhoAgentForegroundFlag()
     }
 
     fun findConversation(conversationId: String): Conversation? =
@@ -620,16 +695,22 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun openConversationFromNotification(conversationId: String) {
         navigateToChat()
         ReplyNotificationHelper.cancelForConversation(appContext, conversationId)
+        if (conversationId == Conversation.RHO_AGENT_ID) {
+            openRhoAgent()
+            return
+        }
         if (conversationId != _activeConversationId.value &&
             conversations.value.any { it.id == conversationId }
         ) {
             savedScrollPositions.remove(conversationId)
             _activeConversationId.value = conversationId
             _pendingJumpToLastUserTurn.value = true
+            syncRhoAgentForegroundFlag()
         }
     }
 
     fun renameConversation(conversationId: String, newTitle: String) {
+        if (conversationId == Conversation.RHO_AGENT_ID) return
         val target = conversations.value.firstOrNull { it.id == conversationId } ?: return
         val cleaned = newTitle.trim()
         if (cleaned.isEmpty()) return
@@ -637,6 +718,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     }
 
     fun deleteConversation(conversationId: String) {
+        if (conversationId == Conversation.RHO_AGENT_ID) return
         streamController.stopStreaming(conversationId)
         _queuedMessagesByConv.update { it - conversationId }
         _pendingComposerRestores.update { it - conversationId }
@@ -645,9 +727,143 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         }
         repository.deleteConversation(conversationId)
         if (_activeConversationId.value == null) {
-            _activeConversationId.value = repository.conversations.value.firstOrNull()?.id
+            _activeConversationId.value = repository.conversations.value.firstOrNull { !it.isRhoAgent }?.id
+        }
+        syncRhoAgentForegroundFlag()
+    }
+
+    fun shouldSuggestAgentCompaction(conv: Conversation?, selectedModel: ModelConfig?): Boolean {
+        val contextWindow = selectedModel?.capabilities?.contextWindow
+            ?: selectedModel?.id?.let { lookupCapabilities(it)?.contextWindow }
+        return AgentCompactionService.shouldSuggestCompaction(conv, contextWindow)
+    }
+
+    fun compactRhoAgent() {
+        if (_isCompactingAgent.value) return
+        if (streamController.isConversationStreaming(Conversation.RHO_AGENT_ID)) {
+            _statusBanner.value = "请等待当前回复完成后再整理记忆"
+            return
+        }
+        viewModelScope.launch {
+            _isCompactingAgent.value = true
+            try {
+                val pair = selectedProviderAndModel()
+                val res = withContext(Dispatchers.IO) {
+                    repository.compactRhoAgentConversation(
+                        providerOverride = pair?.first,
+                        modelOverride = pair?.second,
+                    )
+                }
+                _statusBanner.value = res.fold(
+                    onSuccess = { outcome ->
+                        val parts = buildList {
+                            add("已归档 ${outcome.checkpoint.compactedTurnCount} 轮对话并开启新上下文")
+                            if (outcome.userProfileUpdated) add("已更新 USER.md")
+                            if (outcome.longTermMemoryUpdated) add("已更新 MEMORY.md")
+                        }
+                        parts.joinToString(" · ")
+                    },
+                    onFailure = { "整理记忆失败：${it.message ?: "请稍后重试"}" },
+                )
+            } finally {
+                _isCompactingAgent.value = false
+            }
         }
     }
+
+    suspend fun loadAgentMemorySnapshot(): AgentMemorySnapshot = withContext(Dispatchers.IO) {
+        repository.agentMemoryStore.readSnapshot()
+    }
+
+    suspend fun saveAgentCoreMemory(userProfile: String, longTermMemory: String) = withContext(Dispatchers.IO) {
+        repository.agentMemoryStore.writeUserProfile(userProfile)
+        repository.agentMemoryStore.writeLongTermMemory(longTermMemory)
+    }
+
+    suspend fun readAgentDailyLog(fileName: String): String = withContext(Dispatchers.IO) {
+        repository.agentMemoryStore.readDailyLog(fileName)
+    }
+
+    suspend fun deleteAgentDailyLog(fileName: String): Boolean = withContext(Dispatchers.IO) {
+        repository.agentMemoryStore.deleteDailyLog(fileName)
+    }
+
+    fun updateAgentSettings(transform: (AgentSettings) -> AgentSettings) {
+        repository.updateAgentSettings(transform)
+    }
+
+    fun saveAgentSecret(name: String, secretValue: String?, allowedHosts: List<String>): Result<app.rho.core.model.AgentSecretMeta> =
+        repository.saveAgentSecret(name, secretValue, allowedHosts)
+
+    fun deleteAgentSecret(name: String) {
+        repository.deleteAgentSecret(name)
+    }
+
+    fun saveAgentTask(task: AgentTask) {
+        repository.upsertAgentTask(task)
+    }
+
+    fun toggleAgentTaskEnabled(taskId: String, enabled: Boolean) {
+        val existing = repository.agentTasks.value.firstOrNull { it.id == taskId } ?: return
+        val now = System.currentTimeMillis()
+        val nextRun = if (enabled) {
+            app.rho.core.model.AgentScheduleCalculator.computeInitialNextRunMs(existing.schedule, now)
+        } else {
+            null
+        }
+        repository.upsertAgentTask(
+            existing.copy(
+                enabled = enabled,
+                pausedReason = if (enabled) null else "已手动暂停",
+                consecutiveFailures = if (enabled) 0 else existing.consecutiveFailures,
+                nextRunAtMs = nextRun,
+                updatedAt = now,
+            )
+        )
+    }
+
+    fun deleteAgentTask(taskId: String) {
+        repository.deleteAgentTask(taskId)
+    }
+
+    fun runAgentTaskNow(taskId: String) {
+        if (taskId in _runningAgentTaskIds.value) return
+        viewModelScope.launch {
+            _runningAgentTaskIds.update { it + taskId }
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    repository.agentTaskExecutor.executeTask(taskId, manualTrigger = true)
+                }
+                _statusBanner.value = outcome.summary
+            } finally {
+                _runningAgentTaskIds.update { it - taskId }
+            }
+        }
+    }
+
+    fun runAgentCheckInNow() {
+        if (_isRunningCheckIn.value) return
+        viewModelScope.launch {
+            _isRunningCheckIn.value = true
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    repository.agentTaskExecutor.executeCheckIn(manualTrigger = true)
+                }
+                _statusBanner.value = outcome.summary
+            } finally {
+                _isRunningCheckIn.value = false
+            }
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(): Boolean =
+        AgentWorkScheduler.isIgnoringBatteryOptimizations(appContext)
+
+    fun openBatteryOptimizationSettings() =
+        AgentWorkScheduler.openBatteryOptimizationSettings(appContext)
+
+    fun canScheduleExactAlarms(): Boolean =
+        AgentWorkScheduler.canScheduleExactAlarms(appContext)
 
     fun saveProvider(provider: ProviderConfig) {
         repository.upsertProvider(provider)
@@ -733,6 +949,32 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             selectedProviderId = provider.id,
             selectedModelId = model.id,
         )
+        val contextWindow = model.capabilities.contextWindow ?: lookupCapabilities(model.id)?.contextWindow
+        if (baseConv.isRhoAgent &&
+            !_isCompactingAgent.value &&
+            AgentCompactionService.shouldAutoCompactBeforeSend(baseConv, contextWindow)
+        ) {
+            viewModelScope.launch {
+                _isCompactingAgent.value = true
+                _statusBanner.value = "上下文接近上限，正在自动整理记忆并继续发送…"
+                try {
+                    withContext(Dispatchers.IO) {
+                        repository.compactRhoAgentConversation(
+                            providerOverride = provider,
+                            modelOverride = model,
+                        )
+                    }
+                } finally {
+                    _isCompactingAgent.value = false
+                }
+                val refreshed = repository.ensureRhoAgentConversation().copy(
+                    selectedProviderId = provider.id,
+                    selectedModelId = model.id,
+                )
+                sendPreparedMessage(refreshed, blocks, attachments, provider, model, isNewConversation = false)
+            }
+            return
+        }
         sendPreparedMessage(baseConv, blocks, attachments, provider, model, isNewConversation = existing == null)
     }
 

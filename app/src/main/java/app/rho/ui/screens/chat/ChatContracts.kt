@@ -22,10 +22,20 @@ import app.rho.ui.data.AttachmentImportResult
 import java.io.File
 
 @Immutable
+data class PinnedAgentDrawerState(
+    val isStreaming: Boolean = false,
+    val activeTaskCount: Int = 0,
+    val unreadProactiveCount: Int = 0,
+)
+
+@Immutable
 data class ChatUiState(
     val providers: List<ProviderConfig>,
     val drawerConversations: List<DrawerConversationItem>,
+    val pinnedAgentState: PinnedAgentDrawerState = PinnedAgentDrawerState(),
     val activeConversation: Conversation?,
+    val suggestCompaction: Boolean = false,
+    val isCompactingAgent: Boolean = false,
     val draftReasoningEffort: ReasoningEffort,
     val draftEnabledTools: Set<BuiltInToolId> = emptySet(),
     val draftEnabledConnectors: Set<ConnectorId> = emptySet(),
@@ -71,6 +81,9 @@ data class ChatActions(
     val onToggleConnector: (ConnectorId) -> Unit = {},
     val onSelectWebProvider: (String?) -> Unit = {},
     val onNewConversation: () -> Unit,
+    val onOpenRhoAgent: () -> Unit = {},
+    val onOpenRhoAgentHub: () -> Unit = {},
+    val onCompactRhoAgent: () -> Unit = {},
     val onOpenConversation: (String) -> Unit,
     val findConversation: (String) -> Conversation? = { null },
     val streamingMessageIdFor: (String) -> String? = { null },

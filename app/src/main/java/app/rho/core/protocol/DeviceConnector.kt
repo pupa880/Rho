@@ -1,5 +1,6 @@
 package app.rho.core.protocol
 
+import app.rho.core.model.AgentBackgroundScope
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.CoreJson
@@ -24,7 +25,7 @@ class DeviceConnector(
     override val permissions: List<ConnectorPermission> = DevicePermissionIds.ALL
 
     override fun quickPrompt(context: ConnectorExecutionContext): String =
-        "Access local Android device time/status, alarms/timers, scheduled notifications, calendar, clipboard, coarse location, launchable app list, and cross-app intents (subject to enabled permissions and user confirmation)."
+        "Local Android time/status, alarms/timers, reminders, calendar, clipboard, coarse location, apps, and cross-app intents (permission/confirmation gated)."
 
     override fun howItWorksText(): String =
         "本连接器通过统一的虚拟 CLI 工具 `run_command`（命令前缀：`device`）调用本机 Android 系统能力，不执行系统 shell。\n" +
@@ -239,6 +240,7 @@ class DeviceConnector(
                         add("时间" to triggerLabel)
                         if (repeat != ReminderRepeat.NONE) add("重复" to repeat.cliName)
                     },
+                    backgroundScope = AgentBackgroundScope.REMINDER_CREATE,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to create the reminder.")
                 if (!ensureOsPermission(DeviceOsPermission.NOTIFICATIONS, "发送本地定时提醒需要通知权限。")) {
@@ -448,6 +450,7 @@ class DeviceConnector(
                 if (!desc.isNullOrBlank()) add("备注" to desc)
                 if (remindMin != null) add("提前提醒" to "${remindMin} 分钟")
             },
+            backgroundScope = AgentBackgroundScope.CALENDAR_CREATE,
         )
         if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to create the calendar event.")
 
@@ -455,6 +458,9 @@ class DeviceConnector(
             DeviceOsPermission.CALENDAR_WRITE,
             "直接写入日程需要写入日历权限；若暂不授权，将自动改用系统日历编辑页。",
         )
+        if (!canWriteDirect && kotlin.coroutines.coroutineContext[HeadlessBackgroundExecution] != null) {
+            return osDenied(DeviceOsPermission.CALENDAR_WRITE)
+        }
         val writeResult = if (canWriteDirect) {
             driver.createCalendarEvent(title, startMs, endMs, allDay, location, desc, calendarId, remindMin)
         } else {

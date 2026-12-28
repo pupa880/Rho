@@ -42,10 +42,10 @@ object VirtualCliToolDefinition {
         enabledConnectors: Set<ConnectorId> = emptySet(),
     ): ToolDefinition {
         val parts = buildList {
-            if (workspaceEnabled) add("conversation workspace files/editing/search/archives/PDF")
-            if (webEnabled) add("web search/fetch")
-            if (httpEnabled) add("HTTP requests (xh)")
-            if (enabledConnectors.isNotEmpty()) add("enabled platform connectors")
+            if (workspaceEnabled) add("workspace")
+            if (webEnabled) add("web")
+            if (httpEnabled) add("xh")
+            if (enabledConnectors.isNotEmpty()) add("connectors")
         }
         val desc = if (parts.isEmpty()) {
             "Run sandboxed virtual CLI commands."
@@ -355,6 +355,8 @@ data class CliExecutionEnv(
     val httpConfig: CurlConfig = CurlConfig(),
     val defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
     val webRuntime: WebCliRuntime? = null,
+    val agentCliRuntime: AgentCliRuntime? = null,
+    val secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
 )
 
 /**
@@ -426,6 +428,10 @@ class VirtualCliRouter(
             if (webRuntime != null && webRuntime.hasAnyEnabled) {
                 add(webCliCommand(webRuntime))
             }
+            val agentRuntime = env.agentCliRuntime
+            if (agentRuntime != null) {
+                add(agentCliCommand(agentRuntime, env.workspaceFs, nowProvider))
+            }
             for (connector in connectorById.values) {
                 if (connector.id in env.enabledConnectors) {
                     add(adaptConnectorCommand(connector, env, connectorCallCount))
@@ -440,7 +446,12 @@ class VirtualCliRouter(
             extraCommands = extraCommands,
         )
 
-        val httpPolicy = buildHttpPolicy(env.httpConfig, env.defaultUserAgent)
+        val httpPolicy = buildHttpPolicy(
+            config = env.httpConfig,
+            defaultUserAgent = env.defaultUserAgent,
+            maxFileDownloadBytes = env.workspaceFs?.maxSingleWriteBytes,
+            secretResolver = env.secretResolver,
+        )
         val shellConfig = ShellConfig(
             maxOutputChars = MAX_CONNECTOR_OUTPUT_CHARS,
             maxFileBytes = virtualFs.maxFileBytes,
@@ -662,53 +673,42 @@ class VirtualCliRouter(
         httpEnabled: Boolean = false,
         httpConfig: CurlConfig = CurlConfig(),
         webSubcommands: List<String> = emptyList(),
+        agentCliEnabled: Boolean = false,
         contextFor: (ConnectorId) -> ConnectorExecutionContext,
     ): String {
         val active = enabledConnectors.mapNotNull { connectorById[it] }
-        if (!workspaceEnabled && !httpEnabled && webSubcommands.isEmpty() && active.isEmpty()) return ""
+        if (!workspaceEnabled && !httpEnabled && webSubcommands.isEmpty() && !agentCliEnabled && active.isEmpty()) return ""
 
         return buildString {
             appendLine("## Virtual CLI (`run_command`)")
             if (workspaceEnabled) {
-                appendLine("Sandboxed per-conversation workspace rooted at `/` (user uploads in `uploads/`).")
+                appendLine("Sandboxed workspace at `/` (uploads in `uploads/`); POSIX-like shell (pipes, `;`/`&&`/`||`, `\$VAR`, `\$(...)`, redirections/heredocs).")
+                appendLine("Built-ins: standard file/text/archive utils plus `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`.")
             } else {
-                appendLine("Sandboxed virtual CLI (workspace file I/O disabled; stdin pipelines available).")
-            }
-            appendLine("Shell syntax: `;`, `&&`, `||`, `|`, `!`, quotes, `\$VAR`, `\$(...)`, redirections (`>`, `>>`, `<`, `<<<`, `<<EOF`, `2>&1`).")
-            if (workspaceEnabled) {
-                appendLine("Workspace commands:")
-                appendLine("- Files & Edit: `read`, `write`, `replace`, `cat`, `bat`, `head`, `tail`, `sd`, `diff`, `patch`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `tee`")
-                appendLine("- Nav & Search: `pwd`, `cd`, `ls`, `tree`, `fd`, `rg`, `stat`, `file`, `du`, `basename`, `dirname`, `realpath`")
-                appendLine("- Text & Data: `jq`, `yq`, `htmlq`, `awk`, `wc`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `rev`, `paste`, `column`, `xargs`")
-                appendLine("- Archives & Docs: `tar`, `gzip`, `gunzip`, `unzip`, `base64`, `sha256sum`, `md5sum`, `date`, `xxd`, `pdfinfo`, `pdftotext`, `pdf2img`")
-            } else {
-                appendLine("Pipe filters: `rg`, `jq`, `yq`, `htmlq`, `awk`, `sd`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `rev`, `column`, `xargs`, `base64`, `sha256sum`, `md5sum`, `date`.")
+                appendLine("Sandboxed CLI (file I/O disabled); POSIX-like pipelines with standard Unix filters plus `rg`/`sd`/`jq`/`yq`/`htmlq`/`awk`.")
             }
             if (webSubcommands.isNotEmpty()) {
-                val subList = webSubcommands.joinToString(", ") { "`web $it`" }
-                appendLine("- Web: $subList (run `web -h` for flags)")
+                appendLine("- `web`: ${webSubcommands.joinToString("/")}")
             }
             if (httpEnabled) {
                 val norm = httpConfig.normalized()
                 val methods = if (norm.allowWriteMethods) "GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS" else "GET/HEAD only"
                 val net = if (norm.allowPrivateNetwork) "private/local allowed" else "private/local blocked"
-                appendLine("- HTTP: `xh` (modern HTTP client; `xh --help` for syntax; pass `-F` for redirects max ${norm.maxRedirects}; methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s max ${norm.maxTimeoutSeconds}s; cap ${norm.maxResponseKb} KB)")
+                appendLine("- `xh`: HTTP (`-F` redirects <=${norm.maxRedirects}; $methods; $net; timeout ${norm.defaultTimeoutSeconds}s/${norm.maxTimeoutSeconds}s; <=${norm.maxResponseKb} KB)")
+            }
+            if (agentCliEnabled) {
+                appendLine("- `agent`: manage scheduled/watcher background tasks (`agent task list|create|update|pause|resume|delete|test|probe`) and check-in status (`agent checkin status`).")
             }
             if (active.isNotEmpty()) {
-                appendLine("Enabled connectors (external reference data; run `<cmd> -h` for subcommands, flags, and permissions):")
-                if (commandCache != null && cacheEnabledProvider()) {
-                    appendLine("Supports `--no-cache` to bypass connector cache.")
-                }
+                val cacheNote = if (commandCache != null && cacheEnabledProvider()) "; `--no-cache` bypasses cache" else ""
+                appendLine("Connectors (external data$cacheNote):")
                 for (connector in active) {
                     val summary = connector.quickPrompt(contextFor(connector.id)).trim()
                     appendLine("- `${connector.commandName}`: $summary")
                 }
             }
-            if (workspaceEnabled) {
-                append("Outputs exceeding $MAX_CONNECTOR_OUTPUT_CHARS chars keep head+tail and auto-save full text to `/.tmp/` with inspect commands. Run `<cmd> -h` for command usage.")
-            } else {
-                append("Outputs exceeding $MAX_CONNECTOR_OUTPUT_CHARS chars keep head+tail. Run `<cmd> -h` for command usage.")
-            }
+            val spillNote = if (workspaceEnabled) " (full text saved to `/.tmp/`)" else ""
+            append("Output >$MAX_CONNECTOR_OUTPUT_CHARS chars keeps head+tail$spillNote. Run `<cmd> -h` for usage/flags/permissions or `help` to list commands.")
         }.trimEnd()
     }
 
@@ -727,6 +727,9 @@ class VirtualCliRouter(
             }
             if (env.httpEnabled) {
                 appendLine("HTTP: xh (run `xh --help`)")
+            }
+            if (env.agentCliRuntime != null) {
+                appendLine("Agent: agent (run `agent -h`)")
             }
             if (active.isNotEmpty()) {
                 appendLine("Connectors:")
@@ -755,6 +758,8 @@ class VirtualCliRouter(
         fun buildHttpPolicy(
             config: CurlConfig,
             defaultUserAgent: String,
+            maxFileDownloadBytes: Long? = null,
+            secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
         ): HttpPolicy {
             val norm = config.normalized()
             val methods = if (norm.allowWriteMethods) {
@@ -762,14 +767,19 @@ class VirtualCliRouter(
             } else {
                 setOf("GET", "HEAD")
             }
+            val downloadCap = (maxFileDownloadBytes ?: (20L * 1024L * 1024L))
+                .coerceIn(norm.maxResponseKb.toLong() * 1024L, 50L * 1024L * 1024L)
+                .toInt()
             return HttpPolicy(
                 allowedMethods = methods,
                 blockPrivateNetworks = !norm.allowPrivateNetwork,
                 defaultTimeoutSeconds = norm.defaultTimeoutSeconds,
                 maxTimeoutSeconds = norm.maxTimeoutSeconds,
                 maxResponseBytes = norm.maxResponseKb * 1024,
+                maxFileDownloadBytes = downloadCap,
                 maxRedirects = norm.maxRedirects,
                 defaultUserAgent = if (norm.useDefaultUserAgent) defaultUserAgent else "",
+                secretResolver = secretResolver,
             )
         }
 

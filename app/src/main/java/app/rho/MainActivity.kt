@@ -37,6 +37,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.rho.core.data.AgentCompactionService
 import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ConnectorConfig
@@ -87,6 +88,9 @@ import app.rho.ui.screens.ToolsSettingsUiState
 import app.rho.ui.screens.WebProviderEditorScreen
 import app.rho.ui.screens.WebToolsSettingsScreen
 import app.rho.ui.screens.WorkspaceSettingsScreen
+import app.rho.ui.screens.agent.RhoAgentHubActions
+import app.rho.ui.screens.agent.RhoAgentHubScreen
+import app.rho.ui.screens.agent.RhoAgentHubUiState
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.usage.UsageStatsActions
@@ -340,7 +344,9 @@ private fun ChatRootHost(
     val providers by viewModel.providers.collectAsState()
     val webProviders by viewModel.webProviders.collectAsState()
     val drawerConversations by viewModel.drawerConversations.collectAsState()
+    val pinnedAgentState by viewModel.pinnedAgentState.collectAsState()
     val activeConversation by viewModel.activeConversation.collectAsState()
+    val isCompactingAgent by viewModel.isCompactingAgent.collectAsState()
     val draftReasoningEffort by viewModel.draftReasoningEffort.collectAsState()
     val draftEnabledTools by viewModel.draftEnabledTools.collectAsState()
     val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
@@ -373,6 +379,9 @@ private fun ChatRootHost(
             onToggleConnector = viewModel::toggleConnector,
             onSelectWebProvider = viewModel::selectWebProvider,
             onNewConversation = viewModel::startNewConversation,
+            onOpenRhoAgent = viewModel::openRhoAgent,
+            onOpenRhoAgentHub = { viewModel.navigateTo(RhoScreen.RhoAgentHub) },
+            onCompactRhoAgent = viewModel::compactRhoAgent,
             onOpenConversation = viewModel::openConversation,
             findConversation = viewModel::findConversation,
             streamingMessageIdFor = viewModel::streamingMessageIdFor,
@@ -425,13 +434,19 @@ private fun ChatRootHost(
     ) {
         viewModel.selectedProviderAndModel()
     }
+    val suggestCompaction = remember(activeConversation, selectedPair) {
+        viewModel.shouldSuggestAgentCompaction(activeConversation, selectedPair?.second)
+    }
     val registryReady by viewModel.modelCacheReady.collectAsState()
     val chatState = ChatUiState(
         registryReady = registryReady,
         registryUpdatedAt = settings.registryUpdatedAt,
         providers = providers,
         drawerConversations = drawerConversations,
+        pinnedAgentState = pinnedAgentState,
         activeConversation = activeConversation,
+        suggestCompaction = suggestCompaction,
+        isCompactingAgent = isCompactingAgent,
         draftReasoningEffort = draftReasoningEffort,
         draftEnabledTools = draftEnabledTools,
         draftEnabledConnectors = draftEnabledConnectors,
@@ -908,6 +923,78 @@ private fun OverlayScreenHost(
                     viewModel.navigateTo(RhoScreen.HtmlPreview(html = code, title = title, isWidget = true))
                 },
                 onBack = { viewModel.navigateBack() },
+            )
+        }
+
+        RhoScreen.RhoAgentHub -> {
+            val agentSettings by viewModel.agentSettings.collectAsState()
+            val agentTasks by viewModel.agentTasks.collectAsState()
+            val runLogs by viewModel.agentTaskRunLogs.collectAsState()
+            val providers by viewModel.providers.collectAsState()
+            val conversations by viewModel.conversations.collectAsState()
+            val isCompacting by viewModel.isCompactingAgent.collectAsState()
+            val runningTaskIds by viewModel.runningAgentTaskIds.collectAsState()
+            val isRunningCheckIn by viewModel.isRunningCheckIn.collectAsState()
+            val rhoAgentConv = remember(conversations) {
+                conversations.firstOrNull { it.isRhoAgent }
+            }
+            val uncompactedCount = remember(rhoAgentConv) {
+                AgentCompactionService.uncompactedMessageCount(rhoAgentConv)
+            }
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+            var permRefreshTick by remember { mutableStateOf(0) }
+            androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        permRefreshTick++
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+            val notificationsGranted = remember(permRefreshTick) {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            }
+            val exactAlarmsGranted = remember(permRefreshTick) { viewModel.canScheduleExactAlarms() }
+            val batteryIgnored = remember(permRefreshTick) { viewModel.isIgnoringBatteryOptimizations() }
+            val hubActions = remember(viewModel) {
+                RhoAgentHubActions(
+                    onLoadMemory = viewModel::loadAgentMemorySnapshot,
+                    onSaveCoreMemory = viewModel::saveAgentCoreMemory,
+                    onReadDailyLog = viewModel::readAgentDailyLog,
+                    onDeleteDailyLog = viewModel::deleteAgentDailyLog,
+                    onCompactNow = viewModel::compactRhoAgent,
+                    onSaveTask = viewModel::saveAgentTask,
+                    onToggleTask = viewModel::toggleAgentTaskEnabled,
+                    onDeleteTask = viewModel::deleteAgentTask,
+                    onRunTaskNow = viewModel::runAgentTaskNow,
+                    onRunCheckInNow = viewModel::runAgentCheckInNow,
+                    onUpdateAgentSettings = viewModel::updateAgentSettings,
+                    onSaveAgentSecret = viewModel::saveAgentSecret,
+                    onDeleteAgentSecret = viewModel::deleteAgentSecret,
+                    onOpenAppPermissionSettings = viewModel::openAppPermissionSettings,
+                    onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
+                    onOpenBatteryOptimizationSettings = viewModel::openBatteryOptimizationSettings,
+                    onBack = { viewModel.navigateBack() },
+                )
+            }
+            RhoAgentHubScreen(
+                state = RhoAgentHubUiState(
+                    agentSettings = agentSettings,
+                    tasks = agentTasks,
+                    runLogs = runLogs,
+                    providers = providers,
+                    uncompactedMessageCount = uncompactedCount,
+                    isCompacting = isCompacting,
+                    runningTaskIds = runningTaskIds,
+                    isRunningCheckIn = isRunningCheckIn,
+                    notificationsGranted = notificationsGranted,
+                    exactAlarmsGranted = exactAlarmsGranted,
+                    batteryOptimizationIgnored = batteryIgnored,
+                ),
+                actions = hubActions,
             )
         }
 

@@ -159,6 +159,7 @@ class QuickJsRunner {
 
         val quickJs = QuickJs.create(jobDispatcher = Dispatchers.Default)
         val cliExecutionJob = SupervisorJob(coroutineContext[Job])
+        val headlessMarker = coroutineContext[HeadlessBackgroundExecution]
         try {
             quickJs.memoryLimit = norm.memoryLimitMb.toLong() * 1024L * 1024L
             quickJs.maxStackSize = 1024L * 1024L
@@ -209,7 +210,12 @@ class QuickJsRunner {
                         JsCliResponseDto(ok = false, output = "ERR [QUOTA_EXCEEDED]: $quotaErr", errorCode = "QUOTA_EXCEEDED")
                     )
                 }
-                val result = withContext(cliExecutionJob + verificationBudget) { executor(command) }
+                val execCtx = if (headlessMarker != null) {
+                    cliExecutionJob + verificationBudget + headlessMarker
+                } else {
+                    cliExecutionJob + verificationBudget
+                }
+                val result = withContext(execCtx) { executor(command) }
                 BRIDGE_JSON.encodeToString(
                     JsCliResponseDto(
                         ok = !result.isError,

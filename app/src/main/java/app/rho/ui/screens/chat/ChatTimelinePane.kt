@@ -348,6 +348,8 @@ internal fun ChatTimelinePane(
                 EmptyChatPlaceholder(
                     hasProviders = hasProviders,
                     onOpenProviders = actions.onOpenProviders,
+                    isRhoAgent = state.activeConversation?.isRhoAgent == true,
+                    onOpenRhoAgentHub = actions.onOpenRhoAgentHub,
                     modifier = Modifier.padding(bottom = bottomOverlayHeightDp),
                 )
             }
@@ -433,6 +435,7 @@ internal fun ChatTimelinePane(
                                         callbacks = itemCallbacks,
                                         isStreaming = isStreaming,
                                         isActivityExpanded = isActivityExpanded,
+                                        expandedActivityGroupIds = expandedActivityGroupIds,
                                         isInLastTurn = isInLastTurn,
                                     )
                                 }

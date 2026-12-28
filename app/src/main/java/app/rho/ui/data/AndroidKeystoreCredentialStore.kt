@@ -20,8 +20,14 @@ import javax.crypto.spec.GCMParameterSpec
 class AndroidKeystoreCredentialStore(context: Context) : ConnectorCredentialStore {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    override fun getSecret(connectorId: ConnectorId): String? {
-        val encoded = prefs.getString(keyFor(connectorId), null) ?: return null
+    override fun getSecret(connectorId: ConnectorId): String? = getRawSecret(keyFor(connectorId))
+
+    override fun saveSecret(connectorId: ConnectorId, secret: String) = saveRawSecret(keyFor(connectorId), secret)
+
+    override fun clearSecret(connectorId: ConnectorId) = clearRawSecret(keyFor(connectorId))
+
+    override fun getRawSecret(key: String): String? {
+        val encoded = prefs.getString(key, null) ?: return null
         return runCatching {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
             if (combined.size <= GCM_IV_LENGTH) return null
@@ -33,7 +39,7 @@ class AndroidKeystoreCredentialStore(context: Context) : ConnectorCredentialStor
         }.getOrNull()
     }
 
-    override fun saveSecret(connectorId: ConnectorId, secret: String) {
+    override fun saveRawSecret(key: String, secret: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv
@@ -42,11 +48,11 @@ class AndroidKeystoreCredentialStore(context: Context) : ConnectorCredentialStor
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
         val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
-        prefs.edit().putString(keyFor(connectorId), encoded).apply()
+        prefs.edit().putString(key, encoded).apply()
     }
 
-    override fun clearSecret(connectorId: ConnectorId) {
-        prefs.edit().remove(keyFor(connectorId)).apply()
+    override fun clearRawSecret(key: String) {
+        prefs.edit().remove(key).apply()
     }
 
     private fun keyFor(connectorId: ConnectorId): String = "secret_${connectorId.name.lowercase()}"

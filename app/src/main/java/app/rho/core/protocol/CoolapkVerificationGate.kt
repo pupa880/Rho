@@ -21,6 +21,7 @@ class CoolapkVerificationGate(
     private var verifying = false
 
     suspend fun awaitVerification(): Boolean {
+        if (coroutineContext[HeadlessBackgroundExecution] != null) return false
         val request = synchronized(lock) {
             if (pending == null && !verifying && declinedAt?.let { clockMs() - it < cooldownMs } == true) return false
             (pending ?: Pending().also { pending = it; _requested.value = !verifying }).also { it.readers++ }

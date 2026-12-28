@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,6 +63,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import app.rho.core.model.Conversation
 import app.rho.ui.RhoMark
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -79,6 +84,8 @@ data class DrawerConversationItem(
 @Immutable
 internal data class ChatDrawerActions(
     val onNewConversation: () -> Unit,
+    val onOpenRhoAgent: () -> Unit = {},
+    val onOpenRhoAgentHub: () -> Unit = {},
     val onOpenConversation: (String) -> Unit,
     val onRenameRequest: (DrawerConversationItem) -> Unit,
     val onDeleteConversation: (String) -> Unit,
@@ -203,6 +210,7 @@ internal fun buildHighlightedTitle(
 @Composable
 internal fun ChatDrawerSheetContent(
     conversations: List<DrawerConversationItem>,
+    pinnedAgentState: PinnedAgentDrawerState = PinnedAgentDrawerState(),
     activeConversationId: String?,
     isDrawerOpenState: State<Boolean>,
     actions: ChatDrawerActions,
@@ -335,6 +343,28 @@ internal fun ChatDrawerSheetContent(
             }
             Spacer(modifier = Modifier.height(10.dp))
 
+            val showPinnedAgent = searchQuery.isBlank() ||
+                Conversation.RHO_AGENT_TITLE.contains(searchQuery.trim(), ignoreCase = true)
+            if (showPinnedAgent) {
+                PinnedRhoAgentDrawerCard(
+                    state = pinnedAgentState,
+                    isActive = activeConversationId == Conversation.RHO_AGENT_ID,
+                    onClick = {
+                        resetSearchAndExit()
+                        actions.onOpenRhoAgent()
+                    },
+                    onOpenHub = {
+                        resetSearchAndExit()
+                        actions.onOpenRhoAgentHub()
+                    },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
             val highlightBg = MaterialTheme.colorScheme.primaryContainer
             val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
 
@@ -432,6 +462,96 @@ internal fun ChatDrawerSheetContent(
                     Icon(Icons.Outlined.Settings, contentDescription = null)
                     Text("设置", style = MaterialTheme.typography.bodyLarge)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinnedRhoAgentDrawerCard(
+    state: PinnedAgentDrawerState,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    onOpenHub: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.isStreaming) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = Conversation.RHO_AGENT_TITLE,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (state.unreadProactiveCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = state.unreadProactiveCount.coerceAtMost(99).toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+                }
+                val subtitle = when {
+                    state.isStreaming -> "正在回复…"
+                    state.activeTaskCount > 0 -> "个人助理 · ${state.activeTaskCount} 个任务运行中"
+                    else -> "个人助理 · 长期记忆与定时提醒"
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onOpenHub,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Tune,
+                    contentDescription = "管理 rho agent",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

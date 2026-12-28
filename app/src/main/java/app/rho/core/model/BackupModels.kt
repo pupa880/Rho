@@ -16,6 +16,8 @@ data class RhoBackupData(
     val connectors: List<ConnectorConfig> = emptyList(),
     val conversations: List<Conversation> = emptyList(),
     val settings: AppSettings = AppSettings(),
+    val agentSettings: AgentSettings = AgentSettings(),
+    val agentTasks: List<AgentTask> = emptyList(),
 ) {
     companion object {
         const val CURRENT_VERSION: Int = 1

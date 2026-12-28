@@ -160,13 +160,13 @@ private class ChatBuilder(private val state: ChatUiState, private val actions: C
         val cached = prefix
         val tail = cached?.matchingTail(conversation, streamId)
         if (cached != null && tail != null) {
-            val suffix = items(listOf(tail), cached.branches, streamId)
+            val suffix = items(listOf(tail), cached.branches, streamId, conversation.isRhoAgent)
             if (streamId == null) prefix = null
             return PreparedChat(cached.items + suffix, true)
         }
         val path = conversation.activeMessages()
         val branches = conversation.branchInfoMap(path)
-        val result = items(path, branches, streamId)
+        val result = items(path, branches, streamId, conversation.isRhoAgent)
         val last = path.lastOrNull()
         prefix = if (last != null && last.id == streamId && last.role == MessageRole.ASSISTANT) {
             StreamingPrefix(conversation, last, branches, result.dropLastWhile { it.messageId == streamId })
@@ -176,7 +176,12 @@ private class ChatBuilder(private val state: ChatUiState, private val actions: C
         return prepared
     }
 
-    private suspend fun items(path: List<ChatMessage>, branches: Map<String, BranchInfo>, streamId: String?) =
+    private suspend fun items(
+        path: List<ChatMessage>,
+        branches: Map<String, BranchInfo>,
+        streamId: String?,
+        isRhoAgent: Boolean,
+    ) =
         buildChatListItems(
             messages = path,
             providers = state.providers,
@@ -187,6 +192,7 @@ private class ChatBuilder(private val state: ChatUiState, private val actions: C
             resolveMessagePricing = actions.resolveMessagePricing,
             usageConvertToCny = state.usageConvertToCny,
             usageUsdToCnyRate = state.usageUsdToCnyRate,
+            isRhoAgentImStyle = isRhoAgent,
         )
 }
 

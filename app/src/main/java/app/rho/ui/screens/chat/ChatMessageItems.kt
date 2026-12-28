@@ -23,11 +23,15 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
+import app.rho.core.model.CompactionCheckpointMeta
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -82,11 +86,32 @@ internal sealed interface ChatListItem {
     }
 
     @Immutable
+    data class CompactionDivider(
+        override val key: String,
+        override val messageId: String,
+        val meta: CompactionCheckpointMeta,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = true
+        override val contentType: String = "compaction_divider"
+    }
+
+    @Immutable
+    data class AgentImBubble(
+        override val key: String,
+        override val messageId: String,
+        val model: AgentImBubbleModel,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = true
+        override val contentType: String = "agent_im_bubble"
+    }
+
+    @Immutable
     data class AssistantHeader(
         override val key: String,
         override val messageId: String,
         val modelId: String?,
         val providerName: String?,
+        val proactiveLabel: String? = null,
     ) : ChatListItem {
         override val isMessageStart: Boolean = true
         override val contentType: String = "asst_header"
@@ -219,6 +244,7 @@ internal suspend fun buildChatListItems(
     resolveMessagePricing: (ProviderConfig?, String?) -> ModelPricing? = { _, _ -> null },
     usageConvertToCny: Boolean = false,
     usageUsdToCnyRate: Double = 7.2,
+    isRhoAgentImStyle: Boolean = false,
 ): List<ChatListItem> {
     val result = ArrayList<ChatListItem>(messages.size * 3)
     val providersById = providers.associateBy { it.id }
@@ -244,12 +270,122 @@ internal suspend fun buildChatListItems(
                 val contextWindow = matchedModel?.capabilities?.contextWindow
                     ?: msg.modelId?.let { lookupCapabilities(it)?.contextWindow }
 
+                if (isRhoAgentImStyle) {
+                    val segments = groupContentBlocks(msg.blocks, isMsgStreaming, msg.activityGroupDurations)
+                    val lastActivityIndex = segments.indexOfLast { it is MessageSegment.ActivityGroup }
+                    val lastTextIndex = segments.indexOfLast { it is MessageSegment.Text }
+                    val parts = buildList<AgentBubblePart> {
+                        segments.forEachIndexed { segIndex, segment ->
+                            when (segment) {
+                                is MessageSegment.ActivityGroup -> add(
+                                    AgentBubblePart.Activity(
+                                        key = "a:${msg.id}:act:${segment.id}",
+                                        group = segment,
+                                        isInterrupted = msg.isInterrupted && !isMsgStreaming && segIndex == lastActivityIndex,
+                                    )
+                                )
+
+                                is MessageSegment.Text -> {
+                                    val isTrailingTextSegment = isMsgStreaming && segIndex == lastTextIndex
+                                    val chunks = splitMarkdownIntoRenderChunks(
+                                        raw = segment.block.text,
+                                        useCache = !isTrailingTextSegment,
+                                    )
+                                    chunks.forEachIndexed { chunkIdx, chunk ->
+                                        val baseKey = "a:${msg.id}:t:${segment.block.id}:$chunkIdx"
+                                        val isTrailingChunk = isTrailingTextSegment && chunkIdx == chunks.lastIndex
+                                        when (chunk) {
+                                            is MarkdownRenderChunk.Prose -> add(
+                                                AgentBubblePart.Prose(
+                                                    key = "$baseKey:p",
+                                                    markdown = chunk.markdown,
+                                                    isStreaming = isTrailingChunk,
+                                                )
+                                            )
+
+                                            is MarkdownRenderChunk.LatexBlock -> add(
+                                                AgentBubblePart.Latex(
+                                                    key = "$baseKey:l",
+                                                    code = chunk.code,
+                                                    languageLabel = chunk.languageLabel,
+                                                    isStreaming = isMsgStreaming && !chunk.isClosed,
+                                                )
+                                            )
+
+                                            is MarkdownRenderChunk.SvgBlock -> add(
+                                                AgentBubblePart.Svg(
+                                                    key = "$baseKey:s",
+                                                    code = chunk.code,
+                                                    isStreaming = isMsgStreaming && !chunk.isClosed,
+                                                )
+                                            )
+
+                                            is MarkdownRenderChunk.WidgetBlock -> add(
+                                                AgentBubblePart.Widget(
+                                                    key = "$baseKey:w",
+                                                    code = chunk.code,
+                                                    title = chunk.title,
+                                                    heightHintDp = chunk.heightHintDp,
+                                                    isStreaming = isMsgStreaming && !chunk.isClosed,
+                                                )
+                                            )
+
+                                            is MarkdownRenderChunk.CodeBlock -> add(
+                                                AgentBubblePart.Code(
+                                                    key = "$baseKey:c",
+                                                    language = chunk.language,
+                                                    code = chunk.code,
+                                                    isStreaming = isMsgStreaming && !chunk.isClosed,
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val hasCompletedToolRounds = !isMsgStreaming &&
+                        extractToolLoopResumeState(msg.blocks).hasCompletedToolRounds
+                    val pricing = if (!isMsgStreaming) {
+                        msg.usage?.takeIf { it.hasAnyValue }?.let {
+                            resolveMessagePricing(matchedProvider, msg.modelId)
+                        }
+                    } else null
+                    val estimatedCostText = if (!isMsgStreaming) {
+                        formatEstimatedMessageCost(
+                            usage = msg.usage,
+                            pricing = pricing,
+                            convertToCny = usageConvertToCny,
+                            usdToCnyRate = usageUsdToCnyRate,
+                        )
+                    } else null
+                    result.add(
+                        ChatListItem.AgentImBubble(
+                            key = "im:${msg.id}",
+                            messageId = msg.id,
+                            model = AgentImBubbleModel(
+                                message = msg,
+                                parts = parts,
+                                isMsgStreaming = isMsgStreaming,
+                                isLastAssistant = index == lastAssistantIndex,
+                                hasCompletedToolRounds = hasCompletedToolRounds,
+                                contextWindow = contextWindow,
+                                estimatedCostText = estimatedCostText,
+                                branchInfo = branchInfoMap[msg.id],
+                                proactiveLabel = msg.proactiveMeta?.label,
+                            ),
+                        )
+                    )
+                    return@forEachIndexed
+                }
+
                 result.add(
                     ChatListItem.AssistantHeader(
                         key = "a:${msg.id}:hdr",
                         messageId = msg.id,
                         modelId = msg.modelId,
                         providerName = matchedProvider?.name,
+                        proactiveLabel = msg.proactiveMeta?.label,
                     )
                 )
 
@@ -403,7 +539,18 @@ internal suspend fun buildChatListItems(
                 }
             }
 
-            MessageRole.SYSTEM -> Unit
+            MessageRole.SYSTEM -> {
+                val meta = msg.compactionMeta
+                if (meta != null) {
+                    result.add(
+                        ChatListItem.CompactionDivider(
+                            key = "c:${msg.id}",
+                            messageId = msg.id,
+                            meta = meta,
+                        )
+                    )
+                }
+            }
         }
     }
     return result
@@ -413,6 +560,7 @@ internal suspend fun buildChatListItems(
 internal fun AssistantHeaderRow(
     modelId: String?,
     providerName: String?,
+    proactiveLabel: String? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -425,7 +573,23 @@ internal fun AssistantHeaderRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
+        if (!proactiveLabel.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(999.dp),
+            ) {
+                Text(
+                    text = proactiveLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
     }
 }
 
@@ -531,6 +695,8 @@ internal fun AssistantFooterRow(
 internal fun EmptyChatPlaceholder(
     hasProviders: Boolean,
     onOpenProviders: () -> Unit,
+    isRhoAgent: Boolean = false,
+    onOpenRhoAgentHub: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -542,7 +708,10 @@ internal fun EmptyChatPlaceholder(
     ) {
         RhoMark(size = 56.dp)
         Spacer(modifier = Modifier.height(14.dp))
-        Text("Rho", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            text = if (isRhoAgent) "rho agent" else "Rho",
+            style = MaterialTheme.typography.headlineSmall,
+        )
         Spacer(modifier = Modifier.height(6.dp))
         if (!hasProviders) {
             Text(
@@ -552,6 +721,17 @@ internal fun EmptyChatPlaceholder(
             )
             Spacer(modifier = Modifier.height(12.dp))
             Button(onClick = onOpenProviders) { Text("去配置提供商") }
+        } else if (isRhoAgent) {
+            Text(
+                "拥有专属长期记忆、定时任务与主动提醒能力。\n你可以直接交代监控或跟进事项，例如：\n「某 UP 主在 B 站更新了提醒我并总结新视频」",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            FilledTonalButton(onClick = onOpenRhoAgentHub) {
+                Text("管理记忆与定时任务")
+            }
         } else {
             Text(
                 "在下方输入消息开始对话",

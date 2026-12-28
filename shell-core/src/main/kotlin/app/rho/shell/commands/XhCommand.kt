@@ -241,6 +241,15 @@ Flags:
         return@commandSpec CommandResult.ok(sb.toString())
     }
 
+    val saveTarget = outputFile?.takeIf { it != "-" } ?: if (download) {
+        normalizedUrl.substringBefore('?').substringAfterLast('/').ifBlank { "download.bin" }
+    } else null
+    val effectiveMaxBytes = if (saveTarget != null && ctx.fs.enabled) {
+        minOf(ctx.httpPolicy.maxFileDownloadBytes, ctx.fs.maxFileBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    } else {
+        ctx.httpPolicy.maxResponseBytes
+    }
+
     ctx.countHttpCall()
     val resp = try {
         ctx.httpTransport.execute(
@@ -253,7 +262,8 @@ Flags:
                 multipartParts = multipartParts,
                 followRedirects = follow,
                 timeoutSeconds = timeoutSec,
-                maxResponseBytes = ctx.httpPolicy.maxResponseBytes,
+                maxResponseBytes = effectiveMaxBytes,
+                saveToFile = saveTarget != null && ctx.fs.enabled,
             ),
             ctx.httpPolicy,
         )
@@ -267,9 +277,6 @@ Flags:
             exitCode = if (checkStatus && resp.statusCode >= 400) 4 else 0,
         )
     }
-    val saveTarget = outputFile ?: if (download) {
-        normalizedUrl.substringBefore('?').substringAfterLast('/').ifBlank { "download.bin" }
-    } else null
     if (saveTarget != null) {
         ctx.fs.writeBytes(saveTarget, resp.body, ctx.cwd)
     }

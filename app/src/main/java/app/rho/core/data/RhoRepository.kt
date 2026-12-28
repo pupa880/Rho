@@ -1,5 +1,10 @@
 package app.rho.core.data
 
+import app.rho.core.model.AgentBackgroundScope
+import app.rho.core.model.AgentSecretMeta
+import app.rho.core.model.AgentSettings
+import app.rho.core.model.AgentTask
+import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
 import app.rho.core.model.BackupExportStats
@@ -11,6 +16,7 @@ import app.rho.core.model.ConnectorCacheStats
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
+import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.McpSecretsBundle
@@ -33,6 +39,7 @@ import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
+import app.rho.core.protocol.AgentCliRuntime
 import app.rho.core.protocol.AttachmentDataUrlResolver
 import app.rho.core.protocol.AttachmentTextResolver
 import app.rho.core.protocol.ToolImageResolver
@@ -83,6 +90,8 @@ import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
 import app.rho.shell.core.OkHttpTransport
 import app.rho.core.protocol.PdfToolDriver
+import app.rho.core.protocol.ProbeDryRunResult
+import app.rho.core.protocol.RhoAgentPrompt
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolImageAttachment
@@ -147,6 +156,7 @@ data class StreamReplyOptions(
     val tools: List<ToolDefinition> = emptyList(),
     val toolExchanges: List<ToolLoopExchange> = emptyList(),
     val systemPromptOverride: String? = null,
+    val systemPromptFingerprint: String? = null,
     val previousResponseIdOverride: String? = null,
     val forceStateless: Boolean = false,
     val workspaceEnabled: Boolean = false,
@@ -180,6 +190,9 @@ class RhoRepository(
     private val conversationsDirty = AtomicBoolean(false)
     private val settingsSavePending = AtomicBoolean(false)
     private val usageLedgerSavePending = AtomicBoolean(false)
+    private val agentSettingsSavePending = AtomicBoolean(false)
+    private val agentTasksSavePending = AtomicBoolean(false)
+    private val agentRunLogsSavePending = AtomicBoolean(false)
     private val standardHttpClient: OkHttpClient = LlmHttpClientFactory.createStandard(httpClient)
 
     val modelRegistry = ModelRegistry(
@@ -238,6 +251,50 @@ class RhoRepository(
         rootDir = workspacesDir,
         configProvider = { _settings.value.workspaceConfig },
     )
+    val agentMemoryStore = AgentMemoryStore(workspaceStorage)
+    val agentCompactionService = AgentCompactionService(
+        memoryStore = agentMemoryStore,
+        adapterFor = ::adapterFor,
+        defaultUserAgentProvider = { _settings.value.defaultUserAgent },
+    )
+    val agentTaskExecutor = AgentTaskExecutor(repository = this)
+
+    /** Optional hook invoked whenever agent tasks or check-in/quiet-hours settings change so Android schedulers resync. */
+    @Volatile
+    var onAgentScheduleChanged: (() -> Unit)? = null
+
+    /** Set by foreground UI to avoid incrementing unread proactive badge when user is already viewing rho agent. */
+    @Volatile
+    var isRhoAgentActiveInForeground: Boolean = false
+
+    private val agentCliRuntime = object : AgentCliRuntime {
+        override fun listTasks(): List<AgentTask> = _agentTasks.value
+        override fun getTask(id: String): AgentTask? = _agentTasks.value.firstOrNull { it.id == id }
+        override fun createTask(task: AgentTask): AgentTask = upsertAgentTask(task)
+        override fun updateTask(task: AgentTask): AgentTask = upsertAgentTask(task)
+        override fun deleteTask(id: String): Boolean = deleteAgentTask(id)
+        override fun getAgentSettings(): AgentSettings = _agentSettings.value
+        override suspend fun dryRunProbe(script: String, stateJson: String?): ProbeDryRunResult =
+            agentTaskExecutor.dryRunProbe(script, stateJson)
+
+        override suspend fun requestBackgroundScopeApproval(
+            taskName: String,
+            scopes: Set<AgentBackgroundScope>,
+        ): Boolean {
+            if (scopes.isEmpty()) return true
+            val scopeLabels = scopes.joinToString("、") { "${it.label}（单次上限 ${it.maxPerRun} 条）" }
+            return deviceInteractionGate.requestActionApproval(
+                title = "授权后台自动写入",
+                summary = "允许任务「$taskName」在后台触发时无需再次弹窗直接执行：$scopeLabels",
+                details = listOf(
+                    "任务" to taskName,
+                    "授权范围" to scopeLabels,
+                    "安全限制" to "仅限新增，禁止删除/修改已有数据与跨应用跳转",
+                ),
+                confirmLabel = "允许授权",
+            )
+        }
+    }
     private val connectorCommandCache = PersistentConnectorCache(
         cacheDir = cacheDir,
         ioDispatcher = persistDispatcher ?: Dispatchers.IO,
@@ -278,6 +335,15 @@ class RhoRepository(
     private val _usageEvents = MutableStateFlow(store.loadUsageLedger())
     val usageEvents: StateFlow<List<UsageEvent>> = _usageEvents.asStateFlow()
 
+    private val _agentSettings = MutableStateFlow(store.loadAgentSettings())
+    val agentSettings: StateFlow<AgentSettings> = _agentSettings.asStateFlow()
+
+    private val _agentTasks = MutableStateFlow(store.loadAgentTasks())
+    val agentTasks: StateFlow<List<AgentTask>> = _agentTasks.asStateFlow()
+
+    private val _agentTaskRunLogs = MutableStateFlow(store.loadAgentRunLogs())
+    val agentTaskRunLogs: StateFlow<List<AgentTaskRunLog>> = _agentTaskRunLogs.asStateFlow()
+
     init {
         if (initialConversationsResult.second) {
             schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
@@ -299,7 +365,7 @@ class RhoRepository(
 
     private fun loadNormalizedConversations(): Pair<List<Conversation>, Boolean> {
         val loaded = store.loadConversations()
-            .filter { !it.isEmpty }
+            .filter { !it.isEmpty || it.isRhoAgent }
             .sortedByDescending { it.updatedAt }
         var changed = false
         val normalized = loaded.map { conv ->
@@ -310,12 +376,23 @@ class RhoRepository(
                 if (fixed !== msg) convChanged = true
                 nextNodes[id] = fixed
             }
-            if (convChanged) {
-                changed = true
-                conv.copy(nodes = nextNodes)
-            } else {
-                conv
+            var nextConv = if (convChanged) conv.copy(nodes = nextNodes) else conv
+            if (nextConv.isRhoAgent) {
+                val enforcedTools = nextConv.enabledTools + BuiltInToolId.WORKSPACE
+                if (nextConv.title != Conversation.RHO_AGENT_TITLE ||
+                    !nextConv.isTitleCustom ||
+                    enforcedTools != nextConv.enabledTools
+                ) {
+                    nextConv = nextConv.copy(
+                        title = Conversation.RHO_AGENT_TITLE,
+                        isTitleCustom = true,
+                        enabledTools = enforcedTools,
+                    )
+                    convChanged = true
+                }
             }
+            if (convChanged) changed = true
+            nextConv
         }
         return normalized to changed
     }
@@ -439,6 +516,8 @@ class RhoRepository(
         defaultUserAgent = _settings.value.defaultUserAgent,
     )
 
+    internal fun webToolClientForAgent(): WebToolClient = webToolClient
+
     suspend fun executeBuiltInTool(
         invocation: ToolCallInvocation,
         enabledTools: Set<BuiltInToolId> = emptySet(),
@@ -458,6 +537,8 @@ class RhoRepository(
             curlConfig = _settings.value.curlConfig,
             conversationId = conversationId,
             workspaceFs = if (BuiltInToolId.WORKSPACE in enabledTools) workspaceStorage.workspaceFsFor(conversationId) else null,
+            agentCliRuntime = if (conversationId == Conversation.RHO_AGENT_ID) agentCliRuntime else null,
+            secretResolver = if (conversationId == Conversation.RHO_AGENT_ID) ::resolveAgentSecret else null,
             onProgress = onProgress,
             onWebUsageRecorded = { kind, webProvider, source ->
                 recordWebUsage(
@@ -532,6 +613,7 @@ class RhoRepository(
         workspaceEnabled: Boolean = false,
         httpEnabled: Boolean = false,
         webSubcommands: List<String> = emptyList(),
+        agentCliEnabled: Boolean = false,
     ): String =
         cliRouter.buildSystemPromptSection(
             enabledConnectors = enabledConnectors,
@@ -539,6 +621,7 @@ class RhoRepository(
             httpEnabled = httpEnabled,
             httpConfig = _settings.value.curlConfig,
             webSubcommands = webSubcommands,
+            agentCliEnabled = agentCliEnabled,
             contextFor = ::connectorContextFor,
         )
 
@@ -550,6 +633,7 @@ class RhoRepository(
         enabledTools: Set<BuiltInToolId>,
         enabledConnectors: Set<ConnectorId>,
         includeToolsPrompts: Boolean = true,
+        isRhoAgent: Boolean = false,
     ): List<InjectedSystemPromptSection> {
         val activeWeb = activeWebProvider()
         val workspaceEnabled = includeToolsPrompts && BuiltInToolId.WORKSPACE in enabledTools
@@ -564,13 +648,15 @@ class RhoRepository(
             emptyList()
         }
         val connectorsEnabled = includeToolsPrompts && enabledConnectors.isNotEmpty()
-        val anyCliEnabled = workspaceEnabled || httpEnabled || webSubcommands.isNotEmpty() || connectorsEnabled
+        val agentCliEnabled = includeToolsPrompts && isRhoAgent
+        val anyCliEnabled = workspaceEnabled || httpEnabled || webSubcommands.isNotEmpty() || connectorsEnabled || agentCliEnabled
         val cliContent = if (anyCliEnabled) {
             buildConnectorSystemPrompt(
                 enabledConnectors = enabledConnectors,
                 workspaceEnabled = workspaceEnabled,
                 httpEnabled = httpEnabled,
                 webSubcommands = webSubcommands,
+                agentCliEnabled = agentCliEnabled,
             ).trim()
         } else {
             ""
@@ -582,6 +668,7 @@ class RhoRepository(
 
         val cliCapabilities = buildList {
             if (workspaceEnabled) add("工作区")
+            if (agentCliEnabled) add("定时任务")
             if (webSubcommands.isNotEmpty()) add("联网")
             if (httpEnabled) add("xh")
             if (connectorsEnabled) {
@@ -598,30 +685,55 @@ class RhoRepository(
         } else {
             "未启用虚拟 CLI 能力；在工具开关中启用后自动注入"
         }
-        return listOf(
-            InjectedSystemPromptSection(
-                id = "rho_info",
-                title = "Rho 信息注入",
-                sourceHint = "默认开启且不可关闭，向模型说明 Rho 运行环境与渲染能力",
-                enabled = true,
-                content = rhoInfoContent,
-                locked = true,
-            ),
-            InjectedSystemPromptSection(
-                id = "connectors",
-                title = cliTitle,
-                sourceHint = cliHint,
-                enabled = anyCliEnabled && cliContent.isNotEmpty(),
-                content = cliContent,
-            ),
-            InjectedSystemPromptSection(
-                id = "widget",
-                title = "交互可视化（rho-widget）",
-                sourceHint = "如需移除，请关闭「设置 → 交互可视化」",
-                enabled = widgetEnabled && widgetContent.isNotEmpty(),
-                content = widgetContent,
-            ),
-        )
+        return buildList {
+            add(
+                InjectedSystemPromptSection(
+                    id = "rho_info",
+                    title = "Rho 信息注入",
+                    sourceHint = "默认开启且不可关闭，向模型说明 Rho 运行环境与渲染能力",
+                    enabled = true,
+                    content = rhoInfoContent,
+                    locked = true,
+                )
+            )
+            if (isRhoAgent) {
+                val memSnapshot = agentMemoryStore.readSnapshot()
+                val agentSection = RhoAgentPrompt.buildAgentSystemPromptSection(
+                    userProfile = memSnapshot.userProfile,
+                    longTermMemory = memSnapshot.longTermMemory,
+                    tasks = _agentTasks.value,
+                    secrets = _agentSettings.value.secrets,
+                )
+                add(
+                    InjectedSystemPromptSection(
+                        id = "rho_agent_memory",
+                        title = "rho agent 记忆与任务",
+                        sourceHint = "仅在 rho agent 会话注入，来自专属工作区的 USER.md、MEMORY.md 与活跃任务",
+                        enabled = true,
+                        content = agentSection,
+                        locked = true,
+                    )
+                )
+            }
+            add(
+                InjectedSystemPromptSection(
+                    id = "connectors",
+                    title = cliTitle,
+                    sourceHint = cliHint,
+                    enabled = anyCliEnabled && cliContent.isNotEmpty(),
+                    content = cliContent,
+                )
+            )
+            add(
+                InjectedSystemPromptSection(
+                    id = "widget",
+                    title = "交互可视化（rho-widget）",
+                    sourceHint = "如需移除，请关闭「设置 → 交互可视化」",
+                    enabled = widgetEnabled && widgetContent.isNotEmpty(),
+                    content = widgetContent,
+                )
+            )
+        }
     }
 
     /** Composes the final system prompt with fixed host sections appended after the user prompt. */
@@ -630,6 +742,7 @@ class RhoRepository(
         enabledTools: Set<BuiltInToolId>,
         enabledConnectors: Set<ConnectorId>,
         includeToolsPrompts: Boolean = true,
+        isRhoAgent: Boolean = false,
     ): String {
         val userPrompt = conversationSystemPrompt.trim()
             .ifEmpty { _settings.value.systemPrompt.trim() }
@@ -637,6 +750,7 @@ class RhoRepository(
             enabledTools = enabledTools,
             enabledConnectors = enabledConnectors,
             includeToolsPrompts = includeToolsPrompts,
+            isRhoAgent = isRhoAgent,
         )
             .filter { it.enabled && it.content.isNotEmpty() }
             .map { it.content }
@@ -644,6 +758,8 @@ class RhoRepository(
             .filter { it.isNotEmpty() }
             .joinToString("\n\n")
     }
+
+    fun computePromptFingerprint(effectiveSystemPrompt: String): String = shortHash(effectiveSystemPrompt)
 
     fun toggleConnectorPermission(id: ConnectorId, permissionId: String) {
         val available = permissionsForConnector(id)
@@ -989,10 +1105,186 @@ class RhoRepository(
         schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
     }
 
+    /** Ensures the pinned `rho agent` conversation exists with independent persisted tools & forced Workspace. */
+    fun ensureRhoAgentConversation(): Conversation {
+        val existing = _conversations.value.firstOrNull { it.isRhoAgent }
+        if (existing != null) {
+            val normalized = existing.copy(
+                title = Conversation.RHO_AGENT_TITLE,
+                isTitleCustom = true,
+                enabledTools = existing.enabledTools + BuiltInToolId.WORKSPACE,
+            )
+            if (normalized != existing) {
+                upsertConversation(normalized, persist = true)
+            }
+            return normalized
+        }
+        val currentSettings = _settings.value
+        val now = System.currentTimeMillis()
+        val created = Conversation(
+            id = Conversation.RHO_AGENT_ID,
+            title = Conversation.RHO_AGENT_TITLE,
+            isTitleCustom = true,
+            selectedProviderId = currentSettings.lastProviderId,
+            selectedModelId = currentSettings.lastModelId,
+            enabledTools = currentSettings.defaultEnabledTools + BuiltInToolId.WORKSPACE,
+            enabledConnectors = currentSettings.defaultEnabledConnectors,
+            createdAt = now,
+            updatedAt = now,
+        )
+        upsertConversation(created, persist = true)
+        return created
+    }
+
+    fun updateAgentSettings(transform: (AgentSettings) -> AgentSettings) {
+        _agentSettings.update { current -> transform(current).normalized() }
+        schedulePersist(agentSettingsSavePending) { store.saveAgentSettings(_agentSettings.value) }
+        onAgentScheduleChanged?.invoke()
+    }
+
+    fun saveAgentSecret(rawName: String, secretValue: String?, allowedHosts: List<String>): Result<AgentSecretMeta> = runCatching {
+        val name = AgentSecretMeta.normalizeName(rawName)
+        require(AgentSecretMeta.VALID_NAME_RE.matches(name)) { "密钥名称须以大写字母开头，仅含大写字母、数字与下划线" }
+        val hosts = allowedHosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        require(hosts.isNotEmpty()) { "请至少指定一个允许发送该密钥的目标域名（如 api.openai.com）" }
+        val storageKey = agentSecretKey(name)
+        val cleanedSecret = secretValue?.trim().orEmpty()
+        if (cleanedSecret.isNotEmpty()) {
+            credentialStore.saveRawSecret(storageKey, cleanedSecret)
+        } else {
+            require(!credentialStore.getRawSecret(storageKey).isNullOrBlank()) { "请填写密钥值" }
+        }
+        val meta = AgentSecretMeta(name = name, allowedHosts = hosts, updatedAt = System.currentTimeMillis())
+        updateAgentSettings { s ->
+            val next = s.secrets.filterNot { it.name == name } + meta
+            s.copy(secrets = next.sortedBy { it.name })
+        }
+        meta
+    }
+
+    fun deleteAgentSecret(name: String) {
+        credentialStore.clearRawSecret(agentSecretKey(name))
+        updateAgentSettings { s ->
+            s.copy(secrets = s.secrets.filterNot { it.name == name })
+        }
+    }
+
+    fun resolveAgentSecret(name: String, targetHost: String): String? {
+        val meta = _agentSettings.value.secrets.firstOrNull { it.name == name } ?: return null
+        if (!meta.matchesHost(targetHost)) return null
+        return credentialStore.getRawSecret(agentSecretKey(name))?.takeIf { it.isNotBlank() }
+    }
+
+    private fun agentSecretKey(name: String): String = "agent_secret_$name"
+
+    fun clearUnreadProactiveCount() {
+        if (_agentSettings.value.unreadProactiveCount == 0) return
+        _agentSettings.update { it.copy(unreadProactiveCount = 0) }
+        schedulePersist(agentSettingsSavePending) { store.saveAgentSettings(_agentSettings.value) }
+    }
+
+    fun upsertAgentTask(task: AgentTask): AgentTask {
+        _agentTasks.update { list ->
+            val next = list.toMutableList()
+            val idx = next.indexOfFirst { it.id == task.id }
+            if (idx >= 0) next[idx] = task else next.add(0, task)
+            next
+        }
+        schedulePersist(agentTasksSavePending) { store.saveAgentTasks(_agentTasks.value) }
+        onAgentScheduleChanged?.invoke()
+        return task
+    }
+
+    fun deleteAgentTask(taskId: String): Boolean {
+        var removed = false
+        _agentTasks.update { list ->
+            val next = list.filterNot { it.id == taskId }
+            removed = next.size != list.size
+            next
+        }
+        if (removed) {
+            schedulePersist(agentTasksSavePending) { store.saveAgentTasks(_agentTasks.value) }
+            onAgentScheduleChanged?.invoke()
+        }
+        return removed
+    }
+
+    fun appendAgentTaskRunLog(log: AgentTaskRunLog) {
+        _agentTaskRunLogs.update { list -> (listOf(log) + list).take(MAX_AGENT_RUN_LOGS) }
+        schedulePersist(agentRunLogsSavePending) { store.saveAgentRunLogs(_agentTaskRunLogs.value) }
+    }
+
+    fun appendProactiveAgentMessage(message: ChatMessage) {
+        val conv = ensureRhoAgentConversation()
+        val now = System.currentTimeMillis()
+        val updated = conv.appendMessage(message).copy(updatedAt = now)
+        upsertConversation(updated, persist = true)
+        if (!isRhoAgentActiveInForeground) {
+            _agentSettings.update { it.copy(unreadProactiveCount = it.unreadProactiveCount + 1) }
+            schedulePersist(agentSettingsSavePending) { store.saveAgentSettings(_agentSettings.value) }
+        }
+    }
+
+    fun resolveAgentBackgroundModel(): Pair<ProviderConfig, ModelConfig>? {
+        val agentCfg = _agentSettings.value
+        findModel(agentCfg.backgroundProviderId, agentCfg.backgroundModelId)?.let { return it }
+        val conv = _conversations.value.firstOrNull { it.isRhoAgent }
+        findModel(conv?.selectedProviderId, conv?.selectedModelId)?.let { return it }
+        val s = _settings.value
+        findModel(s.lastProviderId, s.lastModelId)?.let { return it }
+        val fallbackProvider = _providers.value.firstOrNull { it.enabled && it.models.isNotEmpty() } ?: return null
+        return fallbackProvider to fallbackProvider.models.first()
+    }
+
+    suspend fun compactRhoAgentConversation(
+        providerOverride: ProviderConfig? = null,
+        modelOverride: ModelConfig? = null,
+    ): Result<CompactionOutcome> {
+        val conv = ensureRhoAgentConversation()
+        val pair = if (providerOverride != null && modelOverride != null) {
+            providerOverride to modelOverride
+        } else {
+            resolveAgentBackgroundModel()
+        } ?: return Result.failure(IllegalStateException("请先配置提供商和模型"))
+
+        val outcome = agentCompactionService.compact(conv, pair.first, pair.second)
+        return outcome.onSuccess { res ->
+            res.usage?.let { usage ->
+                recordLlmUsage(
+                    conversationId = Conversation.RHO_AGENT_ID,
+                    conversationTitle = Conversation.RHO_AGENT_TITLE,
+                    provider = pair.first,
+                    model = pair.second,
+                    usage = usage,
+                    source = UsageEvent.SOURCE_AGENT_COMPACT,
+                )
+            }
+            val latest = ensureRhoAgentConversation()
+            val parentId = latest.activeMessages().lastOrNull()?.id
+            val checkpointMsg = ChatMessage(
+                parentId = parentId,
+                role = MessageRole.SYSTEM,
+                blocks = listOf(ContentBlock.TextBlock(text = res.checkpoint.summary)),
+                compactionMeta = res.checkpoint,
+                createdAt = res.checkpoint.createdAt,
+            )
+            upsertConversation(
+                latest.appendMessage(checkpointMsg).copy(updatedAt = System.currentTimeMillis()),
+                persist = true,
+            )
+        }
+    }
+
     fun upsertConversation(conversation: Conversation, persist: Boolean = true) {
-        // Never persist empty placeholder conversations into the history list.
-        if (conversation.isEmpty) return
-        val withTitle = if (!conversation.isTitleCustom && conversation.title == "新对话") {
+        // Never persist empty placeholder conversations into the history list (except pinned rho agent).
+        if (conversation.isEmpty && !conversation.isRhoAgent) return
+        val withTitle = if (conversation.isRhoAgent) {
+            conversation.copy(
+                title = Conversation.RHO_AGENT_TITLE,
+                isTitleCustom = true,
+                enabledTools = conversation.enabledTools + BuiltInToolId.WORKSPACE,
+            )
+        } else if (!conversation.isTitleCustom && conversation.title == "新对话") {
             val firstUserMsg = conversation.activeMessages()
                 .firstOrNull { it.role == MessageRole.USER }
             val autoTitle = firstUserMsg?.plainText
@@ -1105,6 +1397,7 @@ class RhoRepository(
         userAttachmentStorage.readLocalText(path)
 
     fun deleteConversation(conversationId: String) {
+        if (conversationId == Conversation.RHO_AGENT_ID) return
         _conversations.update { list ->
             list.filterNot { it.id == conversationId }
         }
@@ -1158,18 +1451,36 @@ class RhoRepository(
         return provider to model
     }
 
-    private fun buildBackupSnapshot(): RhoBackupData = RhoBackupData(
-        version = RhoBackupData.CURRENT_VERSION,
-        exportedAt = System.currentTimeMillis(),
-        providers = _providers.value,
-        webProviders = _webProviders.value,
-        connectors = _connectorConfigs.value.values.map { cfg ->
-            // Strip account login flags in portable export since cookies live in hardware Keystore.
-            cfg.copy(isLoggedIn = false, accountLabel = null)
-        },
-        conversations = _conversations.value.filter { !it.isEmpty },
-        settings = _settings.value,
-    )
+    private fun buildBackupSnapshot(): RhoBackupData {
+        val exportedConversations = buildList {
+            addAll(_conversations.value.filter { !it.isEmpty || it.isRhoAgent })
+            if (none { it.isRhoAgent } && agentMemoryStore.hasAnyMemoryFiles()) {
+                add(
+                    Conversation(
+                        id = Conversation.RHO_AGENT_ID,
+                        title = Conversation.RHO_AGENT_TITLE,
+                        isTitleCustom = true,
+                        enabledTools = _settings.value.defaultEnabledTools + BuiltInToolId.WORKSPACE,
+                        enabledConnectors = _settings.value.defaultEnabledConnectors,
+                    )
+                )
+            }
+        }
+        return RhoBackupData(
+            version = RhoBackupData.CURRENT_VERSION,
+            exportedAt = System.currentTimeMillis(),
+            providers = _providers.value,
+            webProviders = _webProviders.value,
+            connectors = _connectorConfigs.value.values.map { cfg ->
+                // Strip account login flags in portable export since cookies live in hardware Keystore.
+                cfg.copy(isLoggedIn = false, accountLabel = null)
+            },
+            conversations = exportedConversations,
+            settings = _settings.value,
+            agentSettings = _agentSettings.value,
+            agentTasks = _agentTasks.value,
+        )
+    }
 
     fun exportBackupJson(): String =
         JsonStore.PrettyJson.encodeToString(RhoBackupData.serializer(), buildBackupSnapshot())
@@ -1277,7 +1588,7 @@ class RhoRepository(
                 updatedAt = System.currentTimeMillis(),
             )
         }
-        val validImportedConvs = backup.conversations.filter { !it.isEmpty }
+        val validImportedConvs = backup.conversations.filter { !it.isEmpty || it.isRhoAgent }
         val nextConversations = when (mode) {
             BackupImportMode.REPLACE -> validImportedConvs.sortedByDescending { it.updatedAt }
             BackupImportMode.MERGE -> {
@@ -1290,6 +1601,28 @@ class RhoRepository(
                     }
                 }
                 merged.values.sortedByDescending { it.updatedAt }
+            }
+        }
+        val nextAgentTasks = when (mode) {
+            BackupImportMode.REPLACE -> backup.agentTasks
+            BackupImportMode.MERGE -> {
+                val merged = LinkedHashMap<String, AgentTask>()
+                _agentTasks.value.forEach { merged[it.id] = it }
+                backup.agentTasks.forEach { incoming ->
+                    val existing = merged[incoming.id]
+                    if (existing == null || incoming.updatedAt >= existing.updatedAt) {
+                        merged[incoming.id] = incoming
+                    }
+                }
+                merged.values.toList()
+            }
+        }
+        val nextAgentSettings = when (mode) {
+            BackupImportMode.REPLACE -> backup.agentSettings.normalized()
+            BackupImportMode.MERGE -> if (backup.agentTasks.isNotEmpty() || backup.conversations.any { it.isRhoAgent }) {
+                backup.agentSettings.normalized()
+            } else {
+                _agentSettings.value
             }
         }
         val localSettings = _settings.value
@@ -1310,12 +1643,17 @@ class RhoRepository(
         _connectorConfigs.value = nextConnectors
         _conversations.value = nextConversations
         _settings.value = nextSettings
+        _agentSettings.value = nextAgentSettings
+        _agentTasks.value = nextAgentTasks
 
         schedulePersist(providersSavePending) { store.saveProviders(_providers.value) }
         schedulePersist(webProvidersSavePending) { store.saveWebProviders(_webProviders.value) }
         schedulePersist(connectorsSavePending) { store.saveConnectors(_connectorConfigs.value.values.toList()) }
         schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
         schedulePersist(settingsSavePending) { store.saveSettings(_settings.value) }
+        schedulePersist(agentSettingsSavePending) { store.saveAgentSettings(_agentSettings.value) }
+        schedulePersist(agentTasksSavePending) { store.saveAgentTasks(_agentTasks.value) }
+        onAgentScheduleChanged?.invoke()
 
         return BackupImportSummary(
             providerCount = backup.providers.size,
@@ -1333,15 +1671,21 @@ class RhoRepository(
         options: StreamReplyOptions = StreamReplyOptions(),
     ): Flow<LlmStreamEvent> {
         val adapter = adapterFor(provider.protocol)
+        val effectiveMessages = Conversation.contextMessagesForRequest(messages)
         val previousResponseId = if (!options.forceStateless && provider.protocol == LlmProtocolType.OPENAI_RESPONSES) {
-            options.previousResponseIdOverride ?: Conversation.lastResponseIdIn(messages, provider.id, model.id)
+            options.previousResponseIdOverride ?: Conversation.lastResponseIdIn(
+                messages = effectiveMessages,
+                providerId = provider.id,
+                modelId = model.id,
+                expectedPromptFingerprint = options.systemPromptFingerprint,
+            )
         } else {
             null
         }
         val request = LlmChatRequest(
             provider = provider,
             model = model,
-            messages = messages,
+            messages = effectiveMessages,
             systemPrompt = options.systemPromptOverride ?: conversation.systemPrompt,
             reasoningEffort = conversation.reasoningEffort,
             previousResponseId = previousResponseId,
@@ -1483,5 +1827,6 @@ class RhoRepository(
 
     companion object {
         private const val BILI_REFRESH_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
+        private const val MAX_AGENT_RUN_LOGS = 100
     }
 }

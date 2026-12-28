@@ -36,6 +36,8 @@ data class ShellHttpRequest(
     val followRedirects: Boolean = false,
     val timeoutSeconds: Int = 20,
     val maxResponseBytes: Int = 2 * 1024 * 1024,
+    /** When true (e.g. `xh -o <file>`), response body is written directly to workspace and capped by [HttpPolicy.maxFileDownloadBytes]. */
+    val saveToFile: Boolean = false,
 )
 
 data class ShellHttpResponse(
@@ -57,8 +59,12 @@ data class HttpPolicy(
     val defaultTimeoutSeconds: Int = 20,
     val maxTimeoutSeconds: Int = 60,
     val maxResponseBytes: Int = 2 * 1024 * 1024,
+    /** Separate byte ceiling when downloading binary/media directly into workspace via `-o` / `-d`. */
+    val maxFileDownloadBytes: Int = 32 * 1024 * 1024,
     val maxRedirects: Int = 10,
     val defaultUserAgent: String = "xh/0.24 rho-cli",
+    /** Optional host-scoped resolver for `${secret:NAME}` placeholders; returns null if missing or host forbidden. */
+    val secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
 )
 
 interface HttpTransport {
@@ -73,8 +79,33 @@ class OkHttpTransport(
 ) : HttpTransport {
     override suspend fun execute(request: ShellHttpRequest, policy: HttpPolicy): ShellHttpResponse =
         withContext(Dispatchers.IO) {
-            val httpUrl = request.url.toHttpUrlOrNull()
+            val resolvedSecrets = LinkedHashSet<String>()
+            fun resolveSecretPlaceholders(text: String, host: String): String {
+                if (!text.contains("\${secret:")) return text
+                return SECRET_PLACEHOLDER_RE.replace(text) { match ->
+                    val name = match.groupValues[1]
+                    val secret = policy.secretResolver?.invoke(name, host)
+                        ?: throw SecurityException(
+                            "Secret '$name' is not configured or not permitted for host '$host'."
+                        )
+                    if (secret.isNotEmpty()) resolvedSecrets.add(secret)
+                    secret
+                }
+            }
+
+            fun redactSecrets(raw: String): String {
+                var out = raw
+                for (secret in resolvedSecrets) {
+                    if (secret.length >= 4) out = out.replace(secret, "***")
+                }
+                return out
+            }
+
+            val rawUrlObj = request.url.replace(SECRET_PLACEHOLDER_RE, "PLACEHOLDER").toHttpUrlOrNull()
                 ?: throw IllegalArgumentException("Invalid HTTP URL: '${request.url}'")
+            val resolvedUrlStr = resolveSecretPlaceholders(request.url, rawUrlObj.host)
+            val httpUrl = resolvedUrlStr.toHttpUrlOrNull()
+                ?: throw IllegalArgumentException("Invalid HTTP URL after secret resolution")
             if (httpUrl.scheme != "http" && httpUrl.scheme != "https") {
                 throw IllegalArgumentException("Unsupported scheme '${httpUrl.scheme}'; only http/https allowed")
             }
@@ -100,10 +131,23 @@ class OkHttpTransport(
             var hasUa = false
             for ((k, v) in request.headers) {
                 if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-                headersBuilder.add(k, v)
+                headersBuilder.add(k, resolveSecretPlaceholders(v, httpUrl.host))
             }
             if (!hasUa && policy.defaultUserAgent.isNotBlank()) {
                 headersBuilder.add("User-Agent", policy.defaultUserAgent)
+            }
+
+            val resolvedBodyBytes = request.body?.let { bytes ->
+                if (bytes.size <= 512 * 1024) {
+                    val asText = String(bytes, Charsets.UTF_8)
+                    if (asText.contains("\${secret:")) {
+                        resolveSecretPlaceholders(asText, httpUrl.host).toByteArray(Charsets.UTF_8)
+                    } else {
+                        bytes
+                    }
+                } else {
+                    bytes
+                }
             }
 
             val reqBody: RequestBody? = when {
@@ -117,11 +161,12 @@ class OkHttpTransport(
                                 part.content.toRequestBody((part.contentType ?: "application/octet-stream").toMediaTypeOrNull()),
                             )
                         } else {
-                            addFormDataPart(part.fieldName, String(part.content, Charsets.UTF_8))
+                            val textPart = resolveSecretPlaceholders(String(part.content, Charsets.UTF_8), httpUrl.host)
+                            addFormDataPart(part.fieldName, textPart)
                         }
                     }
                 }.build()
-                request.body != null -> request.body.toRequestBody(request.contentType?.toMediaTypeOrNull())
+                resolvedBodyBytes != null -> resolvedBodyBytes.toRequestBody(request.contentType?.toMediaTypeOrNull())
                 HttpMethod.requiresRequestBody(method) -> ByteArray(0).toRequestBody(request.contentType?.toMediaTypeOrNull())
                 else -> null
             }
@@ -132,9 +177,11 @@ class OkHttpTransport(
             var currentBody = reqBody
             var currentHeaders = headersBuilder.build()
             var redirects = 0
-            val cap = minOf(request.maxResponseBytes, policy.maxResponseBytes)
+            val policyLimit = if (request.saveToFile) policy.maxFileDownloadBytes else policy.maxResponseBytes
+            val cap = minOf(request.maxResponseBytes, policyLimit)
 
-            while (true) {
+            try {
+                while (true) {
                 val okReq = Request.Builder()
                     .url(currentUrl)
                     .headers(currentHeaders)
@@ -213,15 +260,25 @@ class OkHttpTransport(
                         statusCode = resp.code,
                         statusMessage = resp.message,
                         protocol = resp.protocol.toString().uppercase(),
-                        finalUrl = resp.request.url.toString(),
+                        finalUrl = redactSecrets(resp.request.url.toString()),
                         headers = respHeaders,
                         body = out.toByteArray(),
                         truncated = truncated,
                     )
                 }
             }
+            } catch (e: SecurityException) {
+                throw SecurityException(redactSecrets(e.message ?: "HTTP security error"))
+            } catch (e: Exception) {
+                if (resolvedSecrets.isEmpty()) throw e
+                throw RuntimeException(redactSecrets(e.message ?: e.javaClass.simpleName))
+            }
             error("Unreachable")
         }
+
+    companion object {
+        private val SECRET_PLACEHOLDER_RE = Regex("""\$\{secret:([A-Z][A-Z0-9_]{0,47})\}""")
+    }
 
     private object PublicOnlyDns : Dns {
         override fun lookup(hostname: String): List<InetAddress> {

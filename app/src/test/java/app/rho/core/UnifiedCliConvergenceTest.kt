@@ -65,9 +65,9 @@ class UnifiedCliConvergenceTest {
 
         val jsDesc = tools.first { it.name == "run_js" }.description
         assertTrue(jsDesc.contains("await cli(command)"))
-        assertTrue(jsDesc.contains("`web`"))
-        assertTrue(jsDesc.contains("`xh`"))
-        assertTrue(jsDesc.contains("`bili`"))
+        assertTrue(jsDesc.contains("fs_read"))
+        // CLI command/connector catalog lives once in the Virtual CLI system prompt (avoid duplicating in run_js)
+        assertFalse(jsDesc.contains("`bili`"))
         assertFalse(jsDesc.contains("await curl("))
         assertFalse(jsDesc.contains("await web_search("))
 

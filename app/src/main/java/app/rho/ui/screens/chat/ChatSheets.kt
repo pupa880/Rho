@@ -189,6 +189,7 @@ internal data class ToolsSheetState(
     val enabledConnectors: Set<ConnectorId> = emptySet(),
     val connectorConfigs: Map<ConnectorId, ConnectorConfig> = emptyMap(),
     val supportsTools: Boolean = true,
+    val isRhoAgent: Boolean = false,
 )
 
 @Immutable
@@ -315,13 +316,18 @@ private fun ToolsCategoryListContent(
                 StandaloneToolToggleCard(
                     icon = Icons.Outlined.Folder,
                     label = BuiltInToolId.WORKSPACE.label,
-                    summary = formatToolCategorySummary(
-                        category = category,
-                        enabledTools = enabledTools,
-                        activeProvider = activeProvider,
-                        hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
-                    ),
-                    isEnabled = BuiltInToolId.WORKSPACE in enabledTools,
+                    summary = if (state.isRhoAgent) {
+                        "rho agent 长期记忆载体（保持开启）"
+                    } else {
+                        formatToolCategorySummary(
+                            category = category,
+                            enabledTools = enabledTools,
+                            activeProvider = activeProvider,
+                            hasAnyConfiguredProvider = configuredProviders.isNotEmpty(),
+                        )
+                    },
+                    isEnabled = BuiltInToolId.WORKSPACE in enabledTools || state.isRhoAgent,
+                    toggleEnabled = !state.isRhoAgent,
                     actionIcon = Icons.Outlined.FolderOpen,
                     settingsContentDescription = "浏览工作区文件",
                     onToggle = onToggleWorkspace,
@@ -482,10 +488,11 @@ private fun StandaloneToolToggleCard(
     settingsContentDescription: String,
     onToggle: () -> Unit,
     onOpenSettings: () -> Unit,
+    toggleEnabled: Boolean = true,
     actionIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Outlined.Settings,
 ) {
     Surface(
-        onClick = onToggle,
+        onClick = { if (toggleEnabled) onToggle() else onOpenSettings() },
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -532,7 +539,8 @@ private fun StandaloneToolToggleCard(
             }
             Switch(
                 checked = isEnabled,
-                onCheckedChange = { onToggle() },
+                enabled = toggleEnabled,
+                onCheckedChange = { if (toggleEnabled) onToggle() },
             )
         }
     }

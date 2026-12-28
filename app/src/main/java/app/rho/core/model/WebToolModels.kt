@@ -514,7 +514,7 @@ object BuiltInToolDefinitions {
         return ToolDefinition(
             name = BuiltInToolId.READ_IMAGE.apiName,
             description = desc,
-            parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string","description":"Optional Referer"},"detail":{"type":"string","enum":["auto","low","high"]}},"required":["url"]}""",
+            parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string"},"detail":{"type":"string","enum":["auto","low","high"]}},"required":["url"]}""",
         )
     }
 
@@ -528,29 +528,24 @@ object BuiltInToolDefinitions {
         workspaceEnabled: Boolean = false,
     ): ToolDefinition {
         val norm = config.normalized()
-        val hasWeb = webSearchEnabled || webImageSearchEnabled || webFetchEnabled
-        val cliTargets = buildList {
-            if (workspaceEnabled) add("workspace")
-            if (hasWeb) add("`web`")
-            if (curlEnabled) add("`xh`")
-            enabledConnectors.sortedBy { it.ordinal }.forEach { add("`${it.commandName}`") }
-        }
+        val hasCli = workspaceEnabled || webSearchEnabled || webImageSearchEnabled ||
+            webFetchEnabled || curlEnabled || enabledConnectors.isNotEmpty()
         val bridgedApiLines = buildList {
             if (workspaceEnabled) {
-                add("- `await fs_read(path, {offset?,limit?,encoding?})` / `await fs_write(path, content, {append?,encoding?})` / `await fs_list(dir?)` / `await fs_stat(path)` / `await fs_mkdir(path)` / `await fs_rm(path, {recursive?,force?})`")
+                add("- FS: fs_read(path,{offset?,limit?,encoding?}), fs_write(path,content,{append?,encoding?}), fs_list(dir?), fs_stat(path), fs_mkdir(path), fs_rm(path,{recursive?,force?})")
             }
-            if (cliTargets.isNotEmpty()) {
-                add("- `await cli(command)` -> `{ok,output,errorCode}` (runs any enabled virtual CLI command: ${cliTargets.joinToString(", ")})")
+            if (hasCli) {
+                add("- await cli(command) -> {ok,output,errorCode} (runs enabled virtual CLI commands)")
             }
         }
         val hasBridgedApis = bridgedApiLines.isNotEmpty()
         val intervalNote = if (norm.callIntervalMs > 0) ", >=${norm.callIntervalMs}ms" else ""
         val externalLimitNote = if (hasBridgedApis) "max ${norm.maxExternalCalls} external calls$intervalNote; " else ""
         val description = buildString {
-            append("Run ES2020+ JS in QuickJS sandbox (top-level await). Output via console.log() or return.")
+            append("Run ES2020+ JS in QuickJS (top-level await; output via console.log() or return).")
             if (hasBridgedApis) {
                 appendLine()
-                appendLine("Bridged APIs (concurrent via Promise.all; errors -> `{ok:false,...}`):")
+                appendLine("Bridged APIs (async, use await; Promise.all ok; errors -> {ok:false,...}):")
                 bridgedApiLines.forEach { appendLine(it) }
             } else {
                 append(' ')

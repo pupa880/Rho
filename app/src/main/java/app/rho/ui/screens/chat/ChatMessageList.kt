@@ -1,5 +1,6 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,12 +12,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +31,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -56,9 +64,11 @@ import app.rho.ui.components.widget.RhoWidgetCard
 internal fun ChatTopBar(
     title: String,
     modelLabel: String,
+    isRhoAgent: Boolean = false,
     onOpenDrawer: () -> Unit,
     onOpenModelSheet: () -> Unit,
     onOpenWorkspaceSheet: () -> Unit = {},
+    onOpenRhoAgentHub: () -> Unit = {},
     onNewConversation: () -> Unit,
 ) {
     TopAppBar(
@@ -101,6 +111,15 @@ internal fun ChatTopBar(
             }
         },
         actions = {
+            if (isRhoAgent) {
+                IconButton(onClick = onOpenRhoAgentHub) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = "rho agent 管理",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             IconButton(onClick = onOpenWorkspaceSheet) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "工作区文件")
             }
@@ -141,6 +160,7 @@ internal fun ChatListItemContent(
     callbacks: ChatItemRenderCallbacks,
     isStreaming: Boolean,
     isActivityExpanded: Boolean = false,
+    expandedActivityGroupIds: Set<String> = emptySet(),
     isInLastTurn: Boolean = false,
 ) {
     when (item) {
@@ -154,9 +174,20 @@ internal fun ChatListItemContent(
             onRetry = { callbacks.onRetryUserMessage(item.message) },
         )
 
+        is ChatListItem.CompactionDivider -> CompactionDividerCard(meta = item.meta)
+
+        is ChatListItem.AgentImBubble -> AgentImBubbleItem(
+            model = item.model,
+            callbacks = callbacks,
+            isConversationStreaming = isStreaming,
+            expandedActivityGroupIds = expandedActivityGroupIds,
+            isInLastTurn = isInLastTurn,
+        )
+
         is ChatListItem.AssistantHeader -> AssistantHeaderRow(
             modelId = item.modelId,
             providerName = item.providerName,
+            proactiveLabel = item.proactiveLabel,
         )
 
         is ChatListItem.AssistantActivity -> ActivityGroupCard(
@@ -327,6 +358,101 @@ internal fun ChatListItemContent(
             onSwitchBranch = callbacks.onSwitchBranch,
             onRegenerate = { callbacks.onRegenerateMessage(item.message.id) },
         )
+    }
+}
+
+@Composable
+private fun CompactionDividerCard(
+    meta: app.rho.core.model.CompactionCheckpointMeta,
+) {
+    var expanded by remember(meta.createdAt) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HorizontalDivider(
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            Surface(
+                onClick = { expanded = !expanded },
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = if (meta.compactedTurnCount > 0) {
+                            "已整理记忆 · 归档 ${meta.compactedTurnCount} 轮对话"
+                        } else {
+                            "已整理记忆并开启新上下文"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (expanded) "收起摘要" else "展开摘要",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            HorizontalDivider(
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = verticalRevealEnter(),
+            exit = verticalRevealExit(),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "上下文交接摘要（仅保留此分割线之后的对话发送给模型）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = meta.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!meta.dailyLogPath.isNullOrBlank()) {
+                        Text(
+                            text = "已归档至 ${meta.dailyLogPath}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

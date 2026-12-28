@@ -1,5 +1,6 @@
 package app.rho.core.protocol
 
+import app.rho.core.model.AgentBackgroundScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,15 +53,17 @@ class DeviceInteractionGate(
         details: List<Pair<String, String>> = emptyList(),
         confirmLabel: String = "允许执行",
         isDestructive: Boolean = false,
+        backgroundScope: AgentBackgroundScope? = null,
     ): Boolean = enqueue(
-        DevicePendingPrompt.ActionApproval(
+        prompt = DevicePendingPrompt.ActionApproval(
             id = UUID.randomUUID().toString(),
             title = title,
             summary = summary,
             details = details,
             confirmLabel = confirmLabel,
             isDestructive = isDestructive,
-        )
+        ),
+        backgroundScope = backgroundScope,
     )
 
     suspend fun requestPermission(
@@ -91,7 +94,14 @@ class DeviceInteractionGate(
         target?.result?.complete(accepted)
     }
 
-    private suspend fun enqueue(prompt: DevicePendingPrompt): Boolean {
+    private suspend fun enqueue(
+        prompt: DevicePendingPrompt,
+        backgroundScope: AgentBackgroundScope? = null,
+    ): Boolean {
+        val headless = coroutineContext[HeadlessBackgroundExecution]
+        if (headless != null) {
+            return backgroundScope != null && headless.tryConsumeQuota(backgroundScope)
+        }
         val entry = Entry(prompt)
         synchronized(lock) {
             queue.addLast(entry)

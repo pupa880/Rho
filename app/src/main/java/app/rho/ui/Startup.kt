@@ -49,23 +49,12 @@ internal class StartupViewModel(application: Application) : AndroidViewModel(app
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val app = getApplication<Application>()
-                val repository = RhoRepository(
-                    dataDir = File(app.filesDir, "rho"),
-                    credentialStore = AndroidKeystoreCredentialStore(app),
-                    persistDispatcher = Dispatchers.IO,
-                    imageCompressor = AndroidImageCompressor,
-                    pdfDriver = AndroidPdfToolDriver(app),
-                    deviceDriver = AndroidDeviceDriver(app),
-                    cacheDir = File(app.cacheDir, "connector_cache"),
-                    deferModelCache = true,
-                )
-                val settings = repository.settings
-                installRhoImageLoader { settings.value.defaultUserAgent }
+                val repository = RhoRuntime.getOrInit(app)
                 current.value = StartupState.Ready(repository)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                current.compareAndSet(StartupState.Loading, StartupState.Failed)
+                current.value = StartupState.Failed
             }
         }
     }

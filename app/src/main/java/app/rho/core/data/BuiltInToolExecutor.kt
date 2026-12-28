@@ -10,6 +10,7 @@ import app.rho.core.model.UsageEventKind
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.int
 import app.rho.core.model.str
+import app.rho.core.protocol.AgentCliRuntime
 import app.rho.core.protocol.CliExecutionEnv
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.ImageCompressor
@@ -48,6 +49,8 @@ internal class BuiltInToolExecutor(
         curlConfig: CurlConfig = CurlConfig(),
         conversationId: String? = null,
         workspaceFs: WorkspaceFs? = null,
+        agentCliRuntime: AgentCliRuntime? = null,
+        secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
         onProgress: ((String) -> Unit)? = null,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
     ): ExecutedToolResult {
@@ -65,6 +68,8 @@ internal class BuiltInToolExecutor(
                 connectorContextFor = connectorContextFor,
                 curlConfig = curlConfig,
                 workspaceFs = workspaceFs,
+                agentCliRuntime = agentCliRuntime,
+                secretResolver = secretResolver,
                 onWebUsageRecorded = onWebUsageRecorded,
             )
         }
@@ -99,6 +104,8 @@ internal class BuiltInToolExecutor(
                 quickJsConfig = quickJsConfig,
                 curlConfig = curlConfig,
                 workspaceFs = workspaceFs,
+                agentCliRuntime = agentCliRuntime,
+                secretResolver = secretResolver,
                 onProgress = onProgress,
                 onWebUsageRecorded = onWebUsageRecorded,
             )
@@ -212,6 +219,8 @@ internal class BuiltInToolExecutor(
         quickJsConfig: QuickJsConfig,
         curlConfig: CurlConfig,
         workspaceFs: WorkspaceFs?,
+        agentCliRuntime: AgentCliRuntime?,
+        secretResolver: ((secretName: String, targetHost: String) -> String?)?,
         onProgress: ((String) -> Unit)?,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
@@ -226,7 +235,7 @@ internal class BuiltInToolExecutor(
             usageSource = UsageEvent.SOURCE_RUN_JS,
             onWebUsageRecorded = onWebUsageRecorded,
         )
-        val hasCliCapabilities = workspaceFs != null || httpEnabled || webRuntime.hasAnyEnabled || enabledConnectors.isNotEmpty()
+        val hasCliCapabilities = workspaceFs != null || httpEnabled || webRuntime.hasAnyEnabled || enabledConnectors.isNotEmpty() || agentCliRuntime != null
 
         val bridge = QuickJsBridgeContext(
             cliExecutor = if (cliRouter != null && connectorContextFor != null && hasCliCapabilities) {
@@ -241,6 +250,8 @@ internal class BuiltInToolExecutor(
                             httpConfig = curlConfig,
                             defaultUserAgent = defaultUserAgent,
                             webRuntime = webRuntime,
+                            agentCliRuntime = agentCliRuntime,
+                            secretResolver = secretResolver,
                         ),
                     )
                 }
@@ -289,6 +300,8 @@ internal class BuiltInToolExecutor(
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
         curlConfig: CurlConfig,
         workspaceFs: WorkspaceFs?,
+        agentCliRuntime: AgentCliRuntime?,
+        secretResolver: ((secretName: String, targetHost: String) -> String?)?,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
         val router = cliRouter
@@ -324,6 +337,8 @@ internal class BuiltInToolExecutor(
                 httpConfig = curlConfig,
                 defaultUserAgent = defaultUserAgent,
                 webRuntime = webRuntime,
+                agentCliRuntime = agentCliRuntime,
+                secretResolver = secretResolver,
             ),
         )
         val preview = if (result.output.length > 1600) {

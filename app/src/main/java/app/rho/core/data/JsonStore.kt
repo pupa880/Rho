@@ -1,5 +1,8 @@
 package app.rho.core.data
 
+import app.rho.core.model.AgentSettings
+import app.rho.core.model.AgentTask
+import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AppSettings
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.Conversation
@@ -27,6 +30,9 @@ class JsonStore(
     private val conversationsFile = File(baseDir, "conversations.json")
     private val settingsFile = File(baseDir, "settings.json")
     private val usageLedgerFile = File(baseDir, "usage_ledger.json")
+    private val agentSettingsFile = File(baseDir, "agent_settings.json")
+    private val agentTasksFile = File(baseDir, "agent_tasks.json")
+    private val agentRunLogsFile = File(baseDir, "agent_run_logs.json")
 
     private val providersLock = Any()
     private val webProvidersLock = Any()
@@ -35,6 +41,9 @@ class JsonStore(
     private val conversationsLock = Any()
     private val settingsLock = Any()
     private val usageLedgerLock = Any()
+    private val agentSettingsLock = Any()
+    private val agentTasksLock = Any()
+    private val agentRunLogsLock = Any()
 
     fun loadProviders(): List<ProviderConfig> = synchronized(providersLock) {
         readJson(providersFile, ListSerializer(ProviderConfig.serializer()), emptyList())
@@ -90,6 +99,30 @@ class JsonStore(
 
     fun saveUsageLedger(events: List<UsageEvent>) = synchronized(usageLedgerLock) {
         writeAtomic(usageLedgerFile, ListSerializer(UsageEvent.serializer()), events)
+    }
+
+    fun loadAgentSettings(): AgentSettings = synchronized(agentSettingsLock) {
+        readJson(agentSettingsFile, AgentSettings.serializer(), AgentSettings()).normalized()
+    }
+
+    fun saveAgentSettings(settings: AgentSettings) = synchronized(agentSettingsLock) {
+        writeAtomic(agentSettingsFile, AgentSettings.serializer(), settings.normalized())
+    }
+
+    fun loadAgentTasks(): List<AgentTask> = synchronized(agentTasksLock) {
+        readJson(agentTasksFile, ListSerializer(AgentTask.serializer()), emptyList())
+    }
+
+    fun saveAgentTasks(tasks: List<AgentTask>) = synchronized(agentTasksLock) {
+        writeAtomic(agentTasksFile, ListSerializer(AgentTask.serializer()), tasks)
+    }
+
+    fun loadAgentRunLogs(): List<AgentTaskRunLog> = synchronized(agentRunLogsLock) {
+        readJson(agentRunLogsFile, ListSerializer(AgentTaskRunLog.serializer()), emptyList())
+    }
+
+    fun saveAgentRunLogs(logs: List<AgentTaskRunLog>) = synchronized(agentRunLogsLock) {
+        writeAtomic(agentRunLogsFile, ListSerializer(AgentTaskRunLog.serializer()), logs, CompactJson)
     }
 
     private fun <T> readJson(

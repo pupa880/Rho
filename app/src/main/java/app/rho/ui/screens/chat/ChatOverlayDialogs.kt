@@ -67,6 +67,7 @@ internal fun ChatOverlayDialogs(
                 enabledConnectors = currentEnabledConnectors,
                 connectorConfigs = state.connectorConfigs,
                 supportsTools = modelSupportsTools,
+                isRhoAgent = state.activeConversation?.isRhoAgent == true,
             ),
             actions = ToolsSheetActions(
                 onToggleTool = actions.onToggleTool,

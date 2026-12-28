@@ -287,7 +287,7 @@ internal class ChatStreamController(
                             supportsVision = model.capabilities.supportsVision,
                         )
                     )
-                    if (workspaceEnabled || httpEnabled || webEnabled || enabledConnectors.isNotEmpty()) {
+                    if (workspaceEnabled || httpEnabled || webEnabled || enabledConnectors.isNotEmpty() || requestConv.isRhoAgent) {
                         add(
                             VirtualCliToolDefinition.runCommand(
                                 workspaceEnabled = workspaceEnabled,
@@ -306,7 +306,9 @@ internal class ChatStreamController(
                 enabledTools = enabledTools,
                 enabledConnectors = enabledConnectors,
                 includeToolsPrompts = modelSupportsTools,
+                isRhoAgent = requestConv.isRhoAgent,
             )
+            val systemPromptFingerprint = repository.computePromptFingerprint(effectiveSystemPrompt)
             val toolExchanges = if (initialToolExchanges.isNotEmpty() &&
                 initialBlocks.any { it is ContentBlock.ToolCallBlock && it.images.isNotEmpty() }
             ) {
@@ -340,6 +342,7 @@ internal class ChatStreamController(
                     msg.copy(
                         blocks = snapshotBlocks,
                         responseId = responseId,
+                        systemPromptFingerprint = systemPromptFingerprint,
                         usage = usage,
                         durationMs = initialDurationMs + (now - startMs),
                         activityGroupDurations = snapshotGroupDurations,
@@ -395,6 +398,7 @@ internal class ChatStreamController(
                                 tools = availableTools,
                                 toolExchanges = toolExchanges.toList(),
                                 systemPromptOverride = effectiveSystemPrompt,
+                                systemPromptFingerprint = systemPromptFingerprint,
                                 previousResponseIdOverride = roundPrevResponseId,
                                 forceStateless = forceStatelessRound,
                                 workspaceEnabled = workspaceEnabled,

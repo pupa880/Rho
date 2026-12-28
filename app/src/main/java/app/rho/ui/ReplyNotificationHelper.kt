@@ -78,11 +78,14 @@ private const val MAX_PREVIEW_CHARS = 160
  */
 object ReplyNotificationHelper {
     const val CHANNEL_ID = "rho_reply_complete"
+    const val PROACTIVE_CHANNEL_ID = "rho_agent_proactive"
     const val ACTION_OPEN_CONVERSATION = "app.rho.action.OPEN_CONVERSATION"
     const val EXTRA_CONVERSATION_ID = "conversation_id"
 
     private const val NOTIFICATION_ID_BASE = 30_000
+    private const val PROACTIVE_NOTIFICATION_ID_BASE = 40_000
     private const val REQUEST_CODE_BASE = 30_000
+    private const val PROACTIVE_REQUEST_CODE_BASE = 40_000
 
     private val appInForeground = AtomicBoolean(false)
 
@@ -138,10 +141,70 @@ object ReplyNotificationHelper {
         nm.notify(NOTIFICATION_ID_BASE + offset, notification)
     }
 
+    fun notifyProactiveAgent(
+        context: Context,
+        title: String,
+        body: String,
+        taskId: String? = null,
+        isError: Boolean = false,
+        skipIfRhoAgentVisible: Boolean = false,
+    ) {
+        if (skipIfRhoAgentVisible) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        ensureProactiveChannel(nm)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN_CONVERSATION
+            putExtra(EXTRA_CONVERSATION_ID, Conversation.RHO_AGENT_ID)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val key = taskId ?: Conversation.RHO_AGENT_ID
+        val offset = key.hashCode() and 0x7FFF
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            PROACTIVE_REQUEST_CODE_BASE + offset,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(context, PROACTIVE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_rho_logo)
+            .setContentTitle(title.ifBlank { Conversation.RHO_AGENT_TITLE })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (isError) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        nm.notify(PROACTIVE_NOTIFICATION_ID_BASE + offset, notification)
+    }
+
     fun cancelForConversation(context: Context, conversationId: String) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val offset = conversationId.hashCode() and 0x7FFF
         nm.cancel(NOTIFICATION_ID_BASE + offset)
+        if (conversationId == Conversation.RHO_AGENT_ID) {
+            nm.cancel(PROACTIVE_NOTIFICATION_ID_BASE + offset)
+        }
+    }
+
+    private fun ensureProactiveChannel(nm: NotificationManager) {
+        if (nm.getNotificationChannel(PROACTIVE_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            PROACTIVE_CHANNEL_ID,
+            "rho agent 主动提醒",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "rho agent 定时任务、更新监控与主动跟进消息提醒"
+        }
+        nm.createNotificationChannel(channel)
     }
 
     private fun ensureChannel(nm: NotificationManager) {

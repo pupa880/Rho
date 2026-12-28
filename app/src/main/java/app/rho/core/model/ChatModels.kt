@@ -195,6 +195,22 @@ data class BranchInfo(
 )
 
 @Serializable
+data class ProactiveMessageMeta(
+    /** `"watcher"`, `"scheduled"`, `"once"`, or `"checkin"`. */
+    val kind: String,
+    val taskId: String? = null,
+    val label: String,
+)
+
+@Serializable
+data class CompactionCheckpointMeta(
+    val summary: String,
+    val compactedTurnCount: Int = 0,
+    val dailyLogPath: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val parentId: String? = null,
@@ -206,6 +222,12 @@ data class ChatMessage(
     val modelId: String? = null,
     /** Server-assigned response ID for stateful OpenAI Responses API chaining. */
     val responseId: String? = null,
+    /** Optional fingerprint of the effective system prompt used when generating this reply. */
+    val systemPromptFingerprint: String? = null,
+    /** Non-null when this assistant message was proactively sent by rho agent background tasks or check-in. */
+    val proactiveMeta: ProactiveMessageMeta? = null,
+    /** Non-null on a SYSTEM compaction checkpoint node dividing archived history from the active LLM context window. */
+    val compactionMeta: CompactionCheckpointMeta? = null,
     val usage: TokenUsage? = null,
     val durationMs: Long? = null,
     /** Wall-clock duration (ms) per ActivityGroup ID (keyed by the group's first block ID). */
@@ -315,6 +337,9 @@ data class Conversation(
     val isEmpty: Boolean
         get() = nodes.isEmpty()
 
+    val isRhoAgent: Boolean
+        get() = id == RHO_AGENT_ID
+
     /** Returns sibling messages sharing the same [parentId] in creation order. */
     fun childrenOf(parentId: String?): List<ChatMessage> =
         nodes.values.filter { it.parentId == parentId }
@@ -421,22 +446,54 @@ data class Conversation(
      * Returns the last usable server response ID only if the previous assistant turn in the
      * active branch came from the exact same provider and model.
      */
-    fun lastResponseIdFor(providerId: String, modelId: String): String? =
-        lastResponseIdIn(activeMessages(), providerId, modelId)
+    fun lastResponseIdFor(
+        providerId: String,
+        modelId: String,
+        expectedPromptFingerprint: String? = null,
+    ): String? =
+        lastResponseIdIn(activeMessages(), providerId, modelId, expectedPromptFingerprint)
 
     companion object {
         const val ROOT_PARENT_KEY: String = "__root__"
+        const val RHO_AGENT_ID: String = "__rho_agent__"
+        const val RHO_AGENT_TITLE: String = "rho agent"
 
         fun parentKey(parentId: String?): String = parentId ?: ROOT_PARENT_KEY
+
+        /**
+         * Slices [messages] at the latest compaction checkpoint (if any), prepending a compact
+         * system summary message so the LLM only receives compacted context + subsequent turns.
+         */
+        fun contextMessagesForRequest(messages: List<ChatMessage>): List<ChatMessage> {
+            val checkpointIdx = messages.indexOfLast { it.compactionMeta != null }
+            if (checkpointIdx < 0) return messages
+            val checkpoint = messages[checkpointIdx]
+            val summary = checkpoint.compactionMeta?.summary?.trim().orEmpty()
+            val tail = messages.subList(checkpointIdx + 1, messages.size)
+            if (summary.isEmpty()) return tail
+            val bridge = ChatMessage.system(
+                text = "Summary of earlier conversation archived to memory:\n$summary",
+            )
+            return listOf(bridge) + tail
+        }
 
         fun lastResponseIdIn(
             messages: List<ChatMessage>,
             providerId: String,
             modelId: String,
+            expectedPromptFingerprint: String? = null,
         ): String? {
-            val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
+            val effective = contextMessagesForRequest(messages)
+            val lastAssistant = effective.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
             if (lastAssistant.isInterrupted || !lastAssistant.errorMessage.isNullOrBlank()) return null
             if (lastAssistant.hasUnfinishedStreamingBlock()) return null
+            if (lastAssistant.proactiveMeta != null) return null
+            if (expectedPromptFingerprint != null &&
+                lastAssistant.systemPromptFingerprint != null &&
+                lastAssistant.systemPromptFingerprint != expectedPromptFingerprint
+            ) {
+                return null
+            }
             return if (lastAssistant.providerId == providerId && lastAssistant.modelId == modelId) {
                 lastAssistant.responseId?.takeIf { it.isNotBlank() }
             } else {

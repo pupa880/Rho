@@ -1,0 +1,323 @@
+package app.rho.ui.screens.agent
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.rho.core.data.AgentMemoryStore
+import app.rho.core.data.DailyMemoryLogEntry
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.scrollableForm
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun AgentMemoryTab(
+    innerBottomPadding: Dp,
+    loading: Boolean,
+    userProfile: String,
+    longTermMemory: String,
+    dailyLogs: List<DailyMemoryLogEntry>,
+    isDirty: Boolean,
+    isSaving: Boolean,
+    uncompactedMessageCount: Int,
+    isCompacting: Boolean,
+    onUserProfileChange: (String) -> Unit,
+    onLongTermMemoryChange: (String) -> Unit,
+    onSaveMemory: () -> Unit,
+    onResetDraft: () -> Unit,
+    onCompactNow: () -> Unit,
+    onReadDailyLog: suspend (String) -> String,
+    onDeleteDailyLog: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var viewingLogTitle by remember { mutableStateOf<String?>(null) }
+    var viewingLogContent by remember { mutableStateOf<String?>(null) }
+    var deleteConfirmLog by remember { mutableStateOf<DailyMemoryLogEntry?>(null) }
+
+    if (loading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            LoadingFeedback("正在读取记忆文件…")
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .scrollableForm(PaddingValues(bottom = innerBottomPadding))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Compaction action card
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text("上下文压缩与记忆整理", style = MaterialTheme.typography.titleSmall)
+                }
+                Text(
+                    text = if (uncompactedMessageCount > 0) {
+                        "当前有 $uncompactedMessageCount 条未归档消息。整理后将提炼关键事实到下方记忆文件、归档至每日日志，并在对话中插入新上下文分隔线（历史消息仍保留可见）。"
+                    } else {
+                        "当前上下文已处于最新状态，暂无待整理的新对话内容。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(
+                    onClick = onCompactNow,
+                    enabled = uncompactedMessageCount > 0 && !isCompacting,
+                ) {
+                    if (isCompacting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("正在整理记忆…")
+                    } else {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("整理记忆并开启新上下文")
+                    }
+                }
+            }
+        }
+
+        // USER.md
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "用户画像与偏好（USER.md）",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            OutlinedTextField(
+                value = userProfile,
+                onValueChange = { next ->
+                    if (next.length <= AgentMemoryStore.MAX_USER_PROFILE_CHARS) {
+                        onUserProfileChange(next)
+                    }
+                },
+                placeholder = { Text("例如：称呼、职业背景、回答风格偏好、作息习惯等") },
+                supportingText = {
+                    Text("${userProfile.length} / ${AgentMemoryStore.MAX_USER_PROFILE_CHARS} 字符 · 每次请求自动注入")
+                },
+                minLines = 4,
+                maxLines = 10,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        // MEMORY.md
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "精选长期记忆（MEMORY.md）",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            OutlinedTextField(
+                value = longTermMemory,
+                onValueChange = { next ->
+                    if (next.length <= AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS) {
+                        onLongTermMemoryChange(next)
+                    }
+                },
+                placeholder = { Text("例如：进行中的项目、关注列表、重要决定与待办线索") },
+                supportingText = {
+                    Text("${longTermMemory.length} / ${AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS} 字符 · 每次请求自动注入")
+                },
+                minLines = 5,
+                maxLines = 12,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = onSaveMemory,
+                enabled = isDirty && !isSaving,
+                modifier = Modifier.weight(1f),
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isSaving) "保存中…" else "保存记忆")
+            }
+            OutlinedButton(
+                onClick = onResetDraft,
+                enabled = isDirty && !isSaving,
+            ) {
+                Icon(Icons.Outlined.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("撤销")
+            }
+        }
+
+        // Daily logs
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "每日归档日志（memory/daily/）",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (dailyLogs.isEmpty()) {
+                Text(
+                    text = "暂无每日归档日志。整理上下文或由 rho agent 写入后将显示在此处。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                for (entry in dailyLogs) {
+                    Surface(
+                        onClick = {
+                            viewingLogTitle = entry.fileName
+                            viewingLogContent = null
+                            scope.launch {
+                                viewingLogContent = onReadDailyLog(entry.fileName)
+                            }
+                        },
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(entry.fileName, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "${(entry.sizeBytes / 1024.0).let { if (it < 1.0) "${entry.sizeBytes} B" else "%.1f KB".format(it) }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { deleteConfirmLog = entry }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "删除日志",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    viewingLogTitle?.let { title ->
+        AlertDialog(
+            onDismissRequest = { viewingLogTitle = null },
+            title = { Text(title) },
+            text = {
+                val content = viewingLogContent
+                if (content == null) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    Text(
+                        text = content.ifBlank { "（空文件）" },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingLogTitle = null }) { Text("关闭") }
+            },
+        )
+    }
+
+    deleteConfirmLog?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmLog = null },
+            title = { Text("删除每日日志") },
+            text = { Text("确定要删除 ${entry.fileName} 吗？删除后无法恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteConfirmLog = null
+                        onDeleteDailyLog(entry.fileName)
+                    },
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmLog = null }) { Text("取消") }
+            },
+        )
+    }
+}

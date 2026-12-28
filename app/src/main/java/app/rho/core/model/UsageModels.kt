@@ -125,6 +125,8 @@ data class UsageEvent(
         const val SOURCE_CHAT = "chat"
         const val SOURCE_RUN_JS = "run_js"
         const val SOURCE_BACKFILL = "backfill"
+        const val SOURCE_AGENT_TASK = "agent_task"
+        const val SOURCE_AGENT_COMPACT = "agent_compact"
     }
 }
 
