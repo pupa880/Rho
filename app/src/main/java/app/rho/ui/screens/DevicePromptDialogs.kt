@@ -246,6 +246,13 @@ fun DevicePermissionsAccessCard(
     ) {
         refresh()
     }
+    val deniedRuntimePerms = statuses
+        .filter { it.state == DevicePermissionGrantState.DENIED }
+        .mapNotNull { it.permission.toAndroidRuntimePermission() }
+        .distinct()
+    val exactAlarmDenied = statuses.any {
+        it.permission == DeviceOsPermission.EXACT_ALARM && it.state == DevicePermissionGrantState.DENIED
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -286,6 +293,29 @@ fun DevicePermissionsAccessCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            if (deniedRuntimePerms.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Button(
+                        onClick = { launcher.launch(deniedRuntimePerms.toTypedArray()) },
+                    ) {
+                        Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("一键授权全部（${deniedRuntimePerms.size}）")
+                    }
+                    if (exactAlarmDenied) {
+                        Text(
+                            text = "精确闹钟需单独去设置开启",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
