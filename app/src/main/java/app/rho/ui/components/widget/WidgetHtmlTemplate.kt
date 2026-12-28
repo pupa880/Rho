@@ -4,15 +4,41 @@ import app.rho.ui.components.extractHtmlTitle
 import java.util.Locale
 
 const val WIDGET_BASE_URL: String = "https://rho-widget.local/"
+const val PREVIEW_BASE_URL: String = "https://rho.local/"
 const val WIDGET_RUNTIME_SCRIPT_URL: String = "https://rho-widget.local/__rho__/preact-htm.min.js"
 const val WIDGET_CHARTJS_SCRIPT_URL: String = "https://rho-widget.local/__rho__/chart.umd.min.js"
 const val WIDGET_JS_BRIDGE_NAME: String = "RhoWidgetBridge"
 
-/** Strict offline Content Security Policy blocking all external network access, eval, and navigations. */
+/**
+ * Strict offline CSP that still permits same-origin virtual host (`https://rho-widget.local`),
+ * allowing sandboxed conversation workspace files (audio, video, images, JSON) to load safely
+ * while blocking external network access, forms, and iframes.
+ */
 const val WIDGET_CSP_POLICY: String =
-    "default-src 'none'; script-src 'unsafe-inline' https://rho-widget.local; style-src 'unsafe-inline'; " +
-        "img-src data: blob:; font-src data:; connect-src 'none'; " +
+    "default-src 'none'; script-src 'unsafe-inline' https://rho-widget.local; " +
+        "style-src 'unsafe-inline' https://rho-widget.local; " +
+        "img-src https://rho-widget.local data: blob:; " +
+        "media-src https://rho-widget.local data: blob:; " +
+        "font-src https://rho-widget.local data:; " +
+        "connect-src https://rho-widget.local data: blob:; " +
         "form-action 'none'; frame-src 'none'; base-uri 'none';"
+
+/**
+ * Network-capable CSP used when the user selects ALLOW or ASK so external HTTP(S) requests
+ * reach [android.webkit.WebViewClient.shouldInterceptRequest], where Rho enforces the active
+ * network permission policy (allow immediately or prompt before loading).
+ */
+const val WIDGET_NETWORK_CSP_POLICY: String =
+    "default-src 'none'; script-src 'unsafe-inline' https://rho-widget.local https: http:; " +
+        "style-src 'unsafe-inline' https://rho-widget.local https: http:; " +
+        "img-src https://rho-widget.local https: http: data: blob:; " +
+        "media-src https://rho-widget.local https: http: data: blob:; " +
+        "font-src https://rho-widget.local https: http: data:; " +
+        "connect-src https://rho-widget.local https: http: data: blob:; " +
+        "form-action 'none'; frame-src 'none'; base-uri 'none';"
+
+fun buildWidgetCspPolicy(allowExternalNetworkInCsp: Boolean): String =
+    if (allowExternalNetworkInCsp) WIDGET_NETWORK_CSP_POLICY else WIDGET_CSP_POLICY
 
 data class WidgetThemeTokens(
     val isDark: Boolean,
@@ -108,13 +134,23 @@ fun isAllowedWidgetRequestUrl(url: String?): Boolean {
 fun buildThemeUpdateScript(theme: WidgetThemeTokens): String =
     "window.__rhoApplyTheme && window.__rhoApplyTheme(${theme.toJsonObject()}, ${theme.isDark});"
 
-internal data class WidgetPage(val code: String, val theme: WidgetThemeTokens, val state: String?) {
-    fun prepare() = prepareWidgetHtml(code, theme, initialStateJson = state)
+internal data class WidgetPage(
+    val code: String,
+    val theme: WidgetThemeTokens,
+    val state: String?,
+    val allowExternalNetworkInCsp: Boolean = false,
+) {
+    fun prepare() = prepareWidgetHtml(
+        rawContent = code,
+        theme = theme,
+        initialStateJson = state,
+        allowExternalNetworkInCsp = allowExternalNetworkInCsp,
+    )
 }
 
 /**
  * Wraps a model-emitted `rho-widget` HTML fragment (or injects into a full HTML document)
- * with strict offline CSP, M3-inspired pre-styled form controls & layout helpers,
+ * with host CSP, M3-inspired pre-styled form controls & layout helpers,
  * live theme CSS variables, and the thin host bridge runtime.
  */
 fun prepareWidgetHtml(
@@ -122,6 +158,7 @@ fun prepareWidgetHtml(
     theme: WidgetThemeTokens,
     isInline: Boolean = true,
     initialStateJson: String? = null,
+    allowExternalNetworkInCsp: Boolean = false,
 ): String {
     val includeChartJs = CHART_USAGE_RE.containsMatchIn(rawContent)
     val headInjection = buildHostHeadInjection(
@@ -129,6 +166,7 @@ fun prepareWidgetHtml(
         isInline = isInline,
         includeChartJs = includeChartJs,
         initialStateJson = initialStateJson,
+        allowExternalNetworkInCsp = allowExternalNetworkInCsp,
     )
     val trimmed = rawContent.trimStart()
     val hasDocRoot = trimmed.startsWith("<!doctype", ignoreCase = true) ||
@@ -178,6 +216,7 @@ private fun buildHostHeadInjection(
     isInline: Boolean,
     includeChartJs: Boolean,
     initialStateJson: String?,
+    allowExternalNetworkInCsp: Boolean,
 ): String {
     val bodyBg = if (isInline) "transparent" else "var(--bg)"
     val bodyPadding = if (isInline) "0" else "16px"
@@ -192,8 +231,9 @@ private fun buildHostHeadInjection(
     } else {
         ""
     }
+    val cspPolicy = buildWidgetCspPolicy(allowExternalNetworkInCsp)
     return """
-<meta http-equiv="Content-Security-Policy" content="$WIDGET_CSP_POLICY">
+<meta http-equiv="Content-Security-Policy" content="$cspPolicy">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <style id="rho-host-theme">
 :root {

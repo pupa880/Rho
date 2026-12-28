@@ -1,6 +1,8 @@
 package app.rho.ui.screens
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.copyPlainText
@@ -68,13 +71,18 @@ import app.rho.ui.components.prepareHtmlForPreview
 import app.rho.ui.components.previewFadeThroughEnter
 import app.rho.ui.components.previewFadeThroughExit
 import app.rho.ui.components.previewIconFadeThroughTransform
+import app.rho.ui.components.widget.PREVIEW_BASE_URL
 import app.rho.ui.components.widget.WIDGET_BASE_URL
+import app.rho.ui.components.widget.WebNetworkPermissionDialog
+import app.rho.ui.components.widget.WebNetworkPermissionPrompt
 import app.rho.ui.components.widget.buildThemeUpdateScript
 import app.rho.ui.components.widget.handleWidgetUrlLoading
-import app.rho.ui.components.widget.interceptWidgetRequest
+import app.rho.ui.components.widget.interceptWebPreviewRequest
 import app.rho.ui.components.widget.prepareWidgetHtml
 import app.rho.ui.components.widget.rememberWidgetThemeTokens
 import app.rho.ui.theme.LocalRhoIsDark
+import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -92,6 +100,8 @@ fun HtmlPreviewScreen(
     title: String,
     isWidget: Boolean = false,
     startInCode: Boolean = false,
+    workspaceRoot: File? = null,
+    networkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK,
     onQuoteText: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -115,12 +125,24 @@ fun HtmlPreviewScreen(
     var mountContent by remember { mutableStateOf(false) }
     var codeReady by remember(html, isWidget) { mutableStateOf(false) }
 
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val networkDecisionRef = remember(html, isWidget, networkPolicy) { AtomicReference<Boolean?>(null) }
+    var pendingNetworkHosts by remember(html, isWidget, networkPolicy) { mutableStateOf<List<String>>(emptyList()) }
+    val currentWorkspaceRoot by rememberUpdatedState(workspaceRoot)
+    val currentNetworkPolicy by rememberUpdatedState(networkPolicy)
+
     val baseUrl = if (isWidget) WIDGET_BASE_URL else PREVIEW_BASE_URL
     val codeLanguage = if (isWidget) "rho-widget" else "html"
-    val preparedHtml by produceState<String?>(initialValue = null, key1 = html, key2 = isWidget) {
+    val allowExternalInCsp = networkPolicy != WebPreviewNetworkPolicy.BLOCK
+    val preparedHtml by produceState<String?>(initialValue = null, key1 = html, key2 = isWidget, key3 = allowExternalInCsp) {
         value = withContext(Dispatchers.Default) {
             if (isWidget) {
-                prepareWidgetHtml(rawContent = html, theme = widgetThemeTokens, isInline = false)
+                prepareWidgetHtml(
+                    rawContent = html,
+                    theme = widgetThemeTokens,
+                    isInline = false,
+                    allowExternalNetworkInCsp = allowExternalInCsp,
+                )
             } else {
                 prepareHtmlForPreview(html)
             }
@@ -335,8 +357,9 @@ fun HtmlPreviewScreen(
                                         displayZoomControls = false
                                         allowFileAccess = false
                                         allowContentAccess = false
+                                        mediaPlaybackRequiresUserGesture = false
                                         setSupportMultipleWindows(false)
-                                        mixedContentMode = if (isWidget) {
+                                        mixedContentMode = if (currentNetworkPolicy == WebPreviewNetworkPolicy.BLOCK) {
                                             WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                         } else {
                                             WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -354,15 +377,27 @@ fun HtmlPreviewScreen(
                                         override fun shouldOverrideUrlLoading(
                                             view: WebView?,
                                             request: WebResourceRequest?,
-                                        ): Boolean = if (isWidget) handleWidgetUrlLoading(ctx, request) else false
+                                        ): Boolean = handleWidgetUrlLoading(ctx, request, baseUrl = baseUrl)
 
                                         override fun shouldInterceptRequest(
                                             view: WebView?,
                                             request: WebResourceRequest?,
-                                        ): WebResourceResponse? {
-                                            if (!isWidget) return null
-                                            return interceptWidgetRequest(ctx, request)
-                                        }
+                                        ): WebResourceResponse? = interceptWebPreviewRequest(
+                                            context = ctx,
+                                            request = request,
+                                            baseUrl = baseUrl,
+                                            workspaceRoot = currentWorkspaceRoot,
+                                            networkPolicy = currentNetworkPolicy,
+                                            sessionDecision = networkDecisionRef.get(),
+                                            serveBundledWidgetAssets = isWidget,
+                                            onExternalNetworkAttempt = { host ->
+                                                mainHandler.post {
+                                                    if (networkDecisionRef.get() == null && host !in pendingNetworkHosts) {
+                                                        pendingNetworkHosts = pendingNetworkHosts + host
+                                                    }
+                                                }
+                                            },
+                                        )
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             loadProgress = 100
@@ -517,6 +552,29 @@ fun HtmlPreviewScreen(
         }
         }
     }
-}
 
-private const val PREVIEW_BASE_URL = "https://rho.local/"
+    if (pendingNetworkHosts.isNotEmpty() && networkDecisionRef.get() == null) {
+        WebNetworkPermissionDialog(
+            prompt = WebNetworkPermissionPrompt(
+                componentKey = "fullscreen_preview",
+                componentTitle = title.ifBlank { if (isWidget) "交互演示" else "HTML 预览" },
+                hosts = pendingNetworkHosts,
+            ),
+            onAllow = {
+                networkDecisionRef.set(true)
+                pendingNetworkHosts = emptyList()
+                val content = preparedHtml
+                if (content != null) {
+                    pageError = null
+                    pageReady = false
+                    loadProgress = 0
+                    webViewRef?.loadDataWithBaseURL(baseUrl, content, "text/html", "UTF-8", null)
+                }
+            },
+            onDeny = {
+                networkDecisionRef.set(false)
+                pendingNetworkHosts = emptyList()
+            },
+        )
+    }
+}

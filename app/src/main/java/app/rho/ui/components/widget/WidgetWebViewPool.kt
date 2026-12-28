@@ -22,6 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.rho.core.model.WebPreviewNetworkPolicy
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -151,6 +154,30 @@ class WidgetWebViewPool(
     internal var editorFocusVersion by mutableIntStateOf(0)
         private set
 
+    /** Active workspace root for same-origin local media serving inside inline WebViews. */
+    @Volatile
+    private var workspaceRoot: File? = null
+
+    /** Active external network policy mirrored for WebView IO-thread request interception. */
+    @Volatile
+    private var activeNetworkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK
+
+    /** Compose-observable policy mirror so live cards update CSP and reload when settings change. */
+    var networkPolicy by mutableStateOf(WebPreviewNetworkPolicy.ASK)
+        private set
+
+    /** Incremented whenever a per-widget network permission decision changes. */
+    var networkDecisionVersion by mutableIntStateOf(0)
+        private set
+
+    /** Pending user confirmation dialog when a widget tries to access external HTTP(S) under ASK. */
+    var pendingNetworkPrompt by mutableStateOf<WebNetworkPermissionPrompt?>(null)
+        private set
+
+    private val networkDecisions = ConcurrentHashMap<String, Boolean>()
+    private val widgetTitles = ConcurrentHashMap<String, String>()
+    private val queuedPromptHosts = LinkedHashMap<String, LinkedHashSet<String>>()
+
     internal val slots = mutableListOf<WebViewSlot>()
     private val registeredCandidates = LinkedHashMap<String, Boolean>() // widgetKey -> keepLive
     private var useClock: Long = 0L
@@ -173,6 +200,86 @@ class WidgetWebViewPool(
     }
 
     fun isWidgetActive(widgetKey: String): Boolean = widgetKey in activeWidgetKeys
+
+    fun networkDecisionFor(widgetKey: String): Boolean? = networkDecisions[widgetKey]
+
+    /**
+     * Synchronizes active conversation workspace directory and user network policy without
+     * destroying warm WebView slots.
+     */
+    fun updateEnvironment(
+        workspaceDir: File?,
+        policy: WebPreviewNetworkPolicy,
+    ) {
+        workspaceRoot = workspaceDir
+        if (activeNetworkPolicy != policy) {
+            activeNetworkPolicy = policy
+            networkPolicy = policy
+            networkDecisions.clear()
+            queuedPromptHosts.clear()
+            pendingNetworkPrompt = null
+            val mixedMode = if (policy == WebPreviewNetworkPolicy.BLOCK) {
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            } else {
+                WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+            for (slot in slots) {
+                slot.webView?.settings?.mixedContentMode = mixedMode
+            }
+            networkDecisionVersion++
+        }
+    }
+
+    /** Applies the user's allow/deny decision for the currently displayed network prompt. */
+    fun respondToNetworkPrompt(allow: Boolean) {
+        val current = pendingNetworkPrompt ?: return
+        networkDecisions[current.componentKey] = allow
+        queuedPromptHosts.remove(current.componentKey)
+        if (allow) {
+            findSlotByWidget(current.componentKey)?.snapshotKey?.let(::invalidateSnapshot)
+            networkDecisionVersion++
+        }
+        promoteNextNetworkPrompt()
+    }
+
+    private fun recordExternalNetworkAttempt(widgetKey: String, host: String) {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) return
+        mainHandler?.post {
+            if (activeNetworkPolicy != WebPreviewNetworkPolicy.ASK) return@post
+            if (networkDecisions.containsKey(widgetKey)) return@post
+            val current = pendingNetworkPrompt
+            if (current != null && current.componentKey == widgetKey) {
+                if (cleanHost !in current.hosts) {
+                    pendingNetworkPrompt = current.copy(hosts = current.hosts + cleanHost)
+                }
+                return@post
+            }
+            val hostSet = queuedPromptHosts.getOrPut(widgetKey) { LinkedHashSet() }
+            hostSet.add(cleanHost)
+            if (current == null) {
+                promoteNextNetworkPrompt()
+            }
+        }
+    }
+
+    private fun promoteNextNetworkPrompt() {
+        val iter = queuedPromptHosts.entries.iterator()
+        while (iter.hasNext()) {
+            val (key, hosts) = iter.next()
+            if (networkDecisions.containsKey(key) || hosts.isEmpty()) {
+                iter.remove()
+                continue
+            }
+            pendingNetworkPrompt = WebNetworkPermissionPrompt(
+                componentKey = key,
+                componentTitle = widgetTitles[key].orEmpty(),
+                hosts = hosts.toList(),
+            )
+            return
+        }
+        pendingNetworkPrompt = null
+    }
 
     fun isRegisteredCandidate(widgetKey: String): Boolean = registeredCandidates.containsKey(widgetKey)
 
@@ -316,6 +423,7 @@ class WidgetWebViewPool(
     internal fun acquireWebView(
         context: Context,
         widgetKey: String,
+        widgetTitle: String = "",
         snapshotKey: String,
         heightDp: Int,
         surfaceArgb: Int,
@@ -324,6 +432,9 @@ class WidgetWebViewPool(
         callbacks: WidgetWebViewCallbacks,
         warmThemeScript: String? = null,
     ): AcquiredWidgetWebView {
+        if (widgetTitle.isNotBlank()) {
+            widgetTitles[widgetKey] = widgetTitle
+        }
         val slot = findSlotByWidget(widgetKey) ?: run {
             ensureSlotFor(widgetKey, protectedKeys = activeWidgetKeys + widgetKey)
             findSlotByWidget(widgetKey)!!
@@ -602,7 +713,12 @@ class WidgetWebViewPool(
                 displayZoomControls = false
                 useWideViewPort = true
                 loadWithOverviewMode = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = if (activeNetworkPolicy == WebPreviewNetworkPolicy.BLOCK) {
+                    WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                } else {
+                    WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                }
             }
             addJavascriptInterface(
                 SlotWidgetBridge(
@@ -623,7 +739,20 @@ class WidgetWebViewPool(
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?,
-                ): WebResourceResponse? = interceptWidgetRequest(appContext, request)
+                ): WebResourceResponse? {
+                    val key = slot.boundWidgetKey
+                    val decision = key?.let { networkDecisions[it] }
+                    return interceptWidgetRequest(
+                        context = appContext,
+                        request = request,
+                        workspaceRoot = workspaceRoot,
+                        networkPolicy = activeNetworkPolicy,
+                        sessionDecision = decision,
+                        onExternalNetworkAttempt = key?.let { k ->
+                            { host -> recordExternalNetworkAttempt(k, host) }
+                        },
+                    )
+                }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     val wv = view ?: return

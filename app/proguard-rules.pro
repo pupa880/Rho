@@ -61,3 +61,6 @@
 # QuickJS-kt JNI bindings and callbacks
 -keep class com.dokar.quickjs.** { *; }
 -dontwarn com.dokar.quickjs.**
+
+# PdfBox-Android optional JPEG2000 decoder (unused; page rendering uses Android PdfRenderer)
+-dontwarn com.gemalto.jp2.**

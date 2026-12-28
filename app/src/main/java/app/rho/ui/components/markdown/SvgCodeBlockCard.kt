@@ -470,6 +470,7 @@ private fun SvgWebViewPreview(
         when {
             isActive -> LiveWidgetWebViewHost(
                 widgetKey = svgKey,
+                widgetTitle = "SVG 图像",
                 snapshotKey = snapshotKey,
                 code = wrappedHtml,
                 reloadNonce = 0,

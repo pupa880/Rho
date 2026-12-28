@@ -13,6 +13,7 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
+import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.protocol.WorkspaceFileInfo
 import app.rho.core.protocol.WorkspaceUsageStats
@@ -46,6 +47,7 @@ data class ChatUiState(
     val registryReady: Boolean = true,
     val registryUpdatedAt: Long = 0L,
     val activeWorkspaceDir: File? = null,
+    val webPreviewNetworkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK,
 )
 
 @Immutable

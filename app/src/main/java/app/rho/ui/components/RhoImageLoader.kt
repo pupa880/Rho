@@ -125,9 +125,11 @@ internal sealed interface ResolvedMarkdownMedia {
     data class DataImage(val dataUrl: String) : ResolvedMarkdownMedia
     data class LocalImage(val file: File) : ResolvedMarkdownMedia
     data class LocalVideo(val file: File) : ResolvedMarkdownMedia
+    data class LocalAudio(val file: File) : ResolvedMarkdownMedia
 }
 
 private val WORKSPACE_VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "m4v", "3gp")
+private val WORKSPACE_AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "opus", "m4a", "flac", "aac")
 private val WORKSPACE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "heic", "heif")
 
 internal fun resolveSafeMarkdownMedia(
@@ -176,11 +178,13 @@ internal fun resolveSafeMarkdownMedia(
     val ext = resolved.extension.lowercase()
     return when {
         ext in WORKSPACE_VIDEO_EXTENSIONS -> ResolvedMarkdownMedia.LocalVideo(resolved)
+        ext in WORKSPACE_AUDIO_EXTENSIONS -> ResolvedMarkdownMedia.LocalAudio(resolved)
         ext in WORKSPACE_IMAGE_EXTENSIONS -> ResolvedMarkdownMedia.LocalImage(resolved)
         else -> {
             val mime = WorkspaceFs.sniffMime(resolved)
             when {
                 mime.startsWith("video/") -> ResolvedMarkdownMedia.LocalVideo(resolved)
+                mime.startsWith("audio/") -> ResolvedMarkdownMedia.LocalAudio(resolved)
                 mime.startsWith("image/") -> ResolvedMarkdownMedia.LocalImage(resolved)
                 else -> null
             }

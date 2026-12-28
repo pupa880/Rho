@@ -482,6 +482,18 @@ enum class ThemeMode {
     DARK,
 }
 
+/**
+ * Controls whether rendered web components (`rho-widget`, HTML preview, SVG WebView)
+ * may load external HTTP(S) resources. Local conversation workspace media is always
+ * served safely from the sandboxed workspace directory regardless of this setting.
+ */
+@Serializable
+enum class WebPreviewNetworkPolicy {
+    ALLOW,
+    ASK,
+    BLOCK,
+}
+
 @Serializable
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
@@ -494,6 +506,8 @@ data class AppSettings(
     val systemPrompt: String = "",
     /** Whether the LLM is instructed to output inline interactive `rho-widget` blocks. */
     val widgetVisualizationEnabled: Boolean = true,
+    /** Network access policy for rendered web components (`rho-widget`, HTML preview, etc.). */
+    val webPreviewNetworkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK,
     /** Globally single-selected web search/fetch provider ID. */
     val activeWebProviderId: String? = null,
     /** Default enabled tools inherited by new conversations. */

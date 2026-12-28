@@ -101,7 +101,9 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
             is ResolvedMarkdownMedia.RemoteImage -> media.url
             is ResolvedMarkdownMedia.DataImage -> media.dataUrl
             is ResolvedMarkdownMedia.LocalImage -> media.file
-            is ResolvedMarkdownMedia.LocalVideo -> return BLOCKED_IMAGE
+            is ResolvedMarkdownMedia.LocalVideo,
+            is ResolvedMarkdownMedia.LocalAudio,
+            -> return BLOCKED_IMAGE
         }
         // Bound the probe to the largest card we can show, even for full-resolution photos.
         val context = LocalContext.current
@@ -169,6 +171,10 @@ internal fun MarkdownImageCard(
     val media = remember(url, workspaceRoot) { resolveSafeMarkdownMedia(url, workspaceRoot) }
     if (media is ResolvedMarkdownMedia.LocalVideo) {
         MarkdownVideoCard(file = media.file, alt = alt, modifier = modifier)
+        return
+    }
+    if (media is ResolvedMarkdownMedia.LocalAudio) {
+        MarkdownAudioCard(file = media.file, alt = alt, modifier = modifier)
         return
     }
     var showViewer by remember(url) { mutableStateOf(false) }

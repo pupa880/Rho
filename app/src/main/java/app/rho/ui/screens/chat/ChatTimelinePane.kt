@@ -63,6 +63,7 @@ import app.rho.ui.components.StickyThinkingHeaderBar
 import app.rho.ui.components.verticalRevealEnter
 import app.rho.ui.components.verticalRevealExit
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
+import app.rho.ui.components.widget.WebNetworkPermissionDialog
 import app.rho.ui.components.widget.WidgetTouchWebView
 import app.rho.ui.components.widget.WidgetWebViewPool
 import kotlinx.coroutines.delay
@@ -157,6 +158,13 @@ internal fun ChatTimelinePane(
     val widgetWebViewPool = remember(appContext) { WidgetWebViewPool(appContext) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var activityResumed by remember { mutableStateOf(true) }
+
+    LaunchedEffect(widgetWebViewPool, state.activeWorkspaceDir, state.webPreviewNetworkPolicy) {
+        widgetWebViewPool.updateEnvironment(
+            workspaceDir = state.activeWorkspaceDir,
+            policy = state.webPreviewNetworkPolicy,
+        )
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -412,6 +420,14 @@ internal fun ChatTimelinePane(
         StickyThinkingHeaderOverlay(
             header = if (hasMessages) stickyThinkingHeader else null,
             modifier = Modifier.align(Alignment.TopCenter),
+        )
+    }
+
+    widgetWebViewPool.pendingNetworkPrompt?.let { prompt ->
+        WebNetworkPermissionDialog(
+            prompt = prompt,
+            onAllow = { widgetWebViewPool.respondToNetworkPrompt(allow = true) },
+            onDeny = { widgetWebViewPool.respondToNetworkPrompt(allow = false) },
         )
     }
 }

@@ -691,12 +691,14 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     isStreaming: Boolean = false,
+    workspaceRoot: File? = LocalWorkspaceRoot.current,
     onPreviewHtml: ((html: String, title: String) -> Unit)? = null,
     onOpenHtmlCode: ((html: String, title: String) -> Unit)? = null,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
 ) {
     ProvideRhoMarkdownEnvironment(
         textColor = textColor,
+        workspaceRoot = workspaceRoot,
         onPreviewHtml = onPreviewHtml,
         onOpenHtmlCode = onOpenHtmlCode,
         onOpenCodeViewer = onOpenCodeViewer,

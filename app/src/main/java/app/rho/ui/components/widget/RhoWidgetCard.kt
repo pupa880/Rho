@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
@@ -386,6 +387,7 @@ internal fun RhoWidgetCard(
 
                     !showSource && isActive && pool != null -> LiveWidgetWebViewHost(
                         widgetKey = widgetKey,
+                        widgetTitle = displayTitle,
                         snapshotKey = snapshotKey,
                         code = code,
                         reloadNonce = reloadNonce,
@@ -540,6 +542,7 @@ internal fun RhoWidgetCard(
 @Composable
 internal fun LiveWidgetWebViewHost(
     widgetKey: String,
+    widgetTitle: String = "",
     snapshotKey: String,
     code: String,
     reloadNonce: Int,
@@ -551,10 +554,21 @@ internal fun LiveWidgetWebViewHost(
     onHeightDpChanged: (Int) -> Unit,
     onScriptError: (String) -> Unit,
 ) {
-    val page = remember(widgetKey, code, reloadNonce, themeTokens) {
-        WidgetPage(code, themeTokens, if (reloadNonce == 0) pool.getState(widgetKey) else null)
+    val networkPolicy = pool.networkPolicy
+    val networkDecisionVer = pool.networkDecisionVersion
+    val networkDecision = remember(widgetKey, networkPolicy, networkDecisionVer) {
+        pool.networkDecisionFor(widgetKey)
     }
-    val loadKey = "$reloadNonce|${code.hashCode()}"
+    val allowExternalInCsp = networkPolicy != WebPreviewNetworkPolicy.BLOCK
+    val page = remember(widgetKey, code, reloadNonce, themeTokens, allowExternalInCsp) {
+        WidgetPage(
+            code = code,
+            theme = themeTokens,
+            state = if (reloadNonce == 0) pool.getState(widgetKey) else null,
+            allowExternalNetworkInCsp = allowExternalInCsp,
+        )
+    }
+    val loadKey = "$reloadNonce|${code.hashCode()}|${networkPolicy.name}|${networkDecision == true}"
     val surfaceArgb = bodyColor.toArgb()
     val currentOnHeightDpChanged by rememberUpdatedState(onHeightDpChanged)
     val currentOnScriptError by rememberUpdatedState(onScriptError)
@@ -612,6 +626,7 @@ internal fun LiveWidgetWebViewHost(
                 val acquired = pool.acquireWebView(
                     context = ctx,
                     widgetKey = widgetKey,
+                    widgetTitle = widgetTitle,
                     snapshotKey = snapshotKey,
                     heightDp = heightDp,
                     surfaceArgb = surfaceArgb,

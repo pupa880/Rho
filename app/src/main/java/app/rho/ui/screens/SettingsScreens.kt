@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,6 +76,7 @@ import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ThemeMode
 import app.rho.core.model.ToolCategory
+import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.LoadingFeedback
@@ -91,12 +93,14 @@ data class SettingsUiState(
     val themeMode: ThemeMode,
     val systemPrompt: String = "",
     val widgetVisualizationEnabled: Boolean = true,
+    val webPreviewNetworkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK,
 )
 
 @Immutable
 data class SettingsActions(
     val onThemeModeChange: (ThemeMode) -> Unit,
     val onWidgetVisualizationChange: (Boolean) -> Unit = {},
+    val onWebPreviewNetworkPolicyChange: (WebPreviewNetworkPolicy) -> Unit = {},
     val onExportBackup: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
     val onParseBackup: suspend (Uri) -> Result<StagedBackup> = { Result.failure(UnsupportedOperationException()) },
     val onApplyBackup: suspend (StagedBackup, BackupImportMode) -> BackupImportSummary = { _, _ -> BackupImportSummary(0, 0, 0, 0) },
@@ -119,8 +123,10 @@ fun SettingsScreen(
     val themeMode = state.themeMode
     val systemPrompt = state.systemPrompt
     val widgetVisualizationEnabled = state.widgetVisualizationEnabled
+    val webPreviewNetworkPolicy = state.webPreviewNetworkPolicy
     val onThemeModeChange = actions.onThemeModeChange
     val onWidgetVisualizationChange = actions.onWidgetVisualizationChange
+    val onWebPreviewNetworkPolicyChange = actions.onWebPreviewNetworkPolicyChange
     val onExportBackup = actions.onExportBackup
     val onParseBackup = actions.onParseBackup
     val onApplyBackup = actions.onApplyBackup
@@ -133,6 +139,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showNetworkPolicyDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var backupBusy by remember { mutableStateOf(false) }
     var pendingImportBackup by remember { mutableStateOf<StagedBackup?>(null) }
@@ -140,6 +147,11 @@ fun SettingsScreen(
         ThemeMode.SYSTEM -> "跟随系统"
         ThemeMode.LIGHT -> "浅色模式"
         ThemeMode.DARK -> "深色模式"
+    }
+    val networkPolicyLabel = when (webPreviewNetworkPolicy) {
+        WebPreviewNetworkPolicy.ALLOW -> "始终允许"
+        WebPreviewNetworkPolicy.ASK -> "每次询问"
+        WebPreviewNetworkPolicy.BLOCK -> "始终禁止"
     }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -236,6 +248,13 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.clickable { onWidgetVisualizationChange(!widgetVisualizationEnabled) },
             ) { Text("交互可视化") }
+            HorizontalDivider()
+            ListItem(
+                supportingContent = { Text("$networkPolicyLabel · 控制组件（rho-widget、HTML 预览等）访问外部网络") },
+                leadingContent = { Icon(Icons.Outlined.Language, contentDescription = null) },
+                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable { showNetworkPolicyDialog = true },
+            ) { Text("组件网络权限") }
             HorizontalDivider()
             ListItem(
                 supportingContent = {
@@ -401,6 +420,70 @@ fun SettingsScreen(
                     onClick = dismissImport,
                     enabled = !backupBusy,
                 ) { Text("取消") }
+            },
+        )
+    }
+
+    if (showNetworkPolicyDialog) {
+        val options = listOf(
+            Triple(
+                WebPreviewNetworkPolicy.ASK,
+                "每次询问",
+                "组件尝试访问外部网络时弹出提示框，由你决定是否本次放行",
+            ),
+            Triple(
+                WebPreviewNetworkPolicy.ALLOW,
+                "始终允许",
+                "允许组件直接加载外部网络资源（图片、音视频、脚本等）",
+            ),
+            Triple(
+                WebPreviewNetworkPolicy.BLOCK,
+                "始终禁止",
+                "保持离线沙箱，拦截外部网络请求（当前会话工作区文件仍可正常加载）",
+            ),
+        )
+        AlertDialog(
+            onDismissRequest = { showNetworkPolicyDialog = false },
+            title = { Text("组件网络权限") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEach { (policy, label, desc) ->
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onWebPreviewNetworkPolicyChange(policy)
+                                    showNetworkPolicyDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                        ) {
+                            RadioButton(
+                                selected = policy == webPreviewNetworkPolicy,
+                                onClick = {
+                                    onWebPreviewNetworkPolicyChange(policy)
+                                    showNetworkPolicyDialog = false
+                                },
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .padding(start = 8.dp, top = 2.dp)
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNetworkPolicyDialog = false }) { Text("关闭") }
             },
         )
     }

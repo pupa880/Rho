@@ -525,6 +525,7 @@ class WorkspaceFs(
                 "wav" -> "audio/wav"
                 "ogg", "opus" -> "audio/ogg"
                 "m4a" -> "audio/mp4"
+                "aac" -> "audio/aac"
                 "flac" -> "audio/flac"
                 "json", "jsonl", "ndjson" -> "application/json"
                 "xml" -> "application/xml"

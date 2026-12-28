@@ -416,6 +416,7 @@ private fun ChatRootHost(
         activeWorkspaceDir = remember(activeConversation?.id) {
             viewModel.workspaceDirFor(activeConversation?.id)
         },
+        webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
     )
     ChatScreen(
         state = chatState,
@@ -484,10 +485,12 @@ private fun OverlayScreenHost(
                     themeMode = settings.themeMode,
                     systemPrompt = settings.systemPrompt,
                     widgetVisualizationEnabled = settings.widgetVisualizationEnabled,
+                    webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
                 ),
                 actions = SettingsActions(
                     onThemeModeChange = viewModel::setThemeMode,
                     onWidgetVisualizationChange = viewModel::setWidgetVisualizationEnabled,
+                    onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
                     onExportBackup = viewModel::exportBackupToUri,
                     onParseBackup = viewModel::parseBackupFromUri,
                     onApplyBackup = viewModel::applyImportedBackup,
@@ -774,11 +777,18 @@ private fun OverlayScreenHost(
         }
 
         is RhoScreen.HtmlPreview -> {
+            val settings by viewModel.settings.collectAsState()
+            val activeConversation by viewModel.activeConversation.collectAsState()
+            val workspaceDir = remember(activeConversation?.id) {
+                viewModel.workspaceDirFor(activeConversation?.id)
+            }
             HtmlPreviewScreen(
                 html = screen.html,
                 title = screen.title,
                 isWidget = screen.isWidget,
                 startInCode = screen.startInCode,
+                workspaceRoot = workspaceDir,
+                networkPolicy = settings.webPreviewNetworkPolicy,
                 onQuoteText = viewModel::quoteTextFromViewer,
                 onBack = { viewModel.navigateBack() },
             )

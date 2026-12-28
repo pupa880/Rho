@@ -11,5 +11,9 @@
             android:exported="true"
             android:label="Rho 渲染测试"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".debug.AudioAndNetworkHarnessActivity"
+            android:exported="true"
+            android:label="音频与权限测试" />
     </application>
 </manifest>

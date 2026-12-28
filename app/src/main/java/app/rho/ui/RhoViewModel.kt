@@ -33,6 +33,7 @@ import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.RhoBackupData
 import app.rho.core.model.ThemeMode
+import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
@@ -249,6 +250,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun setWidgetVisualizationEnabled(enabled: Boolean) {
         repository.updateSettings { it.copy(widgetVisualizationEnabled = enabled) }
+    }
+
+    fun setWebPreviewNetworkPolicy(policy: WebPreviewNetworkPolicy) {
+        repository.updateSettings { it.copy(webPreviewNetworkPolicy = policy) }
     }
 
     fun setSystemPrompt(prompt: String) {

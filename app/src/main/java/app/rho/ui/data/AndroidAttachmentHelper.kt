@@ -223,6 +223,10 @@ internal class AndroidAttachmentHelper(
                     saved.copy(width = w, height = h, durationMs = dur)
                 } ?: saved
             }
+            effectiveMime.startsWith("audio/") -> {
+                val dur = probeAudioDurationMs(savedFile)
+                if (dur != null) saved.copy(durationMs = dur) else saved
+            }
             else -> saved
         }
         return AttachmentImportResult.Success(enriched)
@@ -249,6 +253,21 @@ internal class AndroidAttachmentHelper(
             if (rot == 90 || rot == 270) Triple(h, w, dur) else Triple(w, h, dur)
         } finally {
             runCatching { retriever.release() }
+        }
+    }.getOrNull()
+
+    private fun probeAudioDurationMs(file: File): Long? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
         }
     }.getOrNull()
 

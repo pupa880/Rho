@@ -59,5 +59,5 @@ render(html`<${'$'}{App} />`, document.getElementById('app'));
 Globals: `html`,`render`,`h`,`Fragment`,`useState`/`useEffect`/`useMemo`/`useRef`/`useCallback`/`useReducer`,`setupCanvas(canvas)`,`readTheme()`,`Chart`(Chart.js 4.6).
 UI (~360×560px, vertical): styled `button`(`.primary`/`.ghost`),`input`,`select`,`table`,`progress`,`code`,`canvas`; classes `.card`,`.stack`,`.row`,`.grid`,`.seg`,`.num`,`.muted`,`.pill`.
 Theme: `--bg`,`--surface`,`--text`,`--text-muted`,`--primary`,`--border`,`--ok`,`--warn`,`--error`; event `rho-theme-change`.
-Offline inline; `data-interactive` on draggable `<canvas>`; compute in JS; keep concise.
+Workspace relative paths work for local media/data; external network requests follow user permission; `data-interactive` on draggable `<canvas>`; compute in JS; keep concise.
 """.trimIndent()
