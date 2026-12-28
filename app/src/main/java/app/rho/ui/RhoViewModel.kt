@@ -38,6 +38,7 @@ import app.rho.core.model.UsageEvent
 import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
+import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.BiliCredential
 import app.rho.core.protocol.BiliGeetestChallenge
@@ -533,6 +534,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun updateCurlConfig(config: CurlConfig) {
         repository.updateSettings { it.copy(curlConfig = config.normalized()) }
+    }
+
+    fun updateWorkspaceConfig(config: WorkspaceConfig) {
+        repository.updateSettings { it.copy(workspaceConfig = config.normalized()) }
     }
 
     fun activeWebProvider(): WebProviderConfig? = repository.activeWebProvider()

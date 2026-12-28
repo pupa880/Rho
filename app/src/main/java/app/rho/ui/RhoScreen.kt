@@ -20,6 +20,7 @@ sealed interface RhoScreen {
     data object CoolapkVerification : RhoScreen
     data object QuickJsSettings : RhoScreen
     data object CurlSettings : RhoScreen
+    data object WorkspaceSettings : RhoScreen
     data object SystemPromptSettings : RhoScreen
     data class HtmlPreview(
         val html: String,

@@ -2,6 +2,7 @@ package app.rho.core.data
 
 import app.rho.core.model.Attachment
 import app.rho.core.model.Modality
+import app.rho.core.model.WorkspaceConfig
 import app.rho.core.protocol.WorkspaceFileInfo
 import app.rho.core.protocol.WorkspaceFs
 import app.rho.core.protocol.WorkspaceUsageStats
@@ -15,14 +16,22 @@ private val WORKSPACE_SAFE_FILENAME_RE = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
  */
 class SessionWorkspaceStorage(
     val rootDir: File,
+    private val configProvider: () -> WorkspaceConfig = { WorkspaceConfig() },
 ) {
     fun workspaceDirFor(conversationId: String?): File {
         val dirName = sanitizeScope(conversationId)
         return File(rootDir, dirName)
     }
 
-    fun workspaceFsFor(conversationId: String?): WorkspaceFs =
-        WorkspaceFs(rootDir = workspaceDirFor(conversationId))
+    fun workspaceFsFor(conversationId: String?): WorkspaceFs {
+        val cfg = configProvider().normalized()
+        return WorkspaceFs(
+            rootDir = workspaceDirFor(conversationId),
+            maxTotalBytes = cfg.maxTotalBytes,
+            maxFileCount = cfg.maxFileCount,
+            maxSingleWriteBytes = cfg.maxSingleWriteBytes,
+        )
+    }
 
     fun hasWorkspaceFiles(conversationId: String?): Boolean {
         val dir = workspaceDirFor(conversationId)

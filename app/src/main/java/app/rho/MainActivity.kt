@@ -90,6 +90,7 @@ import app.rho.ui.screens.SystemPromptSettingsScreen
 import app.rho.ui.screens.ToolsSettingsScreen
 import app.rho.ui.screens.WebProviderEditorScreen
 import app.rho.ui.screens.WebToolsSettingsScreen
+import app.rho.ui.screens.WorkspaceSettingsScreen
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.usage.UsageStatsActions
@@ -591,9 +592,10 @@ private fun OverlayScreenHost(
                 totalConnectorCount = ConnectorId.entries.size,
                 quickJsConfig = settings.quickJsConfig,
                 curlConfig = settings.curlConfig,
+                workspaceConfig = settings.workspaceConfig,
                 onOpenCategory = { category ->
                     when (category) {
-                        ToolCategory.WORKSPACE -> viewModel.showStatusBanner("「会话工作区」默认开启，可在对话工具面板随时开关或浏览工作区文件")
+                        ToolCategory.WORKSPACE -> viewModel.navigateTo(RhoScreen.WorkspaceSettings)
                         ToolCategory.INTERNET -> viewModel.navigateTo(RhoScreen.WebToolsSettings)
                         ToolCategory.NETWORK -> viewModel.navigateTo(RhoScreen.CurlSettings)
                         ToolCategory.CONNECTORS -> viewModel.navigateTo(RhoScreen.ConnectorsSettings)
@@ -619,6 +621,15 @@ private fun OverlayScreenHost(
             CurlSettingsScreen(
                 config = settings.curlConfig,
                 onSave = viewModel::updateCurlConfig,
+                onBack = { viewModel.navigateBack() },
+            )
+        }
+
+        RhoScreen.WorkspaceSettings -> {
+            val settings by viewModel.settings.collectAsState()
+            WorkspaceSettingsScreen(
+                config = settings.workspaceConfig,
+                onSave = viewModel::updateWorkspaceConfig,
                 onBack = { viewModel.navigateBack() },
             )
         }

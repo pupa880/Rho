@@ -55,6 +55,7 @@ internal data class ParsedCurlCommand(
     val maxTimeSeconds: Int? = null,
     val userAgentOverride: String? = null,
     val referer: String? = null,
+    val range: String? = null,
 )
 
 /**
@@ -316,9 +317,17 @@ class CurlRunner(
                     errorCode = "HTTP_$code",
                 )
             }
-            val downloaded = readBodyBytesForFile(response, MAX_DOWNLOAD_FILE_BYTES)
-            val savedFile = try {
-                workspaceFs.writeBytes(parsed.outputFile, downloaded)
+            val (savedFile, writtenBytes) = try {
+                response.body.byteStream().use { input ->
+                    workspaceFs.writeStream(
+                        rawPath = parsed.outputFile,
+                        input = input,
+                        expectedContentLength = response.body.contentLength(),
+                        maxBytes = workspaceFs.maxSingleWriteBytes,
+                    )
+                }
+            } catch (e: WorkspaceSizeLimitException) {
+                throw CurlError("RESPONSE_TOO_LARGE", e.message ?: "Download exceeds limit.")
             } catch (e: SecurityException) {
                 throw CurlError("PERMISSION_DENIED", e.message ?: "Workspace path denied.")
             } catch (e: Exception) {
@@ -331,7 +340,7 @@ class CurlRunner(
                     appendLine(headerBlock)
                     appendLine()
                 }
-                append("Saved HTTP $code response ($ctClean, ${WorkspaceFs.formatHumanSize(downloaded.size.toLong())}) to $rel")
+                append("Saved HTTP $code response ($ctClean, ${WorkspaceFs.formatHumanSize(writtenBytes)}) to $rel")
                 if (isUnfollowedRedirect) {
                     append("\nLocation: $redirectLocation (pass -L to follow redirects)")
                 }
@@ -428,28 +437,6 @@ class CurlRunner(
         return ReadBodyOutcome(text = String(bytes, charset), truncated = truncated, isBinary = false)
     }
 
-    private fun readBodyBytesForFile(response: Response, maxBytes: Long): ByteArray {
-        val declared = response.body.contentLength()
-        if (declared > maxBytes) {
-            throw CurlError("RESPONSE_TOO_LARGE", "Download exceeds limit (${WorkspaceFs.formatHumanSize(maxBytes)}).")
-        }
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0L
-        response.body.byteStream().use { input ->
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) {
-                    throw CurlError("RESPONSE_TOO_LARGE", "Download exceeds limit (${WorkspaceFs.formatHumanSize(maxBytes)}).")
-                }
-                out.write(buf, 0, n)
-            }
-        }
-        return out.toByteArray()
-    }
-
     private fun resolveCharset(contentType: String?): Charset {
         val media = contentType?.toMediaTypeOrNull()
         return media?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
@@ -538,6 +525,7 @@ class CurlRunner(
         }
         parsed.referer?.takeIf { it.isNotBlank() }?.let { merged["referer"] = "Referer" to it }
         parsed.userAgentOverride?.let { merged["user-agent"] = "User-Agent" to it }
+        parsed.range?.takeIf { it.isNotBlank() }?.let { merged["range"] = "Range" to "bytes=$it" }
         for ((k, v) in parsed.headers) {
             if (v.isEmpty()) {
                 merged.remove(k.lowercase())
@@ -665,7 +653,6 @@ class CurlRunner(
         private val ALWAYS_BLOCKED_FILE_FLAGS = setOf("-O", "--remote-name", "-T", "--upload-file", "-K", "--config", "-c", "--cookie-jar")
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
         private const val HTML_HINT_THRESHOLD_CHARS = 8_000
-        private const val MAX_DOWNLOAD_FILE_BYTES = 20L * 1024L * 1024L
         private const val MAX_UPLOAD_FILE_BYTES = 20L * 1024L * 1024L
 
         internal fun parseCommand(
@@ -712,6 +699,7 @@ class CurlRunner(
             var maxTimeSeconds: Int? = null
             var userAgentOverride: String? = null
             var referer: String? = null
+            var range: String? = null
             var stopOptions = false
 
             var i = 0
@@ -781,6 +769,20 @@ class CurlRunner(
                         }
                         opt == "-A" || opt == "--user-agent" -> userAgentOverride = nextValue(opt, eqVal)
                         opt == "-e" || opt == "--referer" -> referer = nextValue(opt, eqVal)
+                        opt == "-r" || opt == "--range" -> {
+                            val rawRange = nextValue(opt, eqVal).trim()
+                            if (rawRange.isEmpty()) {
+                                throw CurlError("INVALID_ARGS", "-r/--range requires a byte range value (e.g. 0-1023)")
+                            }
+                            range = rawRange
+                        }
+                        opt.startsWith("-r") && opt.length > 2 -> {
+                            val rawRange = opt.substring(2).trim()
+                            if (rawRange.isEmpty()) {
+                                throw CurlError("INVALID_ARGS", "-r/--range requires a byte range value (e.g. 0-1023)")
+                            }
+                            range = rawRange
+                        }
                         opt == "-m" || opt == "--max-time" -> {
                             val rawSec = nextValue(opt, eqVal)
                             val sec = rawSec.toDoubleOrNull()?.toInt()
@@ -872,6 +874,7 @@ class CurlRunner(
                     maxTimeSeconds = maxTimeSeconds,
                     userAgentOverride = userAgentOverride,
                     referer = referer,
+                    range = range,
                 )
             )
         }
@@ -946,10 +949,10 @@ class CurlRunner(
             return buildString {
                 appendLine("Usage: curl [options] <http/https URL>")
                 if (workspaceEnabled) {
-                    appendLine("Supported flags: -X/--request, -H/--header, -d/--data/--data-raw/--data-binary [@path], --data-urlencode, --json [@path], -F/--form key=@path, -o/--output path, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
+                    appendLine("Supported flags: -X/--request, -H/--header, -r/--range, -d/--data/--data-raw/--data-binary [@path], --data-urlencode, --json [@path], -F/--form key=@path, -o/--output path, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
                     appendLine("Unsupported: shell pipes and redirects (| > && ;), host paths outside workspace")
                 } else {
-                    appendLine("Supported flags: -X/--request, -H/--header, -d/--data/--data-raw, --data-urlencode, --json, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
+                    appendLine("Supported flags: -X/--request, -H/--header, -r/--range, -d/--data/--data-raw, --data-urlencode, --json, -G/--get, -I/--head, -i/--include, -L/--location, -f/--fail, -m/--max-time, -A/--user-agent, -e/--referer, -s/-S/--compressed, -h/--help")
                     appendLine("Unsupported: file I/O (-o/-O/-T/-K/-c/-F/@file), shell pipes and redirects (| > && ;)")
                 }
                 append("Limits: methods [$methods]; $net; redirects require -L (max ${norm.maxRedirects}); timeout ${norm.defaultTimeoutSeconds}s/${norm.maxTimeoutSeconds}s; max response ${norm.maxResponseKb} KB")

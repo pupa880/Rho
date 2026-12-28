@@ -2,6 +2,7 @@ package app.rho.core.protocol
 
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
@@ -117,7 +118,8 @@ class WorkspaceFs(
             throw SecurityException("Cannot resolve workspace path: ${e.message}")
         }
         val path = canonical.path
-        if (path != rootCanonical.path && !path.startsWith(rootCanonicalPrefix)) {
+        if (path == rootCanonical.path) return
+        if (!path.startsWith(rootCanonicalPrefix)) {
             throw SecurityException("Path escapes workspace sandbox.")
         }
         // Also verify nearest existing parent to block symlink traversal into host directories.
@@ -220,6 +222,85 @@ class WorkspaceFs(
         cwdRelative: String = "",
         append: Boolean = false,
     ): File = writeBytes(rawPath, text.toByteArray(Charsets.UTF_8), cwdRelative, append)
+
+    /**
+     * Streams [input] directly into a workspace temp file and atomically commits it to [rawPath],
+     * enforcing [maxBytes] (clamped to [maxSingleWriteBytes]) and workspace quota limits without
+     * buffering the entire payload in memory.
+     */
+    fun writeStream(
+        rawPath: String,
+        input: InputStream,
+        expectedContentLength: Long = -1L,
+        cwdRelative: String = "",
+        maxBytes: Long = maxSingleWriteBytes,
+    ): Pair<File, Long> {
+        val target = resolve(rawPath, cwdRelative)
+        if (target == rootCanonical) {
+            throw IllegalArgumentException("Cannot write to workspace root directory.")
+        }
+        if (target.isDirectory) {
+            throw IllegalArgumentException("Cannot write to directory: `$rawPath`.")
+        }
+        val effectiveMaxBytes = minOf(maxBytes, maxSingleWriteBytes)
+        val existingSize = if (target.isFile) target.length() else 0L
+        val usage = computeUsage()
+        val deltaFiles = if (target.isFile) 0 else 1
+        if (usage.fileCount + deltaFiles > maxFileCount) {
+            throw IllegalStateException("Workspace file count limit exceeded (max $maxFileCount files).")
+        }
+        val allowedByQuota = (maxTotalBytes - (usage.totalBytes - existingSize)).coerceAtLeast(0L)
+        if (expectedContentLength > effectiveMaxBytes) {
+            throw WorkspaceSizeLimitException(
+                "Download exceeds limit (${formatHumanSize(effectiveMaxBytes)}).",
+            )
+        }
+        if (expectedContentLength > allowedByQuota) {
+            throw IllegalStateException(
+                "Workspace quota exceeded (limit ${formatHumanSize(maxTotalBytes)}).",
+            )
+        }
+
+        val parent = target.parentFile
+        if (parent != null && !parent.exists()) {
+            verifyInsideSandbox(parent)
+            if (!parent.mkdirs() && !parent.isDirectory) {
+                throw IOException("Failed to create parent directory for `$rawPath`.")
+            }
+        }
+        val tmp = File(parent ?: rootCanonical, ".${target.name}.${System.nanoTime()}.tmp")
+        var total = 0L
+        val buf = ByteArray(16 * 1024)
+        try {
+            tmp.outputStream().use { out ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n == -1) break
+                    if (n == 0) continue
+                    total += n
+                    if (total > effectiveMaxBytes) {
+                        throw WorkspaceSizeLimitException(
+                            "Download exceeds limit (${formatHumanSize(effectiveMaxBytes)}).",
+                        )
+                    }
+                    if (total > allowedByQuota) {
+                        throw IllegalStateException(
+                            "Workspace quota exceeded (limit ${formatHumanSize(maxTotalBytes)}).",
+                        )
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            return target to total
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
+    }
 
     fun mkdir(rawPath: String, cwdRelative: String = "", parents: Boolean = false): File {
         val target = resolve(rawPath, cwdRelative)
@@ -544,3 +625,5 @@ class WorkspaceFs(
 }
 
 class BinaryFileException(message: String) : IllegalArgumentException(message)
+
+class WorkspaceSizeLimitException(message: String) : IllegalArgumentException(message)

@@ -234,7 +234,7 @@ fun CurlSettingsScreen(
                 label = "最大响应体长度（KB）",
                 value = maxResponseKbText,
                 onValueChange = { maxResponseKbText = it.filter(Char::isDigit) },
-                supporting = "超出部分自动停止读取并截断（范围 4–256，默认 ${CurlConfig.DEFAULT_MAX_RESPONSE_KB}）",
+                supporting = "仅限直接返回对话的文本大小，超出截断（范围 4–256，默认 ${CurlConfig.DEFAULT_MAX_RESPONSE_KB}）；-o 保存文件受「会话工作区」单文件上限约束",
             )
 
             CurlLimitField(
@@ -305,10 +305,10 @@ fun CurlSettingsScreen(
                     text = "支持常用参数：\n" +
                         "• -X/--request、-H/--header、-A/--user-agent、-e/--referer\n" +
                         "• -d/--data/--data-raw/--data-urlencode、--json、-G/--get\n" +
-                        "• -I/--head、-i/--include、-L/--location、-f/--fail、-m/--max-time\n" +
+                        "• -I/--head、-i/--include、-L/--location、-f/--fail、-m/--max-time、-r/--range\n" +
                         "• -s/-S/--compressed、-h/--help\n\n" +
                         "明确拒绝：\n" +
-                        "• 文件读写参数（-o/-O/-T/-K/-c/-F/@file）\n" +
+                        "• 非工作区文件参数（-O/-T/-K/-c）；启用工作区时支持 -o/@file/-F\n" +
                         "• Shell 管道与重定向（| > && ;）\n" +
                         "• 非 http/https 协议\n\n" +
                         "提示：默认不跟随重定向，遇到 3xx 会返回 Location 并提示加 -L；如需筛选响应，可配合「脚本执行 (QuickJS)」调用 await curl(...)。",

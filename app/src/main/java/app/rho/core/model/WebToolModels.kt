@@ -243,6 +243,49 @@ data class CurlConfig(
     }
 }
 
+/**
+ * User-configurable storage quotas for each conversation's sandboxed workspace.
+ */
+@Serializable
+data class WorkspaceConfig(
+    /** Maximum size of a single file written into a workspace (in MB). */
+    val maxSingleFileMb: Int = DEFAULT_MAX_SINGLE_FILE_MB,
+    /** Maximum aggregate size of all files in a single conversation workspace (in MB). */
+    val maxTotalMb: Int = DEFAULT_MAX_TOTAL_MB,
+    /** Maximum number of files allowed in a single conversation workspace. */
+    val maxFileCount: Int = DEFAULT_MAX_FILE_COUNT,
+) {
+    val maxSingleWriteBytes: Long
+        get() = normalized().maxSingleFileMb.toLong() * BYTES_PER_MB
+
+    val maxTotalBytes: Long
+        get() = normalized().maxTotalMb.toLong() * BYTES_PER_MB
+
+    fun normalized(): WorkspaceConfig {
+        val safeSingle = maxSingleFileMb.coerceIn(MIN_SINGLE_FILE_MB, MAX_SINGLE_FILE_MB)
+        val safeTotal = maxTotalMb.coerceIn(maxOf(MIN_TOTAL_MB, safeSingle), MAX_TOTAL_MB)
+        val safeCount = maxFileCount.coerceIn(MIN_FILE_COUNT, MAX_FILE_COUNT)
+        return copy(
+            maxSingleFileMb = safeSingle,
+            maxTotalMb = safeTotal,
+            maxFileCount = safeCount,
+        )
+    }
+
+    companion object {
+        const val BYTES_PER_MB: Long = 1024L * 1024L
+        const val MIN_SINGLE_FILE_MB: Int = 1
+        const val MAX_SINGLE_FILE_MB: Int = 512
+        const val DEFAULT_MAX_SINGLE_FILE_MB: Int = 50
+        const val MIN_TOTAL_MB: Int = 10
+        const val MAX_TOTAL_MB: Int = 2048
+        const val DEFAULT_MAX_TOTAL_MB: Int = 200
+        const val MIN_FILE_COUNT: Int = 10
+        const val MAX_FILE_COUNT: Int = 5000
+        const val DEFAULT_MAX_FILE_COUNT: Int = 500
+    }
+}
+
 @Serializable
 enum class WebProviderKind {
     DEEPSEEK,

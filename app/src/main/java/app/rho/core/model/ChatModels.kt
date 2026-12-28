@@ -522,6 +522,8 @@ data class AppSettings(
     val quickJsConfig: QuickJsConfig = QuickJsConfig(),
     /** Configurable permission and safety limits for the virtual `curl` tool (`curl`). */
     val curlConfig: CurlConfig = CurlConfig(),
+    /** Configurable storage quotas for per-conversation session workspaces. */
+    val workspaceConfig: WorkspaceConfig = WorkspaceConfig(),
     /** Whether existing conversations have been backfilled into the usage ledger once. */
     val usageBackfilled: Boolean = false,
     /** When true, displays a combined CNY estimate using [usageUsdToCnyRate]. */

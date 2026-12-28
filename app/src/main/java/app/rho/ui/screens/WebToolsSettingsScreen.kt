@@ -85,6 +85,7 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderKind
 import app.rho.core.model.WebProviderPreset
 import app.rho.core.model.WebSearchResponse
+import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.findMatchingLlmProviderForWebPreset
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.WebProviderIcon
@@ -100,11 +101,13 @@ fun ToolsSettingsScreen(
     totalConnectorCount: Int = 0,
     quickJsConfig: QuickJsConfig = QuickJsConfig(),
     curlConfig: CurlConfig = CurlConfig(),
+    workspaceConfig: WorkspaceConfig = WorkspaceConfig(),
     onOpenCategory: (ToolCategory) -> Unit,
     onBack: () -> Unit,
 ) {
     val normJs = remember(quickJsConfig) { quickJsConfig.normalized() }
     val normCurl = remember(curlConfig) { curlConfig.normalized() }
+    val normWs = remember(workspaceConfig) { workspaceConfig.normalized() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -124,7 +127,7 @@ fun ToolsSettingsScreen(
         ) {
             items(ToolCategory.entries, key = { it.name }) { category ->
                 val supporting = when (category) {
-                    ToolCategory.WORKSPACE -> "默认开启 · 每会话独立沙箱目录与附件按需读取"
+                    ToolCategory.WORKSPACE -> "默认开启 · 单文件 ${normWs.maxSingleFileMb}MB · 总配额 ${normWs.maxTotalMb}MB"
                     ToolCategory.INTERNET -> when {
                         !activeWebProviderName.isNullOrBlank() -> "当前启用：$activeWebProviderName"
                         configuredWebProviderCount > 0 -> "已配置 $configuredWebProviderCount 个提供商（未启用）"

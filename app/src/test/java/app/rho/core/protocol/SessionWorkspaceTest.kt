@@ -11,6 +11,7 @@ import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.RhoBackupData
+import app.rho.core.model.WorkspaceConfig
 import app.rho.ui.components.ResolvedMarkdownMedia
 import app.rho.ui.components.resolveSafeMarkdownMedia
 import kotlinx.coroutines.test.runTest
@@ -428,5 +429,69 @@ class SessionWorkspaceTest {
         assertTrue(File(restoredAtt.uri).isFile)
         assertEquals("uploads/photo.png", restoredAtt.workspacePath)
         assertEquals("# Summary", SessionWorkspaceStorage(dstWorkspaces).workspaceFsFor(convId).readText("generated/report.md"))
+    }
+
+    @Test
+    fun `ls find stat and cd work at workspace root and writeStream enforces limit`() = runTest {
+        val root = tempFolder.newFolder("ws_root_ops")
+        val ws = WorkspaceFs(rootDir = root, maxTotalBytes = 1024L, maxSingleWriteBytes = 10L)
+        ws.writeText("alpha.txt", "12345")
+        ws.mkdir("sub", parents = true)
+        ws.writeText("sub/beta.txt", "678")
+
+        val router = VirtualCliRouter(connectors = emptyList())
+        for (cmd in listOf("ls", "ls .", "ls /", "ls -la", "find .", "find . -maxdepth 1 -type f", "stat /", "cd / && pwd")) {
+            val res = router.execute(cmd, emptySet(), ws) { error("no connector") }
+            assertFalse("Command `$cmd` failed: ${res.output}", res.isError)
+        }
+
+        val lsRoot = router.execute("ls", emptySet(), ws) { error("no connector") }
+        assertTrue(lsRoot.output.contains("alpha.txt"))
+        assertTrue(lsRoot.output.contains("sub/"))
+
+        val findRoot = router.execute("find . -maxdepth 1 -type f", emptySet(), ws) { error("no connector") }
+        assertTrue(findRoot.output.contains("alpha.txt"))
+        assertFalse(findRoot.output.contains("sub/beta.txt"))
+
+        val (saved, written) = ws.writeStream("streamed.bin", ByteArrayInputStream("0123456789".toByteArray()), expectedContentLength = 10L)
+        assertEquals(10L, written)
+        assertTrue(saved.isFile)
+
+        val tooBig = runCatching {
+            ws.writeStream("too_big.bin", ByteArrayInputStream("0123456789X".toByteArray()))
+        }.exceptionOrNull()
+        assertTrue("Expected WorkspaceSizeLimitException, got $tooBig", tooBig is WorkspaceSizeLimitException)
+        assertFalse(ws.resolve("too_big.bin").exists())
+        val strayTmp = root.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
+        assertTrue("Expected no leftover temp files, found $strayTmp", strayTmp.isEmpty())
+    }
+
+    @Test
+    fun `workspace config normalizes bounds and storage applies dynamic config`() {
+        val clampedLow = WorkspaceConfig(maxSingleFileMb = 0, maxTotalMb = 1, maxFileCount = 2).normalized()
+        assertEquals(WorkspaceConfig.MIN_SINGLE_FILE_MB, clampedLow.maxSingleFileMb)
+        assertEquals(WorkspaceConfig.MIN_TOTAL_MB, clampedLow.maxTotalMb)
+        assertEquals(WorkspaceConfig.MIN_FILE_COUNT, clampedLow.maxFileCount)
+
+        val bumpedTotal = WorkspaceConfig(maxSingleFileMb = 300, maxTotalMb = 100, maxFileCount = 99999).normalized()
+        assertEquals(300, bumpedTotal.maxSingleFileMb)
+        assertEquals(300, bumpedTotal.maxTotalMb)
+        assertEquals(WorkspaceConfig.MAX_FILE_COUNT, bumpedTotal.maxFileCount)
+
+        var current = WorkspaceConfig(maxSingleFileMb = 80, maxTotalMb = 400, maxFileCount = 120)
+        val storage = SessionWorkspaceStorage(
+            rootDir = tempFolder.newFolder("ws_cfg"),
+            configProvider = { current },
+        )
+        val fs1 = storage.workspaceFsFor("c1")
+        assertEquals(80L * 1024L * 1024L, fs1.maxSingleWriteBytes)
+        assertEquals(400L * 1024L * 1024L, fs1.maxTotalBytes)
+        assertEquals(120, fs1.maxFileCount)
+
+        current = WorkspaceConfig(maxSingleFileMb = 150, maxTotalMb = 600, maxFileCount = 250)
+        val fs2 = storage.workspaceFsFor("c1")
+        assertEquals(150L * 1024L * 1024L, fs2.maxSingleWriteBytes)
+        assertEquals(600L * 1024L * 1024L, fs2.maxTotalBytes)
+        assertEquals(250, fs2.maxFileCount)
     }
 }

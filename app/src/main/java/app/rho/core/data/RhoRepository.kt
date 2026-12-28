@@ -235,7 +235,10 @@ class RhoRepository(
     private val workspacesDir = File(dataDir, "workspaces")
     private val toolImageStorage = ToolImageStorage(toolImagesDir)
     private val userAttachmentStorage = UserAttachmentStorage(userAttachmentsDir)
-    val workspaceStorage = SessionWorkspaceStorage(workspacesDir)
+    val workspaceStorage = SessionWorkspaceStorage(
+        rootDir = workspacesDir,
+        configProvider = { _settings.value.workspaceConfig },
+    )
     private val connectorCommandCache = PersistentConnectorCache(
         cacheDir = cacheDir,
         ioDispatcher = persistDispatcher ?: Dispatchers.IO,
@@ -1291,6 +1294,7 @@ class RhoRepository(
             activeWebProviderId = resolvedActiveWebId,
             quickJsConfig = rawSettings.quickJsConfig.normalized(),
             curlConfig = rawSettings.curlConfig.normalized(),
+            workspaceConfig = rawSettings.workspaceConfig.normalized(),
         )
 
         _providers.value = nextProviders

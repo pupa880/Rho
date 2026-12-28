@@ -9,7 +9,10 @@ import app.rho.core.model.formatToolCategorySummary
 import app.rho.core.protocol.CurlRunner
 import app.rho.core.protocol.QuickJsBridgeContext
 import app.rho.core.protocol.QuickJsRunner
+import app.rho.core.protocol.WorkspaceFs
 import com.sun.net.httpserver.HttpServer
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -23,6 +26,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 
 class CurlRunnerTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private lateinit var server: HttpServer
     private var port: Int = 0
     private val httpClient = OkHttpClient()
@@ -86,6 +92,23 @@ class CurlRunnerTest {
             val bytes = "not found".toByteArray()
             ex.sendResponseHeaders(404, bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }
+        }
+
+        server.createContext("/range") { ex ->
+            val rangeHeader = ex.requestHeaders.getFirst("Range").orEmpty()
+            val full = "0123456789abcdef".toByteArray()
+            val body = if (rangeHeader.startsWith("bytes=")) {
+                val spec = rangeHeader.removePrefix("bytes=").split('-')
+                val start = spec.getOrNull(0)?.toIntOrNull() ?: 0
+                val end = spec.getOrNull(1)?.toIntOrNull() ?: (full.size - 1)
+                full.copyOfRange(start.coerceIn(0, full.size), (end + 1).coerceIn(0, full.size))
+            } else {
+                full
+            }
+            ex.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
+            ex.responseHeaders.add("X-Got-Range", rangeHeader)
+            ex.sendResponseHeaders(if (rangeHeader.isNotEmpty()) 206 else 200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
         }
 
         server.start()
@@ -295,5 +318,46 @@ class CurlRunnerTest {
         assertFalse(denied.isError)
         assertTrue(denied.output.contains("PERMISSION_DENIED"))
         assertNotNull(CurlRunner.buildHelpText())
+    }
+
+    @Test
+    fun rangeFlagAndStreamingWorkspaceDownloadLimitWork() = runTest {
+        val runner = CurlRunner(httpClient)
+        val cfg = CurlConfig(allowPrivateNetwork = true)
+
+        val r1 = runner.execute("-i -r 0-4 ${baseUrl()}/range", cfg)
+        assertFalse(r1.output, r1.isError)
+        assertEquals(206, r1.statusCode)
+        assertTrue(r1.output.contains("X-Got-Range: bytes=0-4", ignoreCase = true))
+        assertTrue(r1.output.endsWith("01234"))
+
+        val r2 = runner.execute("-i --range 5-9 ${baseUrl()}/range", cfg)
+        assertFalse(r2.output, r2.isError)
+        assertTrue(r2.output.contains("X-Got-Range: bytes=5-9", ignoreCase = true))
+        assertTrue(r2.output.endsWith("56789"))
+
+        val r3 = runner.execute("-i -r2-3 ${baseUrl()}/range", cfg)
+        assertFalse(r3.output, r3.isError)
+        assertTrue(r3.output.contains("X-Got-Range: bytes=2-3", ignoreCase = true))
+        assertTrue(r3.output.endsWith("23"))
+
+        // Explicit -H Range overrides -r
+        val rOverride = runner.execute("""-i -r 0-1 -H "Range: bytes=10-12" ${baseUrl()}/range""", cfg)
+        assertFalse(rOverride.output, rOverride.isError)
+        assertTrue(rOverride.output.contains("X-Got-Range: bytes=10-12", ignoreCase = true))
+        assertTrue(rOverride.output.endsWith("abc"))
+
+        val wsDir = tempFolder.newFolder("ws_curl")
+        val smallWs = WorkspaceFs(rootDir = wsDir, maxSingleWriteBytes = 8L, maxTotalBytes = 1024L)
+        val okDownload = runner.execute("-r 0-7 -o part.bin ${baseUrl()}/range", cfg, workspaceFs = smallWs)
+        assertFalse(okDownload.output, okDownload.isError)
+        assertEquals("01234567", smallWs.readText("part.bin"))
+
+        val tooLarge = runner.execute("-o full.bin ${baseUrl()}/range", cfg, workspaceFs = smallWs)
+        assertTrue(tooLarge.isError)
+        assertEquals("RESPONSE_TOO_LARGE", tooLarge.errorCode)
+        assertFalse(smallWs.resolve("full.bin").exists())
+        assertTrue(wsDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+        assertTrue(CurlRunner.buildHelpText(workspaceEnabled = true).contains("-r/--range"))
     }
 }
