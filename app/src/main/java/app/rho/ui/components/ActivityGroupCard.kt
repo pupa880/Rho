@@ -2,6 +2,7 @@ package app.rho.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -47,18 +48,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
 import app.rho.ui.components.activity.ACTIVITY_WHITESPACE_RE
+import app.rho.ui.components.activity.ActivityFoldExitSection
+import app.rho.ui.components.activity.ActivityFoldSnapshot
+import app.rho.ui.components.activity.ActivityFoldTracker
 import app.rho.ui.components.activity.LiveDurationText
 import app.rho.ui.components.activity.ProcessNoteDetailBottomSheet
 import app.rho.ui.components.activity.ThinkingDetailBottomSheet
 import app.rho.ui.components.activity.ToolCallDetailBottomSheet
+import app.rho.ui.components.activity.activityBlockId
 import app.rho.ui.components.activity.buildActiveSummaryText as buildActiveSummaryInternal
 import app.rho.ui.components.activity.buildSummaryText as buildSummaryInternal
+import app.rho.ui.components.activity.extractNewlyFoldedBlocks
 import app.rho.ui.components.activity.formatToolCompactLabel
 import app.rho.ui.components.activity.rememberLiveDurationMs
 
@@ -348,6 +355,8 @@ private data class ActivePreviewSnapshot(
 
 private class ActivePreviewCache {
     var snapshot: ActivePreviewSnapshot = ActivePreviewSnapshot()
+    var lastHeightPx: Int = 0
+    var reserveActive: Boolean = false
 }
 
 @Composable
@@ -357,10 +366,13 @@ fun ActivityGroupCard(
     expanded: Boolean? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     isInterrupted: Boolean = false,
+    animateFoldTransitions: Boolean = false,
     stickyThresholdInWindowY: Float = Float.NaN,
     stickyThresholdProvider: () -> Float = { stickyThresholdInWindowY },
     onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
     onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
+    onShrinkStart: ((token: String, heightPx: Int, heightIncludedInOuter: Boolean) -> Unit)? = null,
+    onShrinkEnd: ((token: String) -> Unit)? = null,
 ) {
     var localExpanded by remember(group.id) { mutableStateOf(false) }
     val isExpanded = expanded ?: localExpanded
@@ -372,6 +384,9 @@ fun ActivityGroupCard(
     var detailNote by remember { mutableStateOf<ContentBlock.TextBlock?>(null) }
     val measure = remember(group.id) { StickyMeasureState() }
     val previewCache = remember(group.id) { ActivePreviewCache() }
+    val foldTracker = remember(group.id) { ActivityFoldTracker() }
+    val currentOnShrinkStart by rememberUpdatedState(onShrinkStart)
+    val currentOnShrinkEnd by rememberUpdatedState(onShrinkEnd)
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -529,6 +544,62 @@ fun ActivityGroupCard(
         previewCache.snapshot = livePreview
     }
     val renderedPreview = livePreview ?: previewCache.snapshot
+    val showLivePreview = group.isActive && !isExpanded && livePreview != null && livePreview.hasContent
+    val previewTransition = remember(group.id) { MutableTransitionState(showLivePreview) }
+    previewTransition.targetState = showLivePreview
+    val previewReserveToken = "preview:${group.id}"
+
+    LaunchedEffect(showLivePreview, previewReserveToken) {
+        if (!showLivePreview && previewCache.lastHeightPx > 0 && !previewCache.reserveActive) {
+            previewCache.reserveActive = true
+            currentOnShrinkStart?.invoke(previewReserveToken, previewCache.lastHeightPx, true)
+        } else if (showLivePreview && previewCache.reserveActive) {
+            previewCache.reserveActive = false
+            currentOnShrinkEnd?.invoke(previewReserveToken)
+        }
+    }
+    LaunchedEffect(previewTransition.isIdle, previewTransition.currentState, previewReserveToken) {
+        if (previewTransition.isIdle && !previewTransition.currentState && previewCache.reserveActive) {
+            previewCache.reserveActive = false
+            currentOnShrinkEnd?.invoke(previewReserveToken)
+        }
+    }
+    DisposableEffect(previewReserveToken) {
+        onDispose {
+            if (previewCache.reserveActive) {
+                previewCache.reserveActive = false
+                currentOnShrinkEnd?.invoke(previewReserveToken)
+            }
+        }
+    }
+
+    val foldSnapshot = remember(group.items, group.isActive, isExpanded, animateFoldTransitions) {
+        val prevIds = foldTracker.lastIds
+        val wasStreaming = foldTracker.wasStreaming
+        val nextIds = group.items.mapTo(HashSet(group.items.size)) { it.activityBlockId() }
+        val folded = if ((animateFoldTransitions || wasStreaming) && !isExpanded) {
+            extractNewlyFoldedBlocks(
+                prevBlockIds = prevIds,
+                currentItems = group.items,
+                isActive = group.isActive,
+            )
+        } else {
+            emptyList()
+        }
+        foldTracker.lastIds = nextIds
+        foldTracker.lastIsActive = group.isActive
+        foldTracker.wasStreaming = animateFoldTransitions
+        val next = when {
+            isExpanded -> null
+            folded.isNotEmpty() -> {
+                foldTracker.version++
+                ActivityFoldSnapshot(id = foldTracker.version, blocks = folded)
+            }
+            else -> foldTracker.activeSnapshot
+        }
+        foldTracker.activeSnapshot = next
+        next
+    }
 
     val onToggleExpandClick: () -> Unit = {
         val nextExpanded = !isExpanded
@@ -562,12 +633,18 @@ fun ActivityGroupCard(
         )
 
         AnimatedVisibility(
-            visible = group.isActive && !isExpanded && livePreview != null && livePreview.hasContent,
+            visibleState = previewTransition,
             enter = verticalRevealEnter(durationMs = 240),
             exit = verticalRevealExit(durationMs = 240),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (showLivePreview && size.height > 0) {
+                            previewCache.lastHeightPx = size.height
+                        }
+                    },
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (!renderedPreview.thinkingText.isNullOrBlank()) {
@@ -581,6 +658,20 @@ fun ActivityGroupCard(
                     }
                 }
             }
+        }
+
+        if (foldSnapshot != null && !isExpanded) {
+            ActivityFoldExitSection(
+                groupId = group.id,
+                snapshot = foldSnapshot,
+                onShrinkStart = onShrinkStart,
+                onShrinkEnd = onShrinkEnd,
+                onFinished = { finishedId ->
+                    if (foldTracker.activeSnapshot?.id == finishedId) {
+                        foldTracker.activeSnapshot = null
+                    }
+                },
+            )
         }
 
         AnimatedVisibility(
@@ -811,7 +902,7 @@ private fun extractTailThinkingPreview(text: String): String {
 }
 
 @Composable
-private fun ThinkingPreviewLines(text: String) {
+internal fun ThinkingPreviewLines(text: String) {
     val tailLines = remember(text) { extractTailThinkingPreview(text) }
     if (tailLines.isNotBlank()) {
         Text(
@@ -881,9 +972,10 @@ private fun ThinkingCompactRow(
 }
 
 @Composable
-private fun ToolCallCompactRow(
+internal fun ToolCallCompactRow(
     tool: ContentBlock.ToolCallBlock,
     onClick: () -> Unit,
+    liveTimerEnabled: Boolean = true,
 ) {
     val label = remember(tool.name, tool.arguments) { formatToolCompactLabel(tool) }
     Row(
@@ -938,7 +1030,7 @@ private fun ToolCallCompactRow(
         LiveDurationText(
             key = "tool:${tool.id}",
             reportedDurationMs = tool.durationMs,
-            isRunning = tool.status == ToolCallStatus.RUNNING,
+            isRunning = liveTimerEnabled && tool.status == ToolCallStatus.RUNNING,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )

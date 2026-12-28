@@ -6,11 +6,16 @@ import app.rho.core.model.ContentBlock
 import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.ToolCallStatus
+import androidx.compose.foundation.lazy.LazyListState
 import app.rho.ui.components.MessageSegment
+import app.rho.ui.components.activity.extractNewlyFoldedBlocks
 import app.rho.ui.components.activity.formatDuration
 import app.rho.ui.components.activity.splitToolOutputChunks
 import app.rho.ui.components.groupContentBlocks
+import app.rho.ui.screens.chat.ChatScrollController
+import app.rho.ui.screens.chat.ChatScrollMode
 import app.rho.ui.screens.chat.QueuedChatMessage
+import app.rho.ui.screens.chat.computeBottomSpacerWithFloorPx
 import app.rho.ui.screens.chat.computeExactBottomSpacerPx
 import app.rho.ui.screens.chat.mergeQueuedMessages
 import org.junit.Assert.assertEquals
@@ -269,5 +274,109 @@ class ChatActivityAndQueueTest {
         assertEquals("\n", (blocks[1] as ContentBlock.TextBlock).text)
         assertEquals("被引用段落", (blocks[2] as ContentBlock.QuoteBlock).text)
         assertEquals("解释一下这段", (blocks[3] as ContentBlock.TextBlock).text)
+    }
+
+    @Test
+    fun extractNewlyFoldedBlocks_handlesInitialMountActiveGroupAndConsecutiveProgressReports() {
+        val th1 = ContentBlock.ThinkingBlock(id = "th1", text = "plan")
+        val tx1 = ContentBlock.TextBlock(id = "tx1", text = "先检查一下")
+        val blank = ContentBlock.TextBlock(id = "tx_blank", text = "  \n ")
+        val tc1 = ContentBlock.ToolCallBlock(id = "tc1", name = "run_command", status = ToolCallStatus.DONE)
+
+        // Initial mount never plays a phantom exit animation.
+        assertTrue(extractNewlyFoldedBlocks(prevBlockIds = null, currentItems = listOf(th1, tx1, tc1), isActive = false).isEmpty())
+
+        // Active group accumulating items never triggers fold exit.
+        assertTrue(extractNewlyFoldedBlocks(prevBlockIds = setOf("th1"), currentItems = listOf(th1, tc1), isActive = true).isEmpty())
+
+        // Stage 3 -> Stage 4: th1 stays inactive while tx1 + tc1 fold into it (blank text ignored).
+        val folded = extractNewlyFoldedBlocks(
+            prevBlockIds = setOf("th1"),
+            currentItems = listOf(th1, blank, tx1, tc1),
+            isActive = false,
+        )
+        assertEquals(listOf(tx1, tc1), folded)
+
+        // No-thinking Stage 3 -> Stage 4: tc1 flips active->inactive while tx1 is prepended.
+        val prepended = extractNewlyFoldedBlocks(
+            prevBlockIds = setOf("tc1"),
+            currentItems = listOf(tx1, tc1),
+            isActive = false,
+        )
+        assertEquals(listOf(tx1), prepended)
+    }
+
+    @Test
+    fun computeBottomSpacerWithFloorPx_andShrinkReservePreventPrematureClamp() {
+        assertEquals(480, computeBottomSpacerWithFloorPx(exactDeficitPx = 400, shrinkFloorSpacerPx = 480))
+        assertEquals(520, computeBottomSpacerWithFloorPx(exactDeficitPx = 520, shrinkFloorSpacerPx = 480))
+
+        val controller = ChatScrollController(
+            listState = LazyListState(),
+            initialMode = ChatScrollMode.PINNED_TO_LAST_USER_TURN,
+        )
+        val keys = setOf("u:2", "a:2:act:th1")
+        controller.recordTurnItemHeight("u:2", 154)
+        controller.recordTurnItemHeight("a:2:act:th1", 200) // total outer = 354, visible = 300
+
+        // Preview shrink already included in outer (heightIncludedInOuter = true):
+        // post-shrink outer = 354 - 80 = 274 -> visible = 220 -> floor spacer = 1000 - 220 = 780.
+        controller.beginShrinkReserve(
+            token = "preview:th1",
+            heightPx = 80,
+            heightIncludedInOuter = true,
+            usableHeightPx = 1000,
+            lastUserItemIndex = 4,
+            lastTurnItemKeys = keys,
+            lastUserTopSpacingPx = 54,
+        )
+        assertEquals(780, controller.shrinkFloorSpacerPx)
+
+        // Fresh fold block NOT yet in outer height (heightIncludedInOuter = false):
+        // preShrinkOuter = 354 + 120 = 474, totalShrinking = 80 + 120 = 200 -> targetOuter = 274 -> floor = 780 (not double-subtracted!).
+        controller.beginShrinkReserve(
+            token = "fold:th1:1",
+            heightPx = 120,
+            heightIncludedInOuter = false,
+            usableHeightPx = 1000,
+            lastUserItemIndex = 4,
+            lastTurnItemKeys = keys,
+            lastUserTopSpacingPx = 54,
+        )
+        assertEquals(780, controller.shrinkFloorSpacerPx)
+
+        // Ending reserves drops floor back to 0 cleanly.
+        controller.endShrinkReserve("preview:th1")
+        assertEquals(780, controller.shrinkFloorSpacerPx)
+        controller.endShrinkReserve("fold:th1:1")
+        assertEquals(0, controller.shrinkFloorSpacerPx)
+
+        // User drag immediately clears any active shrink reserve and switches to free browsing.
+        controller.beginShrinkReserve(
+            token = "preview:th1",
+            heightPx = 80,
+            heightIncludedInOuter = true,
+            usableHeightPx = 1000,
+            lastUserItemIndex = 4,
+            lastTurnItemKeys = keys,
+            lastUserTopSpacingPx = 54,
+        )
+        assertTrue(controller.shrinkFloorSpacerPx > 0)
+        controller.onUserDragStarted()
+        assertEquals(0, controller.shrinkFloorSpacerPx)
+        assertEquals(ChatScrollMode.FREE_BROWSING, controller.mode)
+
+        // First turn (lastUserItemIndex == 0) never reserves spacer.
+        controller.pinToLastUserTurn()
+        controller.beginShrinkReserve(
+            token = "preview:th0",
+            heightPx = 80,
+            heightIncludedInOuter = true,
+            usableHeightPx = 1000,
+            lastUserItemIndex = 0,
+            lastTurnItemKeys = keys,
+            lastUserTopSpacingPx = 0,
+        )
+        assertEquals(0, controller.shrinkFloorSpacerPx)
     }
 }

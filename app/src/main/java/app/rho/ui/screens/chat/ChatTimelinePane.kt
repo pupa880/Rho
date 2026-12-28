@@ -254,13 +254,19 @@ internal fun ChatTimelinePane(
     val currentOnOpenImageViewer by rememberUpdatedState(onOpenImageViewer)
     val currentOnClearEditing by rememberUpdatedState(onClearEditing)
     val currentListState by rememberUpdatedState(listState)
+    val currentScrollController by rememberUpdatedState(scrollController)
+    val currentViewportHeight by rememberUpdatedState(viewportHeight)
+    val currentBottomOverlayHeightDp by rememberUpdatedState(bottomOverlayHeightDp)
+    val currentLastUserItemIndex by rememberUpdatedState(lastUserItemIndex)
+    val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
+    val currentLastUserTopSpacingPx by rememberUpdatedState(with(density) { lastUserTopSpacingDp.roundToPx() })
     val chatBackground = remember {
         Modifier.fillMaxSize().onChatBackgroundTap { currentOnBackgroundTap() }
     }
 
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val itemCallbacks = remember(activeConvId, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
+    val itemCallbacks = remember(activeConvId, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx, density) {
         ChatItemRenderCallbacks(
             conversationId = activeConvId,
             codeBg = codeBg,
@@ -285,6 +291,25 @@ internal fun ChatTimelinePane(
                     val delta = headerTopY - (topY + listTopPaddingPx)
                     if (delta < 0f) scope.launch { currentListState.animateScrollBy(delta) }
                 }
+            },
+            onActivityShrinkStart = { token, heightPx, heightIncludedInOuter ->
+                val usableHeightPx = computeChatListUsableHeightPx(
+                    viewportHeight = currentViewportHeight,
+                    bottomOverlayHeightDp = currentBottomOverlayHeightDp,
+                    density = density,
+                )
+                currentScrollController.beginShrinkReserve(
+                    token = token,
+                    heightPx = heightPx,
+                    heightIncludedInOuter = heightIncludedInOuter,
+                    usableHeightPx = usableHeightPx,
+                    lastUserItemIndex = currentLastUserItemIndex,
+                    lastTurnItemKeys = currentLastTurnItemKeys,
+                    lastUserTopSpacingPx = currentLastUserTopSpacingPx,
+                )
+            },
+            onActivityShrinkEnd = { token ->
+                currentScrollController.endShrinkReserve(token)
             },
             onEditUserMessage = { msg -> currentOnEditUserMessage(msg) },
             onOpenImageViewer = { images, initialIndex -> currentOnOpenImageViewer(images, initialIndex) },
@@ -378,9 +403,17 @@ internal fun ChatTimelinePane(
                                                     .then(
                                                         if (animateLastTurnItem) {
                                                             Modifier.animateItem(
-                                                                fadeInSpec = null,
+                                                                fadeInSpec = if (isStreaming) {
+                                                                    tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                                                                } else {
+                                                                    null
+                                                                },
                                                                 placementSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                                                fadeOutSpec = tween(durationMillis = 150),
+                                                                fadeOutSpec = if (isStreaming) {
+                                                                    null
+                                                                } else {
+                                                                    tween(durationMillis = 150)
+                                                                },
                                                             )
                                                         } else {
                                                             Modifier
@@ -400,6 +433,7 @@ internal fun ChatTimelinePane(
                                         callbacks = itemCallbacks,
                                         isStreaming = isStreaming,
                                         isActivityExpanded = isActivityExpanded,
+                                        isInLastTurn = isInLastTurn,
                                     )
                                 }
                             }

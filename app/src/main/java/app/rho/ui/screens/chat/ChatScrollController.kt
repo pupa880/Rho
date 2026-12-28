@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,15 @@ internal fun computeExactBottomSpacerPx(
     return (usableHeightPx - turnVisibleHeightPx).coerceAtLeast(0)
 }
 
+/**
+ * Applies a temporary post-shrink spacer floor while collapse animations run inside the pinned
+ * last turn so `turnVisibleHeight(t) + spacer >= usableHeight` on every frame without clamping.
+ */
+internal fun computeBottomSpacerWithFloorPx(
+    exactDeficitPx: Int,
+    shrinkFloorSpacerPx: Int,
+): Int = maxOf(exactDeficitPx, shrinkFloorSpacerPx)
+
 internal fun computeChatListUsableHeightPx(
     viewportHeight: Dp,
     bottomOverlayHeightDp: Dp,
@@ -93,10 +103,15 @@ internal class ChatScrollController(
         private set
 
     private val turnItemHeightsPx = mutableStateMapOf<String, Int>()
+    private val shrinkHeightsPx = HashMap<String, Int>()
+    private val shrinkFloorsPx = HashMap<String, Int>()
+    var shrinkFloorSpacerPx by mutableIntStateOf(0)
+        private set
 
     fun onUserDragStarted() {
         userDragGeneration++
         mode = ChatScrollMode.FREE_BROWSING
+        clearShrinkReserves()
     }
 
     fun pinToLastUserTurn() {
@@ -106,7 +121,54 @@ internal class ChatScrollController(
     fun releasePin() {
         if (mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN) {
             mode = ChatScrollMode.FREE_BROWSING
+            clearShrinkReserves()
         }
+    }
+
+    fun beginShrinkReserve(
+        token: String,
+        heightPx: Int,
+        heightIncludedInOuter: Boolean,
+        usableHeightPx: Int,
+        lastUserItemIndex: Int,
+        lastTurnItemKeys: Set<String>,
+        lastUserTopSpacingPx: Int,
+    ) {
+        if (heightPx <= 0 ||
+            mode != ChatScrollMode.PINNED_TO_LAST_USER_TURN ||
+            lastUserItemIndex <= 0 ||
+            lastTurnItemKeys.isEmpty()
+        ) {
+            return
+        }
+        val baseOuter = measuredTurnOuterHeightPx(lastTurnItemKeys)
+        if (baseOuter <= 0) return
+        val preShrinkOuter = if (heightIncludedInOuter) baseOuter else baseOuter + heightPx
+        val totalShrinking = shrinkHeightsPx.values.sum() - (shrinkHeightsPx[token] ?: 0) + heightPx
+        val targetOuter = (preShrinkOuter - totalShrinking).coerceAtLeast(0)
+        val targetSpacer = computeExactBottomSpacerPx(
+            usableHeightPx = usableHeightPx,
+            lastUserItemIndex = lastUserItemIndex,
+            lastTurnItemKeysEmpty = false,
+            turnOuterHeightPx = targetOuter,
+            lastUserTopSpacingPx = lastUserTopSpacingPx,
+        )
+        shrinkHeightsPx[token] = heightPx
+        shrinkFloorsPx[token] = targetSpacer
+        shrinkFloorSpacerPx = shrinkFloorsPx.values.maxOrNull() ?: 0
+    }
+
+    fun endShrinkReserve(token: String) {
+        if (shrinkHeightsPx.remove(token) == null && shrinkFloorsPx.remove(token) == null) return
+        shrinkFloorsPx.remove(token)
+        shrinkFloorSpacerPx = shrinkFloorsPx.values.maxOrNull() ?: 0
+    }
+
+    fun clearShrinkReserves() {
+        if (shrinkHeightsPx.isEmpty() && shrinkFloorsPx.isEmpty() && shrinkFloorSpacerPx == 0) return
+        shrinkHeightsPx.clear()
+        shrinkFloorsPx.clear()
+        shrinkFloorSpacerPx = 0
     }
 
     fun retainTurnItemKeys(keys: Set<String>) {
@@ -135,13 +197,19 @@ internal class ChatScrollController(
             bottomOverlayHeightDp = bottomOverlayHeightDp,
             density = density,
         )
-        val spacerPx = computeExactBottomSpacerPx(
+        val exactDeficitPx = computeExactBottomSpacerPx(
             usableHeightPx = usableHeightPx,
             lastUserItemIndex = lastUserItemIndex,
             lastTurnItemKeysEmpty = lastTurnItemKeys.isEmpty(),
             turnOuterHeightPx = measuredTurnOuterHeightPx(lastTurnItemKeys),
             lastUserTopSpacingPx = with(density) { lastUserTopSpacingDp.roundToPx() },
         )
+        val effectiveFloorPx = if (mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN && lastUserItemIndex > 0) {
+            shrinkFloorSpacerPx
+        } else {
+            0
+        }
+        val spacerPx = computeBottomSpacerWithFloorPx(exactDeficitPx, effectiveFloorPx)
         return with(density) { spacerPx.toDp() }
     }
 }
@@ -256,6 +324,7 @@ internal fun rememberChatScrollController(
         if (waitingForChat) return@LaunchedEffect
         val targetId = scrollToUserMessageId ?: return@LaunchedEffect
         val dragGenAtStart = controller.userDragGeneration
+        controller.clearShrinkReserves()
         try {
             val idx = snapshotFlow {
                 currentChatItems.indexOfFirst { it is ChatListItem.UserMessage && it.messageId == targetId }
@@ -274,6 +343,13 @@ internal fun rememberChatScrollController(
                     controller.listState.firstVisibleItemScrollOffset != targetOffset)
             ) {
                 controller.listState.scrollToItem(index = idx, scrollOffset = targetOffset)
+            }
+            // Activate pin guard before waiting for IME dismiss so early streaming shrinks
+            // emitted while the keyboard animates down cannot clamp the new user turn backward.
+            if (controller.userDragGeneration == dragGenAtStart &&
+                idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }
+            ) {
+                controller.pinToLastUserTurn()
             }
             if (controller.userDragGeneration == dragGenAtStart && isImeVisible) {
                 withTimeoutOrNull(IME_DISMISS_WAIT_TIMEOUT_MS) {
