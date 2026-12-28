@@ -784,6 +784,13 @@ private fun ConnectorsToolsDetailContent(
     val maxListHeight = remember(screenHeightDp) {
         (screenHeightDp * 0.52f).dp.coerceIn(280.dp, 440.dp)
     }
+    // Snapshot initial sort order when entering the sheet so enabled connectors appear first
+    // without jumping under the user's finger while toggling switches.
+    val orderedConnectors = remember {
+        ConnectorId.entries.sortedWith(
+            compareBy<ConnectorId> { it !in enabledConnectors }.thenBy { it.ordinal }
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -815,7 +822,7 @@ private fun ConnectorsToolsDetailContent(
                     .heightIn(max = maxListHeight),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             ) {
-                itemsIndexed(ConnectorId.entries, key = { _, id -> id.name }) { idx, id ->
+                itemsIndexed(orderedConnectors, key = { _, id -> id.name }) { idx, id ->
                     val cfg = connectorConfigs[id]
                     val isEnabled = id in enabledConnectors
                     val statusNote = when {
