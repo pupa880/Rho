@@ -39,15 +39,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.SyntaxHighlighter
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,6 +72,18 @@ internal val CODE_BLOCK_DARK_BG = Color(0xFF282C34)
 internal val CODE_BLOCK_DARK_TEXT = Color(0xFFABB2BF)
 internal val CODE_BLOCK_DARK_MUTED = Color(0xFF8E95A4)
 internal val CODE_BLOCK_DARK_SCROLLBAR = Color(0x4DABB2BF)
+
+/**
+ * Tracks whether the active touch gesture has already scrolled the code block vertically.
+ * When locked, hitting either top or bottom boundary within the same drag/fling consumes
+ * remaining vertical delta/velocity instead of spilling into the outer chat list.
+ * Starting a new gesture when already at the boundary passes through normally.
+ */
+private class CodeScrollGestureLock {
+    var currentGestureId: Int = 0
+    var lockedGestureId: Int = -1
+    var gestureStartScrollValue: Int = 0
+}
 
 internal fun countCodeLines(code: String): Int {
     if (code.isEmpty()) return 0
@@ -162,6 +183,33 @@ internal fun ScrollableCodeBody(
     }
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
+    val gestureLock = remember { CodeScrollGestureLock() }
+    val verticalBoundaryLock = remember(vScroll, gestureLock) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (vScroll.maxValue <= 0) return Offset.Zero
+                if (vScroll.value != gestureLock.gestureStartScrollValue || abs(consumed.y) >= 1f) {
+                    gestureLock.lockedGestureId = gestureLock.currentGestureId
+                }
+                return if (gestureLock.lockedGestureId == gestureLock.currentGestureId) {
+                    Offset(0f, available.y)
+                } else {
+                    Offset.Zero
+                }
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (vScroll.maxValue <= 0) return Velocity.Zero
+                val isLocked = gestureLock.lockedGestureId == gestureLock.currentGestureId ||
+                    abs(consumed.y) >= 1f
+                return if (isLocked) Velocity(0f, available.y) else Velocity.Zero
+            }
+        }
+    }
     var followBottom by remember { mutableStateOf(true) }
     var wasStreaming by remember { mutableStateOf(isStreaming) }
     var userScrolledWhileStreaming by remember { mutableStateOf(false) }
@@ -222,6 +270,20 @@ internal fun ScrollableCodeBody(
                 .fillMaxWidth()
                 .padding(top = topPadding, bottom = CODE_BODY_PADDING)
                 .heightIn(max = maxViewportHeight)
+                .pointerInput(gestureLock, vScroll) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val isNewTouchGesture = event.changes.any { it.changedToDownIgnoreConsumed() } &&
+                                event.changes.all { it.changedToDownIgnoreConsumed() || !it.pressed }
+                            if (isNewTouchGesture || event.type == PointerEventType.Scroll) {
+                                gestureLock.currentGestureId++
+                                gestureLock.gestureStartScrollValue = vScroll.value
+                            }
+                        }
+                    }
+                }
+                .nestedScroll(verticalBoundaryLock)
                 .verticalScroll(vScroll, enabled = isOverflowing)
                 .horizontalScroll(hScroll)
                 .padding(horizontal = CODE_BODY_PADDING),

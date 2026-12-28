@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,7 +58,8 @@ import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.previewFadeThroughContentTransform
 import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.theme.LocalRhoIsDark
+import app.rho.ui.components.previewToolbarActionEnter
+import app.rho.ui.components.previewToolbarActionExit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -143,7 +145,6 @@ internal fun LatexBlockCard(
     val context = LocalContext.current
     val density = LocalDensity.current
     val clipboard = LocalClipboard.current
-    val isDark = LocalRhoIsDark.current
     val textColor = MaterialTheme.colorScheme.onSurface
     val textColorArgb = textColor.toArgb()
     val textSizePx = with(density) { 17.sp.toPx() }
@@ -211,19 +212,31 @@ internal fun LatexBlockCard(
         else -> "rendering"
     }
 
+    val isNativePreview = modeState == "preview"
     val isDarkSource = modeState == "source"
+    val targetContainerColor = when {
+        isNativePreview -> Color.Transparent
+        isDarkSource -> CODE_BLOCK_DARK_BG
+        else -> bodyColor
+    }
+    val targetToolbarBgColor = if (isNativePreview || isDarkSource) Color.Transparent else headerColor
+    val targetToolbarTint = when {
+        isDarkSource -> CODE_BLOCK_DARK_MUTED
+        isNativePreview -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     val containerColor by animateColorAsState(
-        targetValue = if (isDarkSource) CODE_BLOCK_DARK_BG else bodyColor,
+        targetValue = targetContainerColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "latex_container_color",
     )
     val toolbarBgColor by animateColorAsState(
-        targetValue = if (isDarkSource) Color.Transparent else headerColor,
+        targetValue = targetToolbarBgColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "latex_toolbar_bg_color",
     )
     val toolbarTint by animateColorAsState(
-        targetValue = if (isDarkSource) CODE_BLOCK_DARK_MUTED else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = targetToolbarTint,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "latex_toolbar_tint",
     )
@@ -237,9 +250,14 @@ internal fun LatexBlockCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
                     .background(toolbarBgColor)
-                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    .padding(
+                        start = if (isNativePreview) 2.dp else 12.dp,
+                        end = if (isNativePreview) 0.dp else 4.dp,
+                        top = if (isNativePreview) 0.dp else 2.dp,
+                        bottom = 2.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -253,16 +271,18 @@ internal fun LatexBlockCard(
                             else -> "$languageLabel · 源码"
                         }
                     },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = toolbarTint,
                 )
                 if (isStreaming) {
                     CodeStreamingBadge(lineCount = lineCount, tint = toolbarTint)
                 } else {
+                    val btnSize = if (isNativePreview) 28.dp else 32.dp
+                    val iconSize = if (isNativePreview) 15.dp else 16.dp
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { showSource = !showSource },
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(btnSize),
                         ) {
                             AnimatedContent(
                                 targetState = showSource,
@@ -272,14 +292,18 @@ internal fun LatexBlockCard(
                                 Icon(
                                     imageVector = if (inSource) Icons.Outlined.Functions else Icons.Outlined.Code,
                                     contentDescription = if (inSource) "返回公式预览" else "查看源码",
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(iconSize),
                                     tint = toolbarTint,
                                 )
                             }
                         }
-                        if (onOpenCodeViewer != null) {
+                        AnimatedVisibility(
+                            visible = showSource && onOpenCodeViewer != null,
+                            enter = previewToolbarActionEnter(),
+                            exit = previewToolbarActionExit(),
+                        ) {
                             IconButton(
-                                onClick = { onOpenCodeViewer(code, "latex") },
+                                onClick = { onOpenCodeViewer?.invoke(code, "latex") },
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
@@ -295,7 +319,7 @@ internal fun LatexBlockCard(
                                 clipboard.copyPlainText(code)
                                 copied = true
                             },
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(btnSize),
                         ) {
                             AnimatedContent(
                                 targetState = copied,
@@ -305,7 +329,7 @@ internal fun LatexBlockCard(
                                 Icon(
                                     imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                                     contentDescription = "复制公式源码",
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(iconSize),
                                     tint = toolbarTint,
                                 )
                             }
@@ -333,7 +357,7 @@ internal fun LatexBlockCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
@@ -392,7 +416,7 @@ internal fun LatexBlockCard(
                             isDark = true,
                             isStreaming = isStreaming,
                             fadeColor = CODE_BLOCK_DARK_BG,
-                            topPadding = 4.dp,
+                            topPadding = CODE_UNIFIED_TOP_PADDING,
                         )
                     }
                 }

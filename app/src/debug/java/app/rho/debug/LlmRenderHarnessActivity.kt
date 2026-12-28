@@ -635,9 +635,29 @@ private fun buildCompletedPlaceholderMarkdown(): String = """
 上方过渡段落，用来观察「正文 → 代码块」的间距。
 
 ```kotlin
-// 代码块占位
+// 代码块占位（超过 10 行，可验证内部滚动与边界锁定）
 fun placeholderSpacingCheck(gapDp: Int = 8): String {
-    return "spacing = ${'$'}gapDp dp"
+    val lines = buildList {
+        add("line 01: header spacing = ${'$'}gapDp dp")
+        add("line 02: body padding = 12 dp")
+        add("line 03: max visible lines = 10")
+        add("line 04: per-gesture nested scroll lock")
+        add("line 05: drag inside code block consumes y")
+        add("line 06: reaching bottom stops cleanly")
+        add("line 07: fling momentum stays inside")
+        add("line 08: lift finger then drag again")
+        add("line 09: outer chat list takes over")
+        add("line 10: symmetric behavior at top edge")
+        add("line 11: horizontal scroll unaffected")
+        add("line 12: short blocks still pass through")
+        add("line 13: syntax highlighting runs async")
+        add("line 14: scrollbar reflects exact offset")
+        add("line 15: bottom fade hides at maxValue")
+        add("line 16: tail line check A")
+        add("line 17: tail line check B")
+        add("line 18: tail line check C")
+    }
+    return lines.joinToString("\n")
 }
 ```
 
