@@ -1,11 +1,15 @@
 package app.rho
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -22,9 +26,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -41,6 +52,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -53,6 +65,8 @@ import app.rho.ui.RhoViewModel
 import app.rho.ui.StartupScreen
 import app.rho.ui.StartupState
 import app.rho.ui.StartupViewModel
+import app.rho.ui.audio.AudioMiniBarHost
+import app.rho.ui.audio.AudioPlaybackController
 import app.rho.ui.screens.AboutScreen
 import app.rho.ui.screens.BiliLoginActions
 import app.rho.ui.screens.BiliLoginScreen
@@ -95,14 +109,37 @@ private const val NAV_POP_MS = 280
 
 class MainActivity : ComponentActivity() {
     private val startup: StartupViewModel by viewModels()
+    private var notificationPermissionRequestedThisSession = false
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* playback proceeds regardless of user choice */ }
 
     override fun onStop() {
         (startup.state.value as? StartupState.Ready)?.repository?.flushConversationsIfDirty()
         super.onStop()
     }
 
+    override fun onDestroy() {
+        AudioPlaybackController.onRequestNotificationPermission = null
+        super.onDestroy()
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AudioPlaybackController.attach(applicationContext)
+        AudioPlaybackController.onRequestNotificationPermission = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !notificationPermissionRequestedThisSession &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionRequestedThisSession = true
+                try {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: Throwable) {
+                }
+            }
+        }
         val startupState = startup.state
         enableEdgeToEdge()
         // Removing a focused AndroidView makes Android synchronously refocus the window.
@@ -287,10 +324,24 @@ class MainActivity : ComponentActivity() {
                                             onClick = {},
                                         ),
                                 ) {
-                                    OverlayScreenHost(
-                                        screen = screen,
-                                        viewModel = viewModel,
-                                    )
+                                    val showOverlayAudioBar = screen !is RhoScreen.HtmlPreview &&
+                                        screen !is RhoScreen.ConnectorLogin &&
+                                        screen != RhoScreen.CoolapkVerification
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        OverlayScreenHost(
+                                            screen = screen,
+                                            viewModel = viewModel,
+                                        )
+                                        if (showOverlayAudioBar) {
+                                            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                                            AudioMiniBarHost(
+                                                onLocateTrack = viewModel::locateAudioTrack,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .padding(top = statusTop + TopAppBarDefaults.TopAppBarExpandedHeight),
+                                            )
+                                        }
+                                    }
                                 }
                             } else {
                                 Spacer(modifier = Modifier.fillMaxSize())
@@ -322,6 +373,7 @@ private fun ChatRootHost(
     val activeComposerRestore by viewModel.activeComposerRestore.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
+    val scrollToItemKey by viewModel.scrollToItemKey.collectAsState()
     val pendingJumpToLastUserTurn by viewModel.pendingJumpToLastUserTurn.collectAsState()
     val pendingQuotedText by viewModel.pendingQuotedText.collectAsState()
     val emptyStateDismissed by viewModel.emptyStateDismissed.collectAsState()
@@ -335,6 +387,8 @@ private fun ChatRootHost(
             resolveMessagePricing = viewModel::resolveMessageModelPricing,
             effectiveSupportsTools = viewModel::effectiveSupportsTools,
             onAcknowledgeUserScroll = viewModel::acknowledgeUserScroll,
+            onAcknowledgeItemScroll = viewModel::acknowledgeItemScroll,
+            onLocateAudioTrack = viewModel::locateAudioTrack,
             onDismissBanner = viewModel::clearStatusBanner,
             onSelectModel = viewModel::selectModel,
             onSelectReasoningEffort = viewModel::selectReasoningEffort,
@@ -411,6 +465,7 @@ private fun ChatRootHost(
         pendingComposerRestore = activeComposerRestore,
         statusBanner = statusBanner,
         scrollToUserMessageId = scrollToUserMessageId,
+        scrollToItemKey = scrollToItemKey,
         pendingJumpToLastUserTurn = pendingJumpToLastUserTurn,
         pendingQuotedText = pendingQuotedText,
         emptyStateDismissed = emptyStateDismissed,

@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
+import app.rho.ui.audio.AudioSourceContext
+import app.rho.ui.audio.LocalAudioSourceContext
 import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.FormDialog
 import app.rho.ui.components.MarkdownProseChunk
@@ -110,6 +113,7 @@ internal fun ChatTopBar(
 
 @Immutable
 internal data class ChatItemRenderCallbacks(
+    val conversationId: String? = null,
     val codeBg: Color,
     val codeHeaderBg: Color,
     val viewportTopInWindowProvider: () -> Float = { Float.NaN },
@@ -162,11 +166,21 @@ internal fun ChatListItemContent(
             onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
         )
 
-        is ChatListItem.AssistantProse -> SelectionContainer {
-            MarkdownProseChunk(
-                markdown = item.markdown,
-                isStreaming = item.isStreaming,
-            )
+        is ChatListItem.AssistantProse -> {
+            val audioCtx = remember(callbacks.conversationId, item.key) {
+                AudioSourceContext(
+                    conversationId = callbacks.conversationId,
+                    itemKey = item.key,
+                )
+            }
+            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                SelectionContainer {
+                    MarkdownProseChunk(
+                        markdown = item.markdown,
+                        isStreaming = item.isStreaming,
+                    )
+                }
+            }
         }
 
         is ChatListItem.AssistantLatex -> LatexBlockCard(

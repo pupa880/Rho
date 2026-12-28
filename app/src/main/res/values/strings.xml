@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Rho</string>
+    <string name="audio_notification_channel_name">音频播放控制</string>
 </resources>

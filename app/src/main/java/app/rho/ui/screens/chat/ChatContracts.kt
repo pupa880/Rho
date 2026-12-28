@@ -17,6 +17,7 @@ import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.protocol.WorkspaceFileInfo
 import app.rho.core.protocol.WorkspaceUsageStats
+import app.rho.ui.audio.AudioTrackSource
 import app.rho.ui.data.AttachmentImportResult
 import java.io.File
 
@@ -37,6 +38,7 @@ data class ChatUiState(
     val pendingComposerRestore: ComposerRestoreRequest? = null,
     val statusBanner: String?,
     val scrollToUserMessageId: String?,
+    val scrollToItemKey: String? = null,
     val pendingJumpToLastUserTurn: Boolean = false,
     val pendingQuotedText: String? = null,
     val emptyStateDismissed: Boolean = false,
@@ -60,6 +62,8 @@ data class ChatActions(
     val resolveMessagePricing: (ProviderConfig?, String?) -> ModelPricing? = { _, _ -> null },
     val effectiveSupportsTools: (ProviderConfig, ModelConfig) -> Boolean = { _, m -> m.capabilities.effectiveSupportsTools },
     val onAcknowledgeUserScroll: (String) -> Unit,
+    val onAcknowledgeItemScroll: (String) -> Unit = {},
+    val onLocateAudioTrack: (AudioTrackSource) -> Unit = {},
     val onDismissBanner: () -> Unit,
     val onSelectModel: (ProviderConfig, ModelConfig) -> Unit,
     val onSelectReasoningEffort: (ReasoningEffort) -> Unit,

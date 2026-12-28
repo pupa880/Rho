@@ -127,6 +127,9 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     private val _scrollToUserMessageId = MutableStateFlow<String?>(null)
     val scrollToUserMessageId: StateFlow<String?> = _scrollToUserMessageId.asStateFlow()
 
+    private val _scrollToItemKey = MutableStateFlow<String?>(null)
+    val scrollToItemKey: StateFlow<String?> = _scrollToItemKey.asStateFlow()
+
     /** Set when entering an existing conversation from cold start or the drawer so it snaps to the last user turn at top. */
     private val _pendingJumpToLastUserTurn = MutableStateFlow(_activeConversationId.value != null)
     val pendingJumpToLastUserTurn: StateFlow<Boolean> = _pendingJumpToLastUserTurn.asStateFlow()
@@ -240,6 +243,13 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         return true
     }
 
+    fun navigateToChat() {
+        val stack = _screenStack.value
+        if (RhoScreen.Chat in stack && stack.lastOrNull() != RhoScreen.Chat) {
+            _screenStack.value = listOf(RhoScreen.Chat)
+        }
+    }
+
     fun finishOnboarding() {
         repository.updateSettings { it.copy(onboardingCompleted = true) }
         _screenStack.value = listOf(RhoScreen.Chat)
@@ -293,6 +303,27 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun acknowledgeUserScroll(expectedId: String) {
         if (_scrollToUserMessageId.value == expectedId) {
             _scrollToUserMessageId.value = null
+        }
+    }
+
+    fun acknowledgeItemScroll(expectedKey: String) {
+        if (_scrollToItemKey.value == expectedKey) {
+            _scrollToItemKey.value = null
+        }
+    }
+
+    fun locateAudioTrack(track: app.rho.ui.audio.AudioTrackSource) {
+        navigateToChat()
+        val targetConvId = track.conversationId
+        val targetItemKey = track.itemKey
+        if (targetConvId != null && targetConvId != _activeConversationId.value) {
+            if (conversations.value.none { it.id == targetConvId }) return
+            _pendingJumpToLastUserTurn.value = false
+            savedScrollPositions.remove(targetConvId)
+            _activeConversationId.value = targetConvId
+        }
+        if (targetItemKey != null) {
+            _scrollToItemKey.value = targetItemKey
         }
     }
 

@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ThemeMode
 import app.rho.core.model.WebPreviewNetworkPolicy
+import app.rho.ui.audio.AudioMiniBarHost
+import app.rho.ui.audio.AudioPlaybackController
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.ProvideRhoMarkdownEnvironment
 import app.rho.ui.components.installRhoImageLoader
@@ -61,8 +63,10 @@ class AudioAndNetworkHarnessActivity : ComponentActivity() {
         enableEdgeToEdge()
         val workspaceDir = prepareHarnessWorkspace(File(cacheDir, "audio_harness_ws"))
         val showNetworkWidget = intent.getBooleanExtra("test_network", false)
+        val useDark = intent.getBooleanExtra("dark", false)
+        AudioPlaybackController.attach(applicationContext)
         setContent {
-            RhoTheme(themeMode = ThemeMode.LIGHT) {
+            RhoTheme(themeMode = if (useDark) ThemeMode.DARK else ThemeMode.LIGHT) {
                 AudioAndNetworkHarnessScreen(
                     workspaceDir = workspaceDir,
                     initialShowNetworkWidget = showNetworkWidget,
@@ -101,7 +105,10 @@ private fun AudioAndNetworkHarnessScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("音频与组件网络权限测试") })
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(title = { Text("音频与组件网络权限测试") })
+                AudioMiniBarHost(onLocateTrack = {})
+            }
         },
     ) { innerPadding ->
         ProvideRhoMarkdownEnvironment(workspaceRoot = workspaceDir) {

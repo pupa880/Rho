@@ -158,10 +158,12 @@ internal fun rememberChatScrollController(
     hasMessages: Boolean,
     pendingJumpToLastUserTurn: Boolean,
     scrollToUserMessageId: String?,
+    scrollToItemKey: String? = null,
     savedScrollPosition: Pair<Int, Int>?,
     onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
     onAcknowledgeJumpToLastUserTurn: () -> Unit,
     onAcknowledgeUserScroll: (String) -> Unit,
+    onAcknowledgeItemScroll: (String) -> Unit = {},
 ): ChatScrollController {
     val density = LocalDensity.current
     val lastUserTopSpacingPx = with(density) { lastUserTopSpacingDp.roundToPx() }
@@ -194,10 +196,13 @@ internal fun rememberChatScrollController(
     val currentOnSaveScroll by rememberUpdatedState(onSaveScrollPosition)
     val currentOnAckJump by rememberUpdatedState(onAcknowledgeJumpToLastUserTurn)
     val currentOnAckScroll by rememberUpdatedState(onAcknowledgeUserScroll)
+    val currentOnAckItemScroll by rememberUpdatedState(onAcknowledgeItemScroll)
     val currentChatItems by rememberUpdatedState(chatItems)
     val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
     val currentBottomOverlayHeightPx by rememberUpdatedState(bottomOverlayHeightPxProvider)
-    val currentPendingScroll by rememberUpdatedState(scrollToUserMessageId != null || pendingJumpToLastUserTurn)
+    val currentPendingScroll by rememberUpdatedState(
+        scrollToUserMessageId != null || scrollToItemKey != null || pendingJumpToLastUserTurn,
+    )
 
     DisposableEffect(activeConvId, controller.listState) {
         onDispose {
@@ -290,6 +295,26 @@ internal fun rememberChatScrollController(
             }
         } finally {
             currentOnAckScroll(targetId)
+        }
+    }
+
+    // Smoothly scroll back to an arbitrary chat item (e.g. originating audio card from mini bar).
+    LaunchedEffect(scrollToItemKey, controller.listState, waitingForChat) {
+        if (waitingForChat) return@LaunchedEffect
+        val targetKey = scrollToItemKey ?: return@LaunchedEffect
+        val dragGenAtStart = controller.userDragGeneration
+        try {
+            val idx = withTimeoutOrNull(1500L) {
+                snapshotFlow {
+                    currentChatItems.indexOfFirst { it.key == targetKey }
+                }.first { it >= 0 }
+            } ?: return@LaunchedEffect
+            if (controller.userDragGeneration != dragGenAtStart) return@LaunchedEffect
+            controller.releasePin()
+            withFrameNanos { }
+            controller.listState.animateScrollToItem(index = idx, scrollOffset = 0)
+        } finally {
+            currentOnAckItemScroll(targetKey)
         }
     }
 

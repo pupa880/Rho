@@ -147,10 +147,12 @@ internal fun ChatTimelinePane(
         hasMessages = hasMessages,
         pendingJumpToLastUserTurn = state.pendingJumpToLastUserTurn,
         scrollToUserMessageId = state.scrollToUserMessageId,
+        scrollToItemKey = state.scrollToItemKey,
         savedScrollPosition = state.savedScrollPosition,
         onSaveScrollPosition = actions.onSaveScrollPosition,
         onAcknowledgeJumpToLastUserTurn = actions.onAcknowledgeJumpToLastUserTurn,
         onAcknowledgeUserScroll = actions.onAcknowledgeUserScroll,
+        onAcknowledgeItemScroll = actions.onAcknowledgeItemScroll,
     )
     val listState = scrollController.listState
 
@@ -260,6 +262,7 @@ internal fun ChatTimelinePane(
     val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val itemCallbacks = remember(activeConvId, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
         ChatItemRenderCallbacks(
+            conversationId = activeConvId,
             codeBg = codeBg,
             codeHeaderBg = codeHeaderBg,
             viewportTopInWindowProvider = { viewportMetrics.topInWindowY },

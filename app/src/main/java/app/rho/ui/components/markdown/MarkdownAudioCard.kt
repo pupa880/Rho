@@ -1,120 +1,80 @@
 package app.rho.ui.components.markdown
 
-import android.media.MediaMetadataRetriever
-import android.net.Uri
-import android.util.LruCache
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import app.rho.core.protocol.WorkspaceFs
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import app.rho.ui.audio.AudioMetaEntry
+import app.rho.ui.audio.AudioPlaybackController
+import app.rho.ui.audio.AudioTrackSource
+import app.rho.ui.audio.LocalAudioSourceContext
+import app.rho.ui.audio.buildAudioTrackKey
+import app.rho.ui.audio.computeAudioProgressFraction
+import app.rho.ui.audio.formatAudioTime
+import app.rho.ui.audio.loadAudioMeta
+import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
+import app.rho.ui.components.previewIconFadeThroughTransform
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.io.File
-import java.util.Locale
 
-private data class AudioMetaEntry(
-    val durationMs: Long?,
-    val title: String?,
-    val artist: String?,
-)
-
-private val AUDIO_META_CACHE = LruCache<String, AudioMetaEntry>(64)
-
-private suspend fun loadAudioMeta(file: File): AudioMetaEntry = withContext(Dispatchers.IO) {
-    val cacheKey = "${file.absolutePath}:${file.lastModified()}:${file.length()}"
-    AUDIO_META_CACHE.get(cacheKey)?.let { return@withContext it }
-
-    val entry = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(file.absolutePath)
-            val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()
-                ?.takeIf { it > 0L }
-            val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-            val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-            AudioMetaEntry(durationMs = dur, title = title, artist = artist)
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Throwable) {
-            }
-        }
-    }.getOrElse { AudioMetaEntry(durationMs = null, title = null, artist = null) }
-
-    AUDIO_META_CACHE.put(cacheKey, entry)
-    entry
+private enum class AudioButtonVisualState {
+    IDLE,
+    PLAYING,
+    BUFFERING,
+    ERROR,
 }
 
 /**
- * Ensures only a single inline [MarkdownAudioCard] plays audio at a time so multiple cards
- * in the same conversation never overlap.
- */
-private object AudioPlaybackCoordinator {
-    private var activeToken: Any? = null
-    private var activePause: (() -> Unit)? = null
-
-    fun claim(token: Any, onPause: () -> Unit) {
-        if (activeToken != null && activeToken !== token) {
-            activePause?.invoke()
-        }
-        activeToken = token
-        activePause = onPause
-    }
-
-    fun release(token: Any) {
-        if (activeToken === token) {
-            activeToken = null
-            activePause = null
-        }
-    }
-}
-
-/**
- * Compact inline Material 3 audio player card for workspace audio files rendered via Markdown
- * `![title](uploads/clip.mp3)`. Lazily initializes Media3 [ExoPlayer] on first play and stops
- * polling whenever paused so idle cards consume 0% CPU.
+ * Slim, transparent inline audio card for workspace audio files rendered via Markdown
+ * `![title](uploads/clip.mp3)`. Delegates playback to the global [AudioPlaybackController]
+ * so scrolling away or switching conversations never interrupts audio.
  */
 @Composable
 internal fun MarkdownAudioCard(
@@ -123,256 +83,340 @@ internal fun MarkdownAudioCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val fileKey = remember(file.absolutePath, file.lastModified(), file.length()) {
-        "${file.absolutePath}:${file.lastModified()}:${file.length()}"
+    val sourceContext = LocalAudioSourceContext.current
+    val trackKey = remember(file.absolutePath, file.lastModified(), file.length()) {
+        buildAudioTrackKey(file)
     }
-    val meta by produceState<AudioMetaEntry?>(initialValue = null, key1 = fileKey) {
+    val meta by produceState<AudioMetaEntry?>(initialValue = null, key1 = trackKey) {
         value = loadAudioMeta(file)
     }
 
-    val coordinatorToken = remember(fileKey) { Any() }
-    var player by remember(fileKey) { mutableStateOf<ExoPlayer?>(null) }
-    var isPlaying by remember(fileKey) { mutableStateOf(false) }
-    var isBuffering by remember(fileKey) { mutableStateOf(false) }
-    var playbackError by remember(fileKey) { mutableStateOf<String?>(null) }
-    var positionMs by remember(fileKey) { mutableLongStateOf(0L) }
-    var knownDurationMs by remember(fileKey) { mutableLongStateOf(0L) }
-    var scrubbing by remember(fileKey) { mutableStateOf(false) }
-    var scrubPositionMs by remember(fileKey) { mutableLongStateOf(0L) }
-
-    LaunchedEffect(meta?.durationMs) {
-        val probed = meta?.durationMs ?: 0L
-        if (probed > 0L && knownDurationMs <= 0L) {
-            knownDurationMs = probed
-        }
-    }
-
-    fun ensurePlayer(): ExoPlayer {
-        player?.let { return it }
-        return ExoPlayer.Builder(context).build().apply {
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
-                    if (!playing) {
-                        AudioPlaybackCoordinator.release(coordinatorToken)
-                    }
-                }
-
-                override fun onPlaybackStateChanged(state: Int) {
-                    isBuffering = state == Player.STATE_BUFFERING
-                    val dur = duration
-                    if (dur > 0L) knownDurationMs = dur
-                    if (state == Player.STATE_ENDED) {
-                        seekTo(0L)
-                        pause()
-                        positionMs = 0L
-                        isPlaying = false
-                        AudioPlaybackCoordinator.release(coordinatorToken)
-                    }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    isPlaying = false
-                    isBuffering = false
-                    playbackError = error.errorCodeName
-                    AudioPlaybackCoordinator.release(coordinatorToken)
-                }
-            })
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-            prepare()
-            if (positionMs > 0L) {
-                seekTo(positionMs)
+    // Subscribe only to the slice relevant to this card so other cards never recompose on updates.
+    val cardPlaybackFlow = remember(trackKey) {
+        AudioPlaybackController.state
+            .map { s ->
+                val isThisActive = s.activeTrack?.trackKey == trackKey
+                CardAudioSlice(
+                    isActive = isThisActive,
+                    isPlaying = isThisActive && s.isPlaying,
+                    isBuffering = isThisActive && s.isBuffering,
+                    hasError = s.errorTrackKey == trackKey && s.errorMessage != null,
+                    errorMessage = if (s.errorTrackKey == trackKey) s.errorMessage else null,
+                    durationMs = if (isThisActive && s.durationMs > 0L) s.durationMs else 0L,
+                )
             }
-            player = this
-        }
+            .distinctUntilChanged()
     }
-
-    fun togglePlayPause() {
-        playbackError = null
-        val active = ensurePlayer()
-        if (active.isPlaying) {
-            active.pause()
-        } else {
-            AudioPlaybackCoordinator.claim(coordinatorToken) { active.pause() }
-            if (active.playbackState == Player.STATE_ENDED) {
-                active.seekTo(0L)
-            }
-            active.play()
-        }
-    }
-
-    // Poll playback position ONLY while actively playing so paused/idle cards do zero work.
-    LaunchedEffect(player, isPlaying) {
-        val active = player ?: return@LaunchedEffect
-        while (isPlaying) {
-            if (!scrubbing) {
-                positionMs = active.currentPosition.coerceAtLeast(0L)
-                val dur = active.duration
-                if (dur > 0L) knownDurationMs = dur
-            }
-            delay(200L)
-        }
-    }
-
-    DisposableEffect(fileKey) {
-        onDispose {
-            AudioPlaybackCoordinator.release(coordinatorToken)
-            player?.release()
-            player = null
-        }
-    }
+    val slice by cardPlaybackFlow.collectAsState(initial = CardAudioSlice())
 
     val displayTitle = remember(alt, meta, file.name) {
         alt.trim().ifBlank { meta?.title ?: file.name }
     }
-    val subtitle = remember(meta, file.name, file.length(), playbackError) {
-        if (playbackError != null) {
-            "音频播放失败"
-        } else {
-            buildList {
-                meta?.artist?.let(::add)
-                if (displayTitle != file.name) add(file.name)
-                add(WorkspaceFs.formatHumanSize(file.length()))
-            }.joinToString(" · ")
-        }
+    val track = remember(trackKey, file, displayTitle, meta, sourceContext) {
+        AudioTrackSource(
+            trackKey = trackKey,
+            file = file,
+            title = displayTitle,
+            artist = meta?.artist,
+            conversationId = sourceContext?.conversationId,
+            itemKey = sourceContext?.itemKey,
+            durationHintMs = meta?.durationMs,
+        )
     }
-    val effectivePos = if (scrubbing) scrubPositionMs else positionMs
-    val effectiveDuration = knownDurationMs.coerceAtLeast(0L)
-    val sliderFraction = if (effectiveDuration > 0L) {
-        (effectivePos.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+
+    val effectiveDuration = if (slice.durationMs > 0L) slice.durationMs else (meta?.durationMs ?: 0L)
+
+    val colorScheme = MaterialTheme.colorScheme
+    val targetCardColor = when {
+        slice.hasError -> colorScheme.errorContainer.copy(alpha = 0.14f)
+        slice.isPlaying -> colorScheme.primary.copy(alpha = 0.06f)
+        slice.isActive -> colorScheme.primary.copy(alpha = 0.03f)
+        else -> Color.Transparent
+    }
+    val targetBorderColor = when {
+        slice.hasError -> colorScheme.error.copy(alpha = 0.35f)
+        slice.isPlaying -> colorScheme.primary.copy(alpha = 0.38f)
+        slice.isActive -> colorScheme.primary.copy(alpha = 0.28f)
+        else -> colorScheme.outlineVariant.copy(alpha = 0.40f)
+    }
+    val targetButtonBg = when {
+        slice.hasError -> colorScheme.errorContainer
+        slice.isActive -> colorScheme.primary.copy(alpha = 0.14f)
+        else -> colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+    }
+    val targetButtonTint = when {
+        slice.hasError -> colorScheme.onErrorContainer
+        slice.isActive -> colorScheme.primary
+        else -> colorScheme.onSurface
+    }
+
+    val cardColor by animateColorAsState(targetCardColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_bg")
+    val borderColor by animateColorAsState(targetBorderColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_border")
+    val buttonBg by animateColorAsState(targetButtonBg, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_bg")
+    val buttonTint by animateColorAsState(targetButtonTint, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_tint")
+
+    val buttonState = when {
+        slice.isBuffering -> AudioButtonVisualState.BUFFERING
+        slice.hasError -> AudioButtonVisualState.ERROR
+        slice.isPlaying -> AudioButtonVisualState.PLAYING
+        else -> AudioButtonVisualState.IDLE
     }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        color = cardColor,
+        border = BorderStroke(0.5.dp, borderColor),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Surface(
-                onClick = ::togglePlayPause,
+                onClick = { AudioPlaybackController.toggle(context, track) },
                 shape = CircleShape,
-                color = if (playbackError != null) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                modifier = Modifier.size(40.dp),
+                color = buttonBg,
+                modifier = Modifier.size(34.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    when {
-                        isBuffering -> CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        playbackError != null -> Icon(
-                            imageVector = Icons.Outlined.ErrorOutline,
-                            contentDescription = "重试播放",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        isPlaying -> Icon(
-                            imageVector = Icons.Outlined.Pause,
-                            contentDescription = "暂停",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        else -> Icon(
-                            imageVector = Icons.Outlined.PlayArrow,
-                            contentDescription = "播放",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    AnimatedContent(
+                        targetState = buttonState,
+                        transitionSpec = { previewIconFadeThroughTransform() },
+                        label = "audio_card_btn_icon",
+                    ) { visual ->
+                        when (visual) {
+                            AudioButtonVisualState.BUFFERING -> CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 1.8.dp,
+                                color = buttonTint,
+                            )
+                            AudioButtonVisualState.ERROR -> Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = "重试播放",
+                                tint = buttonTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            AudioButtonVisualState.PLAYING -> Icon(
+                                imageVector = Icons.Outlined.Pause,
+                                contentDescription = "暂停",
+                                tint = buttonTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            AudioButtonVisualState.IDLE -> Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = "播放",
+                                tint = buttonTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            Column(
+            AudioCardTitleAndProgress(
+                trackKey = trackKey,
+                title = displayTitle,
+                isActive = slice.isActive,
+                errorMessage = slice.errorMessage,
+                durationMs = effectiveDuration,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AudioFile,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = formatAudioTime(effectivePos, effectiveDuration),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-
-                Slider(
-                    value = sliderFraction,
-                    enabled = effectiveDuration > 0L,
-                    onValueChange = { fraction ->
-                        scrubbing = true
-                        scrubPositionMs = (fraction * effectiveDuration).toLong().coerceIn(0L, effectiveDuration)
-                    },
-                    onValueChangeFinished = {
-                        val target = scrubPositionMs
-                        positionMs = target
-                        scrubbing = false
-                        player?.seekTo(target)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (playbackError != null) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            )
         }
     }
 }
 
-private fun formatAudioTime(positionMs: Long, durationMs: Long): String {
-    val posStr = formatClockSeconds(positionMs)
-    val durStr = if (durationMs > 0L) formatClockSeconds(durationMs) else "--:--"
-    return "$posStr / $durStr"
+private data class CardAudioSlice(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val hasError: Boolean = false,
+    val errorMessage: String? = null,
+    val durationMs: Long = 0L,
+)
+
+/**
+ * Isolates high-frequency position ticks so only the active card's time text and slim progress
+ * track recompose during playback.
+ */
+@Composable
+private fun AudioCardTitleAndProgress(
+    trackKey: String,
+    title: String,
+    isActive: Boolean,
+    errorMessage: String?,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val activePosMs = if (isActive) {
+        AudioPlaybackController.positionMs.collectAsState().value
+    } else {
+        0L
+    }
+    var localIdlePosMs by remember(trackKey) { mutableLongStateOf(0L) }
+    var scrubbing by remember(trackKey) { mutableStateOf(false) }
+    var scrubPosMs by remember(trackKey) { mutableLongStateOf(0L) }
+
+    val effectivePosMs = when {
+        scrubbing -> scrubPosMs
+        isActive -> activePosMs
+        else -> localIdlePosMs
+    }
+    val fraction = computeAudioProgressFraction(effectivePosMs, durationMs)
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = errorMessage ?: title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (errorMessage != null) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = formatAudioTime(effectivePosMs, durationMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+
+        SlimAudioProgressBar(
+            fraction = fraction,
+            enabled = durationMs > 0L,
+            showThumb = isActive || scrubbing || localIdlePosMs > 0L,
+            isDragging = scrubbing,
+            onSeekPreview = { nextFraction ->
+                val target = (nextFraction * durationMs).toLong().coerceIn(0L, durationMs)
+                if (!scrubbing) {
+                    scrubbing = true
+                    if (isActive) AudioPlaybackController.setScrubbing(true)
+                }
+                scrubPosMs = target
+            },
+            onSeekCommit = { nextFraction ->
+                val target = (nextFraction * durationMs).toLong().coerceIn(0L, durationMs)
+                scrubPosMs = target
+                localIdlePosMs = target
+                scrubbing = false
+                if (isActive) AudioPlaybackController.setScrubbing(false)
+                AudioPlaybackController.seekToForTrack(trackKey, target)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
-private fun formatClockSeconds(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600L
-    val m = (totalSec % 3600L) / 60L
-    val s = totalSec % 60L
-    return if (h > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
-    } else {
-        String.format(Locale.US, "%02d:%02d", m, s)
+@Composable
+private fun SlimAudioProgressBar(
+    fraction: Float,
+    enabled: Boolean,
+    showThumb: Boolean,
+    isDragging: Boolean,
+    onSeekPreview: (Float) -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val thumbDiameter by animateDpAsState(
+        targetValue = when {
+            isDragging -> 11.dp
+            showThumb -> 8.dp
+            else -> 0.dp
+        },
+        animationSpec = tween(durationMillis = 120),
+        label = "audio_thumb_size",
+    )
+    val currentOnPreview by rememberUpdatedState(onSeekPreview)
+    val currentOnCommit by rememberUpdatedState(onSeekCommit)
+    val clamped = fraction.coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .height(20.dp)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    val f = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    currentOnCommit(f)
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                var lastFraction = clamped
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        lastFraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        currentOnPreview(lastFraction)
+                    },
+                    onDragEnd = {
+                        currentOnCommit(lastFraction)
+                    },
+                    onDragCancel = {
+                        currentOnCommit(lastFraction)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        lastFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        currentOnPreview(lastFraction)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val trackHeightPx = 3.dp.toPx()
+            val centerY = size.height / 2f
+            val thumbRadius = thumbDiameter.toPx() / 2f
+            val padX = 4.dp.toPx()
+            val trackStart = padX
+            val trackEnd = (size.width - padX).coerceAtLeast(trackStart)
+            val trackWidth = trackEnd - trackStart
+            val corner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
+
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(trackStart, centerY - trackHeightPx / 2f),
+                size = Size(trackWidth, trackHeightPx),
+                cornerRadius = corner,
+            )
+
+            val fillWidth = trackWidth * clamped
+            if (fillWidth > 0.5f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(trackStart, centerY - trackHeightPx / 2f),
+                    size = Size(fillWidth, trackHeightPx),
+                    cornerRadius = corner,
+                )
+            }
+
+            if (thumbRadius > 0.5f) {
+                val thumbX = (trackStart + fillWidth).coerceIn(trackStart, trackEnd)
+                drawCircle(
+                    color = activeColor,
+                    radius = thumbRadius,
+                    center = Offset(thumbX, centerY),
+                )
+            }
+        }
     }
 }

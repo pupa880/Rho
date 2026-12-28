@@ -3,8 +3,10 @@ package app.rho.ui.screens
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DrawerValue
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import app.rho.ui.audio.AudioMiniBarHost
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.widget.WidgetTouchWebView
@@ -145,26 +148,31 @@ fun ChatScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
-                ChatTopBar(
-                    title = activeConversation?.title ?: "新对话",
-                    modelLabel = state.selectedPair?.second?.effectiveName ?: "选择模型",
-                    onOpenDrawer = {
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        scope.launch { drawerState.open() }
-                    },
-                    onOpenModelSheet = {
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        showModelSheet = true
-                    },
-                    onOpenWorkspaceSheet = {
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        showWorkspaceSheet = true
-                    },
-                    onNewConversation = actions.onNewConversation,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ChatTopBar(
+                        title = activeConversation?.title ?: "新对话",
+                        modelLabel = state.selectedPair?.second?.effectiveName ?: "选择模型",
+                        onOpenDrawer = {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            scope.launch { drawerState.open() }
+                        },
+                        onOpenModelSheet = {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            showModelSheet = true
+                        },
+                        onOpenWorkspaceSheet = {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            showWorkspaceSheet = true
+                        },
+                        onNewConversation = actions.onNewConversation,
+                    )
+                    AudioMiniBarHost(
+                        onLocateTrack = actions.onLocateAudioTrack,
+                    )
+                }
             },
         ) { innerPadding ->
             BoxWithConstraints(
