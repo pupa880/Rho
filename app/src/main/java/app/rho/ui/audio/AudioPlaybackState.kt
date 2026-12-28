@@ -89,6 +89,23 @@ fun computeAudioProgressFraction(positionMs: Long, durationMs: Long): Float {
     return (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 }
 
+fun resolveResumePositionMs(savedPositionMs: Long?, durationMs: Long): Long {
+    val saved = savedPositionMs ?: return 0L
+    if (saved <= 0L) return 0L
+    if (durationMs > 0L && saved >= durationMs) return 0L
+    return saved
+}
+
+internal fun pruneAudioPositions(
+    positions: Map<String, Long>,
+    maxEntries: Int = 200,
+): Map<String, Long> {
+    val cleaned = positions.filterValues { it > 0L }
+    if (cleaned.size <= maxEntries) return cleaned
+    val keysToKeep = cleaned.keys.toList().takeLast(maxEntries).toSet()
+    return cleaned.filterKeys { it in keysToKeep }
+}
+
 fun formatAudioTime(positionMs: Long, durationMs: Long): String {
     val posStr = formatClockSeconds(positionMs)
     val durStr = if (durationMs > 0L) formatClockSeconds(durationMs) else "--:--"

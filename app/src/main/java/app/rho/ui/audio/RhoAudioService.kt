@@ -56,6 +56,7 @@ class RhoAudioService : MediaSessionService() {
             }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_LOCATE_AUDIO
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val sessionActivity = PendingIntent.getActivity(
@@ -95,6 +96,7 @@ class RhoAudioService : MediaSessionService() {
     companion object {
         const val CHANNEL_ID = "rho_audio_playback"
         const val NOTIFICATION_ID = 1002
+        const val ACTION_LOCATE_AUDIO = "app.rho.action.LOCATE_AUDIO"
         private const val SESSION_REQUEST_CODE = 1002
     }
 }

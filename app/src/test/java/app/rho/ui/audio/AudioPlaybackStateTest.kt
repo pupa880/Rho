@@ -26,4 +26,20 @@ class AudioPlaybackStateTest {
         assertEquals("00:00 / --:--", formatAudioTime(0L, 0L))
         assertEquals("00:12 / 03:45", formatAudioTime(12_000L, 225_000L))
     }
+
+    @Test
+    fun resolveResumePositionMs_preservesMidTrackAndResetsAtEnd() {
+        assertEquals(0L, resolveResumePositionMs(null, 10_000L))
+        assertEquals(0L, resolveResumePositionMs(-500L, 10_000L))
+        assertEquals(3_500L, resolveResumePositionMs(3_500L, 10_000L))
+        assertEquals(3_500L, resolveResumePositionMs(3_500L, 0L))
+        assertEquals(0L, resolveResumePositionMs(10_000L, 10_000L))
+        assertEquals(0L, resolveResumePositionMs(12_000L, 10_000L))
+    }
+
+    @Test
+    fun pruneAudioPositions_dropsZeroAndCapsSize() {
+        val raw = mapOf("a" to 0L, "b" to 100L, "c" to 200L, "d" to 300L)
+        assertEquals(mapOf("c" to 200L, "d" to 300L), pruneAudioPositions(raw, maxEntries = 2))
+    }
 }

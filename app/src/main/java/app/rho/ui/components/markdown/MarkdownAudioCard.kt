@@ -255,14 +255,19 @@ private fun AudioCardTitleAndProgress(
     } else {
         0L
     }
-    var localIdlePosMs by remember(trackKey) { mutableLongStateOf(0L) }
+    val savedPosFlow = remember(trackKey) {
+        AudioPlaybackController.savedPositions
+            .map { it[trackKey] ?: 0L }
+            .distinctUntilChanged()
+    }
+    val savedPosMs by savedPosFlow.collectAsState(initial = 0L)
     var scrubbing by remember(trackKey) { mutableStateOf(false) }
     var scrubPosMs by remember(trackKey) { mutableLongStateOf(0L) }
 
     val effectivePosMs = when {
         scrubbing -> scrubPosMs
         isActive -> activePosMs
-        else -> localIdlePosMs
+        else -> savedPosMs
     }
     val fraction = computeAudioProgressFraction(effectivePosMs, durationMs)
 
@@ -298,7 +303,7 @@ private fun AudioCardTitleAndProgress(
         SlimAudioProgressBar(
             fraction = fraction,
             enabled = durationMs > 0L,
-            showThumb = isActive || scrubbing || localIdlePosMs > 0L,
+            showThumb = isActive || scrubbing || savedPosMs > 0L,
             isDragging = scrubbing,
             onSeekPreview = { nextFraction ->
                 val target = (nextFraction * durationMs).toLong().coerceIn(0L, durationMs)
@@ -311,7 +316,6 @@ private fun AudioCardTitleAndProgress(
             onSeekCommit = { nextFraction ->
                 val target = (nextFraction * durationMs).toLong().coerceIn(0L, durationMs)
                 scrubPosMs = target
-                localIdlePosMs = target
                 scrubbing = false
                 if (isActive) AudioPlaybackController.setScrubbing(false)
                 AudioPlaybackController.seekToForTrack(trackKey, target)

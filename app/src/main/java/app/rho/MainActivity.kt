@@ -1,6 +1,7 @@
 package app.rho
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -26,15 +27,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -65,8 +59,8 @@ import app.rho.ui.RhoViewModel
 import app.rho.ui.StartupScreen
 import app.rho.ui.StartupState
 import app.rho.ui.StartupViewModel
-import app.rho.ui.audio.AudioMiniBarHost
 import app.rho.ui.audio.AudioPlaybackController
+import app.rho.ui.audio.RhoAudioService
 import app.rho.ui.screens.AboutScreen
 import app.rho.ui.screens.BiliLoginActions
 import app.rho.ui.screens.BiliLoginScreen
@@ -102,7 +96,9 @@ import app.rho.ui.screens.usage.UsageStatsActions
 import app.rho.ui.screens.usage.UsageStatsScreen
 import app.rho.ui.screens.usage.UsageStatsUiState
 import app.rho.ui.theme.RhoTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private val NAV_SLIDE_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -111,10 +107,24 @@ private const val NAV_POP_MS = 280
 
 class MainActivity : ComponentActivity() {
     private val startup: StartupViewModel by viewModels()
+    private val pendingLocateAudioTrigger = MutableStateFlow(0)
     private var notificationPermissionRequestedThisSession = false
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { /* playback proceeds regardless of user choice */ }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeLocateAudioIntent(intent)
+    }
+
+    private fun consumeLocateAudioIntent(intent: Intent?) {
+        if (intent?.action == RhoAudioService.ACTION_LOCATE_AUDIO) {
+            intent.action = null
+            pendingLocateAudioTrigger.update { it + 1 }
+        }
+    }
 
     override fun onStop() {
         (startup.state.value as? StartupState.Ready)?.repository?.flushConversationsIfDirty()
@@ -126,10 +136,10 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AudioPlaybackController.attach(applicationContext)
+        consumeLocateAudioIntent(intent)
         AudioPlaybackController.onRequestNotificationPermission = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !notificationPermissionRequestedThisSession &&
@@ -159,6 +169,13 @@ class MainActivity : ComponentActivity() {
                 viewModelFactory { initializer { RhoViewModel(application, ready.repository) } }
             }
             val viewModel: RhoViewModel = viewModel(factory = factory)
+            val locateAudioTrigger by pendingLocateAudioTrigger.collectAsState()
+            LaunchedEffect(locateAudioTrigger, viewModel) {
+                if (locateAudioTrigger > 0) {
+                    pendingLocateAudioTrigger.value = 0
+                    AudioPlaybackController.state.value.activeTrack?.let(viewModel::locateAudioTrack)
+                }
+            }
             // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
             val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }
             val themeMode by themeModeFlow.collectAsState(initial = viewModel.settings.value.themeMode)
@@ -333,24 +350,10 @@ class MainActivity : ComponentActivity() {
                                             onClick = {},
                                         ),
                                 ) {
-                                    val showOverlayAudioBar = screen !is RhoScreen.HtmlPreview &&
-                                        screen !is RhoScreen.ConnectorLogin &&
-                                        screen != RhoScreen.CoolapkVerification
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        OverlayScreenHost(
-                                            screen = screen,
-                                            viewModel = viewModel,
-                                        )
-                                        if (showOverlayAudioBar) {
-                                            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                                            AudioMiniBarHost(
-                                                onLocateTrack = viewModel::locateAudioTrack,
-                                                modifier = Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .padding(top = statusTop + TopAppBarDefaults.TopAppBarExpandedHeight),
-                                            )
-                                        }
-                                    }
+                                    OverlayScreenHost(
+                                        screen = screen,
+                                        viewModel = viewModel,
+                                    )
                                 }
                             } else {
                                 Spacer(modifier = Modifier.fillMaxSize())
