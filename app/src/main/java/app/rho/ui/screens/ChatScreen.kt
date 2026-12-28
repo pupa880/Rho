@@ -23,7 +23,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,9 +50,19 @@ import app.rho.ui.screens.chat.ChatTimelinePane
 import app.rho.ui.screens.chat.ChatTopBar
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.chat.DrawerConversationItem
+import app.rho.ui.screens.chat.PrewarmedChatStore
 import app.rho.ui.screens.chat.computeActiveToolCount
 import app.rho.ui.screens.chat.rememberChatPreparation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+private class DrawerTransitionJobHolder {
+    var job: Job? = null
+}
 
 @Composable
 fun ChatScreen(
@@ -69,7 +81,9 @@ fun ChatScreen(
 
     val activeConversation = state.activeConversation
     val activeConvId = activeConversation?.id
-    val preparation = rememberChatPreparation(state, actions)
+    val prewarmedChatStore = remember { PrewarmedChatStore() }
+    val drawerJobHolder = remember { DrawerTransitionJobHolder() }
+    val preparation = rememberChatPreparation(state, actions, prewarmedChatStore)
     val prepared = preparation.content
     val waitingForChat = activeConvId != null && prepared == null
     val hasMessages = prepared?.hasMessages == true
@@ -91,10 +105,18 @@ fun ChatScreen(
     }
 
     val imeInsets = WindowInsets.ime
-    val isImeVisible by remember(imeInsets, density) {
-        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    val drawerGesturesEnabled by remember(drawerState, imeInsets, density) {
+        derivedStateOf { drawerState.isOpen || imeInsets.getBottom(density) == 0 }
+    }
+    val isDrawerClosed by remember(drawerState) {
+        derivedStateOf { drawerState.isClosed }
+    }
+    val isDrawerOpenState = remember(drawerState) {
+        derivedStateOf { drawerState.isOpen || drawerState.targetValue == DrawerValue.Open }
     }
     val composerFocused by inputInteractionSource.collectIsFocusedAsState()
+    val latestState by rememberUpdatedState(state)
+    val latestActiveConvId by rememberUpdatedState(activeConvId)
 
     val currentEnabledTools = activeConversation?.enabledTools ?: state.draftEnabledTools
     val currentEnabledConnectors = activeConversation?.enabledConnectors ?: state.draftEnabledConnectors
@@ -109,37 +131,88 @@ fun ChatScreen(
         state.providers.any { it.enabled && it.models.isNotEmpty() }
     }
 
-    val drawerActions = remember(actions) {
+    fun openOverlayFromDrawer(openAction: () -> Unit) {
+        drawerJobHolder.job?.cancel()
+        openAction()
+        // Wait until the pushed overlay fully covers Chat, then silently snap the drawer shut
+        // so the drawer never fights the incoming page slide animation.
+        drawerJobHolder.job = scope.launch {
+            val covered = withTimeoutOrNull(420L) {
+                snapshotFlow { latestState.isForeground }.first { !it }
+            } != null
+            if (drawerState.currentValue != DrawerValue.Closed) {
+                if (covered) {
+                    drawerState.snapTo(DrawerValue.Closed)
+                } else {
+                    drawerState.close()
+                }
+            }
+        }
+    }
+
+    val drawerActions = remember(actions, drawerState) {
         ChatDrawerActions(
             onNewConversation = {
-                actions.onNewConversation()
-                scope.launch { drawerState.close() }
+                prewarmedChatStore.clear()
+                drawerJobHolder.job?.cancel()
+                drawerJobHolder.job = scope.launch {
+                    drawerState.close()
+                    actions.onNewConversation()
+                }
             },
             onOpenConversation = { id ->
-                actions.onOpenConversation(id)
-                scope.launch { drawerState.close() }
+                drawerJobHolder.job?.cancel()
+                if (id == latestActiveConvId) {
+                    drawerJobHolder.job = scope.launch { drawerState.close() }
+                } else {
+                    val snapshotState = latestState
+                    val targetConv = actions.findConversation(id)
+                    val targetStreamId = actions.streamingMessageIdFor(id)
+                    drawerJobHolder.job = scope.launch {
+                        // Pre-build chat items and warm first-screen Markdown ASTs on a background
+                        // thread in parallel with the drawer close animation, then swap seamlessly
+                        // once the drawer has finished closing.
+                        val prepJob = if (targetConv != null) {
+                            launch(Dispatchers.Default) {
+                                try {
+                                    prewarmedChatStore.prewarm(
+                                        conversation = targetConv,
+                                        streamId = targetStreamId,
+                                        state = snapshotState,
+                                        actions = actions,
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    // Fall back to standard ChatPreparation on switch.
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                        drawerState.close()
+                        if (prepJob != null) {
+                            withTimeoutOrNull(180L) { prepJob.join() }
+                        }
+                        actions.onOpenConversation(id)
+                    }
+                }
             },
             onRenameRequest = { renameTarget = it },
             onDeleteConversation = actions.onDeleteConversation,
-            onOpenUsageStats = {
-                scope.launch { drawerState.close() }
-                actions.onOpenUsageStats()
-            },
-            onOpenSettings = {
-                scope.launch { drawerState.close() }
-                actions.onOpenSettings()
-            },
+            onOpenUsageStats = { openOverlayFromDrawer(actions.onOpenUsageStats) },
+            onOpenSettings = { openOverlayFromDrawer(actions.onOpenSettings) },
         )
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = drawerState.isOpen || !isImeVisible,
+        gesturesEnabled = drawerGesturesEnabled,
         drawerContent = {
             ChatDrawerSheetContent(
                 conversations = state.drawerConversations,
                 activeConversationId = activeConvId,
-                isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
+                isDrawerOpenState = isDrawerOpenState,
                 actions = drawerActions,
             )
         },
@@ -238,7 +311,7 @@ fun ChatScreen(
                     hasMessages = hasMessages,
                     waitingForChat = waitingForChat,
                     hasProviders = hasProviders,
-                    drawerClosed = drawerState.isClosed,
+                    drawerClosed = isDrawerClosed,
                     activeToolCount = activeToolCount,
                     onOpenToolsSheet = { showToolsSheet = true },
                     onUnsupportedAttachment = { unsupportedAttachmentDialog = it },

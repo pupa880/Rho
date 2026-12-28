@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -198,17 +201,17 @@ internal fun RhoWidgetCard(
         isNativeFlow -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val outerContainerColor by animateColorAsState(
+    val outerContainerColor = animateColorAsState(
         targetValue = targetOuterContainerColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "widget_container_color",
     )
-    val toolbarBgColor by animateColorAsState(
+    val toolbarBgColor = animateColorAsState(
         targetValue = targetToolbarBgColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "widget_toolbar_bg_color",
     )
-    val toolbarIconTint by animateColorAsState(
+    val toolbarIconTint = animateColorAsState(
         targetValue = targetToolbarIconTint,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "widget_toolbar_tint",
@@ -227,148 +230,51 @@ internal fun RhoWidgetCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = outerContainerColor,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .drawBehind { drawRect(outerContainerColor.value) },
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (isNativeFlow) 28.dp else 36.dp)
-                    .background(toolbarBgColor)
-                    .padding(
-                        start = if (isNativeFlow) 2.dp else 12.dp,
-                        end = if (isNativeFlow) 0.dp else 4.dp,
-                        top = if (isNativeFlow) 0.dp else 2.dp,
-                        bottom = if (isNativeFlow) 2.dp else 2.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f, fill = false),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Widgets,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = toolbarIconTint,
-                    )
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = toolbarIconTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                if (isStreaming) {
-                    CodeStreamingBadge(lineCount = lineCount)
+        WidgetToolbarHeader(
+            displayTitle = displayTitle,
+            isStreaming = isStreaming,
+            isNativeFlow = isNativeFlow,
+            isActive = isActive,
+            showSource = showSource,
+            copied = copied,
+            lineCount = lineCount,
+            hasPreviewFullscreen = onPreviewFullscreen != null,
+            toolbarBgColor = toolbarBgColor,
+            toolbarIconTint = toolbarIconTint,
+            onReload = {
+                pool?.clearState(widgetKey)
+                pool?.invalidateSnapshot(snapshotKey)
+                diskSnapshot = null
+                reloadNonce++
+            },
+            onFullscreen = {
+                if (showSource && onOpenCodeFullscreen != null) {
+                    onOpenCodeFullscreen(code, displayTitle)
                 } else {
-                    val btnSize = if (isNativeFlow) 28.dp else 32.dp
-                    val iconSize = if (isNativeFlow) 15.dp else 16.dp
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AnimatedVisibility(
-                            visible = isActive && !showSource,
-                            enter = previewToolbarActionEnter(),
-                            exit = previewToolbarActionExit(),
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    pool?.clearState(widgetKey)
-                                    pool?.invalidateSnapshot(snapshotKey)
-                                    diskSnapshot = null
-                                    reloadNonce++
-                                },
-                                modifier = Modifier.size(btnSize),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "重新加载",
-                                    modifier = Modifier.size(iconSize),
-                                    tint = toolbarIconTint,
-                                )
-                            }
-                        }
-                        if (onPreviewFullscreen != null) {
-                            IconButton(
-                                onClick = {
-                                    if (showSource && onOpenCodeFullscreen != null) {
-                                        onOpenCodeFullscreen(code, displayTitle)
-                                    } else {
-                                        onPreviewFullscreen(code, displayTitle)
-                                    }
-                                },
-                                modifier = Modifier.size(btnSize),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Fullscreen,
-                                    contentDescription = if (showSource) "全屏查看源码" else "全屏交互",
-                                    modifier = Modifier.size(iconSize + 1.dp),
-                                    tint = toolbarIconTint,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                val nextShowSource = !showSource
-                                if (nextShowSource) {
-                                    // Enable snapshot underlay synchronously so frame 0 has no blank flash.
-                                    keepSnapshotUnderlay = true
-                                } else {
-                                    pool?.requestActivate(widgetKey)
-                                }
-                                showSource = nextShowSource
-                            },
-                            modifier = Modifier.size(btnSize),
-                        ) {
-                            AnimatedContent(
-                                targetState = showSource,
-                                transitionSpec = { previewIconFadeThroughTransform() },
-                                label = "widget_toggle_icon",
-                            ) { inSource ->
-                                Icon(
-                                    imageVector = if (inSource) Icons.Outlined.Widgets else Icons.Outlined.Code,
-                                    contentDescription = if (inSource) "返回视图" else "查看源码",
-                                    modifier = Modifier.size(iconSize),
-                                    tint = toolbarIconTint,
-                                )
-                            }
-                        }
-                        AnimatedVisibility(
-                            visible = showSource,
-                            enter = previewToolbarActionEnter(),
-                            exit = previewToolbarActionExit(),
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    clipboard.copyPlainText(code)
-                                    copied = true
-                                },
-                                modifier = Modifier.size(btnSize),
-                            ) {
-                                AnimatedContent(
-                                    targetState = copied,
-                                    transitionSpec = { previewIconFadeThroughTransform() },
-                                    label = "widget_copy_icon",
-                                ) { isCopied ->
-                                    Icon(
-                                        imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                        contentDescription = "复制源码",
-                                        modifier = Modifier.size(iconSize),
-                                        tint = toolbarIconTint,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    onPreviewFullscreen?.invoke(code, displayTitle)
                 }
-            }
+            },
+            onToggleSource = {
+                val nextShowSource = !showSource
+                if (nextShowSource) {
+                    // Enable snapshot underlay synchronously so frame 0 has no blank flash.
+                    keepSnapshotUnderlay = true
+                } else {
+                    pool?.requestActivate(widgetKey)
+                }
+                showSource = nextShowSource
+            },
+            onCopy = {
+                clipboard.copyPlainText(code)
+                copied = true
+            },
+        )
 
             // Keep AndroidView out of Crossfade/AnimatedContent to avoid Compose "LayoutNode should be attached"
             // crashes when detaching a WebView mid-transition; fade-through the source overlay smoothly instead,
@@ -532,6 +438,138 @@ internal fun RhoWidgetCard(
                         reloadNonce++
                     }) {
                         Text("重试", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+
+@Composable
+private fun WidgetToolbarHeader(
+    displayTitle: String,
+    isStreaming: Boolean,
+    isNativeFlow: Boolean,
+    isActive: Boolean,
+    showSource: Boolean,
+    copied: Boolean,
+    lineCount: Int,
+    hasPreviewFullscreen: Boolean,
+    toolbarBgColor: State<Color>,
+    toolbarIconTint: State<Color>,
+    onReload: () -> Unit,
+    onFullscreen: () -> Unit,
+    onToggleSource: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val tint = toolbarIconTint.value
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (isNativeFlow) 28.dp else 36.dp)
+            .drawBehind { drawRect(toolbarBgColor.value) }
+            .padding(
+                start = if (isNativeFlow) 2.dp else 12.dp,
+                end = if (isNativeFlow) 0.dp else 4.dp,
+                top = if (isNativeFlow) 0.dp else 2.dp,
+                bottom = 2.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.weight(1f, fill = false),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Widgets,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = tint,
+            )
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (isStreaming) {
+            CodeStreamingBadge(lineCount = lineCount)
+        } else {
+            val btnSize = if (isNativeFlow) 28.dp else 32.dp
+            val iconSize = if (isNativeFlow) 15.dp else 16.dp
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedVisibility(
+                    visible = isActive && !showSource,
+                    enter = previewToolbarActionEnter(),
+                    exit = previewToolbarActionExit(),
+                ) {
+                    IconButton(
+                        onClick = onReload,
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "重新加载",
+                            modifier = Modifier.size(iconSize),
+                            tint = tint,
+                        )
+                    }
+                }
+                if (hasPreviewFullscreen) {
+                    IconButton(
+                        onClick = onFullscreen,
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Fullscreen,
+                            contentDescription = if (showSource) "全屏查看源码" else "全屏交互",
+                            modifier = Modifier.size(iconSize + 1.dp),
+                            tint = tint,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onToggleSource,
+                    modifier = Modifier.size(btnSize),
+                ) {
+                    AnimatedContent(
+                        targetState = showSource,
+                        transitionSpec = { previewIconFadeThroughTransform() },
+                        label = "widget_toggle_icon",
+                    ) { inSource ->
+                        Icon(
+                            imageVector = if (inSource) Icons.Outlined.Widgets else Icons.Outlined.Code,
+                            contentDescription = if (inSource) "返回视图" else "查看源码",
+                            modifier = Modifier.size(iconSize),
+                            tint = tint,
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showSource,
+                    enter = previewToolbarActionEnter(),
+                    exit = previewToolbarActionExit(),
+                ) {
+                    IconButton(
+                        onClick = onCopy,
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        AnimatedContent(
+                            targetState = copied,
+                            transitionSpec = { previewIconFadeThroughTransform() },
+                            label = "widget_copy_icon",
+                        ) { isCopied ->
+                            Icon(
+                                imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = "复制源码",
+                                modifier = Modifier.size(iconSize),
+                                tint = tint,
+                            )
+                        }
                     }
                 }
             }

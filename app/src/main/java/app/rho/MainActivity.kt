@@ -12,29 +12,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -45,15 +33,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ToolCategory
+import app.rho.ui.NAV_PARALLAX_FRACTION
+import app.rho.ui.NAV_POP_MS
+import app.rho.ui.NAV_PUSH_MS
+import app.rho.ui.NAV_SCRIM_ALPHA
+import app.rho.ui.NAV_SLIDE_EASING
+import app.rho.ui.OverlayNavigationHost
 import app.rho.ui.ReplyNotificationHelper
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
@@ -99,14 +93,13 @@ import app.rho.ui.screens.usage.UsageStatsActions
 import app.rho.ui.screens.usage.UsageStatsScreen
 import app.rho.ui.screens.usage.UsageStatsUiState
 import app.rho.ui.theme.RhoTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-private val NAV_SLIDE_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private const val NAV_PUSH_MS = 300
-private const val NAV_POP_MS = 280
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val startup: StartupViewModel by viewModels()
@@ -215,12 +208,6 @@ class MainActivity : ComponentActivity() {
             RhoTheme(themeMode = themeMode) {
                 val stack by viewModel.screenStack.collectAsState()
 
-                var lastDepth by remember { mutableIntStateOf(stack.size) }
-                val isForward = stack.size >= lastDepth
-                LaunchedEffect(stack.size) {
-                    lastDepth = stack.size
-                }
-
                 BackHandler(enabled = stack.size > 1) {
                     viewModel.navigateBack()
                 }
@@ -258,28 +245,44 @@ class MainActivity : ComponentActivity() {
                 } else {
                     // Keep ChatScreen alive underneath pushed screens (CodeViewer, Settings, HtmlPreview, etc.)
                     // so returning back to Chat never re-composes LazyColumn/Markdown/LaTeX or loses scroll offset.
-                    val overlayScreen = currentScreen.takeIf { it != RhoScreen.Chat && it != RhoScreen.Onboarding }
+                    val overlayStack = remember(stack) {
+                        stack.filter { it != RhoScreen.Chat && it != RhoScreen.Onboarding }
+                    }
+                    val hasOverlay = overlayStack.isNotEmpty()
                     val rootFocusManager = LocalFocusManager.current
                     val rootKeyboard = LocalSoftwareKeyboardController.current
-                    LaunchedEffect(overlayScreen != null) {
-                        if (overlayScreen != null) {
+                    LaunchedEffect(hasOverlay) {
+                        if (hasOverlay) {
                             rootFocusManager.clearFocus(force = true)
                             rootKeyboard?.hide()
                         }
                     }
 
+                    // Delay toggling Chat's foreground flag until slide animations settle so pushing or
+                    // popping an overlay never recomposes ChatRootHost or resumes WebViews mid-transition.
+                    var settledChatForeground by remember { mutableStateOf(!hasOverlay) }
+                    LaunchedEffect(hasOverlay) {
+                        if (hasOverlay) {
+                            delay(NAV_PUSH_MS.toLong() + 20L)
+                            settledChatForeground = false
+                        } else {
+                            delay(NAV_POP_MS.toLong() + 20L)
+                            settledChatForeground = true
+                        }
+                    }
+
                     val chatParallaxFraction = animateFloatAsState(
-                        targetValue = if (overlayScreen != null) -0.25f else 0f,
+                        targetValue = if (hasOverlay) NAV_PARALLAX_FRACTION else 0f,
                         animationSpec = tween(
-                            durationMillis = if (overlayScreen != null) NAV_PUSH_MS else NAV_POP_MS,
+                            durationMillis = if (hasOverlay) NAV_PUSH_MS else NAV_POP_MS,
                             easing = NAV_SLIDE_EASING,
                         ),
                         label = "chat_parallax",
                     )
                     val chatScrimAlpha = animateFloatAsState(
-                        targetValue = if (overlayScreen != null) 0.14f else 0f,
+                        targetValue = if (hasOverlay) NAV_SCRIM_ALPHA else 0f,
                         animationSpec = tween(
-                            durationMillis = if (overlayScreen != null) NAV_PUSH_MS else NAV_POP_MS,
+                            durationMillis = if (hasOverlay) NAV_PUSH_MS else NAV_POP_MS,
                             easing = NAV_SLIDE_EASING,
                         ),
                         label = "chat_scrim",
@@ -295,7 +298,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             ChatRootHost(
                                 viewModel = viewModel,
-                                isForeground = overlayScreen == null,
+                                isForeground = settledChatForeground,
                             )
                         }
 
@@ -312,85 +315,14 @@ class MainActivity : ComponentActivity() {
                                 },
                         )
 
-                        AnimatedContent(
-                            targetState = overlayScreen,
+                        OverlayNavigationHost(
+                            overlayStack = overlayStack,
                             modifier = Modifier.fillMaxSize(),
-                            transitionSpec = {
-                                val targetZ = if (targetState == null) 0f else stack.size.toFloat()
-                                val enter: EnterTransition
-                                val exit: ExitTransition
-                                when {
-                                    initialState == null && targetState != null -> {
-                                        enter = slideInHorizontally(
-                                            animationSpec = tween(NAV_PUSH_MS, easing = NAV_SLIDE_EASING),
-                                            initialOffsetX = { fullWidth -> fullWidth },
-                                        )
-                                        exit = ExitTransition.None
-                                    }
-                                    initialState != null && targetState == null -> {
-                                        enter = EnterTransition.None
-                                        exit = slideOutHorizontally(
-                                            animationSpec = tween(NAV_POP_MS, easing = NAV_SLIDE_EASING),
-                                            targetOffsetX = { fullWidth -> fullWidth },
-                                        )
-                                    }
-                                    isForward -> {
-                                        enter = slideInHorizontally(
-                                            animationSpec = tween(NAV_PUSH_MS, easing = NAV_SLIDE_EASING),
-                                            initialOffsetX = { fullWidth -> fullWidth },
-                                        )
-                                        exit = slideOutHorizontally(
-                                            animationSpec = tween(NAV_PUSH_MS, easing = NAV_SLIDE_EASING),
-                                            targetOffsetX = { fullWidth -> -fullWidth / 4 },
-                                        ) + fadeOut(
-                                            animationSpec = tween(NAV_PUSH_MS, easing = NAV_SLIDE_EASING),
-                                            targetAlpha = 0.86f,
-                                        )
-                                    }
-                                    else -> {
-                                        enter = slideInHorizontally(
-                                            animationSpec = tween(NAV_POP_MS, easing = NAV_SLIDE_EASING),
-                                            initialOffsetX = { fullWidth -> -fullWidth / 4 },
-                                        ) + fadeIn(
-                                            animationSpec = tween(NAV_POP_MS, easing = NAV_SLIDE_EASING),
-                                            initialAlpha = 0.86f,
-                                        )
-                                        exit = slideOutHorizontally(
-                                            animationSpec = tween(NAV_POP_MS, easing = NAV_SLIDE_EASING),
-                                            targetOffsetX = { fullWidth -> fullWidth },
-                                        )
-                                    }
-                                }
-                                // Explicitly disable SizeTransform so null <-> screen never expands from TopStart.
-                                ContentTransform(
-                                    targetContentEnter = enter,
-                                    initialContentExit = exit,
-                                    targetContentZIndex = targetZ,
-                                    sizeTransform = null,
-                                )
-                            },
-                            label = "overlay_screen_transition",
                         ) { screen ->
-                            if (screen != null) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.background,
-                                    shadowElevation = 8.dp,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {},
-                                        ),
-                                ) {
-                                    OverlayScreenHost(
-                                        screen = screen,
-                                        viewModel = viewModel,
-                                    )
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.fillMaxSize())
-                            }
+                            OverlayScreenHost(
+                                screen = screen,
+                                viewModel = viewModel,
+                            )
                         }
                     }
                 }
@@ -442,6 +374,8 @@ private fun ChatRootHost(
             onSelectWebProvider = viewModel::selectWebProvider,
             onNewConversation = viewModel::startNewConversation,
             onOpenConversation = viewModel::openConversation,
+            findConversation = viewModel::findConversation,
+            streamingMessageIdFor = viewModel::streamingMessageIdFor,
             onRenameConversation = viewModel::renameConversation,
             onDeleteConversation = viewModel::deleteConversation,
             onSendMessage = viewModel::sendMessage,
@@ -675,7 +609,7 @@ private fun OverlayScreenHost(
         RhoScreen.SystemPromptSettings -> {
             val settings by viewModel.settings.collectAsState()
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
-            val injectedSections = remember(
+            val previewKey = remember(
                 settings.widgetVisualizationEnabled,
                 settings.defaultEnabledTools,
                 settings.defaultEnabledConnectors,
@@ -684,7 +618,23 @@ private fun OverlayScreenHost(
                 settings.activeWebProviderId,
                 connectorConfigs,
             ) {
-                viewModel.systemPromptPreviewSections()
+                listOf(
+                    settings.widgetVisualizationEnabled,
+                    settings.defaultEnabledTools,
+                    settings.defaultEnabledConnectors,
+                    settings.quickJsConfig,
+                    settings.curlConfig,
+                    settings.activeWebProviderId,
+                    connectorConfigs,
+                )
+            }
+            val injectedSections by produceState<List<InjectedSystemPromptSection>>(
+                initialValue = emptyList(),
+                key1 = previewKey,
+            ) {
+                value = withContext(Dispatchers.Default) {
+                    viewModel.systemPromptPreviewSections()
+                }
             }
             SystemPromptSettingsScreen(
                 systemPrompt = settings.systemPrompt,

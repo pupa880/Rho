@@ -66,7 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ConnectorCacheStats
@@ -79,6 +79,7 @@ import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RetryFeedback
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class CacheRead { LOADING, READY, FAILED }
@@ -107,8 +108,14 @@ fun ConnectorsSettingsScreen(
     var isClearingCache by remember { mutableStateOf(false) }
 
     var cacheRead by remember { mutableStateOf(CacheRead.LOADING) }
+    var initialDelayApplied by remember { mutableStateOf(false) }
     LaunchedEffect(cacheRead) {
         if (cacheRead != CacheRead.LOADING) return@LaunchedEffect
+        if (!initialDelayApplied) {
+            initialDelayApplied = true
+            // Wait for page slide-in animation to finish before triggering cache state swap.
+            delay(310L)
+        }
         cacheRead = try {
             onRefreshCacheStats()
             CacheRead.READY
@@ -144,7 +151,7 @@ fun ConnectorsSettingsScreen(
             items(sortedConnectors, key = { it.name }) { id ->
                 val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
                 val isEnabled = id in enabledConnectors
-                val perms = permissionsFor(id)
+                val perms = remember(id, permissionsFor) { permissionsFor(id) }
                 val grantedCount = config.effectivePermissions(perms).size
                 val baseStatus = when {
                     id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
@@ -547,7 +554,7 @@ fun ConnectorDetailScreen(
                 val enabledCount = groupPermIds.count { it in effectivePermissions }
                 val anyEnabled = enabledCount > 0
                 val isExpanded = group.id in expandedGroupIds
-                val chevronRotation by animateFloatAsState(
+                val chevronRotation = animateFloatAsState(
                     targetValue = if (isExpanded) 180f else 0f,
                     animationSpec = tween(200),
                     label = "group_chevron_${group.id}",
@@ -598,7 +605,7 @@ fun ConnectorDetailScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
                                     .size(20.dp)
-                                    .rotate(chevronRotation),
+                                    .graphicsLayer { rotationZ = chevronRotation.value },
                             )
                             Switch(
                                 checked = anyEnabled,

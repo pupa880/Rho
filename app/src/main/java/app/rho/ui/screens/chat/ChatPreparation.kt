@@ -12,10 +12,16 @@ import app.rho.core.model.BranchInfo
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
+import app.rho.core.model.ProviderConfig
+import app.rho.ui.components.prewarmMarkdownAstCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
+
+private const val PREWARM_VISIBLE_ITEM_WINDOW = 14
 
 internal class PreparedChat(
     val items: List<ChatListItem>,
@@ -31,10 +37,78 @@ internal class ChatPreparation {
     var failed by mutableStateOf(false)
     var attempt by mutableStateOf(0)
         private set
+    internal var prewarmedSignature: Pair<Conversation, String?>? = null
 
     fun retry() {
         failed = false
         attempt++
+    }
+}
+
+/**
+ * Holds a single conversation prepared in parallel while the navigation drawer closes so
+ * switching conversations commits a ready [PreparedChat] on frame 0 without tearing down
+ * the list or blocking the drawer-close animation.
+ */
+internal class PrewarmedChatStore {
+    private class Entry(
+        val conversation: Conversation,
+        val streamId: String?,
+        val providers: List<ProviderConfig>,
+        val usageConvertToCny: Boolean,
+        val usageUsdToCnyRate: Double,
+        val registryReady: Boolean,
+        val registryUpdatedAt: Long,
+        val prepared: PreparedChat,
+    )
+
+    @Volatile
+    private var entry: Entry? = null
+
+    suspend fun prewarm(
+        conversation: Conversation,
+        streamId: String?,
+        state: ChatUiState,
+        actions: ChatActions,
+    ) {
+        val builder = ChatBuilder(state, actions)
+        val prepared = builder.build(conversation, streamId)
+        entry = Entry(
+            conversation = conversation,
+            streamId = streamId,
+            providers = state.providers,
+            usageConvertToCny = state.usageConvertToCny,
+            usageUsdToCnyRate = state.usageUsdToCnyRate,
+            registryReady = state.registryReady,
+            registryUpdatedAt = state.registryUpdatedAt,
+            prepared = prepared,
+        )
+    }
+
+    fun consumeIfMatches(
+        conversation: Conversation?,
+        streamId: String?,
+        state: ChatUiState,
+    ): PreparedChat? {
+        if (conversation == null) return null
+        val current = entry ?: return null
+        val sameConversation = current.conversation === conversation || current.conversation == conversation
+        if (!sameConversation ||
+            current.streamId != streamId ||
+            current.providers != state.providers ||
+            current.usageConvertToCny != state.usageConvertToCny ||
+            current.usageUsdToCnyRate != state.usageUsdToCnyRate ||
+            current.registryReady != state.registryReady ||
+            current.registryUpdatedAt != state.registryUpdatedAt
+        ) {
+            return null
+        }
+        entry = null
+        return current.prepared
+    }
+
+    fun clear() {
+        entry = null
     }
 }
 
@@ -59,6 +133,26 @@ internal class StreamingPrefix(
     }
 }
 
+private suspend fun prewarmFirstScreenProseAsts(prepared: PreparedChat) {
+    val items = prepared.items
+    if (items.isEmpty()) return
+    val startIdx = if (prepared.lastUserIndex >= 0) prepared.lastUserIndex else 0
+    val endIdx = minOf(items.size, startIdx + PREWARM_VISIBLE_ITEM_WINDOW)
+    val chunks = ArrayList<String>(endIdx - startIdx)
+    for (idx in startIdx until endIdx) {
+        val item = items[idx]
+        if (item is ChatListItem.AssistantProse && !item.isStreaming) {
+            chunks.add(item.markdown)
+        }
+    }
+    if (chunks.isEmpty()) return
+    // Check cancellation between chunks so rapid conversation switching never wastes CPU.
+    for (chunk in chunks) {
+        currentCoroutineContext().ensureActive()
+        prewarmMarkdownAstCache(listOf(chunk))
+    }
+}
+
 private class ChatBuilder(private val state: ChatUiState, private val actions: ChatActions) {
     private var prefix: StreamingPrefix? = null
 
@@ -77,7 +171,9 @@ private class ChatBuilder(private val state: ChatUiState, private val actions: C
         prefix = if (last != null && last.id == streamId && last.role == MessageRole.ASSISTANT) {
             StreamingPrefix(conversation, last, branches, result.dropLastWhile { it.messageId == streamId })
         } else null
-        return PreparedChat(result, path.isNotEmpty())
+        val prepared = PreparedChat(result, path.isNotEmpty())
+        prewarmFirstScreenProseAsts(prepared)
+        return prepared
     }
 
     private suspend fun items(path: List<ChatMessage>, branches: Map<String, BranchInfo>, streamId: String?) =
@@ -95,9 +191,25 @@ private class ChatBuilder(private val state: ChatUiState, private val actions: C
 }
 
 @Composable
-internal fun rememberChatPreparation(state: ChatUiState, actions: ChatActions): ChatPreparation {
+internal fun rememberChatPreparation(
+    state: ChatUiState,
+    actions: ChatActions,
+    prewarmedStore: PrewarmedChatStore? = null,
+): ChatPreparation {
     val conversation = state.activeConversation
-    val result = remember(conversation?.id) { ChatPreparation() }
+    val result = remember(conversation?.id) {
+        val initialPrepared = prewarmedStore?.consumeIfMatches(
+            conversation = conversation,
+            streamId = state.streamingMessageId,
+            state = state,
+        )
+        ChatPreparation().apply {
+            if (initialPrepared != null && conversation != null) {
+                content = initialPrepared
+                prewarmedSignature = conversation to state.streamingMessageId
+            }
+        }
+    }
     if (conversation == null) return result
     val current by rememberUpdatedState(conversation to state.streamingMessageId)
     LaunchedEffect(
@@ -105,8 +217,17 @@ internal fun rememberChatPreparation(state: ChatUiState, actions: ChatActions): 
         state.registryReady, state.registryUpdatedAt, actions.lookupCapabilities, actions.resolveMessagePricing,
     ) {
         val builder = ChatBuilder(state, actions)
+        var skippedPrewarmed = result.prewarmedSignature
         // Conflate tokens instead of cancelling every parse and starving a fast stream.
         snapshotFlow { current }.conflate().collect { (next, streamId) ->
+            val prewarmed = skippedPrewarmed
+            if (prewarmed != null) {
+                skippedPrewarmed = null
+                result.prewarmedSignature = null
+                if ((prewarmed.first === next || prewarmed.first == next) && prewarmed.second == streamId) {
+                    return@collect
+                }
+            }
             try {
                 val prepared = withContext(Dispatchers.Default) { builder.build(next, streamId) }
                 if (next.selectedChildByParent == current.first.selectedChildByParent) {

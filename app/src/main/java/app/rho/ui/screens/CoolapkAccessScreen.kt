@@ -48,7 +48,7 @@ fun CoolapkAccessScreen(
     BackHandler(page != "menu") { back() }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(page) { shown = page != "menu" }
-    val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "coolapk_access")
+    val alpha = animateFloatAsState(if (shown) 1f else 0f, label = "coolapk_access")
     Box(Modifier.fillMaxSize()) {
         Scaffold(topBar = {
             TopAppBar(title = { Text("酷安账号与验证") }, navigationIcon = {
@@ -66,7 +66,12 @@ fun CoolapkAccessScreen(
             }
         }
         if (page != "menu") {
-            Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha; scaleX = 0.98f + 0.02f * alpha; scaleY = scaleX }) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                val a = alpha.value
+                this.alpha = a
+                scaleX = 0.98f + 0.02f * a
+                scaleY = scaleX
+            }) {
                 if (page == "login") ConnectorWebViewLoginScreen(ConnectorWebViewLoginConfigs.COOLAPK, actions.saveCookie, onSuccess, back)
                 else CoolapkVerificationScreen(actions, onSuccess, back)
             }
@@ -84,6 +89,11 @@ private fun CoolapkVerificationScreen(actions: CoolapkAccessActions, onSuccess: 
     var busy by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
     var browser by remember { mutableStateOf<WebView?>(null) }
+    var mountWebView by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(310L)
+        mountWebView = true
+    }
     LaunchedEffect(attempt) {
         busy = true; challenge = null; status = "正在检查访问状态…"
         actions.prepareVerification().fold(onSuccess = {
@@ -121,7 +131,7 @@ private fun CoolapkVerificationScreen(actions: CoolapkAccessActions, onSuccess: 
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(status, Modifier.padding(16.dp))
-            if (current != null) AndroidView(
+            if (current != null && mountWebView) AndroidView(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 factory = { context -> WebView(context).apply {
                     settings.javaScriptEnabled = true

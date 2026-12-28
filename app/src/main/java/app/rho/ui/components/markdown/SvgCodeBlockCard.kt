@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
@@ -130,17 +133,17 @@ internal fun SvgCodeBlockCard(
         isNativePreview -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val containerColor by animateColorAsState(
+    val containerColor = animateColorAsState(
         targetValue = targetContainerColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "svg_container_color",
     )
-    val toolbarColor by animateColorAsState(
+    val toolbarColor = animateColorAsState(
         targetValue = targetToolbarColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "svg_toolbar_color",
     )
-    val iconTint by animateColorAsState(
+    val iconTint = animateColorAsState(
         targetValue = targetIconTint,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "svg_icon_tint",
@@ -173,117 +176,40 @@ internal fun SvgCodeBlockCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .drawBehind { drawRect(containerColor.value) },
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
-                    .background(toolbarColor)
-                    .padding(
-                        start = if (isNativePreview) 2.dp else 12.dp,
-                        end = if (isNativePreview) 0.dp else 4.dp,
-                        top = if (isNativePreview) 0.dp else 2.dp,
-                        bottom = 2.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (isStreaming) {
-                        "svg"
-                    } else {
-                        when (modeState) {
-                            "preview", "webview", "failed" -> "SVG"
-                            "rendering" -> "svg · 绘制中"
-                            else -> "svg · 源码"
-                        }
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = iconTint,
-                )
-                if (isStreaming) {
-                    CodeStreamingBadge(lineCount = lineCount)
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (code.isNotBlank()) {
-                            IconButton(
-                                onClick = {
-                                    val nextShowSource = !showSource
-                                    if (nextShowSource && webViewFallback != null) {
-                                        // Enable snapshot underlay synchronously so frame 0 has no blank flash.
-                                        keepWebViewUnderlay = true
-                                    } else if (!nextShowSource && webViewFallback != null && webViewFallback.animated) {
-                                        pool?.requestActivate(svgKey)
-                                    }
-                                    showSource = nextShowSource
-                                },
-                                modifier = Modifier.size(if (isNativePreview) 28.dp else 32.dp),
-                            ) {
-                                AnimatedContent(
-                                    targetState = showSource,
-                                    transitionSpec = { previewIconFadeThroughTransform() },
-                                    label = "svg_toggle_icon",
-                                ) { inSource ->
-                                    Icon(
-                                        imageVector = if (inSource) Icons.Outlined.Image else Icons.Outlined.Code,
-                                        contentDescription = if (inSource) "返回绘图" else "查看源码",
-                                        modifier = Modifier.size(15.dp),
-                                        tint = iconTint,
-                                    )
-                                }
-                            }
-                        }
-                        AnimatedVisibility(
-                            visible = showSource && onOpenCodeViewer != null,
-                            enter = previewToolbarActionEnter(),
-                            exit = previewToolbarActionExit(),
-                        ) {
-                            IconButton(
-                                onClick = { onOpenCodeViewer?.invoke(code, "svg") },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = "在新页面打开",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = iconTint,
-                                )
-                            }
-                        }
-                        AnimatedVisibility(
-                            visible = isDarkSource,
-                            enter = previewToolbarActionEnter(),
-                            exit = previewToolbarActionExit(),
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    clipboard.copyPlainText(code)
-                                    copied = true
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                AnimatedContent(
-                                    targetState = copied,
-                                    transitionSpec = { previewIconFadeThroughTransform() },
-                                    label = "svg_copy_icon",
-                                ) { isCopied ->
-                                    Icon(
-                                        imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                        contentDescription = "复制 SVG",
-                                        modifier = Modifier.size(15.dp),
-                                        tint = iconTint,
-                                    )
-                                }
-                            }
-                        }
-                    }
+        SvgToolbarHeader(
+            modeState = modeState,
+            isStreaming = isStreaming,
+            isNativePreview = isNativePreview,
+            isDarkSource = isDarkSource,
+            showSource = showSource,
+            copied = copied,
+            lineCount = lineCount,
+            canToggleSource = code.isNotBlank(),
+            hasOpenCodeViewer = onOpenCodeViewer != null,
+            toolbarColor = toolbarColor,
+            iconTint = iconTint,
+            onToggleSource = {
+                val nextShowSource = !showSource
+                if (nextShowSource && webViewFallback != null) {
+                    // Enable snapshot underlay synchronously so frame 0 has no blank flash.
+                    keepWebViewUnderlay = true
+                } else if (!nextShowSource && webViewFallback != null && webViewFallback.animated) {
+                    pool?.requestActivate(svgKey)
                 }
-            }
+                showSource = nextShowSource
+            },
+            onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "svg") },
+            onCopy = {
+                clipboard.copyPlainText(code)
+                copied = true
+            },
+        )
 
             if (webViewFallback != null && pool != null) {
                 Box(
@@ -402,6 +328,118 @@ internal fun SvgCodeBlockCard(
                                 isStreaming = isStreaming,
                                 fadeColor = CODE_BLOCK_DARK_BG,
                                 topPadding = CODE_UNIFIED_TOP_PADDING,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+@Composable
+private fun SvgToolbarHeader(
+    modeState: String,
+    isStreaming: Boolean,
+    isNativePreview: Boolean,
+    isDarkSource: Boolean,
+    showSource: Boolean,
+    copied: Boolean,
+    lineCount: Int,
+    canToggleSource: Boolean,
+    hasOpenCodeViewer: Boolean,
+    toolbarColor: State<Color>,
+    iconTint: State<Color>,
+    onToggleSource: () -> Unit,
+    onOpenCodeViewer: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val tint = iconTint.value
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
+            .drawBehind { drawRect(toolbarColor.value) }
+            .padding(
+                start = if (isNativePreview) 2.dp else 12.dp,
+                end = if (isNativePreview) 0.dp else 4.dp,
+                top = if (isNativePreview) 0.dp else 2.dp,
+                bottom = 2.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = if (isStreaming) {
+                "svg"
+            } else {
+                when (modeState) {
+                    "preview", "webview", "failed" -> "SVG"
+                    "rendering" -> "svg · 绘制中"
+                    else -> "svg · 源码"
+                }
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+        )
+        if (isStreaming) {
+            CodeStreamingBadge(lineCount = lineCount)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (canToggleSource) {
+                    IconButton(
+                        onClick = onToggleSource,
+                        modifier = Modifier.size(if (isNativePreview) 28.dp else 32.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = showSource,
+                            transitionSpec = { previewIconFadeThroughTransform() },
+                            label = "svg_toggle_icon",
+                        ) { inSource ->
+                            Icon(
+                                imageVector = if (inSource) Icons.Outlined.Image else Icons.Outlined.Code,
+                                contentDescription = if (inSource) "返回绘图" else "查看源码",
+                                modifier = Modifier.size(15.dp),
+                                tint = tint,
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showSource && hasOpenCodeViewer,
+                    enter = previewToolbarActionEnter(),
+                    exit = previewToolbarActionExit(),
+                ) {
+                    IconButton(
+                        onClick = onOpenCodeViewer,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = "在新页面打开",
+                            modifier = Modifier.size(16.dp),
+                            tint = tint,
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = isDarkSource,
+                    enter = previewToolbarActionEnter(),
+                    exit = previewToolbarActionExit(),
+                ) {
+                    IconButton(
+                        onClick = onCopy,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = copied,
+                            transitionSpec = { previewIconFadeThroughTransform() },
+                            label = "svg_copy_icon",
+                        ) { isCopied ->
+                            Icon(
+                                imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = "复制 SVG",
+                                modifier = Modifier.size(15.dp),
+                                tint = tint,
                             )
                         }
                     }

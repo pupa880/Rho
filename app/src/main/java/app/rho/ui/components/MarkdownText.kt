@@ -88,8 +88,27 @@ private data class CachedMarkdownAst(
     val hasRefLinks: Boolean,
 )
 
-private val MARKDOWN_AST_CACHE = object : LinkedHashMap<String, CachedMarkdownAst>(128, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMarkdownAst>?): Boolean = size > 128
+private val MARKDOWN_AST_CACHE = object : LinkedHashMap<String, CachedMarkdownAst>(192, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMarkdownAst>?): Boolean = size > 192
+}
+
+/**
+ * Pre-parses non-streaming prose chunks into [MARKDOWN_AST_CACHE] off the main thread so
+ * switching conversations hits the cache in O(1) during LazyColumn's initial composition.
+ */
+internal fun prewarmMarkdownAstCache(markdownChunks: List<String>) {
+    for (markdown in markdownChunks) {
+        if (markdown.isBlank()) continue
+        val processed = preprocessLatexForMarkdown(markdown)
+        val alreadyCached = synchronized(MARKDOWN_AST_CACHE) {
+            MARKDOWN_AST_CACHE.containsKey(processed)
+        }
+        if (alreadyCached) continue
+        val parsed = parseMarkdownToCachedAst(processed)
+        synchronized(MARKDOWN_AST_CACHE) {
+            MARKDOWN_AST_CACHE[processed] = parsed
+        }
+    }
 }
 
 private val SHARED_EXTENDED_SPANS = DefaultMarkdownExtendedSpans {

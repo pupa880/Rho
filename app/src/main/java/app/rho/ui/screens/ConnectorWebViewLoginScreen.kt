@@ -160,7 +160,14 @@ fun ConnectorWebViewLoginScreen(
     var isError by remember { mutableStateOf(false) }
     var lastFailedCookie by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var mountWebView by remember { mutableStateOf(false) }
     val session = remember(config) { ConnectorWebSession(config.completionHosts, config.hasRequiredCookies) }
+
+    // Defer WebView instantiation until the page slide-in finishes so navigation stays smooth.
+    LaunchedEffect(Unit) {
+        delay(310L)
+        mountWebView = true
+    }
 
     fun retryPage() {
         if (isVerifying || loginCompleted) return
@@ -357,75 +364,77 @@ fun ConnectorWebViewLoginScreen(
                 }
             }
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha.value },
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            val cm = CookieManager.getInstance()
-                            cm.setAcceptCookie(true)
-                            cm.setAcceptThirdPartyCookies(this, true)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
-                            settings.textZoom = 100
-                            settings.setSupportZoom(false)
-                            settings.userAgentString = settings.userAgentString.replace("; wv", "")
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    loadProgress = newProgress
+                if (mountWebView) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha.value },
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                val cm = CookieManager.getInstance()
+                                cm.setAcceptCookie(true)
+                                cm.setAcceptThirdPartyCookies(this, true)
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.textZoom = 100
+                                settings.setSupportZoom(false)
+                                settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        loadProgress = newProgress
+                                    }
                                 }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                        session.reset()
+                                        loadProgress = 0
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView, request: WebResourceRequest, error: WebResourceError,
+                                    ) {
+                                        if (request.isForMainFrame) pageFailed = true
+                                    }
+
+                                    override fun onReceivedHttpError(
+                                        view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse,
+                                    ) {
+                                        if (request.isForMainFrame) pageFailed = true
+                                    }
+
+                                    override fun onPageCommitVisible(view: WebView, url: String?) {
+                                        if (!pageFailed && cookiesCleared) preparing = false
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val scheme = request?.url?.scheme?.lowercase()
+                                        // Keep login inside WebView; block native app deep-link schemes.
+                                        return scheme != null && scheme != "http" && scheme != "https"
+                                    }
+
+                                    override fun doUpdateVisitedHistory(
+                                        view: WebView?,
+                                        url: String?,
+                                        isReload: Boolean,
+                                    ) {
+                                        super.doUpdateVisitedHistory(view, url, isReload)
+                                        tryVerifyAndSave(manual = false)
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (!pageFailed && cookiesCleared && url == view?.url) preparing = false
+                                        tryVerifyAndSave(manual = false)
+                                    }
+                                }
+                                webViewRef = this
                             }
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                                    session.reset()
-                                    loadProgress = 0
-                                }
-
-                                override fun onReceivedError(
-                                    view: WebView, request: WebResourceRequest, error: WebResourceError,
-                                ) {
-                                    if (request.isForMainFrame) pageFailed = true
-                                }
-
-                                override fun onReceivedHttpError(
-                                    view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse,
-                                ) {
-                                    if (request.isForMainFrame) pageFailed = true
-                                }
-
-                                override fun onPageCommitVisible(view: WebView, url: String?) {
-                                    if (!pageFailed && cookiesCleared) preparing = false
-                                }
-
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): Boolean {
-                                    val scheme = request?.url?.scheme?.lowercase()
-                                    // Keep login inside WebView; block native app deep-link schemes.
-                                    return scheme != null && scheme != "http" && scheme != "https"
-                                }
-
-                                override fun doUpdateVisitedHistory(
-                                    view: WebView?,
-                                    url: String?,
-                                    isReload: Boolean,
-                                ) {
-                                    super.doUpdateVisitedHistory(view, url, isReload)
-                                    tryVerifyAndSave(manual = false)
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    if (!pageFailed && cookiesCleared && url == view?.url) preparing = false
-                                    tryVerifyAndSave(manual = false)
-                                }
-                            }
-                            webViewRef = this
-                        }
-                    },
-                )
+                        },
+                    )
+                }
                 if (preparing || pageFailed) {
                     Surface(Modifier.matchParentSize()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
