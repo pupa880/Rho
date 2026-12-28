@@ -142,7 +142,7 @@ fun formatToolCategorySummary(
         }
     }
     ToolCategory.NETWORK -> if (BuiltInToolId.CURL in enabledTools) {
-        "已启用 · 经由 CLI `xh` 直连 HTTP"
+        "已启用 · 经由 CLI xh 直连 HTTP"
     } else {
         "未启用 · 开启后可在虚拟 CLI 中使用 xh 直连 HTTP"
     }
@@ -153,7 +153,7 @@ fun formatToolCategorySummary(
         "未启用 · 支持 URL 与 data URL"
     }
     ToolCategory.SCRIPTING -> if (BuiltInToolId.RUN_JS in enabledTools) {
-        "已启用 · 可桥接 CLI 与联网工具"
+        "已启用 · 可桥接虚拟 CLI 与工作区"
     } else {
         "未启用 · 支持批量检索与本地过滤"
     }

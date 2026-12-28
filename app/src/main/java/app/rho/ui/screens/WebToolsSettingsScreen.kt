@@ -247,7 +247,7 @@ private fun ToolCategoryRow(
     onClick: () -> Unit,
 ) {
     val label = when (category) {
-        ToolCategory.NETWORK -> "网络请求 (curl)"
+        ToolCategory.NETWORK -> "网络请求 (xh)"
         ToolCategory.SCRIPTING -> "脚本执行 (QuickJS)"
         else -> category.label
     }
