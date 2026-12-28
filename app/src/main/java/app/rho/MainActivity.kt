@@ -96,6 +96,11 @@ private const val NAV_POP_MS = 280
 class MainActivity : ComponentActivity() {
     private val startup: StartupViewModel by viewModels()
 
+    override fun onStop() {
+        (startup.state.value as? StartupState.Ready)?.repository?.flushConversationsIfDirty()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val startupState = startup.state

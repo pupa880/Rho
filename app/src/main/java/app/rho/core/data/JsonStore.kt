@@ -69,11 +69,11 @@ class JsonStore(
     }
 
     fun loadConversations(): List<Conversation> = synchronized(conversationsLock) {
-        readJson(conversationsFile, ListSerializer(Conversation.serializer()), emptyList())
+        readJson(conversationsFile, ListSerializer(Conversation.serializer()), emptyList(), CompactJson)
     }
 
     fun saveConversations(conversations: List<Conversation>) = synchronized(conversationsLock) {
-        writeAtomic(conversationsFile, ListSerializer(Conversation.serializer()), conversations)
+        writeAtomic(conversationsFile, ListSerializer(Conversation.serializer()), conversations, CompactJson)
     }
 
     fun loadSettings(): AppSettings = synchronized(settingsLock) {
@@ -92,15 +92,25 @@ class JsonStore(
         writeAtomic(usageLedgerFile, ListSerializer(UsageEvent.serializer()), events)
     }
 
-    private fun <T> readJson(file: File, serializer: KSerializer<T>, default: T): T {
+    private fun <T> readJson(
+        file: File,
+        serializer: KSerializer<T>,
+        default: T,
+        codec: Json = json,
+    ): T {
         if (!file.exists()) return default
         return runCatching {
-            json.decodeFromString(serializer, file.readText())
+            codec.decodeFromString(serializer, file.readText())
         }.getOrDefault(default)
     }
 
-    private fun <T> writeAtomic(file: File, serializer: KSerializer<T>, value: T) {
-        val content = json.encodeToString(serializer, value)
+    private fun <T> writeAtomic(
+        file: File,
+        serializer: KSerializer<T>,
+        value: T,
+        codec: Json = json,
+    ) {
+        val content = codec.encodeToString(serializer, value)
         writeTextAtomically(file, content)
     }
 
@@ -110,6 +120,13 @@ class JsonStore(
             isLenient = true
             encodeDefaults = true
             prettyPrint = true
+        }
+
+        val CompactJson = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            encodeDefaults = false
+            prettyPrint = false
         }
     }
 }

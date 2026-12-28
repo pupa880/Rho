@@ -201,6 +201,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
                 id = conv.id,
                 title = conv.title,
                 isStreaming = streaming.containsKey(conv.id),
+                updatedAt = conv.updatedAt,
             )
         }
     }.distinctUntilChanged()
@@ -331,7 +332,6 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
                 conv.copy(
                     selectedProviderId = provider.id,
                     selectedModelId = model.id,
-                    updatedAt = System.currentTimeMillis(),
                 )
             )
         }
@@ -340,7 +340,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun selectReasoningEffort(effort: ReasoningEffort) {
         val conv = activeConversation.value
         if (conv != null) {
-            repository.upsertConversation(conv.copy(reasoningEffort = effort, updatedAt = System.currentTimeMillis()))
+            repository.upsertConversation(conv.copy(reasoningEffort = effort))
         } else {
             _draftReasoningEffort.value = effort
         }
@@ -352,7 +352,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val next = if (toolId in current) current - toolId else current + toolId
         repository.updateSettings { it.copy(defaultEnabledTools = next) }
         if (conv != null) {
-            repository.upsertConversation(conv.copy(enabledTools = next, updatedAt = System.currentTimeMillis()))
+            repository.upsertConversation(conv.copy(enabledTools = next))
         } else {
             _draftEnabledTools.value = next
         }
@@ -365,7 +365,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         repository.updateSettings { it.copy(defaultEnabledConnectors = next) }
         if (conv != null) {
             repository.upsertConversation(
-                conv.copy(enabledConnectors = next, updatedAt = System.currentTimeMillis())
+                conv.copy(enabledConnectors = next)
             )
         } else {
             _draftEnabledConnectors.value = next
@@ -542,7 +542,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         val target = conversations.value.firstOrNull { it.id == conversationId } ?: return
         val cleaned = newTitle.trim()
         if (cleaned.isEmpty()) return
-        repository.upsertConversation(target.copy(title = cleaned, isTitleCustom = true, updatedAt = System.currentTimeMillis()))
+        repository.upsertConversation(target.copy(title = cleaned, isTitleCustom = true))
     }
 
     fun deleteConversation(conversationId: String) {
@@ -761,6 +761,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
                         ) ?: return@launch
                     }
                     dispatchNewUserMessage(latestConv, blocks, promoted, provider, model, isNewConversation)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    _statusBanner.value = "附件处理失败：${e.message ?: "请重试"}"
                 } finally {
                     if (isNewConversation) {
                         pendingNewConversationAttachmentSend = false
@@ -854,7 +858,9 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             _pendingJumpToLastUserTurn.value = false
             _scrollToUserMessageId.value = userMsg.id
         }
-        repository.upsertConversation(updatedConv)
+        // Update in-memory state first so UI and launchStream see the user message;
+        // launchStream persists user message + assistant placeholder together in one disk write.
+        repository.upsertConversation(updatedConv, persist = false)
         streamController.launchStream(
             requestConv = updatedConv,
             requestMessages = updatedConv.pathTo(userMsg.id),
@@ -895,6 +901,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
                     }
                     val latestConv = repository.conversations.value.firstOrNull { it.id == convId } ?: return@launch
                     dispatchEditedUserMessage(latestConv, target.parentId, blocks, promoted, provider, model)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    _statusBanner.value = "附件处理失败：${e.message ?: "请重试"}"
                 } finally {
                     pendingAttachmentSendConvIds.remove(convId)
                 }
@@ -927,7 +937,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             )
         savedScrollPositions.remove(updatedConv.id)
         _pendingJumpToLastUserTurn.value = false
-        repository.upsertConversation(updatedConv)
+        // Update in-memory state; launchStream persists both the edited user node and assistant placeholder together.
+        repository.upsertConversation(updatedConv, persist = false)
         _scrollToUserMessageId.value = updatedUserMsg.id
         streamController.launchStream(
             requestConv = updatedConv,

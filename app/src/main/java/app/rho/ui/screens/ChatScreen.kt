@@ -136,7 +136,7 @@ fun ChatScreen(
             ChatDrawerSheetContent(
                 conversations = state.drawerConversations,
                 activeConversationId = activeConvId,
-                isDrawerOpen = drawerState.isOpen,
+                isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 actions = drawerActions,
             )
         },

@@ -2,19 +2,23 @@ package app.rho.core
 
 import app.rho.core.data.JsonStore
 import app.rho.core.data.RhoRepository
+import app.rho.core.model.Attachment
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.MessageRole
+import app.rho.core.model.Modality
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ToolCallStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 
 class ConversationAndStoreTest {
@@ -180,6 +184,68 @@ class ConversationAndStoreTest {
             assertEquals(1, loadedConvs.size)
             assertEquals("标题-4", loadedConvs.single().title)
             assertTrue(store.loadSettings().onboardingCompleted)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun jsonStore_usesCompactJsonAndReadsLegacyPrettyJson() {
+        val dir = Files.createTempDirectory("rho-compact-store-test").toFile()
+        try {
+            val store = JsonStore(dir)
+            val conv = Conversation.fromLinear(
+                messages = listOf(ChatMessage.user("hello compact")),
+                title = "紧凑存储",
+                isTitleCustom = true,
+            )
+            store.saveConversations(listOf(conv))
+            val convFile = File(dir, "conversations.json")
+            val rawCompact = convFile.readText()
+            assertFalse("conversations.json should be compact single-line JSON", rawCompact.contains('\n'))
+            val loaded = store.loadConversations().single()
+            assertEquals(conv.id, loaded.id)
+            assertEquals("紧凑存储", loaded.title)
+            assertEquals("hello compact", loaded.activeMessages().single().plainText)
+
+            // Verify legacy pretty-printed files remain readable.
+            val legacyPretty = JsonStore.PrettyJson.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(Conversation.serializer()),
+                listOf(conv),
+            )
+            convFile.writeText(legacyPretty)
+            val loadedLegacy = store.loadConversations().single()
+            assertEquals(conv.id, loadedLegacy.id)
+            assertEquals("hello compact", loadedLegacy.activeMessages().single().plainText)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repository_attachmentOnlyTitleAndDirtyFlush() = kotlinx.coroutines.test.runTest {
+        val dir = Files.createTempDirectory("rho-dirty-flush-test").toFile()
+        try {
+            val repo = RhoRepository(
+                dataDir = dir,
+                persistDispatcher = kotlinx.coroutines.Dispatchers.IO,
+            )
+            val att = Attachment(
+                modality = Modality.FILE,
+                displayName = "季度分析报告_2026_终稿_非常长的文件名测试超过二十八个字符.pdf",
+                mimeType = "application/pdf",
+                uri = "/tmp/report.pdf",
+            )
+            val conv = Conversation().appendMessage(ChatMessage.user(text = "", attachments = listOf(att)))
+            repo.upsertConversation(conv, persist = false)
+            assertEquals(att.displayName.take(28), repo.conversations.value.single().title)
+            assertFalse(File(dir, "conversations.json").exists())
+
+            repo.flushConversationsIfDirty()
+            repo.flushPersistence()
+            val loaded = JsonStore(dir).loadConversations()
+            assertEquals(1, loaded.size)
+            assertEquals(att.displayName.take(28), loaded.single().title)
         } finally {
             dir.deleteRecursively()
         }

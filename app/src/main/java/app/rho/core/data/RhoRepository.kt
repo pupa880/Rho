@@ -170,6 +170,7 @@ class RhoRepository(
     private val connectorsSavePending = AtomicBoolean(false)
     private val mcpServersSavePending = AtomicBoolean(false)
     private val conversationsSavePending = AtomicBoolean(false)
+    private val conversationsDirty = AtomicBoolean(false)
     private val settingsSavePending = AtomicBoolean(false)
     private val usageLedgerSavePending = AtomicBoolean(false)
     private val standardHttpClient: OkHttpClient = LlmHttpClientFactory.createStandard(httpClient)
@@ -319,8 +320,16 @@ class RhoRepository(
 
     /** Waits until all queued async persistence writes have completed (useful for tests/shutdown). */
     suspend fun flushPersistence() {
+        flushConversationsIfDirty()
         val dispatcher = serializedPersistDispatcher ?: return
         withContext(dispatcher) { }
+    }
+
+    /** Schedules an async save if throttled conversation updates haven't been flushed yet (e.g. onStop). */
+    fun flushConversationsIfDirty() {
+        if (conversationsDirty.compareAndSet(true, false)) {
+            schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
+        }
     }
 
     fun upsertProvider(provider: ProviderConfig) {
@@ -953,13 +962,19 @@ class RhoRepository(
         // Never persist empty placeholder conversations into the history list.
         if (conversation.isEmpty) return
         val withTitle = if (!conversation.isTitleCustom && conversation.title == "新对话") {
-            val firstUserText = conversation.activeMessages()
+            val firstUserMsg = conversation.activeMessages()
                 .firstOrNull { it.role == MessageRole.USER }
-                ?.plainText
+            val autoTitle = firstUserMsg?.plainText
                 ?.trim()
                 ?.replace("\n", " ")
-            if (!firstUserText.isNullOrEmpty()) {
-                conversation.copy(title = firstUserText.take(28))
+                ?.takeIf { it.isNotEmpty() }
+                ?: firstUserMsg?.attachments
+                    ?.firstOrNull { it.displayName.isNotBlank() }
+                    ?.displayName
+                    ?.trim()
+                    ?.replace("\n", " ")
+            if (!autoTitle.isNullOrEmpty()) {
+                conversation.copy(title = autoTitle.take(28))
             } else {
                 conversation
             }
@@ -980,7 +995,10 @@ class RhoRepository(
             }
         }
         if (persist) {
+            conversationsDirty.set(false)
             schedulePersist(conversationsSavePending) { store.saveConversations(_conversations.value) }
+        } else {
+            conversationsDirty.set(true)
         }
     }
 

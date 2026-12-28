@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 private const val STREAM_UI_THROTTLE_MS = 50L
-private const val STREAM_PERSIST_THROTTLE_MS = 500L
+private const val STREAM_PERSIST_THROTTLE_MS = 2500L
 
 private class QueueBoundaryPreemptException : CancellationException("Preempted at step boundary for queued user message")
 
@@ -141,7 +141,7 @@ internal class ChatStreamController(
         )
         val latestConv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: requestConv
         repository.upsertConversation(
-            latestConv.appendMessage(placeholder).copy(updatedAt = startMs)
+            latestConv.appendMessage(placeholder).copy(updatedAt = requestConv.updatedAt)
         )
         startStreamJob(
             StreamJobParams(
@@ -174,7 +174,6 @@ internal class ChatStreamController(
             emptyMap()
         }
         val trailingGroupId = trailingActivityGroupId(resumeState.preservedBlocks)
-        val now = System.currentTimeMillis()
         val latestConv = repository.conversations.value.firstOrNull { it.id == requestConv.id } ?: requestConv
         repository.upsertConversation(
             latestConv.updateMessage(targetMessage.id) { msg ->
@@ -187,7 +186,7 @@ internal class ChatStreamController(
                     errorMessage = null,
                     isInterrupted = false,
                 )
-            }.copy(updatedAt = now)
+            }.copy(updatedAt = requestConv.updatedAt)
         )
         startStreamJob(
             StreamJobParams(
@@ -313,6 +312,7 @@ internal class ChatStreamController(
             fun flushMessage(
                 done: Boolean = false,
                 cancelled: Boolean = false,
+                forcePersist: Boolean = false,
                 bypassOwnerCheck: Boolean = false,
             ) {
                 pendingUiFlushJob?.cancel()
@@ -333,9 +333,9 @@ internal class ChatStreamController(
                         errorMessage = errorMsg,
                         isInterrupted = if (done) cancelled else msg.isInterrupted,
                     )
-                }.copy(updatedAt = now)
-                // Throttle JSON disk writes to at most every 500ms (plus always on completion).
-                val shouldPersist = done || (now - lastPersistAtMs >= STREAM_PERSIST_THROTTLE_MS)
+                }
+                // Throttle JSON disk writes to at most every 2.5s (plus immediately on tool state transitions and completion).
+                val shouldPersist = done || forcePersist || (now - lastPersistAtMs >= STREAM_PERSIST_THROTTLE_MS)
                 if (shouldPersist) lastPersistAtMs = now
                 repository.upsertConversation(updatedConv, persist = shouldPersist)
             }
@@ -430,7 +430,7 @@ internal class ChatStreamController(
                                         now = now,
                                     )
                                     if (isNewToolOrStatusChanged) {
-                                        flushMessage()
+                                        flushMessage(forcePersist = true)
                                     } else {
                                         flushMessageThrottled()
                                     }
@@ -539,7 +539,7 @@ internal class ChatStreamController(
                                         isError = executed.isError,
                                     )
                                 ) {
-                                    flushMessage(done = false)
+                                    flushMessage(done = false, forcePersist = true)
                                 }
                                 executed.protocolResult
                             }

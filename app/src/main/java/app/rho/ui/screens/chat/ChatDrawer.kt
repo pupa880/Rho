@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
@@ -43,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -50,15 +53,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.ui.RhoMark
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 @Immutable
 data class DrawerConversationItem(
     val id: String,
     val title: String,
     val isStreaming: Boolean,
+    val updatedAt: Long = 0L,
 )
 
 @Immutable
@@ -71,6 +85,120 @@ internal data class ChatDrawerActions(
     val onOpenSettings: () -> Unit,
 )
 
+internal enum class ConversationTimeBucket(val label: String) {
+    TODAY("今天"),
+    YESTERDAY("昨天"),
+    LAST_7_DAYS("7 天内"),
+    LAST_30_DAYS("30 天内"),
+    OLDER("更早"),
+}
+
+internal sealed interface ChatDrawerListEntry {
+    val key: String
+    val contentType: String
+
+    data class Header(val bucket: ConversationTimeBucket) : ChatDrawerListEntry {
+        override val key: String = "header_${bucket.name}"
+        override val contentType: String = "header"
+    }
+
+    data class Item(val conv: DrawerConversationItem) : ChatDrawerListEntry {
+        override val key: String = conv.id
+        override val contentType: String = "conversation"
+    }
+}
+
+internal fun bucketForConversation(
+    updatedAtMs: Long,
+    today: LocalDate,
+    zoneId: ZoneId,
+): ConversationTimeBucket {
+    val itemDate = Instant.ofEpochMilli(updatedAtMs).atZone(zoneId).toLocalDate()
+    val daysAgo = ChronoUnit.DAYS.between(itemDate, today)
+    return when {
+        daysAgo <= 0L -> ConversationTimeBucket.TODAY
+        daysAgo == 1L -> ConversationTimeBucket.YESTERDAY
+        daysAgo < 7L -> ConversationTimeBucket.LAST_7_DAYS
+        daysAgo < 30L -> ConversationTimeBucket.LAST_30_DAYS
+        else -> ConversationTimeBucket.OLDER
+    }
+}
+
+internal fun buildDrawerEntries(
+    conversations: List<DrawerConversationItem>,
+    searchQuery: String,
+    today: LocalDate = LocalDate.now(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): List<ChatDrawerListEntry> {
+    val trimmed = searchQuery.trim()
+    if (trimmed.isNotEmpty()) {
+        return conversations
+            .filter { it.title.contains(trimmed, ignoreCase = true) }
+            .map { ChatDrawerListEntry.Item(it) }
+    }
+    val result = ArrayList<ChatDrawerListEntry>(conversations.size + 5)
+    var lastBucket: ConversationTimeBucket? = null
+    for (conv in conversations) {
+        val bucket = bucketForConversation(conv.updatedAt, today, zoneId)
+        if (bucket != lastBucket) {
+            result.add(ChatDrawerListEntry.Header(bucket))
+            lastBucket = bucket
+        }
+        result.add(ChatDrawerListEntry.Item(conv))
+    }
+    return result
+}
+
+internal fun resolveScrollTargetIndex(
+    entries: List<ChatDrawerListEntry>,
+    activeConversationId: String?,
+): Int {
+    if (activeConversationId == null || entries.isEmpty()) return 0
+    val itemIdx = entries.indexOfFirst { it is ChatDrawerListEntry.Item && it.conv.id == activeConversationId }
+    if (itemIdx <= 0) return 0
+    val precededByHeader = entries[itemIdx - 1] is ChatDrawerListEntry.Header
+    return if (precededByHeader) {
+        if (itemIdx - 1 == 0) 0 else itemIdx - 1
+    } else {
+        itemIdx
+    }
+}
+
+internal fun findMatchRanges(text: String, query: String): List<IntRange> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty() || text.isEmpty()) return emptyList()
+    val ranges = ArrayList<IntRange>()
+    var startIndex = 0
+    while (startIndex < text.length) {
+        val found = text.indexOf(trimmed, startIndex = startIndex, ignoreCase = true)
+        if (found < 0) break
+        ranges.add(found until (found + trimmed.length))
+        startIndex = found + trimmed.length
+    }
+    return ranges
+}
+
+internal fun buildHighlightedTitle(
+    title: String,
+    query: String,
+    highlightBg: Color,
+    highlightFg: Color,
+): AnnotatedString {
+    val ranges = findMatchRanges(title, query)
+    if (ranges.isEmpty()) return AnnotatedString(title)
+    return buildAnnotatedString {
+        append(title)
+        val style = SpanStyle(
+            color = highlightFg,
+            background = highlightBg,
+            fontWeight = FontWeight.SemiBold,
+        )
+        for (range in ranges) {
+            addStyle(style, range.first, range.last + 1)
+        }
+    }
+}
+
 @Composable
 internal fun ChatDrawerSheetContent(
     conversations: List<DrawerConversationItem>,
@@ -79,16 +207,48 @@ internal fun ChatDrawerSheetContent(
     actions: ChatDrawerActions,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var keepSearchOnNextOpen by remember { mutableStateOf(false) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
     // Prevent ModalNavigationDrawer from auto-focusing the search field and popping the IME on open.
     var allowSearchFocus by remember { mutableStateOf(false) }
     var pendingSearchFocus by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val entries = remember(conversations, searchQuery, today) {
+        buildDrawerEntries(conversations, searchQuery, today)
+    }
+
     LaunchedEffect(isDrawerOpen) {
-        if (!isDrawerOpen) {
+        if (isDrawerOpen) {
+            today = LocalDate.now()
+            if (searchQuery.isBlank()) {
+                val targetIdx = resolveScrollTargetIndex(
+                    buildDrawerEntries(conversations, "", today),
+                    activeConversationId,
+                )
+                listState.scrollToItem(targetIdx)
+            }
+        } else {
             allowSearchFocus = false
             pendingSearchFocus = false
+            if (keepSearchOnNextOpen) {
+                keepSearchOnNextOpen = false
+            } else if (searchQuery.isNotEmpty()) {
+                searchQuery = ""
+            }
         }
     }
+
+    // Keep the closed drawer pre-positioned at the active conversation so opening never jumps.
+    LaunchedEffect(activeConversationId, isDrawerOpen, entries.size) {
+        if (!isDrawerOpen && searchQuery.isBlank()) {
+            val targetIdx = resolveScrollTargetIndex(entries, activeConversationId)
+            listState.scrollToItem(targetIdx)
+        }
+    }
+
     LaunchedEffect(pendingSearchFocus) {
         if (!pendingSearchFocus) return@LaunchedEffect
         withFrameNanos { }
@@ -98,6 +258,12 @@ internal fun ChatDrawerSheetContent(
         }
         pendingSearchFocus = false
     }
+
+    val resetSearchAndExit = {
+        searchQuery = ""
+        keepSearchOnNextOpen = false
+    }
+
     ModalDrawerSheet(modifier = Modifier.widthIn(max = 310.dp)) {
         Column(
             modifier = Modifier
@@ -116,37 +282,33 @@ internal fun ChatDrawerSheetContent(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            Box(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜索会话…") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(searchFocusRequester)
-                        .focusProperties { canFocus = allowSearchFocus },
-                )
-                if (!allowSearchFocus) {
-                    val tapInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clickable(
-                                interactionSource = tapInteraction,
-                                indication = null,
-                            ) {
-                                allowSearchFocus = true
-                                pendingSearchFocus = true
-                            },
-                    )
-                }
-            }
+            DrawerSearchField(
+                query = searchQuery,
+                allowFocus = allowSearchFocus,
+                focusRequester = searchFocusRequester,
+                onQueryChange = { searchQuery = it },
+                onRequestFocus = {
+                    allowSearchFocus = true
+                    pendingSearchFocus = true
+                },
+                onClear = {
+                    searchQuery = ""
+                    keepSearchOnNextOpen = false
+                    scope.launch {
+                        val targetIdx = resolveScrollTargetIndex(
+                            buildDrawerEntries(conversations, "", today),
+                            activeConversationId,
+                        )
+                        listState.scrollToItem(targetIdx)
+                    }
+                },
+            )
             Spacer(modifier = Modifier.height(10.dp))
             FilledTonalButton(
-                onClick = actions.onNewConversation,
+                onClick = {
+                    resetSearchAndExit()
+                    actions.onNewConversation()
+                },
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -162,76 +324,63 @@ internal fun ChatDrawerSheetContent(
             }
             Spacer(modifier = Modifier.height(10.dp))
 
-            val filteredConvs = remember(conversations, searchQuery) {
-                if (searchQuery.isBlank()) conversations
-                else conversations.filter { it.title.contains(searchQuery, ignoreCase = true) }
-            }
+            val highlightBg = MaterialTheme.colorScheme.primaryContainer
+            val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(filteredConvs, key = { it.id }) { conv ->
-                    val isActive = conv.id == activeConversationId
-                    val isGenerating = conv.isStreaming
-                    var menuOpen by remember { mutableStateOf(false) }
-                    Surface(
-                        onClick = { actions.onOpenConversation(conv.id) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (isGenerating) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(13.dp),
-                                    strokeWidth = 1.8.dp,
-                                    color = MaterialTheme.colorScheme.primary,
+            if (entries.isEmpty() && searchQuery.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "未找到匹配的会话",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    itemsIndexed(
+                        items = entries,
+                        key = { _, entry -> entry.key },
+                        contentType = { _, entry -> entry.contentType },
+                    ) { index, entry ->
+                        when (entry) {
+                            is ChatDrawerListEntry.Header -> {
+                                Text(
+                                    text = entry.bucket.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = if (index == 0) 2.dp else 10.dp,
+                                        bottom = 4.dp,
+                                    ),
                                 )
                             }
-                            Text(
-                                text = conv.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box {
-                                IconButton(
-                                    onClick = { menuOpen = true },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.MoreVert,
-                                        contentDescription = "更多操作",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = menuOpen,
-                                    onDismissRequest = { menuOpen = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("重命名") },
-                                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                        onClick = {
-                                            menuOpen = false
-                                            actions.onRenameRequest(conv)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("删除") },
-                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
-                                        onClick = {
-                                            menuOpen = false
-                                            actions.onDeleteConversation(conv.id)
-                                        },
-                                    )
-                                }
+                            is ChatDrawerListEntry.Item -> {
+                                val conv = entry.conv
+                                val isActive = conv.id == activeConversationId
+                                DrawerConversationRow(
+                                    conv = conv,
+                                    isActive = isActive,
+                                    searchQuery = searchQuery,
+                                    highlightBg = highlightBg,
+                                    highlightFg = highlightFg,
+                                    onClick = {
+                                        keepSearchOnNextOpen = searchQuery.isNotBlank()
+                                        actions.onOpenConversation(conv.id)
+                                    },
+                                    onRenameRequest = { actions.onRenameRequest(conv) },
+                                    onDeleteConversation = { actions.onDeleteConversation(conv.id) },
+                                )
                             }
                         }
                     }
@@ -240,7 +389,10 @@ internal fun ChatDrawerSheetContent(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             Surface(
-                onClick = actions.onOpenUsageStats,
+                onClick = {
+                    resetSearchAndExit()
+                    actions.onOpenUsageStats()
+                },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -254,7 +406,10 @@ internal fun ChatDrawerSheetContent(
                 }
             }
             Surface(
-                onClick = actions.onOpenSettings,
+                onClick = {
+                    resetSearchAndExit()
+                    actions.onOpenSettings()
+                },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -265,6 +420,144 @@ internal fun ChatDrawerSheetContent(
                 ) {
                     Icon(Icons.Outlined.Settings, contentDescription = null)
                     Text("设置", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerSearchField(
+    query: String,
+    allowFocus: Boolean,
+    focusRequester: FocusRequester,
+    onQueryChange: (String) -> Unit,
+    onRequestFocus: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text("搜索会话…") },
+            leadingIcon = {
+                Icon(
+                    Icons.Outlined.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = onClear,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "清除搜索",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .focusProperties { canFocus = allowFocus },
+        )
+        if (!allowFocus) {
+            val tapInteraction = remember { MutableInteractionSource() }
+            // Leave the trailing clear button clickable even before the search field gains focus.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(end = if (query.isNotEmpty()) 48.dp else 0.dp)
+                    .clickable(
+                        interactionSource = tapInteraction,
+                        indication = null,
+                        onClick = onRequestFocus,
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerConversationRow(
+    conv: DrawerConversationItem,
+    isActive: Boolean,
+    searchQuery: String,
+    highlightBg: Color,
+    highlightFg: Color,
+    onClick: () -> Unit,
+    onRenameRequest: () -> Unit,
+    onDeleteConversation: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val titleText = remember(conv.title, searchQuery, highlightBg, highlightFg) {
+        buildHighlightedTitle(conv.title, searchQuery, highlightBg, highlightFg)
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (conv.isStreaming) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 1.8.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = titleText,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.MoreVert,
+                        contentDescription = "更多操作",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("重命名") },
+                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onRenameRequest()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除") },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onDeleteConversation()
+                        },
+                    )
                 }
             }
         }
