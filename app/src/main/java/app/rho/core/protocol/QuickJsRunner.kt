@@ -1,14 +1,7 @@
 package app.rho.core.protocol
 
-import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.QuickJsConfig
-import app.rho.core.model.WebFetchResponse
-import app.rho.core.model.WebImageSearchRegion
-import app.rho.core.model.WebImageSearchResponse
-import app.rho.core.model.WebSearchResponse
-import app.rho.core.model.asObjectOrNull
-import app.rho.core.model.double
 import app.rho.core.model.int
 import app.rho.core.model.str
 import com.dokar.quickjs.QuickJs
@@ -16,9 +9,9 @@ import com.dokar.quickjs.QuickJsException
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
@@ -39,16 +33,8 @@ data class QuickJsExecutionResult(
 
 data class QuickJsBridgeContext(
     val cliExecutor: (suspend (String) -> CliResult)? = null,
-    val curlExecutor: (suspend (String) -> CurlExecutionResult)? = null,
-    val webSearchExecutor: (suspend (query: String, count: Int?) -> Result<WebSearchResponse>)? = null,
-    val webImageSearchExecutor: (suspend (query: String?, imageUrl: String?, region: WebImageSearchRegion?, count: Int?) -> Result<WebImageSearchResponse>)? = null,
-    val webFetchExecutor: (suspend (url: String) -> Result<WebFetchResponse>)? = null,
     val workspaceFs: WorkspaceFs? = null,
-    val enabledConnectors: Set<ConnectorId> = emptySet(),
-    val curlEnabled: Boolean = false,
-    val webSearchEnabled: Boolean = false,
-    val webImageSearchEnabled: Boolean = false,
-    val webFetchEnabled: Boolean = false,
+    val cliEnabled: Boolean = cliExecutor != null,
 )
 
 @Serializable
@@ -76,47 +62,15 @@ private data class JsFsResponseDto(
 )
 
 @Serializable
-private data class JsCurlResponseDto(
-    val ok: Boolean,
-    val output: String,
-    val statusCode: Int? = null,
-    val finalUrl: String? = null,
-    val contentType: String? = null,
-    val truncated: Boolean = false,
-    val errorCode: String? = null,
-)
-
-@Serializable
 private data class JsCliResponseDto(
     val ok: Boolean,
     val output: String,
     val errorCode: String? = null,
 )
 
-@Serializable
-private data class JsWebSearchResponseDto(
-    val ok: Boolean,
-    val data: WebSearchResponse? = null,
-    val error: String? = null,
-)
-
-@Serializable
-private data class JsWebImageSearchResponseDto(
-    val ok: Boolean,
-    val data: WebImageSearchResponse? = null,
-    val error: String? = null,
-)
-
-@Serializable
-private data class JsWebFetchResponseDto(
-    val ok: Boolean,
-    val data: WebFetchResponse? = null,
-    val error: String? = null,
-)
-
 /**
- * Sandboxed QuickJS script runner bridging Rho's virtual CLI (`cli`)
- * and enabled web tools (`web_search` / `web_fetch`).
+ * Sandboxed QuickJS script runner bridging Rho's unified virtual CLI (`cli`)
+ * and session workspace filesystem (`fs_*`).
  *
  * Each execution runs in a fresh isolated [QuickJs] instance with user-configurable
  * timeout, memory limit, external call quota, optional rate throttling, and output cap.
@@ -240,11 +194,11 @@ class QuickJsRunner {
                     )
                 }
                 val executor = bridge.cliExecutor
-                if (executor == null || (bridge.workspaceFs == null && bridge.enabledConnectors.isEmpty())) {
+                if (executor == null || !bridge.cliEnabled) {
                     return@asyncFunction BRIDGE_JSON.encodeToString(
                         JsCliResponseDto(
                             ok = false,
-                            output = "ERR [PERMISSION_DENIED]: Neither session workspace nor virtual CLI connectors are enabled in this conversation.",
+                            output = "ERR [PERMISSION_DENIED]: No virtual CLI capabilities are enabled in this conversation.",
                             errorCode = "PERMISSION_DENIED",
                         )
                     )
@@ -262,173 +216,6 @@ class QuickJsRunner {
                         output = result.output,
                         errorCode = result.errorCode?.code,
                     )
-                )
-            }
-
-            quickJs.asyncFunction("__rho_curl") { args ->
-                val command = args.getOrNull(0)?.toString()?.trim().orEmpty()
-                if (!bridge.curlEnabled || bridge.curlExecutor == null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsCurlResponseDto(
-                            ok = false,
-                            output = "ERR [PERMISSION_DENIED]: Network request tool (curl) is not enabled in this conversation.",
-                            errorCode = "PERMISSION_DENIED",
-                        )
-                    )
-                }
-                if (command.isEmpty()) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsCurlResponseDto(
-                            ok = false,
-                            output = "ERR [INVALID_ARGS]: curl command cannot be empty.",
-                            errorCode = "INVALID_ARGS",
-                        )
-                    )
-                }
-                val quotaErr = acquireExternalSlot("curl ${command.take(40)}")
-                if (quotaErr != null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsCurlResponseDto(
-                            ok = false,
-                            output = "ERR [QUOTA_EXCEEDED]: $quotaErr",
-                            errorCode = "QUOTA_EXCEEDED",
-                        )
-                    )
-                }
-                val result = bridge.curlExecutor.invoke(command)
-                BRIDGE_JSON.encodeToString(
-                    JsCurlResponseDto(
-                        ok = !result.isError,
-                        output = result.output,
-                        statusCode = result.statusCode,
-                        finalUrl = result.finalUrl,
-                        contentType = result.contentType,
-                        truncated = result.truncated,
-                        errorCode = result.errorCode,
-                    )
-                )
-            }
-
-            quickJs.asyncFunction("__rho_web_search") { args ->
-                val query = args.getOrNull(0)?.toString()?.trim().orEmpty()
-                val countRaw = (args.getOrNull(1) as? Number)?.toInt()
-                val count = countRaw?.takeIf { it > 0 }
-                if (!bridge.webSearchEnabled || bridge.webSearchExecutor == null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebSearchResponseDto(
-                            ok = false,
-                            error = "ERR [PERMISSION_DENIED]: Web search is not enabled or no search provider is configured.",
-                        )
-                    )
-                }
-                if (query.isEmpty()) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebSearchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: Search query cannot be empty.")
-                    )
-                }
-                val quotaErr = acquireExternalSlot("web_search ${query.take(30)}")
-                if (quotaErr != null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebSearchResponseDto(ok = false, error = "ERR [QUOTA_EXCEEDED]: $quotaErr")
-                    )
-                }
-                val res = bridge.webSearchExecutor.invoke(query, count)
-                res.fold(
-                    onSuccess = { resp ->
-                        BRIDGE_JSON.encodeToString(JsWebSearchResponseDto(ok = true, data = resp))
-                    },
-                    onFailure = { err ->
-                        BRIDGE_JSON.encodeToString(
-                            JsWebSearchResponseDto(ok = false, error = "ERR [SEARCH_FAILED]: ${err.message ?: "Web search failed"}")
-                        )
-                    },
-                )
-            }
-
-            quickJs.asyncFunction("__rho_web_image_search") { args ->
-                val rawQuery = args.getOrNull(0)?.toString()?.trim().orEmpty()
-                val rawOptsJson = args.getOrNull(1)?.toString()?.trim().orEmpty()
-                if (!bridge.webImageSearchEnabled || bridge.webImageSearchExecutor == null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebImageSearchResponseDto(
-                            ok = false,
-                            error = "ERR [PERMISSION_DENIED]: Image search is not enabled or not supported by the active provider.",
-                        )
-                    )
-                }
-                val opts = CoreJson.parseObjectOrNull(rawOptsJson)
-                val query = rawQuery.ifBlank { opts?.str("query")?.trim().orEmpty() }
-                val imageUrl = opts?.str("image_url")?.trim()
-                val count = opts?.int("count")?.takeIf { it > 0 }
-                val region = opts?.get("region")?.asObjectOrNull()?.let { r ->
-                    WebImageSearchRegion(
-                        xMin = r.double("x_min") ?: 0.0,
-                        yMin = r.double("y_min") ?: 0.0,
-                        xMax = r.double("x_max") ?: 1.0,
-                        yMax = r.double("y_max") ?: 1.0,
-                    )
-                }
-                if (query.isEmpty() && imageUrl.isNullOrBlank()) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebImageSearchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: Provide query or options.image_url.")
-                    )
-                }
-                val label = query.ifBlank { imageUrl.orEmpty() }.take(30)
-                val quotaErr = acquireExternalSlot("web_image_search $label")
-                if (quotaErr != null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebImageSearchResponseDto(ok = false, error = "ERR [QUOTA_EXCEEDED]: $quotaErr")
-                    )
-                }
-                val res = bridge.webImageSearchExecutor.invoke(
-                    query.takeIf { it.isNotEmpty() },
-                    imageUrl?.takeIf { it.isNotEmpty() },
-                    region,
-                    count,
-                )
-                res.fold(
-                    onSuccess = { resp ->
-                        BRIDGE_JSON.encodeToString(JsWebImageSearchResponseDto(ok = true, data = resp))
-                    },
-                    onFailure = { err ->
-                        BRIDGE_JSON.encodeToString(
-                            JsWebImageSearchResponseDto(ok = false, error = "ERR [IMAGE_SEARCH_FAILED]: ${err.message ?: "Image search failed"}")
-                        )
-                    },
-                )
-            }
-
-            quickJs.asyncFunction("__rho_web_fetch") { args ->
-                val url = args.getOrNull(0)?.toString()?.trim().orEmpty()
-                if (!bridge.webFetchEnabled || bridge.webFetchExecutor == null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebFetchResponseDto(
-                            ok = false,
-                            error = "ERR [PERMISSION_DENIED]: Web fetch is not enabled or not supported by the active provider.",
-                        )
-                    )
-                }
-                if (url.isEmpty()) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebFetchResponseDto(ok = false, error = "ERR [INVALID_ARGS]: URL cannot be empty.")
-                    )
-                }
-                val quotaErr = acquireExternalSlot("web_fetch ${url.removePrefix("https://").removePrefix("http://").take(36)}")
-                if (quotaErr != null) {
-                    return@asyncFunction BRIDGE_JSON.encodeToString(
-                        JsWebFetchResponseDto(ok = false, error = "ERR [QUOTA_EXCEEDED]: $quotaErr")
-                    )
-                }
-                val res = bridge.webFetchExecutor.invoke(url)
-                res.fold(
-                    onSuccess = { resp ->
-                        BRIDGE_JSON.encodeToString(JsWebFetchResponseDto(ok = true, data = resp))
-                    },
-                    onFailure = { err ->
-                        BRIDGE_JSON.encodeToString(
-                            JsWebFetchResponseDto(ok = false, error = "ERR [FETCH_FAILED]: ${err.message ?: "Web fetch failed"}")
-                        )
-                    },
                 )
             }
 
@@ -450,7 +237,7 @@ class QuickJsRunner {
                                 val bytes = ws.readBytes(path)
                                 JsFsResponseDto(
                                     ok = true,
-                                    content = java.util.Base64.getEncoder().encodeToString(bytes),
+                                    content = Base64.getEncoder().encodeToString(bytes),
                                     path = ws.toRelativePath(ws.resolve(path)),
                                 )
                             } else {
@@ -475,7 +262,7 @@ class QuickJsRunner {
                             val encoding = opts?.str("encoding")?.lowercase() ?: "utf8"
                             val append = opts?.get("append")?.toString() == "true"
                             val bytes = if (encoding == "base64") {
-                                java.util.Base64.getDecoder().decode(content.filterNot { it.isWhitespace() })
+                                Base64.getDecoder().decode(content.filterNot { it.isWhitespace() })
                             } else {
                                 content.toByteArray(Charsets.UTF_8)
                             }
@@ -666,30 +453,6 @@ const console = {
 };
 async function cli(command) {
   const raw = await __rho_cli(String(command ?? ""));
-  return JSON.parse(raw);
-}
-async function curl(command) {
-  const raw = await __rho_curl(String(command ?? ""));
-  return JSON.parse(raw);
-}
-async function web_search(query, count) {
-  const raw = await __rho_web_search(String(query ?? ""), count == null ? -1 : Number(count));
-  return JSON.parse(raw);
-}
-async function web_image_search(query, options) {
-  let q = "";
-  let opts = options;
-  if (query && typeof query === "object") {
-    opts = query;
-  } else {
-    q = String(query ?? "");
-  }
-  const optsJson = (opts && typeof opts === "object") ? JSON.stringify(opts) : "";
-  const raw = await __rho_web_image_search(q, optsJson);
-  return JSON.parse(raw);
-}
-async function web_fetch(url) {
-  const raw = await __rho_web_fetch(String(url ?? ""));
   return JSON.parse(raw);
 }
 async function fs_read(path, options) {

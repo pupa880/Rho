@@ -1,32 +1,56 @@
 package app.rho.core.protocol
 
+import app.rho.core.model.AppSettings
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
+import app.rho.core.model.CurlConfig
 import app.rho.core.model.ToolDefinition
+import app.rho.shell.DefaultShellFactory
+import app.rho.shell.core.CliErrorCode as ShellErrorCode
+import app.rho.shell.core.CommandAttachment
+import app.rho.shell.core.CommandCategory
+import app.rho.shell.core.CommandResult
+import app.rho.shell.core.CommandSpec
+import app.rho.shell.core.HttpPolicy
+import app.rho.shell.core.HttpTransport
+import app.rho.shell.core.OkHttpTransport
+import app.rho.shell.core.OutputSpillConfig
+import app.rho.shell.core.ShellConfig
+import app.rho.shell.core.ShellExecutor
+import app.rho.shell.core.ShellSession
+import app.rho.shell.core.VirtualFs
+import app.rho.shell.core.commandSpec
+import java.io.File
 
 /**
- * Unified tool definition exposing all enabled connectors through a single virtual CLI entry point.
+ * Unified tool definition exposing all enabled CLI capabilities (workspace, HTTP, web, connectors)
+ * through a single virtual shell entry point.
  */
 object VirtualCliToolDefinition {
     const val RUN_COMMAND_NAME: String = "run_command"
 
     val RUN_COMMAND = ToolDefinition(
         name = RUN_COMMAND_NAME,
-        description = "Run an enabled connector CLI command.",
+        description = "Run sandboxed virtual CLI commands.",
         parametersJson = """{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}""",
     )
 
     fun runCommand(
         workspaceEnabled: Boolean,
-        enabledConnectors: Set<ConnectorId>,
+        httpEnabled: Boolean = false,
+        webEnabled: Boolean = false,
+        enabledConnectors: Set<ConnectorId> = emptySet(),
     ): ToolDefinition {
-        val desc = when {
-            workspaceEnabled && enabledConnectors.isNotEmpty() ->
-                "Run sandboxed shell commands in the conversation workspace directory and enabled connector CLI commands."
-            workspaceEnabled ->
-                "Run sandboxed shell commands in the conversation workspace directory (file inspection, reading/writing, text/JSON filtering, base64, unzip, PDF tools)."
-            else ->
-                "Run an enabled connector CLI command."
+        val parts = buildList {
+            if (workspaceEnabled) add("conversation workspace files/editing/search/archives/PDF")
+            if (webEnabled) add("web search/fetch")
+            if (httpEnabled) add("HTTP requests (xh)")
+            if (enabledConnectors.isNotEmpty()) add("enabled platform connectors")
+        }
+        val desc = if (parts.isEmpty()) {
+            "Run sandboxed virtual CLI commands."
+        } else {
+            "Run sandboxed virtual CLI commands (${parts.joinToString(", ")})."
         }
         return RUN_COMMAND.copy(description = desc)
     }
@@ -39,6 +63,7 @@ enum class CliErrorCode(val code: String) {
     UNKNOWN_COMMAND("UNKNOWN_COMMAND"),
     NOT_FOUND("NOT_FOUND"),
     UPSTREAM_ERROR("UPSTREAM_ERROR"),
+    UNSUPPORTED("UNSUPPORTED"),
 }
 
 data class CliResult(
@@ -48,6 +73,7 @@ data class CliResult(
     val displaySummary: String? = null,
     val fromCache: Boolean = false,
     val cachedAtMs: Long? = null,
+    val spilledPath: String? = null,
 ) {
     companion object {
         fun ok(output: String, displaySummary: String? = null): CliResult =
@@ -225,10 +251,6 @@ data class ParsedCliArgs(
         names.any { it in booleanFlags || it in flags }
 
     companion object {
-        /**
-         * Parses CLI args with optional short-flag aliases (e.g. `mapOf("n" to "limit", "p" to "page")`)
-         * and value-taking flag names (e.g. `setOf("limit", "page", "offset", "sort", "lang", "part")`).
-         */
         fun parse(
             args: List<String>,
             valueFlags: Set<String>,
@@ -287,7 +309,6 @@ data class ParsedCliArgs(
                     continue
                 }
 
-                // Single-dash short flag(s), e.g. -h, -n 5, -n=5
                 val body = token.substring(1)
                 val eqIdx = body.indexOf('=')
                 if (eqIdx >= 0) {
@@ -324,7 +345,20 @@ data class ParsedCliArgs(
 }
 
 /**
- * Central dispatcher for virtual CLI connectors.
+ * Per-invocation environment passed into [VirtualCliRouter.execute].
+ */
+data class CliExecutionEnv(
+    val enabledConnectors: Set<ConnectorId> = emptySet(),
+    val contextFor: (ConnectorId) -> ConnectorExecutionContext = { error("No connector context provided") },
+    val workspaceFs: WorkspaceFs? = null,
+    val httpEnabled: Boolean = false,
+    val httpConfig: CurlConfig = CurlConfig(),
+    val defaultUserAgent: String = AppSettings.DEFAULT_FIREFOX_USER_AGENT,
+    val webRuntime: WebCliRuntime? = null,
+)
+
+/**
+ * Central virtual CLI dispatcher powered by `:shell-core` ([ShellExecutor] + [OutputSpill]).
  */
 class VirtualCliRouter(
     connectors: List<VirtualCliConnector>,
@@ -332,6 +366,7 @@ class VirtualCliRouter(
     private val cacheEnabledProvider: () -> Boolean = { true },
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val pdfDriver: PdfToolDriver? = null,
+    private val httpTransport: HttpTransport = OkHttpTransport(),
 ) {
     private val connectorByName = connectors.associateBy { it.commandName.lowercase() }
     private val connectorById = connectors.associateBy { it.id }
@@ -346,9 +381,11 @@ class VirtualCliRouter(
         contextFor: (ConnectorId) -> ConnectorExecutionContext,
     ): CliResult = execute(
         rawCommand = rawCommand,
-        enabledConnectors = enabledConnectors,
-        workspaceFs = null,
-        contextFor = contextFor,
+        env = CliExecutionEnv(
+            enabledConnectors = enabledConnectors,
+            contextFor = contextFor,
+            workspaceFs = null,
+        ),
     )
 
     suspend fun execute(
@@ -356,63 +393,189 @@ class VirtualCliRouter(
         enabledConnectors: Set<ConnectorId>,
         workspaceFs: WorkspaceFs? = null,
         contextFor: (ConnectorId) -> ConnectorExecutionContext,
-    ): CliResult {
-        val executor = VirtualShellExecutor(
-            connectorInvoker = { tokens ->
-                executeSingleConnectorCommand(tokens, enabledConnectors, contextFor, workspaceEnabled = workspaceFs != null)
-            },
-            globalHelpProvider = { formatGlobalHelp(enabledConnectors, contextFor, workspaceEnabled = workspaceFs != null) },
+    ): CliResult = execute(
+        rawCommand = rawCommand,
+        env = CliExecutionEnv(
+            enabledConnectors = enabledConnectors,
+            contextFor = contextFor,
             workspaceFs = workspaceFs,
-            pdfDriver = pdfDriver,
+        ),
+    )
+
+    suspend fun execute(
+        rawCommand: String,
+        env: CliExecutionEnv,
+    ): CliResult {
+        val trimmed = rawCommand.trim()
+        if (trimmed.isEmpty()) {
+            return CliResult.error(
+                CliErrorCode.INVALID_ARGS,
+                "Command cannot be empty.\n${formatGlobalHelp(env)}",
+            )
+        }
+
+        val virtualFs = env.workspaceFs?.toShellVirtualFs()
+            ?: VirtualFs(rootDir = NO_WORKSPACE_PLACEHOLDER_DIR, enabled = false)
+
+        val connectorCallCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val extraCommands = buildList<CommandSpec> {
+            if (env.workspaceFs != null) {
+                addAll(pdfCliCommands(pdfDriver, env.workspaceFs))
+            }
+            val webRuntime = env.webRuntime
+            if (webRuntime != null && webRuntime.hasAnyEnabled) {
+                add(webCliCommand(webRuntime))
+            }
+            for (connector in connectorById.values) {
+                if (connector.id in env.enabledConnectors) {
+                    add(adaptConnectorCommand(connector, env, connectorCallCount))
+                }
+            }
+        }
+
+        val registry = DefaultShellFactory.createRegistry(
+            includeWorkspace = env.workspaceFs != null,
+            includeHttp = env.httpEnabled,
+            includeInteractiveGlue = false,
+            extraCommands = extraCommands,
         )
-        return capOutputBudget(executor.execute(rawCommand))
+
+        val httpPolicy = buildHttpPolicy(env.httpConfig, env.defaultUserAgent)
+        val shellConfig = ShellConfig(
+            maxOutputChars = MAX_CONNECTOR_OUTPUT_CHARS,
+            maxFileBytes = virtualFs.maxFileBytes,
+            isInteractiveTty = false,
+            spillConfig = OutputSpillConfig(enabled = env.workspaceFs != null),
+            propagatePipelineErrors = true,
+        )
+        val session = ShellSession(fs = virtualFs)
+        val executor = ShellExecutor(
+            registry = registry,
+            session = session,
+            httpTransport = httpTransport,
+            httpPolicy = httpPolicy,
+            config = shellConfig,
+            nowProvider = nowProvider,
+        )
+
+        val shellRes = executor.execute(trimmed, recordHistory = false)
+        return mapShellResult(shellRes, env)
     }
 
-    private fun capOutputBudget(result: CliResult): CliResult {
-        if (result.isError || result.output.length <= MAX_CONNECTOR_OUTPUT_CHARS) return result
-        val totalChars = result.output.length
-        val prefix = result.output.take(MAX_CONNECTOR_OUTPUT_CHARS)
-        val cutAt = prefix.lastIndexOf('\n').takeIf { it > MAX_CONNECTOR_OUTPUT_CHARS - 1200 }
-            ?: MAX_CONNECTOR_OUTPUT_CHARS
-        val trimmed = prefix.substring(0, cutAt).trimEnd()
-        val notice = "\n\n[Output truncated at $cutAt chars (total $totalChars chars). Narrow --limit, paginate with --page/--offset, fetch a single item detail, or slice with `| tail -c +${cutAt + 1}`.]"
-        return result.copy(output = trimmed + notice)
+    private fun adaptConnectorCommand(
+        connector: VirtualCliConnector,
+        env: CliExecutionEnv,
+        connectorCallCount: java.util.concurrent.atomic.AtomicInteger,
+    ): CommandSpec = commandSpec(
+        name = connector.commandName,
+        category = CommandCategory.CONNECTOR,
+        summary = connector.quickPrompt(env.contextFor(connector.id)).trim(),
+        usage = "Run `${connector.commandName} -h` for subcommands, flags, and permissions.",
+        handlesOwnHelp = true,
+    ) { ctx ->
+        if (connectorCallCount.incrementAndGet() > MAX_CONNECTOR_CALLS_PER_COMMAND) {
+            return@commandSpec CommandResult.err(
+                "ERR [INVALID_ARGS]: Exceeded maximum connector invocations ($MAX_CONNECTOR_CALLS_PER_COMMAND) per run_command.",
+                code = ShellErrorCode.LIMIT_EXCEEDED,
+                exitCode = 1,
+            )
+        }
+        val res = executeSingleConnectorCommand(connector, ctx.args, env.contextFor)
+        val meta = buildList<CommandAttachment> {
+            if (res.fromCache) add(CommandAttachment.Meta(META_FROM_CACHE, "true"))
+            res.cachedAtMs?.let { add(CommandAttachment.Meta(META_CACHED_AT, it.toString())) }
+            res.displaySummary?.let { add(CommandAttachment.Meta(META_DISPLAY_SUMMARY, it)) }
+            res.errorCode?.let { add(CommandAttachment.Meta(META_RHO_ERROR_CODE, it.code)) }
+        }
+        if (res.isError) {
+            CommandResult(
+                stdout = "",
+                stderr = if (res.output.endsWith('\n')) res.output else "${res.output}\n",
+                exitCode = 1,
+                errorCode = mapToShellErrorCode(res.errorCode),
+                attachments = meta,
+            )
+        } else {
+            CommandResult(
+                stdout = res.output,
+                stderr = "",
+                exitCode = 0,
+                attachments = meta,
+            )
+        }
     }
 
-    companion object {
-        /** Global safety ceiling for a single virtual CLI output returned to the LLM. */
-        const val MAX_CONNECTOR_OUTPUT_CHARS: Int = 12_000
+    private fun mapShellResult(res: CommandResult, env: CliExecutionEnv): CliResult {
+        val metas = res.attachments.filterIsInstance<CommandAttachment.Meta>()
+        val fromCache = metas.any { it.key == META_FROM_CACHE && it.value == "true" }
+        val cachedAtMs = metas.lastOrNull { it.key == META_CACHED_AT }?.value?.toLongOrNull()
+        val displaySummary = metas.lastOrNull { it.key == META_DISPLAY_SUMMARY }?.value
+        val rhoCodeFromMeta = metas.lastOrNull { it.key == META_RHO_ERROR_CODE }?.value
+            ?.let { raw -> CliErrorCode.entries.firstOrNull { it.code == raw } }
+
+        // If the user invoked a known connector that is not enabled in this conversation, surface PERMISSION_DENIED.
+        if (res.errorCode == ShellErrorCode.UNKNOWN_COMMAND) {
+            val missingCmd = res.stderr.substringBefore(':').trim().lowercase()
+            val disabledConnector = connectorByName[missingCmd]?.takeIf { it.id !in env.enabledConnectors }
+            if (disabledConnector != null) {
+                return CliResult.error(
+                    CliErrorCode.PERMISSION_DENIED,
+                    "Connector \"${disabledConnector.commandName}\" is not enabled in this conversation. Ask the user to enable it in the Tools panel.",
+                )
+            }
+        }
+
+        // Benign non-zero exit (e.g., rg/diff no match, test false) without stderr or hard errorCode.
+        if (res.exitCode == 1 && res.stderr.isEmpty() && res.errorCode == null && rhoCodeFromMeta == null) {
+            val out = res.stdout.ifBlank { "(no output; exit status 1)" }
+            return CliResult(
+                output = out,
+                isError = false,
+                errorCode = null,
+                displaySummary = displaySummary,
+                fromCache = fromCache,
+                cachedAtMs = cachedAtMs,
+                spilledPath = res.spilledPath,
+            )
+        }
+
+        if (!res.isSuccess) {
+            val errCode = rhoCodeFromMeta ?: mapFromShellErrorCode(res.errorCode)
+            val combined = res.combinedText().trimEnd('\n')
+            val message = when {
+                combined.isBlank() -> "ERR [${errCode.code}]: Command exited with status ${res.exitCode}."
+                combined.startsWith("ERR [") -> combined
+                else -> "ERR [${errCode.code}]: $combined"
+            }
+            return CliResult(
+                output = message,
+                isError = true,
+                errorCode = errCode,
+                displaySummary = displaySummary ?: message.lineSequence().firstOrNull().orEmpty(),
+                fromCache = fromCache,
+                cachedAtMs = cachedAtMs,
+                spilledPath = res.spilledPath,
+            )
+        }
+
+        val combined = res.combinedText()
+        return CliResult(
+            output = combined,
+            isError = false,
+            errorCode = null,
+            displaySummary = displaySummary,
+            fromCache = fromCache,
+            cachedAtMs = cachedAtMs,
+            spilledPath = res.spilledPath,
+        )
     }
 
     private suspend fun executeSingleConnectorCommand(
-        tokens: List<String>,
-        enabledConnectors: Set<ConnectorId>,
+        connector: VirtualCliConnector,
+        rawArgs: List<String>,
         contextFor: (ConnectorId) -> ConnectorExecutionContext,
-        workspaceEnabled: Boolean = false,
     ): CliResult {
-        if (tokens.isEmpty()) {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "Command cannot be empty.")
-        }
-
-        val head = tokens.first().lowercase()
-        if (head == "-h" || head == "--help" || head == "help") {
-            return CliResult.ok(formatGlobalHelp(enabledConnectors, contextFor, workspaceEnabled), displaySummary = "查看命令帮助")
-        }
-
-        val connector = connectorByName[head]
-            ?: return CliResult.error(
-                CliErrorCode.UNKNOWN_COMMAND,
-                "Unknown command \"$head\".\n${formatGlobalHelp(enabledConnectors, contextFor, workspaceEnabled)}",
-            )
-
-        if (connector.id !in enabledConnectors) {
-            return CliResult.error(
-                CliErrorCode.PERMISSION_DENIED,
-                "Connector \"${connector.commandName}\" is not enabled in this conversation. Ask the user to enable it in the Tools panel.",
-            )
-        }
-
-        val (forwardedArgs, bypassCache) = extractCacheControlArgs(connector.id, tokens.drop(1))
+        val (forwardedArgs, bypassCache) = extractCacheControlArgs(connector.id, rawArgs)
         val context = contextFor(connector.id)
         val cache = commandCache
         val cacheEnabled = cache != null && cacheEnabledProvider()
@@ -487,71 +650,146 @@ class VirtualCliRouter(
     ): String = buildSystemPromptSection(
         enabledConnectors = enabledConnectors,
         workspaceEnabled = false,
+        httpEnabled = false,
+        httpConfig = CurlConfig(),
+        webSubcommands = emptyList(),
         contextFor = contextFor,
     )
 
     fun buildSystemPromptSection(
         enabledConnectors: Set<ConnectorId>,
         workspaceEnabled: Boolean = false,
+        httpEnabled: Boolean = false,
+        httpConfig: CurlConfig = CurlConfig(),
+        webSubcommands: List<String> = emptyList(),
         contextFor: (ConnectorId) -> ConnectorExecutionContext,
     ): String {
         val active = enabledConnectors.mapNotNull { connectorById[it] }
-        if (!workspaceEnabled && active.isEmpty()) return ""
+        if (!workspaceEnabled && !httpEnabled && webSubcommands.isEmpty() && active.isEmpty()) return ""
+
         return buildString {
+            appendLine("## Virtual CLI (`run_command`)")
             if (workspaceEnabled) {
-                appendLine("## Session Workspace & Virtual Shell (`run_command`)")
-                appendLine("Sandboxed per-conversation directory rooted at `/`; user uploads live in `uploads/`.")
-                appendLine("Shell syntax: `;`, `&&`, `||`, `|`, variables, `$(...)`, redirections (`>`, `>>`, `<`, `<<<`, `<<EOF`).")
-                appendLine("File & text commands: `pwd`, `cd`, `ls`, `find`, `stat`, `file`, `du`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `tee`, `cat`, `head`, `tail`, `grep`, `wc`, `sort`, `uniq`, `cut`, `tr`, `sed`, `jq`, `base64`, `sha256sum`, `md5sum`, `unzip`, `pdfinfo`, `pdftotext`, `pdf2img` (run `<cmd> -h` for document flags).")
-                appendLine("Large text outputs are capped at $MAX_CONNECTOR_OUTPUT_CHARS chars; slice with `head`/`tail`/`sed -n`/`grep` or `--offset`.")
+                appendLine("Sandboxed per-conversation workspace rooted at `/` (user uploads in `uploads/`).")
             } else {
-                appendLine("## Connectors (`run_command`)")
-                appendLine("Virtual CLI for the enabled platforms below (external reference data). Supports basic shell syntax (`;`, `&&`, `||`, `|`, variables, `$(...)`) and filters (`grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `sed`, `jq`). Run `<cmd> -h` for commands, flags, and permissions.")
+                appendLine("Sandboxed virtual CLI (workspace file I/O disabled; stdin pipelines available).")
+            }
+            appendLine("Shell syntax: `;`, `&&`, `||`, `|`, `!`, quotes, `\$VAR`, `\$(...)`, redirections (`>`, `>>`, `<`, `<<<`, `<<EOF`, `2>&1`).")
+            if (workspaceEnabled) {
+                appendLine("Workspace commands:")
+                appendLine("- Files & Edit: `read`, `write`, `replace`, `cat`, `bat`, `head`, `tail`, `sd`, `diff`, `patch`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `tee`")
+                appendLine("- Nav & Search: `pwd`, `cd`, `ls`, `tree`, `fd`, `rg`, `stat`, `file`, `du`, `basename`, `dirname`, `realpath`")
+                appendLine("- Text & Data: `jq`, `yq`, `htmlq`, `awk`, `wc`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `rev`, `paste`, `column`, `xargs`")
+                appendLine("- Archives & Docs: `tar`, `gzip`, `gunzip`, `unzip`, `base64`, `sha256sum`, `md5sum`, `date`, `xxd`, `pdfinfo`, `pdftotext`, `pdf2img`")
+            } else {
+                appendLine("Pipe filters: `rg`, `jq`, `yq`, `htmlq`, `awk`, `sd`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `rev`, `column`, `xargs`, `base64`, `sha256sum`, `md5sum`, `date`.")
+            }
+            if (webSubcommands.isNotEmpty()) {
+                val subList = webSubcommands.joinToString(", ") { "`web $it`" }
+                appendLine("- Web: $subList (run `web -h` for flags)")
+            }
+            if (httpEnabled) {
+                val norm = httpConfig.normalized()
+                val methods = if (norm.allowWriteMethods) "GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS" else "GET/HEAD only"
+                val net = if (norm.allowPrivateNetwork) "private/local allowed" else "private/local blocked"
+                appendLine("- HTTP: `xh` (modern HTTP client; `xh --help` for syntax; pass `-F` for redirects max ${norm.maxRedirects}; methods: $methods; $net; timeout ${norm.defaultTimeoutSeconds}s max ${norm.maxTimeoutSeconds}s; cap ${norm.maxResponseKb} KB)")
             }
             if (active.isNotEmpty()) {
-                if (workspaceEnabled) {
-                    appendLine()
-                    appendLine("Enabled platform connectors (external reference data; run `<cmd> -h` for commands, flags, and permissions):")
-                }
+                appendLine("Enabled connectors (external reference data; run `<cmd> -h` for subcommands, flags, and permissions):")
                 if (commandCache != null && cacheEnabledProvider()) {
                     appendLine("Supports `--no-cache` to bypass connector cache.")
                 }
-                if (!workspaceEnabled) appendLine()
                 for (connector in active) {
                     val summary = connector.quickPrompt(contextFor(connector.id)).trim()
                     appendLine("- `${connector.commandName}`: $summary")
                 }
             }
+            if (workspaceEnabled) {
+                append("Outputs exceeding $MAX_CONNECTOR_OUTPUT_CHARS chars keep head+tail and auto-save full text to `/.tmp/` with inspect commands. Run `<cmd> -h` for command usage.")
+            } else {
+                append("Outputs exceeding $MAX_CONNECTOR_OUTPUT_CHARS chars keep head+tail. Run `<cmd> -h` for command usage.")
+            }
         }.trimEnd()
     }
 
-    private fun formatGlobalHelp(
-        enabledConnectors: Set<ConnectorId>,
-        contextFor: (ConnectorId) -> ConnectorExecutionContext,
-        workspaceEnabled: Boolean = false,
-    ): String {
-        val active = enabledConnectors.mapNotNull { connectorById[it] }
-        if (!workspaceEnabled && active.isEmpty()) {
-            return "No connectors are enabled in this conversation."
+    private fun formatGlobalHelp(env: CliExecutionEnv): String {
+        val active = env.enabledConnectors.mapNotNull { connectorById[it] }
+        val webSubs = env.webRuntime?.enabledSubcommands().orEmpty()
+        if (env.workspaceFs == null && !env.httpEnabled && webSubs.isEmpty() && active.isEmpty()) {
+            return "No CLI capabilities are enabled in this conversation."
         }
         return buildString {
-            if (workspaceEnabled) {
-                appendLine("Session workspace built-ins:")
-                appendLine("  Files: pwd, cd, ls, find, stat, file, du, mkdir, touch, cp, mv, rm, tee")
-                appendLine("  Text/Data: cat, head, tail, grep, wc, sort, uniq, cut, tr, sed, jq, base64, sha256sum, md5sum")
-                appendLine("  Documents/Archives: pdfinfo, pdftotext, pdf2img, unzip")
+            if (env.workspaceFs != null) {
+                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, pdfinfo, pdftotext, pdf2img")
+            }
+            if (webSubs.isNotEmpty()) {
+                appendLine("Web: web (${webSubs.joinToString("/")})")
+            }
+            if (env.httpEnabled) {
+                appendLine("HTTP: xh (run `xh --help`)")
             }
             if (active.isNotEmpty()) {
-                if (workspaceEnabled) appendLine()
-                appendLine("Enabled connectors in this conversation:")
+                appendLine("Connectors:")
                 for (connector in active) {
-                    val ctx = contextFor(connector.id)
+                    val ctx = env.contextFor(connector.id)
                     val authLabel = if (ctx.isLoggedIn) "signed in" else "signed out"
                     appendLine("  ${connector.commandName} — ${connector.id.name.lowercase()} [$authLabel]")
                 }
-                append("Run `<command> -h` for usage.")
             }
+            append("Run `<command> -h` for usage.")
         }.trimEnd()
+    }
+
+    companion object {
+        const val MAX_CONNECTOR_OUTPUT_CHARS: Int = 12_000
+        const val MAX_CONNECTOR_CALLS_PER_COMMAND: Int = 10
+        private const val META_FROM_CACHE = "rho.fromCache"
+        private const val META_CACHED_AT = "rho.cachedAtMs"
+        private const val META_DISPLAY_SUMMARY = "rho.displaySummary"
+        private const val META_RHO_ERROR_CODE = "rho.errorCode"
+
+        private val NO_WORKSPACE_PLACEHOLDER_DIR: File by lazy {
+            File(System.getProperty("java.io.tmpdir") ?: ".", "rho_no_workspace")
+        }
+
+        fun buildHttpPolicy(
+            config: CurlConfig,
+            defaultUserAgent: String,
+        ): HttpPolicy {
+            val norm = config.normalized()
+            val methods = if (norm.allowWriteMethods) {
+                setOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+            } else {
+                setOf("GET", "HEAD")
+            }
+            return HttpPolicy(
+                allowedMethods = methods,
+                blockPrivateNetworks = !norm.allowPrivateNetwork,
+                defaultTimeoutSeconds = norm.defaultTimeoutSeconds,
+                maxTimeoutSeconds = norm.maxTimeoutSeconds,
+                maxResponseBytes = norm.maxResponseKb * 1024,
+                maxRedirects = norm.maxRedirects,
+                defaultUserAgent = if (norm.useDefaultUserAgent) defaultUserAgent else "",
+            )
+        }
+
+        private fun mapToShellErrorCode(code: CliErrorCode?): ShellErrorCode = when (code) {
+            CliErrorCode.PERMISSION_DENIED, CliErrorCode.AUTH_REQUIRED -> ShellErrorCode.PERMISSION_DENIED
+            CliErrorCode.NOT_FOUND -> ShellErrorCode.NOT_FOUND
+            CliErrorCode.UNKNOWN_COMMAND -> ShellErrorCode.UNKNOWN_COMMAND
+            CliErrorCode.UPSTREAM_ERROR -> ShellErrorCode.NETWORK_ERROR
+            CliErrorCode.UNSUPPORTED -> ShellErrorCode.UNSUPPORTED
+            CliErrorCode.INVALID_ARGS, null -> ShellErrorCode.INVALID_ARGS
+        }
+
+        private fun mapFromShellErrorCode(code: ShellErrorCode?): CliErrorCode = when (code) {
+            ShellErrorCode.PERMISSION_DENIED -> CliErrorCode.PERMISSION_DENIED
+            ShellErrorCode.NOT_FOUND -> CliErrorCode.NOT_FOUND
+            ShellErrorCode.UNKNOWN_COMMAND -> CliErrorCode.UNKNOWN_COMMAND
+            ShellErrorCode.NETWORK_ERROR, ShellErrorCode.IO_ERROR, ShellErrorCode.LIMIT_EXCEEDED -> CliErrorCode.UPSTREAM_ERROR
+            ShellErrorCode.UNSUPPORTED -> CliErrorCode.UNSUPPORTED
+            ShellErrorCode.INVALID_ARGS, ShellErrorCode.SYNTAX_ERROR, null -> CliErrorCode.INVALID_ARGS
+        }
     }
 }
 

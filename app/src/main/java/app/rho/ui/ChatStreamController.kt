@@ -268,6 +268,12 @@ internal class ChatStreamController(
             val enabledTools = if (modelSupportsTools) requestConv.enabledTools else emptySet()
             val enabledConnectors = if (modelSupportsTools) requestConv.enabledConnectors else emptySet()
             val workspaceEnabled = modelSupportsTools && BuiltInToolId.WORKSPACE in enabledTools
+            val httpEnabled = modelSupportsTools && BuiltInToolId.CURL in enabledTools
+            val webEnabled = modelSupportsTools && activeWeb != null && activeWeb.isConfigured && (
+                (BuiltInToolId.WEB_SEARCH in enabledTools && activeWeb.supportsSearch) ||
+                    (BuiltInToolId.WEB_FETCH in enabledTools && activeWeb.supportsFetch) ||
+                    (BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools && activeWeb.supportsImageSearch)
+                )
             val readImageEnabled = modelSupportsTools && model.capabilities.supportsVision && BuiltInToolId.READ_IMAGE in enabledTools
             val availableTools = if (modelSupportsTools) {
                 buildList {
@@ -281,8 +287,15 @@ internal class ChatStreamController(
                             supportsVision = model.capabilities.supportsVision,
                         )
                     )
-                    if (workspaceEnabled || enabledConnectors.isNotEmpty()) {
-                        add(VirtualCliToolDefinition.runCommand(workspaceEnabled, enabledConnectors))
+                    if (workspaceEnabled || httpEnabled || webEnabled || enabledConnectors.isNotEmpty()) {
+                        add(
+                            VirtualCliToolDefinition.runCommand(
+                                workspaceEnabled = workspaceEnabled,
+                                httpEnabled = httpEnabled,
+                                webEnabled = webEnabled,
+                                enabledConnectors = enabledConnectors,
+                            )
+                        )
                     }
                 }
             } else {

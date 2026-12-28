@@ -54,6 +54,16 @@ class WorkspaceFs(
         if (!rootDir.exists()) rootDir.mkdirs()
     }
 
+    /** Creates a `:shell-core` [app.rho.shell.core.VirtualFs] view sharing the same root and quotas. */
+    fun toShellVirtualFs(): app.rho.shell.core.VirtualFs =
+        app.rho.shell.core.VirtualFs(
+            rootDir = rootDir,
+            maxFileBytes = maxSingleWriteBytes,
+            maxTotalBytes = maxTotalBytes,
+            maxFileCount = maxFileCount,
+            enabled = true,
+        )
+
     /**
      * Resolves [rawPath] relative to [cwdRelative] (workspace-relative directory, `""` for root)
      * and enforces that the resulting file lies strictly within [rootDir].

@@ -1,11 +1,12 @@
-package app.rho.core.protocol
+package app.rho.shell.commands
 
+import app.rho.shell.core.UnsupportedFeatureException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * AST and recursive-descent parser for Rho's lightweight `jq` subset.
+ * AST and recursive-descent parser for the `jq` filter subset (reused by `yq`).
  */
 internal sealed interface JqExpr {
     data object Identity : JqExpr
@@ -25,6 +26,8 @@ internal sealed interface JqExpr {
     data class IfElse(val branches: List<Pair<JqExpr, JqExpr>>, val elseBranch: JqExpr?) : JqExpr
     data class Call(val name: String, val args: List<JqExpr>) : JqExpr
     data class TryOpt(val inner: JqExpr) : JqExpr
+    data class Format(val name: String) : JqExpr
+    data class Assign(val op: String, val path: JqExpr, val value: JqExpr) : JqExpr
 }
 
 internal sealed interface JqStrPart {
@@ -32,14 +35,14 @@ internal sealed interface JqStrPart {
     data class Sub(val expr: JqExpr) : JqStrPart
 }
 
-internal class VirtualShellJqParser(private val src: String) {
+internal class JqParser(private val src: String) {
     private var pos = 0
 
     fun parse(): JqExpr {
         val expr = parsePipe()
         skipWs()
         if (pos < src.length) {
-            throw IllegalArgumentException("unexpected token near `${src.substring(pos).take(16)}`.")
+            throw IllegalArgumentException("unexpected token near '${src.substring(pos).take(16)}'")
         }
         return expr
     }
@@ -72,12 +75,15 @@ internal class VirtualShellJqParser(private val src: String) {
     }
 
     private fun parsePipe(): JqExpr {
-        var left = parseComma()
+        var left = parseAssign()
         while (true) {
             skipWs()
-            if (pos < src.length && src[pos] == '|' && src.getOrNull(pos + 1) != '|') {
+            if (matchKeyword("as")) {
+                throw UnsupportedFeatureException("variable binding 'as \$var' is not supported")
+            }
+            if (pos < src.length && src[pos] == '|' && src.getOrNull(pos + 1) != '|' && src.getOrNull(pos + 1) != '=') {
                 pos++
-                left = JqExpr.Pipe(left, parseComma())
+                left = JqExpr.Pipe(left, parseAssign())
             } else {
                 break
             }
@@ -85,35 +91,38 @@ internal class VirtualShellJqParser(private val src: String) {
         return left
     }
 
+    private fun parseAssign(): JqExpr {
+        val left = parseComma()
+        skipWs()
+        val op = when {
+            src.startsWith("|=", pos) -> { pos += 2; "|=" }
+            src.startsWith("=", pos) && src.getOrNull(pos + 1) != '=' -> { pos += 1; "=" }
+            else -> null
+        } ?: return left
+        return JqExpr.Assign(op, left, parseAssign())
+    }
+
     private fun parseComma(): JqExpr {
         var left = parseAlt()
-        while (matchStr(",")) {
-            left = JqExpr.Comma(left, parseAlt())
-        }
+        while (matchStr(",")) left = JqExpr.Comma(left, parseAlt())
         return left
     }
 
     private fun parseAlt(): JqExpr {
         var left = parseOr()
-        while (matchStr("//")) {
-            left = JqExpr.Binary("//", left, parseOr())
-        }
+        while (matchStr("//")) left = JqExpr.Binary("//", left, parseOr())
         return left
     }
 
     private fun parseOr(): JqExpr {
         var left = parseAnd()
-        while (matchKeyword("or")) {
-            left = JqExpr.Binary("or", left, parseAnd())
-        }
+        while (matchKeyword("or")) left = JqExpr.Binary("or", left, parseAnd())
         return left
     }
 
     private fun parseAnd(): JqExpr {
         var left = parseCmp()
-        while (matchKeyword("and")) {
-            left = JqExpr.Binary("and", left, parseCmp())
-        }
+        while (matchKeyword("and")) left = JqExpr.Binary("and", left, parseCmp())
         return left
     }
 
@@ -153,10 +162,7 @@ internal class VirtualShellJqParser(private val src: String) {
             skipWs()
             val op = when {
                 matchStr("*") -> "*"
-                pos < src.length && src[pos] == '/' && src.getOrNull(pos + 1) != '/' -> {
-                    pos++
-                    "/"
-                }
+                pos < src.length && src[pos] == '/' && src.getOrNull(pos + 1) != '/' -> { pos++; "/" }
                 matchStr("%") -> "%"
                 else -> null
             } ?: break
@@ -176,8 +182,7 @@ internal class VirtualShellJqParser(private val src: String) {
             if (pos < src.length && src[pos] == '.') {
                 pos++
                 val field = readFieldKeyAfterDot()
-                val opt = consumeOptionalQuestion()
-                expr = JqExpr.Field(expr, field, opt)
+                expr = JqExpr.Field(expr, field, consumeOptionalQuestion())
                 continue
             }
             if (pos < src.length && src[pos] == '[') {
@@ -204,47 +209,49 @@ internal class VirtualShellJqParser(private val src: String) {
         if (pos < src.length && src[pos] == ':') {
             pos++
             val endExpr = if (peek() == ']') null else parsePipe()
-            if (!matchStr("]")) throw IllegalArgumentException("expected `]`.")
+            if (!matchStr("]")) throw IllegalArgumentException("expected ']'")
             return JqExpr.Slice(target, null, endExpr, consumeOptionalQuestion())
         }
         val first = parsePipe()
         if (matchStr(":")) {
             val endExpr = if (peek() == ']') null else parsePipe()
-            if (!matchStr("]")) throw IllegalArgumentException("expected `]`.")
+            if (!matchStr("]")) throw IllegalArgumentException("expected ']'")
             return JqExpr.Slice(target, first, endExpr, consumeOptionalQuestion())
         }
-        if (!matchStr("]")) throw IllegalArgumentException("expected `]`.")
+        if (!matchStr("]")) throw IllegalArgumentException("expected ']'")
         return JqExpr.Index(target, first, consumeOptionalQuestion())
     }
 
     private fun consumeOptionalQuestion(): Boolean {
-        if (pos < src.length && src[pos] == '?') {
-            pos++
-            return true
-        }
+        if (pos < src.length && src[pos] == '?') { pos++; return true }
         return false
     }
 
     private fun parsePrimary(): JqExpr {
         skipWs()
-        if (pos >= src.length) throw IllegalArgumentException("unexpected end of jq filter.")
+        if (pos >= src.length) throw IllegalArgumentException("unexpected end of jq filter")
         val ch = src[pos]
         return when {
+            matchKeyword("as") -> throw UnsupportedFeatureException("variable binding 'as \$var' is not supported")
+            matchKeyword("reduce") -> throw UnsupportedFeatureException("'reduce' is not supported")
+            matchKeyword("foreach") -> throw UnsupportedFeatureException("'foreach' is not supported")
+            matchKeyword("def") -> throw UnsupportedFeatureException("custom function 'def' is not supported")
             ch == '.' -> {
                 pos++
-                if (pos < src.length && (src[pos].isLetter() || src[pos] == '_' || src[pos] == '"')) {
-                    val key = readFieldKeyAfterDot()
-                    JqExpr.Field(JqExpr.Identity, key, consumeOptionalQuestion())
-                } else if (pos < src.length && src[pos] == '[') {
-                    parseBracketSuffix(JqExpr.Identity)
-                } else {
-                    JqExpr.Identity
+                when {
+                    pos < src.length && src[pos] == '.' -> throw UnsupportedFeatureException("recursive descent '..' is not supported")
+                    pos < src.length && (src[pos].isLetter() || src[pos] == '_' || src[pos] == '"') -> {
+                        val key = readFieldKeyAfterDot()
+                        JqExpr.Field(JqExpr.Identity, key, consumeOptionalQuestion())
+                    }
+                    pos < src.length && src[pos] == '[' -> parseBracketSuffix(JqExpr.Identity)
+                    else -> JqExpr.Identity
                 }
             }
             ch == '(' -> {
                 pos++
                 val inner = parsePipe()
-                if (!matchStr(")")) throw IllegalArgumentException("expected `)`.")
+                if (!matchStr(")")) throw IllegalArgumentException("expected ')'")
                 inner
             }
             ch == '[' -> {
@@ -255,16 +262,14 @@ internal class VirtualShellJqParser(private val src: String) {
                     JqExpr.ArrayCtor(null)
                 } else {
                     val inner = parsePipe()
-                    if (!matchStr("]")) throw IllegalArgumentException("expected `]`.")
+                    if (!matchStr("]")) throw IllegalArgumentException("expected ']'")
                     JqExpr.ArrayCtor(inner)
                 }
             }
             ch == '{' -> parseObjectCtor()
             ch == '"' -> parseStringExpr()
-            ch == '$' -> {
-                pos++
-                JqExpr.Var(readIdent())
-            }
+            ch == '$' -> { pos++; JqExpr.Var(readIdent()) }
+            ch == '@' -> { pos++; JqExpr.Format(readIdent()) }
             ch.isDigit() -> parseNumber()
             matchKeyword("null") -> JqExpr.Lit(JsonNull)
             matchKeyword("true") -> JqExpr.Lit(JsonPrimitive(true))
@@ -277,26 +282,21 @@ internal class VirtualShellJqParser(private val src: String) {
                     skipWs()
                     if (pos < src.length && src[pos] != ')') {
                         callArgs.add(parsePipe())
-                        while (matchStr(";")) {
-                            callArgs.add(parsePipe())
-                        }
+                        while (matchStr(";")) callArgs.add(parsePipe())
                     }
-                    if (!matchStr(")")) throw IllegalArgumentException("expected `)` after `$name(...)`.")
+                    if (!matchStr(")")) throw IllegalArgumentException("expected ')' after '$name(...)'")
                 }
                 JqExpr.Call(name, callArgs)
             }
-            else -> throw IllegalArgumentException("unexpected character `$ch` in jq filter.")
+            else -> throw IllegalArgumentException("unexpected character '$ch' in jq filter")
         }
     }
 
     private fun parseObjectCtor(): JqExpr {
-        pos++ // '{'
+        pos++
         val entries = ArrayList<Pair<JqExpr, JqExpr>>()
         skipWs()
-        if (pos < src.length && src[pos] == '}') {
-            pos++
-            return JqExpr.ObjectCtor(entries)
-        }
+        if (pos < src.length && src[pos] == '}') { pos++; return JqExpr.ObjectCtor(entries) }
         while (true) {
             skipWs()
             val keyExpr: JqExpr
@@ -304,8 +304,8 @@ internal class VirtualShellJqParser(private val src: String) {
             if (pos < src.length && src[pos] == '(') {
                 pos++
                 keyExpr = parsePipe()
-                if (!matchStr(")")) throw IllegalArgumentException("expected `)` in object key.")
-                if (!matchStr(":")) throw IllegalArgumentException("expected `:` after computed object key.")
+                if (!matchStr(")")) throw IllegalArgumentException("expected ')' in object key")
+                if (!matchStr(":")) throw IllegalArgumentException("expected ':' after computed key")
                 valExpr = parseAlt()
             } else if (pos < src.length && src[pos] == '"') {
                 val kExpr = parseStringExpr()
@@ -315,49 +315,41 @@ internal class VirtualShellJqParser(private val src: String) {
                 } else if (kExpr is JqExpr.Lit && kExpr.value is JsonPrimitive) {
                     keyExpr = kExpr
                     valExpr = JqExpr.Field(JqExpr.Identity, kExpr.value.content, optional = false)
-                } else {
-                    throw IllegalArgumentException("expected `:` in object construction.")
-                }
+                } else throw IllegalArgumentException("expected ':' in object construction")
             } else {
                 val ident = readIdent()
                 keyExpr = JqExpr.Lit(JsonPrimitive(ident))
-                valExpr = if (matchStr(":")) {
-                    parseAlt()
-                } else {
-                    JqExpr.Field(JqExpr.Identity, ident, optional = false)
-                }
+                valExpr = if (matchStr(":")) parseAlt() else JqExpr.Field(JqExpr.Identity, ident, optional = false)
             }
             entries.add(keyExpr to valExpr)
             if (!matchStr(",")) break
             skipWs()
             if (pos < src.length && src[pos] == '}') break
         }
-        if (!matchStr("}")) throw IllegalArgumentException("expected `}` in object construction.")
+        if (!matchStr("}")) throw IllegalArgumentException("expected '}' in object construction")
         return JqExpr.ObjectCtor(entries)
     }
 
     private fun parseIfElse(): JqExpr {
         val branches = ArrayList<Pair<JqExpr, JqExpr>>()
         val cond = parsePipe()
-        if (!matchKeyword("then")) throw IllegalArgumentException("expected `then`.")
-        val thenExpr = parsePipe()
-        branches.add(cond to thenExpr)
+        if (!matchKeyword("then")) throw IllegalArgumentException("expected 'then'")
+        branches.add(cond to parsePipe())
         while (matchKeyword("elif")) {
             val c = parsePipe()
-            if (!matchKeyword("then")) throw IllegalArgumentException("expected `then` after `elif`.")
-            val t = parsePipe()
-            branches.add(c to t)
+            if (!matchKeyword("then")) throw IllegalArgumentException("expected 'then' after 'elif'")
+            branches.add(c to parsePipe())
         }
         val elseExpr = if (matchKeyword("else")) parsePipe() else null
-        if (!matchKeyword("end")) throw IllegalArgumentException("expected `end` to close `if`.")
+        if (!matchKeyword("end")) throw IllegalArgumentException("expected 'end' to close 'if'")
         return JqExpr.IfElse(branches, elseExpr)
     }
 
     private fun readFieldKeyAfterDot(): String {
         if (pos < src.length && src[pos] == '"') {
-            val strExpr = parseStringExpr()
-            if (strExpr is JqExpr.Lit && strExpr.value is JsonPrimitive) return strExpr.value.content
-            throw IllegalArgumentException("dynamic string interpolation is not allowed in dot field name.")
+            val s = parseStringExpr()
+            if (s is JqExpr.Lit && s.value is JsonPrimitive) return s.value.content
+            throw IllegalArgumentException("interpolation not allowed in dot field name")
         }
         return readIdent()
     }
@@ -366,7 +358,7 @@ internal class VirtualShellJqParser(private val src: String) {
         skipWs()
         val start = pos
         if (pos >= src.length || !(src[pos].isLetter() || src[pos] == '_')) {
-            throw IllegalArgumentException("expected identifier near `${src.substring(pos).take(12)}`.")
+            throw IllegalArgumentException("expected identifier near '${src.substring(pos).take(12)}'")
         }
         pos++
         while (pos < src.length && (src[pos].isLetterOrDigit() || src[pos] == '_')) pos++
@@ -378,23 +370,20 @@ internal class VirtualShellJqParser(private val src: String) {
         while (pos < src.length && src[pos].isDigit()) pos++
         var isFloat = false
         if (pos < src.length && src[pos] == '.' && src.getOrNull(pos + 1)?.isDigit() == true) {
-            isFloat = true
-            pos++
+            isFloat = true; pos++
             while (pos < src.length && src[pos].isDigit()) pos++
         }
         if (pos < src.length && (src[pos] == 'e' || src[pos] == 'E')) {
-            isFloat = true
-            pos++
+            isFloat = true; pos++
             if (pos < src.length && (src[pos] == '+' || src[pos] == '-')) pos++
             while (pos < src.length && src[pos].isDigit()) pos++
         }
         val raw = src.substring(start, pos)
-        val prim = if (isFloat) JsonPrimitive(raw.toDouble()) else JsonPrimitive(raw.toLong())
-        return JqExpr.Lit(prim)
+        return JqExpr.Lit(if (isFloat) JsonPrimitive(raw.toDouble()) else JsonPrimitive(raw.toLong()))
     }
 
     private fun parseStringExpr(): JqExpr {
-        pos++ // opening '"'
+        pos++
         val parts = ArrayList<JqStrPart>()
         val buf = StringBuilder()
         while (pos < src.length) {
@@ -405,16 +394,12 @@ internal class VirtualShellJqParser(private val src: String) {
                 return JqExpr.StrInterp(parts)
             }
             if (ch == '\\') {
-                if (pos >= src.length) throw IllegalArgumentException("unterminated string escape.")
-                val esc = src[pos++]
-                when (esc) {
+                if (pos >= src.length) throw IllegalArgumentException("unterminated string escape")
+                when (val esc = src[pos++]) {
                     '(' -> {
-                        if (buf.isNotEmpty()) {
-                            parts.add(JqStrPart.Str(buf.toString()))
-                            buf.setLength(0)
-                        }
+                        if (buf.isNotEmpty()) { parts.add(JqStrPart.Str(buf.toString())); buf.setLength(0) }
                         val sub = parsePipe()
-                        if (!matchStr(")")) throw IllegalArgumentException("expected `)` in string interpolation.")
+                        if (!matchStr(")")) throw IllegalArgumentException("expected ')' in interpolation")
                         parts.add(JqStrPart.Sub(sub))
                     }
                     'n' -> buf.append('\n')
@@ -424,9 +409,8 @@ internal class VirtualShellJqParser(private val src: String) {
                     '\\' -> buf.append('\\')
                     '/' -> buf.append('/')
                     'u' -> {
-                        if (pos + 4 > src.length) throw IllegalArgumentException("invalid \\u escape.")
-                        val hex = src.substring(pos, pos + 4)
-                        buf.append(hex.toInt(16).toChar())
+                        if (pos + 4 > src.length) throw IllegalArgumentException("invalid \\u escape")
+                        buf.append(src.substring(pos, pos + 4).toInt(16).toChar())
                         pos += 4
                     }
                     else -> buf.append(esc)
@@ -435,6 +419,6 @@ internal class VirtualShellJqParser(private val src: String) {
                 buf.append(ch)
             }
         }
-        throw IllegalArgumentException("unterminated string literal.")
+        throw IllegalArgumentException("unterminated string literal")
     }
 }

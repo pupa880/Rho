@@ -191,11 +191,12 @@ class ResumeAndBackupTest {
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             includeToolsPrompts = true,
         )
-        assertEquals(listOf("rho_info", "curl", "connectors", "widget"), sections.map { it.id })
+        assertEquals(listOf("rho_info", "connectors", "widget"), sections.map { it.id })
         assertTrue(sections.all { it.enabled && it.content.isNotEmpty() && it.sourceHint.isNotBlank() })
         assertTrue(sections[0].locked)
         assertFalse(sections[1].locked)
-        assertTrue(sections[2].title.contains("B站"))
+        assertTrue(sections[1].title.contains("xh"))
+        assertTrue(sections[1].title.contains("B站"))
 
         val combined = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
@@ -205,19 +206,17 @@ class ResumeAndBackupTest {
         )
         val userIdx = combined.indexOf("你是一个简洁的助手。")
         val rhoInfoIdx = combined.indexOf(sections[0].content)
-        val curlIdx = combined.indexOf(sections[1].content)
-        val connIdx = combined.indexOf(sections[2].content)
-        val widgetIdx = combined.indexOf(sections[3].content)
+        val cliIdx = combined.indexOf(sections[1].content)
+        val widgetIdx = combined.indexOf(sections[2].content)
         assertEquals(0, userIdx)
         assertTrue(
             userIdx < rhoInfoIdx &&
-                rhoInfoIdx < curlIdx &&
-                curlIdx < connIdx &&
-                connIdx < widgetIdx,
+                rhoInfoIdx < cliIdx &&
+                cliIdx < widgetIdx,
         )
         assertFalse(combined.contains("run_js"))
 
-        // When model doesn't support tools, curl & connector sections are omitted while rho_info & widget stay.
+        // When model doesn't support tools, CLI section is omitted while rho_info & widget stay.
         val noTools = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "会话覆盖提示词",
             enabledTools = setOf(BuiltInToolId.RUN_JS),
@@ -228,11 +227,10 @@ class ResumeAndBackupTest {
         assertFalse(noTools.contains("你是一个简洁的助手。"))
         assertTrue(noTools.contains(sections[0].content))
         assertFalse(noTools.contains(sections[1].content))
-        assertFalse(noTools.contains(sections[2].content))
-        assertTrue(noTools.contains(sections[3].content))
+        assertTrue(noTools.contains(sections[2].content))
 
         // Turning off widget visualization removes the widget section while keeping rho_info always on,
-        // and disabled connectors expose an empty read-only preview section.
+        // and disabled CLI exposes an empty read-only preview section.
         repo.updateSettings { it.copy(widgetVisualizationEnabled = false) }
         val disabledSections = repo.buildInjectedSystemPromptSections(
             enabledTools = emptySet(),
@@ -242,7 +240,7 @@ class ResumeAndBackupTest {
         val disabledConnectorsSection = disabledSections.first { it.id == "connectors" }
         assertFalse(disabledConnectorsSection.enabled)
         assertEquals("", disabledConnectorsSection.content)
-        assertEquals("会话工作区与连接器", disabledConnectorsSection.title)
+        assertEquals("虚拟 CLI（run_command）", disabledConnectorsSection.title)
 
         val widgetOff = repo.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
@@ -252,7 +250,7 @@ class ResumeAndBackupTest {
         )
         assertTrue(widgetOff.startsWith("你是一个简洁的助手。"))
         assertTrue(widgetOff.contains(sections[0].content))
-        assertFalse(widgetOff.contains(sections[3].content))
+        assertFalse(widgetOff.contains(sections[2].content))
     }
 
     @Test

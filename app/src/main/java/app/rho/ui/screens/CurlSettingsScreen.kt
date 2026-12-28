@@ -126,7 +126,7 @@ fun CurlSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("网络请求 (curl)") },
+                title = { Text("网络请求 (xh)") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -154,7 +154,7 @@ fun CurlSettingsScreen(
                     maxResponseKbText = cfg.maxResponseKb.toString()
                     maxRedirectsText = cfg.maxRedirects.toString()
                     onSave(cfg)
-                    scope.launch { snackbarHostState.showSnackbar("已保存 curl 配置") }
+                    scope.launch { snackbarHostState.showSnackbar("已保存网络请求配置") }
                 },
                 secondaryLabel = "恢复默认",
                 secondaryIcon = Icons.Outlined.RestartAlt,
@@ -195,11 +195,11 @@ fun CurlSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "纯虚拟 curl（不调用系统 shell）",
+                        text = "虚拟 CLI 网络请求（xh，不调用系统 shell）",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
-                        text = "由端侧 OkHttp 直接发起 HTTP/HTTPS 请求，无需搜索提供商或 API Key，适合免费读取 llms.txt、Markdown 文档与公开 JSON API；默认不跟随重定向（需模型显式加 -L）。启用后也可在 QuickJS 中通过 await curl(...) 调用。",
+                        text = "由端侧 OkHttp 直接发起 HTTP/HTTPS 请求，无需搜索提供商或 API Key，适合免费读取 llms.txt、Markdown 文档与公开 JSON API；默认不跟随重定向（需模型显式加 -F/--follow）。启用后在 run_command 与 QuickJS 的 await cli(\"xh ...\") 中可用。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -235,7 +235,7 @@ fun CurlSettingsScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                     CurlSwitchRow(
                         title = "使用默认 Firefox User-Agent",
-                        subtitle = "未通过 -A 或 -H User-Agent 覆盖时自动注入",
+                        subtitle = "未通过 User-Agent 请求头覆盖时自动注入",
                         checked = useDefaultUserAgent,
                         onCheckedChange = { useDefaultUserAgent = it },
                     )
@@ -253,28 +253,28 @@ fun CurlSettingsScreen(
                 label = "默认超时（秒）",
                 value = defaultTimeoutText,
                 onValueChange = { defaultTimeoutText = it.filter(Char::isDigit) },
-                supporting = "未指定 -m/--max-time 时生效（范围 ${CurlConfig.MIN_TIMEOUT_SECONDS}–${CurlConfig.HARD_MAX_TIMEOUT_SECONDS}，默认 ${CurlConfig.DEFAULT_TIMEOUT_SECONDS}）",
+                supporting = "未指定 --timeout 时生效（范围 ${CurlConfig.MIN_TIMEOUT_SECONDS}–${CurlConfig.HARD_MAX_TIMEOUT_SECONDS}，默认 ${CurlConfig.DEFAULT_TIMEOUT_SECONDS}）",
             )
 
             CurlLimitField(
                 label = "最大允许超时（秒）",
                 value = maxTimeoutText,
                 onValueChange = { maxTimeoutText = it.filter(Char::isDigit) },
-                supporting = "模型传入 -m/--max-time 的上限（范围 ${CurlConfig.MIN_TIMEOUT_SECONDS}–${CurlConfig.HARD_MAX_TIMEOUT_SECONDS}，默认 ${CurlConfig.DEFAULT_MAX_TIMEOUT_SECONDS}）",
+                supporting = "模型传入 --timeout 的上限（范围 ${CurlConfig.MIN_TIMEOUT_SECONDS}–${CurlConfig.HARD_MAX_TIMEOUT_SECONDS}，默认 ${CurlConfig.DEFAULT_MAX_TIMEOUT_SECONDS}）",
             )
 
             CurlLimitField(
                 label = "最大响应体长度（KB）",
                 value = maxResponseKbText,
                 onValueChange = { maxResponseKbText = it.filter(Char::isDigit) },
-                supporting = "仅限直接返回对话的文本大小，超出截断（范围 4–256，默认 ${CurlConfig.DEFAULT_MAX_RESPONSE_KB}）；-o 保存文件受「会话工作区」单文件上限约束",
+                supporting = "单次 HTTP 响应读取上限（范围 4–256，默认 ${CurlConfig.DEFAULT_MAX_RESPONSE_KB}）；支持与 jq/htmlq/rg 管道联动或 -o 写入工作区",
             )
 
             CurlLimitField(
-                label = "-L 最大重定向次数",
+                label = "-F 最大重定向次数",
                 value = maxRedirectsText,
                 onValueChange = { maxRedirectsText = it.filter(Char::isDigit) },
-                supporting = "仅在模型显式传入 -L 时生效（范围 0–20，默认 ${CurlConfig.DEFAULT_MAX_REDIRECTS}）",
+                supporting = "仅在模型显式传入 -F/--follow 时生效（范围 0–20，默认 ${CurlConfig.DEFAULT_MAX_REDIRECTS}）",
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -284,19 +284,16 @@ fun CurlSettingsScreen(
     if (showHelpDialog) {
         AlertDialog(
             onDismissRequest = { showHelpDialog = false },
-            title = { Text("网络请求 (curl) · 参数说明") },
+            title = { Text("网络请求 (xh) · 参数说明") },
             text = {
                 Text(
-                    text = "支持常用参数：\n" +
-                        "• -X/--request、-H/--header、-A/--user-agent、-e/--referer\n" +
-                        "• -d/--data/--data-raw/--data-urlencode、--json、-G/--get\n" +
-                        "• -I/--head、-i/--include、-L/--location、-f/--fail、-m/--max-time、-r/--range\n" +
-                        "• -s/-S/--compressed、-h/--help\n\n" +
-                        "明确拒绝：\n" +
-                        "• 非工作区文件参数（-O/-T/-K/-c）；启用工作区时支持 -o/@file/-F\n" +
-                        "• Shell 管道与重定向（| > && ;）\n" +
-                        "• 非 http/https 协议\n\n" +
-                        "提示：默认不跟随重定向，遇到 3xx 会返回 Location 并提示加 -L；如需筛选响应，可配合「脚本执行 (QuickJS)」调用 await curl(...)。",
+                    text = "通过虚拟 CLI 命令 `xh` 发起 HTTP/HTTPS 请求，支持：\n" +
+                        "• 请求项：Header:Value、key=val、key:=json、key==query、key=@file、file@path\n" +
+                        "• 常用参数：-j/--json、-f/--form、-a/--auth、-A basic|bearer、-h/--headers、-b/--body、-p/--print、-F/--follow、-d/--download、-o/--output、--raw、--timeout、--offline、--check-status\n" +
+                        "• 可直接在 run_command 中与 jq / yq / htmlq / rg / head / tail 管道组合，或写入会话工作区文件\n\n" +
+                        "安全约束：\n" +
+                        "• 仅允许 http/https 协议，默认禁止访问内网/本地地址与写方法\n" +
+                        "• 默认不跟随重定向，需显式加 -F/--follow；如需批量脚本编排，可在 QuickJS 中调用 await cli(\"xh ...\")。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -310,7 +307,7 @@ fun CurlSettingsScreen(
 
     if (showUnsavedDialog) {
         UnsavedChangesDialog(
-            message = "离开前是否保存对网络请求 (curl) 配置的更改？",
+            message = "离开前是否保存对网络请求 (xh) 配置的更改？",
             canSave = parsedConfig != null,
             saveBlockedHint = "请先填写有效的整数参数才能保存",
             onSaveAndExit = {

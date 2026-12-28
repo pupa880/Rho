@@ -81,7 +81,7 @@ import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ModelsFetcher
 import app.rho.core.protocol.OpenAiChatAdapter
 import app.rho.core.protocol.OpenAiResponsesAdapter
-import app.rho.core.protocol.CurlRunner
+import app.rho.shell.core.OkHttpTransport
 import app.rho.core.protocol.PdfToolDriver
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
@@ -228,7 +228,6 @@ class RhoRepository(
     fun openExactAlarmSettings() = activeDeviceDriver.openExactAlarmSettings()
     fun openAppPermissionSettings() = activeDeviceDriver.openAppPermissionSettings()
     private val biliRefreshMutex = Mutex()
-    private val curlRunner = CurlRunner(standardHttpClient)
     private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
     private val toolImagesDir = File(dataDir, "tool_images")
     private val userAttachmentsDir = File(dataDir, "attachments")
@@ -249,11 +248,11 @@ class RhoRepository(
         commandCache = connectorCommandCache,
         cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
         pdfDriver = pdfDriver,
+        httpTransport = OkHttpTransport(standardHttpClient),
     )
     private val toolExecutor = BuiltInToolExecutor(
         webToolClient = webToolClient,
         cliRouter = cliRouter,
-        curlRunner = curlRunner,
         imageReader = imageReader,
         toolImageStorage = toolImageStorage,
         imageCompressor = imageCompressor,
@@ -531,11 +530,16 @@ class RhoRepository(
     fun buildConnectorSystemPrompt(
         enabledConnectors: Set<ConnectorId>,
         workspaceEnabled: Boolean = false,
+        httpEnabled: Boolean = false,
+        webSubcommands: List<String> = emptyList(),
     ): String =
         cliRouter.buildSystemPromptSection(
             enabledConnectors = enabledConnectors,
-            contextFor = ::connectorContextFor,
             workspaceEnabled = workspaceEnabled,
+            httpEnabled = httpEnabled,
+            httpConfig = _settings.value.curlConfig,
+            webSubcommands = webSubcommands,
+            contextFor = ::connectorContextFor,
         )
 
     /**
@@ -547,41 +551,52 @@ class RhoRepository(
         enabledConnectors: Set<ConnectorId>,
         includeToolsPrompts: Boolean = true,
     ): List<InjectedSystemPromptSection> {
+        val activeWeb = activeWebProvider()
         val workspaceEnabled = includeToolsPrompts && BuiltInToolId.WORKSPACE in enabledTools
+        val httpEnabled = includeToolsPrompts && BuiltInToolId.CURL in enabledTools
+        val webSubcommands = if (includeToolsPrompts && activeWeb != null && activeWeb.isConfigured) {
+            buildList {
+                if (BuiltInToolId.WEB_SEARCH in enabledTools && activeWeb.supportsSearch) add("search")
+                if (BuiltInToolId.WEB_FETCH in enabledTools && activeWeb.supportsFetch) add("fetch")
+                if (BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools && activeWeb.supportsImageSearch) add("image")
+            }
+        } else {
+            emptyList()
+        }
         val connectorsEnabled = includeToolsPrompts && enabledConnectors.isNotEmpty()
-        val cliContent = if (workspaceEnabled || connectorsEnabled) {
-            buildConnectorSystemPrompt(enabledConnectors, workspaceEnabled = workspaceEnabled).trim()
+        val anyCliEnabled = workspaceEnabled || httpEnabled || webSubcommands.isNotEmpty() || connectorsEnabled
+        val cliContent = if (anyCliEnabled) {
+            buildConnectorSystemPrompt(
+                enabledConnectors = enabledConnectors,
+                workspaceEnabled = workspaceEnabled,
+                httpEnabled = httpEnabled,
+                webSubcommands = webSubcommands,
+            ).trim()
         } else {
             ""
         }
-
-        val curlEnabled = includeToolsPrompts && BuiltInToolId.CURL in enabledTools
-        val curlContent = CurlRunner.buildSystemPromptSection(
-            config = _settings.value.curlConfig,
-        ).trim()
 
         val rhoInfoContent = buildRhoInfoSystemPromptSection().trim()
         val widgetEnabled = _settings.value.widgetVisualizationEnabled
         val widgetContent = buildWidgetSystemPromptSection().trim()
 
-        val connectorNames = if (connectorsEnabled) {
-            enabledConnectors
-                .sortedBy { it.ordinal }
-                .joinToString("、") { it.label }
+        val cliCapabilities = buildList {
+            if (workspaceEnabled) add("工作区")
+            if (webSubcommands.isNotEmpty()) add("联网")
+            if (httpEnabled) add("xh")
+            if (connectorsEnabled) {
+                add(enabledConnectors.sortedBy { it.ordinal }.joinToString("、") { it.label })
+            }
+        }
+        val cliTitle = if (cliCapabilities.isNotEmpty()) {
+            "虚拟 CLI（${cliCapabilities.joinToString(" · ")}）"
         } else {
-            ""
+            "虚拟 CLI（run_command）"
         }
-        val cliTitle = when {
-            workspaceEnabled && connectorsEnabled -> "会话工作区与连接器（$connectorNames）"
-            workspaceEnabled -> "会话工作区（run_command）"
-            connectorsEnabled -> "连接器（$connectorNames）"
-            else -> "会话工作区与连接器"
-        }
-        val cliHint = when {
-            workspaceEnabled && connectorsEnabled -> "如需移除，请在工具开关中关闭「会话工作区」及对应连接器"
-            workspaceEnabled -> "如需移除，请在工具开关中关闭「会话工作区」"
-            connectorsEnabled -> "如需移除，请在工具开关中关闭对应连接器"
-            else -> "未启用工作区与连接器；在工具开关中启用后自动注入"
+        val cliHint = if (anyCliEnabled) {
+            "如需调整，请在工具开关中启停「会话工作区」「联网」「网络请求 (xh)」或对应连接器"
+        } else {
+            "未启用虚拟 CLI 能力；在工具开关中启用后自动注入"
         }
         return listOf(
             InjectedSystemPromptSection(
@@ -593,17 +608,10 @@ class RhoRepository(
                 locked = true,
             ),
             InjectedSystemPromptSection(
-                id = "curl",
-                title = "网络请求（curl）",
-                sourceHint = "如需移除，请在工具开关中关闭「网络请求 (curl)」",
-                enabled = curlEnabled && curlContent.isNotEmpty(),
-                content = curlContent,
-            ),
-            InjectedSystemPromptSection(
                 id = "connectors",
                 title = cliTitle,
                 sourceHint = cliHint,
-                enabled = (workspaceEnabled || connectorsEnabled) && cliContent.isNotEmpty(),
+                enabled = anyCliEnabled && cliContent.isNotEmpty(),
                 content = cliContent,
             ),
             InjectedSystemPromptSection(

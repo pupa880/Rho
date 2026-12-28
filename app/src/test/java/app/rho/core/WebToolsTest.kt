@@ -144,18 +144,15 @@ class WebToolsTest {
         )
         val model = ModelConfig(id = "deepseek-flash", capabilities = ModelCapabilities(supportsTools = true))
         val activeWeb = WebProviderConfig("ds", WebProviderKind.DEEPSEEK, "DeepSeek", "https://api.deepseek.com", "sk-ds")
-        val tools = BuiltInToolDefinitions.forEnabledTools(setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_FETCH), activeWeb)
-        assertEquals(2, tools.size)
-
-        val bocha = WebProviderConfig("bocha", WebProviderKind.BOCHA, "博查", "https://api.bochaai.com/v1", "sk-bc")
-        val bochaTools = BuiltInToolDefinitions.forEnabledTools(setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_FETCH), bocha)
-        assertEquals(listOf("web_search"), bochaTools.map { it.name })
+        // Web capabilities are converged into run_command; BuiltInToolDefinitions only exposes read_image & run_js.
+        assertTrue(BuiltInToolDefinitions.forEnabledTools(setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_FETCH), activeWeb).isEmpty())
+        val tools = listOf(app.rho.core.protocol.VirtualCliToolDefinition.runCommand(workspaceEnabled = false, webEnabled = true))
 
         val exchange = ToolLoopExchange(
             assistantText = "",
             reasoningContent = "我需要搜索一下",
-            calls = listOf(ToolCallInvocation("call_1", "web_search", """{"query":"rho"}""")),
-            results = listOf(ToolCallExecutionResult("call_1", "web_search", "结果1")),
+            calls = listOf(ToolCallInvocation("call_1", "run_command", """{"command":"web search rho"}""")),
+            results = listOf(ToolCallExecutionResult("call_1", "run_command", "结果1")),
         )
         val chatBody = OpenAiChatAdapter(OkHttpClient()).buildRequestBody(
             LlmChatRequest(
@@ -373,17 +370,25 @@ class WebToolsTest {
                 .toDefaultConfig()
                 .copy(baseUrl = baseUrl, apiKey = "bocha-key")
 
-            // Gating: only DeepSeek exposes WEB_IMAGE_SEARCH.
-            val dsTools = BuiltInToolDefinitions.forEnabledTools(
-                enabledTools = setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_IMAGE_SEARCH, BuiltInToolId.WEB_FETCH),
+            // Gating: only DeepSeek enables `web image` subcommand in WebCliRuntime.
+            val dsWeb = app.rho.core.protocol.WebCliRuntime(
+                webToolClient = WebToolClient(OkHttpClient()),
                 activeProvider = ds,
-            ).map { it.name }
-            assertTrue("web_image_search" in dsTools)
-            val bochaTools = BuiltInToolDefinitions.forEnabledTools(
-                enabledTools = setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_IMAGE_SEARCH, BuiltInToolId.WEB_FETCH),
+                defaultUserAgent = "TestUA",
+                searchEnabled = true,
+                fetchEnabled = true,
+                imageSearchEnabled = true,
+            )
+            assertTrue("image" in dsWeb.enabledSubcommands())
+            val bochaWeb = app.rho.core.protocol.WebCliRuntime(
+                webToolClient = WebToolClient(OkHttpClient()),
                 activeProvider = bocha,
-            ).map { it.name }
-            assertFalse("web_image_search" in bochaTools)
+                defaultUserAgent = "TestUA",
+                searchEnabled = true,
+                fetchEnabled = true,
+                imageSearchEnabled = true,
+            )
+            assertFalse("image" in bochaWeb.enabledSubcommands())
 
             val client = WebToolClient(OkHttpClient())
 

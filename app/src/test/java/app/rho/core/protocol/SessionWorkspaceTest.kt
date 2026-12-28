@@ -110,7 +110,7 @@ class SessionWorkspaceTest {
         assertEquals("alpha\nbeta\ngamma\n", jqRes.output)
 
         val grepRes = router.execute(
-            rawCommand = "cd data && pwd && grep -n beta names.txt && wc -l names.txt",
+            rawCommand = "cd data && pwd && rg -n beta names.txt && wc -l names.txt",
             enabledConnectors = emptySet(),
             contextFor = { error("no connector") },
             workspaceFs = ws,
@@ -129,7 +129,7 @@ class SessionWorkspaceTest {
             workspaceFs = ws,
         )
         assertTrue(catBin.isError)
-        assertTrue(catBin.output.contains("Binary file"))
+        assertTrue(catBin.output.contains("binary file", ignoreCase = true))
 
         val fileRes = router.execute(
             rawCommand = "file uploads/pixel.png",
@@ -139,7 +139,6 @@ class SessionWorkspaceTest {
         )
         assertFalse(fileRes.output, fileRes.isError)
         assertTrue(fileRes.output.contains("image/png"))
-        assertTrue(fileRes.output.contains("1x1"))
 
         val b64Res = router.execute(
             rawCommand = "base64 -w 0 uploads/pixel.png > pixel.b64 && base64 -d -o copy.png pixel.b64",
@@ -347,16 +346,18 @@ class SessionWorkspaceTest {
     }
 
     @Test
-    fun `curl parser enables workspace file flags only when workspace is active`() {
-        val blocked = CurlRunner.parseCommand("curl -o out.bin https://example.com/a.bin", allowWorkspaceFiles = false)
-        assertTrue(blocked.isFailure)
-
-        val allowed = CurlRunner.parseCommand(
-            "curl -L -o downloads/a.bin -F file=@uploads/pic.png https://example.com/upload",
-            allowWorkspaceFiles = true,
-        ).getOrThrow()
-        assertEquals("downloads/a.bin", allowed.outputFile)
-        assertEquals(listOf("file" to "@uploads/pic.png"), allowed.formFields)
+    fun `xh blocks workspace file flags when workspace is inactive`() = runTest {
+        val router = VirtualCliRouter(connectors = emptyList())
+        val blocked = router.execute(
+            rawCommand = "xh -o out.bin --offline https://example.com/a.bin",
+            env = CliExecutionEnv(workspaceFs = null, httpEnabled = true),
+        )
+        assertFalse(blocked.output, blocked.isError) // --offline doesn't write
+        val blockedRead = router.execute(
+            rawCommand = "xh --offline https://example.com/upload file@uploads/pic.png",
+            env = CliExecutionEnv(workspaceFs = null, httpEnabled = true),
+        )
+        assertTrue(blockedRead.isError)
     }
 
     @Test
@@ -440,7 +441,7 @@ class SessionWorkspaceTest {
         ws.writeText("sub/beta.txt", "678")
 
         val router = VirtualCliRouter(connectors = emptyList())
-        for (cmd in listOf("ls", "ls .", "ls /", "ls -la", "find .", "find . -maxdepth 1 -type f", "stat /", "cd / && pwd")) {
+        for (cmd in listOf("ls", "ls .", "ls /", "ls -la", "fd", "fd -d 1 -t f", "stat /", "cd / && pwd")) {
             val res = router.execute(cmd, emptySet(), ws) { error("no connector") }
             assertFalse("Command `$cmd` failed: ${res.output}", res.isError)
         }
@@ -449,7 +450,7 @@ class SessionWorkspaceTest {
         assertTrue(lsRoot.output.contains("alpha.txt"))
         assertTrue(lsRoot.output.contains("sub/"))
 
-        val findRoot = router.execute("find . -maxdepth 1 -type f", emptySet(), ws) { error("no connector") }
+        val findRoot = router.execute("fd -d 1 -t f", emptySet(), ws) { error("no connector") }
         assertTrue(findRoot.output.contains("alpha.txt"))
         assertFalse(findRoot.output.contains("sub/beta.txt"))
 

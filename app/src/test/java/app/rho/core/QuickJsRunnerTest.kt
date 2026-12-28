@@ -47,7 +47,6 @@ class QuickJsRunnerTest {
     @Test
     fun `batch searches videos and matches subtitles via cli bridge`() = runBlocking {
         val bridge = QuickJsBridgeContext(
-            enabledConnectors = setOf(ConnectorId.BILIBILI),
             cliExecutor = { cmd ->
                 when {
                     cmd.startsWith("bili search") -> CliResult.ok(
@@ -105,72 +104,46 @@ class QuickJsRunnerTest {
     }
 
     @Test
-    fun `bridges web_search and web_fetch when enabled and rejects when disabled`() = runBlocking {
+    fun `bridges cli when enabled and rejects when disabled`() = runBlocking {
         val enabledBridge = QuickJsBridgeContext(
-            webSearchEnabled = true,
-            webFetchEnabled = true,
-            webSearchExecutor = { q, count ->
-                Result.success(
-                    WebSearchResponse(
-                        query = q,
-                        providerName = "Mock",
-                        results = listOf(
-                            WebSearchResultItem(
-                                title = "QuickJS Docs",
-                                url = "https://example.com/quickjs",
-                                snippet = "count=${count ?: -1}",
-                            )
-                        ),
-                    )
-                )
-            },
-            webFetchExecutor = { url ->
-                Result.success(
-                    WebFetchResponse(
-                        url = url,
-                        title = "QuickJS Docs",
-                        content = "QuickJS supports ES2020 and modules.",
-                        providerName = "Mock",
-                    )
-                )
+            cliExecutor = { cmd ->
+                when {
+                    cmd.startsWith("web search") -> CliResult.ok("""{"results":[{"url":"https://example.com/quickjs","snippet":"count=5"}]}""")
+                    cmd.startsWith("web fetch") -> CliResult.ok("QuickJS supports ES2020 and modules.")
+                    else -> CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "unknown: $cmd")
+                }
             },
         )
 
         val okRes = runner.execute(
             code = """
-                const s = await web_search("quickjs", 5);
-                const firstUrl = s.data.results[0].url;
-                const page = await web_fetch(firstUrl);
-                return { url: firstUrl, snippet: s.data.results[0].snippet, hasEs2020: page.data.content.includes("ES2020") };
+                const s = await cli('web search "quickjs" -n 5 --json');
+                const firstUrl = JSON.parse(s.output).results[0].url;
+                const page = await cli('web fetch ' + firstUrl);
+                return { url: firstUrl, hasEs2020: page.output.includes("ES2020") };
             """.trimIndent(),
             bridge = enabledBridge,
         )
         assertFalse(okRes.output, okRes.isError)
         assertEquals(2, okRes.externalCalls)
         assertTrue(okRes.output.contains("\"hasEs2020\": true"))
-        assertTrue(okRes.output.contains("\"snippet\": \"count=5\""))
 
         // When disabled, returns { ok: false } instead of crashing
         val disabledRes = runner.execute(
             code = """
                 const c = await cli("bili -h");
-                const s = await web_search("test");
-                const f = await web_fetch("https://example.com");
-                return { cOk: c.ok, sOk: s.ok, fOk: f.ok, cCode: c.errorCode };
+                return { cOk: c.ok, cCode: c.errorCode };
             """.trimIndent(),
             bridge = QuickJsBridgeContext(),
         )
         assertFalse(disabledRes.output, disabledRes.isError)
         assertTrue(disabledRes.output.contains("\"cOk\": false"))
-        assertTrue(disabledRes.output.contains("\"sOk\": false"))
-        assertTrue(disabledRes.output.contains("\"fOk\": false"))
         assertTrue(disabledRes.output.contains("\"cCode\": \"PERMISSION_DENIED\""))
     }
 
     @Test
     fun `enforces maxExternalCalls quota and output truncation`() = runBlocking {
         val bridge = QuickJsBridgeContext(
-            enabledConnectors = setOf(ConnectorId.BILIBILI),
             cliExecutor = { CliResult.ok("ok") },
         )
         val quotaRes = runner.execute(
@@ -208,7 +181,6 @@ class QuickJsRunnerTest {
                 code = "return (await cli('coolapk feed 123')).output;",
                 config = QuickJsConfig(defaultTimeoutSeconds = 5, maxTimeoutSeconds = 5),
                 bridge = QuickJsBridgeContext(
-                    enabledConnectors = setOf(ConnectorId.COOLAPK),
                     cliExecutor = {
                         if (gate.awaitVerification()) CliResult.ok("Resumed original query")
                         else CliResult.error(CliErrorCode.UPSTREAM_ERROR, "Verification cancelled")
@@ -233,7 +205,6 @@ class QuickJsRunnerTest {
             runner.execute(
                 code = "await cli('coolapk feed 123');",
                 bridge = QuickJsBridgeContext(
-                    enabledConnectors = setOf(ConnectorId.COOLAPK),
                     cliExecutor = { gate.awaitVerification(); CliResult.ok("done") },
                 ),
             )
@@ -246,7 +217,6 @@ class QuickJsRunnerTest {
     @Test
     fun `handles timeout and runtime errors gracefully`() = runBlocking {
         val slowBridge = QuickJsBridgeContext(
-            enabledConnectors = setOf(ConnectorId.BILIBILI),
             cliExecutor = {
                 delay(6_000L)
                 CliResult.ok("late")
@@ -326,10 +296,11 @@ class QuickJsRunnerTest {
         assertFalse(desc.contains("See system prompt"))
         assertTrue(desc.contains("await cli(command)"))
         assertFalse(desc.contains("await cliJson(command)"))
-        assertTrue(desc.contains("await web_search"))
+        assertTrue(desc.contains("`web`"))
+        assertTrue(desc.contains("`bili`"))
+        assertFalse(desc.contains("await web_search"))
         assertFalse(desc.contains("await web_fetch"))
         assertFalse(desc.contains("Use for exact math"))
-        assertTrue(desc.contains("`bili`"))
         assertTrue(desc.contains("max 150 external calls"))
 
         assertTrue(

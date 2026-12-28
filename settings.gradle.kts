@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "rho"
 include(":app")
+include(":shell-core")

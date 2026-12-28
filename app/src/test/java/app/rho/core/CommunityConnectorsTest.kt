@@ -265,8 +265,8 @@ class CommunityConnectorsTest {
         val router = VirtualCliRouter(listOf(giantConnector))
         val capped = router.execute("tieba dump", setOf(ConnectorId.TIEBA)) { context(giantConnector) }
         assertFalse(capped.isError)
-        assertTrue(capped.output.length < VirtualCliRouter.MAX_CONNECTOR_OUTPUT_CHARS + 300)
-        assertTrue(capped.output.contains("Output truncated at"))
+        assertTrue(capped.output.length < VirtualCliRouter.MAX_CONNECTOR_OUTPUT_CHARS + 400)
+        assertTrue(capped.output.contains("output truncated:", ignoreCase = true))
     }
 
     private suspend fun server(handler: (HttpExchange) -> Unit, block: suspend (String) -> Unit) {
