@@ -24,7 +24,7 @@ class DeviceConnector(
     override val permissions: List<ConnectorPermission> = DevicePermissionIds.ALL
 
     override fun quickPrompt(context: ConnectorExecutionContext): String =
-        "Access local Android device time/status, alarms/timers, scheduled notifications, calendar, clipboard, read-only contacts, coarse location, and cross-app intents (subject to enabled permissions and user confirmation)."
+        "Access local Android device time/status, alarms/timers, scheduled notifications, calendar, clipboard, coarse location, launchable app list, and cross-app intents (subject to enabled permissions and user confirmation)."
 
     override fun howItWorksText(): String =
         "本连接器通过统一的虚拟 CLI 工具 `run_command`（命令前缀：`device`）调用本机 Android 系统能力，不执行系统 shell。\n" +
@@ -46,13 +46,13 @@ class DeviceConnector(
             "remind", "reminder" -> handleRemind(rest, context)
             "calendar", "cal" -> handleCalendar(rest, context)
             "clipboard", "clip" -> handleClipboard(rest, context)
-            "contacts", "contact" -> handleContacts(rest, context)
             "location", "loc" -> handleLocation(rest, context)
+            "apps", "app" -> handleApps(rest, context)
             "open" -> handleOpen(rest, context)
             else -> {
                 val hint = suggestClosestCommand(
                     group,
-                    listOf("time", "status", "alarm", "remind", "calendar", "clipboard", "contacts", "location", "open"),
+                    listOf("time", "status", "alarm", "remind", "calendar", "clipboard", "location", "apps", "open"),
                 )
                 val suffix = hint?.let { " Did you mean \"$it\"?" }.orEmpty()
                 CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "Unknown subcommand \"$group\".$suffix Run `device -h` for usage.")
@@ -610,42 +610,6 @@ class DeviceConnector(
         }
     }
 
-    private suspend fun handleContacts(args: List<String>, context: ConnectorExecutionContext): CliResult {
-        if (isCliHelpInvocation(args)) return CliResult.ok(DeviceCliHelp.group("contacts", context)!!)
-        val action = args.first().lowercase()
-        val rest = args.drop(1)
-        if (action != "search") {
-            return CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "Unknown contacts subcommand \"$action\". Run `device contacts -h`.")
-        }
-        val parsed = ParsedCliArgs.parse(
-            args = rest,
-            valueFlags = setOf("limit"),
-            shortAliases = mapOf("n" to "limit"),
-        ).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${DeviceCliHelp.leaf("contacts", "search")}")
-        }
-        if (parsed.wantsHelp) return CliResult.ok(DeviceCliHelp.leaf("contacts", "search")!!)
-        checkToggle(context, DevicePermissionIds.CONTACTS_READ, "contacts.read")?.let { return it }
-        val limit = parsed.intFlag("limit", default = 10, min = 1, max = 20).getOrElse {
-            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
-        }
-        val query = parsed.positionals.joinToString(" ").trim().takeIf { it.isNotEmpty() }
-        if (!ensureOsPermission(DeviceOsPermission.CONTACTS_READ, "搜索联系人需要读取联系人权限。")) {
-            return osDenied(DeviceOsPermission.CONTACTS_READ)
-        }
-        return driver.searchContacts(query, limit).fold(
-            onSuccess = { items ->
-                val out = if (parsed.wantsJson) {
-                    CoreJson.Default.encodeToString(DeviceListResponse(items))
-                } else {
-                    DeviceCliFormatters.formatContacts(items)
-                }
-                CliResult.ok(out, displaySummary = "找到 ${items.size} 位联系人")
-            },
-            onFailure = { err -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Failed to search contacts.") },
-        )
-    }
-
     private suspend fun handleLocation(args: List<String>, context: ConnectorExecutionContext): CliResult {
         val parsed = ParsedCliArgs.parse(args, emptySet()).getOrElse {
             return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${DeviceCliHelp.leaf("location")}")
@@ -664,11 +628,62 @@ class DeviceConnector(
         )
     }
 
+    private fun handleApps(args: List<String>, context: ConnectorExecutionContext): CliResult {
+        val parsed = ParsedCliArgs.parse(
+            args = args,
+            valueFlags = setOf("query", "limit"),
+            shortAliases = mapOf("q" to "query", "n" to "limit"),
+        ).getOrElse {
+            return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${DeviceCliHelp.leaf("apps")}")
+        }
+        if (parsed.wantsHelp) return CliResult.ok(DeviceCliHelp.leaf("apps")!!)
+        checkToggle(context, DevicePermissionIds.APPS_READ, "apps.read")?.let { return it }
+        val limit = parsed.intFlag("limit", default = 30, min = 1, max = 100).getOrElse {
+            return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid --limit")
+        }
+        val query = (parsed.stringFlag("query") ?: parsed.positionals.joinToString(" "))
+            .trim()
+            .takeIf { it.isNotEmpty() }
+        return driver.listInstalledApps(query, limit).fold(
+            onSuccess = { items ->
+                val out = if (parsed.wantsJson) {
+                    CoreJson.Default.encodeToString(DeviceListResponse(items))
+                } else {
+                    DeviceCliFormatters.formatApps(items)
+                }
+                CliResult.ok(out, displaySummary = "共 ${items.size} 个应用")
+            },
+            onFailure = { err -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Failed to list installed apps.") },
+        )
+    }
+
     private suspend fun handleOpen(args: List<String>, context: ConnectorExecutionContext): CliResult {
         if (isCliHelpInvocation(args)) return CliResult.ok(DeviceCliHelp.group("open", context)!!)
         val action = args.first().lowercase()
         val rest = args.drop(1)
         return when (action) {
+            "app" -> {
+                val parsed = ParsedCliArgs.parse(rest, emptySet()).getOrElse {
+                    return CliResult.error(CliErrorCode.INVALID_ARGS, "${it.message}\n${DeviceCliHelp.leaf("open", "app")}")
+                }
+                if (parsed.wantsHelp) return CliResult.ok(DeviceCliHelp.leaf("open", "app")!!)
+                checkToggle(context, DevicePermissionIds.OPEN_ACTION, "open.action")?.let { return it }
+                val pkg = parsed.positionals.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing package name.\n${DeviceCliHelp.leaf("open", "app")}")
+                val appLabel = driver.listInstalledApps(pkg, 5).getOrNull()
+                    ?.firstOrNull { it.packageName.equals(pkg, ignoreCase = true) }
+                    ?.label
+                val approved = interactionGate.requestActionApproval(
+                    title = "打开应用",
+                    summary = appLabel?.let { "请求打开「$it」" } ?: "请求打开应用 $pkg",
+                    details = buildList {
+                        if (appLabel != null) add("应用" to appLabel)
+                        add("包名" to pkg)
+                    },
+                )
+                if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the app.")
+                finishOpenResult(driver.openApp(pkg), parsed.wantsJson, appLabel?.let { "已打开 $it" } ?: "已打开应用")
+            }
             "map" -> {
                 val parsed = ParsedCliArgs.parse(
                     args = rest,

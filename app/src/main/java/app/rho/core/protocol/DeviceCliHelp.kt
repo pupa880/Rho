@@ -13,9 +13,9 @@ internal object DeviceCliHelp {
         appendLine("  remind                [${cliPermissionTag(context, DevicePermissionIds.REMINDER_READ)}] / [${cliPermissionTag(context, DevicePermissionIds.REMINDER_WRITE)}] Local scheduled notifications")
         appendLine("  calendar              [${cliPermissionTag(context, DevicePermissionIds.CALENDAR_READ)}] / [${cliPermissionTag(context, DevicePermissionIds.CALENDAR_WRITE)}] Read and manage calendar events")
         appendLine("  clipboard             [${cliPermissionTag(context, DevicePermissionIds.CLIPBOARD_READ)}] / [${cliPermissionTag(context, DevicePermissionIds.CLIPBOARD_WRITE)}] Read and write clipboard text")
-        appendLine("  contacts              [${cliPermissionTag(context, DevicePermissionIds.CONTACTS_READ)}] Search contacts (read-only)")
         appendLine("  location              [${cliPermissionTag(context, DevicePermissionIds.LOCATION_READ)}] One-shot foreground coarse location")
-        appendLine("  open                  [${cliPermissionTag(context, DevicePermissionIds.OPEN_ACTION)}] Open maps, dialer, SMS draft, share, or settings")
+        appendLine("  apps                  [${cliPermissionTag(context, DevicePermissionIds.APPS_READ)}] List or search launchable installed apps")
+        appendLine("  open                  [${cliPermissionTag(context, DevicePermissionIds.OPEN_ACTION)}] Open apps, maps, dialer, SMS draft, share, or settings")
         append("Detailed flags and output schema: device <group> -h or device <group> <subcommand> -h")
     }
 
@@ -56,15 +56,10 @@ internal object DeviceCliHelp {
             appendLine("  write    [$writeTag] Copy text to clipboard (confirmation required)")
             append("Detailed flags and output schema: device clipboard <subcommand> -h")
         }
-        "contacts" -> buildString {
-            val tag = cliPermissionTag(context, DevicePermissionIds.CONTACTS_READ)
-            appendLine("device contacts — Read-only contact lookup")
-            appendLine("  search   [$tag] Search contacts by name, phone, or email")
-            append("Detailed flags and output schema: device contacts search -h")
-        }
         "open" -> buildString {
             val tag = cliPermissionTag(context, DevicePermissionIds.OPEN_ACTION)
             appendLine("device open — Cross-app intents (confirmation required)")
+            appendLine("  app      [$tag] Launch an installed app by package name")
             appendLine("  map      [$tag] Open map app with query or coordinates")
             appendLine("  dial     [$tag] Open phone dialer with number (does not place call)")
             appendLine("  sms      [$tag] Open SMS composer draft")
@@ -208,12 +203,20 @@ internal object DeviceCliHelp {
               --json  Output compact JSON
             JSON schema: {ok,message,id}
         """.trimIndent()
-        "contacts" to "search" -> """
-            Usage: device contacts search [query] [--limit <1..20>] [--json]
+        "apps" to null -> """
+            Usage: device apps [query] [--limit <1..100>] [--json]
+            Note: Lists launcher-visible apps (uses MAIN/LAUNCHER <queries>, not QUERY_ALL_PACKAGES).
             Flags:
-              --limit, -n <1..20>  Max contacts (default 10)
-              --json               Output compact JSON
-            JSON schema: {items:[{id,displayName,phones,emails}],count}
+              --query, -q <text>    Filter by app name or package name
+              --limit, -n <1..100>  Max apps (default 30)
+              --json                Output compact JSON
+            JSON schema: {items:[{label,packageName}],count}
+        """.trimIndent()
+        "open" to "app" -> """
+            Usage: device open app <packageName> [--json]
+            Flags:
+              --json  Output compact JSON
+            JSON schema: {ok,message,id}
         """.trimIndent()
         "open" to "map" -> """
             Usage: device open map [--query <text>] [--lat <lat> --lon <lon>] [--label <text>] [--json]

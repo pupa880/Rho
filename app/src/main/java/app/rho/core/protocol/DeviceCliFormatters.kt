@@ -114,20 +114,6 @@ internal object DeviceCliFormatters {
         }
     }
 
-    fun formatContacts(items: List<ContactSummary>): String {
-        if (items.isEmpty()) return "No matching contacts."
-        return buildString {
-            appendLine("Contacts (${items.size}):")
-            for (c in items) {
-                val details = buildList {
-                    if (c.phones.isNotEmpty()) add("tel: ${c.phones.joinToString(", ")}")
-                    if (c.emails.isNotEmpty()) add("email: ${c.emails.joinToString(", ")}")
-                }.joinToString(" | ")
-                appendLine("  [${c.id}] ${c.displayName}${if (details.isNotEmpty()) " — $details" else ""}")
-            }
-        }.trimEnd()
-    }
-
     fun formatLocation(info: CoarseLocationInfo): String = buildString {
         appendLine(
             String.format(
@@ -139,6 +125,16 @@ internal object DeviceCliFormatters {
             )
         )
         append("  Provider: ${info.provider}, captured ${info.capturedAt} (${info.ageSeconds}s ago)")
+    }
+
+    fun formatApps(items: List<InstalledAppInfo>): String {
+        if (items.isEmpty()) return "No matching launchable apps."
+        return buildString {
+            appendLine("Launchable apps (${items.size}):")
+            for (app in items) {
+                appendLine("  ${app.label} — ${app.packageName}")
+            }
+        }.trimEnd()
     }
 
     fun toReminderView(r: ScheduledReminder): ScheduledReminderView = ScheduledReminderView(

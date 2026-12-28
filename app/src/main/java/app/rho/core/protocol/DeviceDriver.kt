@@ -79,9 +79,10 @@ interface DeviceDriver {
     fun readClipboard(): Result<ClipboardReadResult>
     fun writeClipboard(text: String): Result<Unit>
 
-    fun searchContacts(query: String?, limit: Int): Result<List<ContactSummary>>
     suspend fun getCoarseLocation(): Result<CoarseLocationInfo>
 
+    fun listInstalledApps(query: String?, limit: Int): Result<List<InstalledAppInfo>>
+    fun openApp(packageName: String): Result<String>
     fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?): Result<String>
     fun openDialer(phone: String): Result<String>
     fun openSmsDraft(phone: String, body: String?): Result<String>
@@ -123,8 +124,9 @@ object UnavailableDeviceDriver : DeviceDriver {
     override fun openCalendarInsertFallback(title: String, startEpochMs: Long, endEpochMs: Long, allDay: Boolean, location: String?, description: String?) = Result.failure<CalendarWriteResult>(err)
     override fun readClipboard() = Result.failure<ClipboardReadResult>(err)
     override fun writeClipboard(text: String) = Result.failure<Unit>(err)
-    override fun searchContacts(query: String?, limit: Int) = Result.failure<List<ContactSummary>>(err)
     override suspend fun getCoarseLocation() = Result.failure<CoarseLocationInfo>(err)
+    override fun listInstalledApps(query: String?, limit: Int) = Result.failure<List<InstalledAppInfo>>(err)
+    override fun openApp(packageName: String) = Result.failure<String>(err)
     override fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?) = Result.failure<String>(err)
     override fun openDialer(phone: String) = Result.failure<String>(err)
     override fun openSmsDraft(phone: String, body: String?) = Result.failure<String>(err)

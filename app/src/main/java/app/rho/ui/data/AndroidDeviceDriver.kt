@@ -17,7 +17,6 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.provider.AlarmClock
-import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import app.rho.core.protocol.AlarmActionResult
@@ -27,7 +26,6 @@ import app.rho.core.protocol.CalendarEventSummary
 import app.rho.core.protocol.CalendarWriteResult
 import app.rho.core.protocol.ClipboardReadResult
 import app.rho.core.protocol.CoarseLocationInfo
-import app.rho.core.protocol.ContactSummary
 import app.rho.core.protocol.DeviceBatteryInfo
 import app.rho.core.protocol.DeviceDriver
 import app.rho.core.protocol.DeviceNetworkInfo
@@ -37,6 +35,7 @@ import app.rho.core.protocol.DevicePermissionStatus
 import app.rho.core.protocol.DeviceStatusSnapshot
 import app.rho.core.protocol.DeviceTimeInfo
 import app.rho.core.protocol.DeviceTimeParser
+import app.rho.core.protocol.InstalledAppInfo
 import app.rho.core.protocol.ReminderRepeat
 import app.rho.core.protocol.ScheduledReminder
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -75,7 +74,6 @@ internal class AndroidDeviceDriver(
                 }
                 DeviceOsPermission.CALENDAR_READ -> grantState(Manifest.permission.READ_CALENDAR)
                 DeviceOsPermission.CALENDAR_WRITE -> grantState(Manifest.permission.WRITE_CALENDAR)
-                DeviceOsPermission.CONTACTS_READ -> grantState(Manifest.permission.READ_CONTACTS)
                 DeviceOsPermission.LOCATION_COARSE -> grantState(Manifest.permission.ACCESS_COARSE_LOCATION)
             }
             DevicePermissionStatus(perm, state)
@@ -285,70 +283,6 @@ internal class AndroidDeviceDriver(
         cm.setPrimaryClip(ClipData.newPlainText("Rho", text))
     }
 
-    override fun searchContacts(query: String?, limit: Int): Result<List<ContactSummary>> = runCatching {
-        val needle = query?.trim()?.takeIf { it.isNotEmpty() }
-        val projection = arrayOf(
-            ContactsContract.Contacts._ID,
-            ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
-        )
-        val selection = if (needle != null) "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} LIKE ?" else null
-        val selectionArgs = needle?.let { arrayOf("%$it%") }
-        val contacts = ArrayList<ContactSummary>()
-        appContext.contentResolver.query(
-            ContactsContract.Contacts.CONTENT_URI,
-            projection,
-            selection,
-            selectionArgs,
-            "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} ASC",
-        )?.use { c ->
-            while (c.moveToNext() && contacts.size < limit) {
-                val id = c.getLong(0)
-                val name = c.getString(1).orEmpty().ifBlank { "(Unnamed)" }
-                contacts.add(
-                    ContactSummary(
-                        id = id,
-                        displayName = name,
-                        phones = queryPhones(id),
-                        emails = queryEmails(id),
-                    )
-                )
-            }
-        }
-        contacts
-    }
-
-    private fun queryPhones(contactId: Long): List<String> {
-        val list = LinkedHashSet<String>()
-        appContext.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-            arrayOf(contactId.toString()),
-            null,
-        )?.use { c ->
-            while (c.moveToNext() && list.size < 3) {
-                c.getString(0)?.trim()?.takeIf { it.isNotEmpty() }?.let(list::add)
-            }
-        }
-        return list.toList()
-    }
-
-    private fun queryEmails(contactId: Long): List<String> {
-        val list = LinkedHashSet<String>()
-        appContext.contentResolver.query(
-            ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
-            "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
-            arrayOf(contactId.toString()),
-            null,
-        )?.use { c ->
-            while (c.moveToNext() && list.size < 3) {
-                c.getString(0)?.trim()?.takeIf { it.isNotEmpty() }?.let(list::add)
-            }
-        }
-        return list.toList()
-    }
-
     @SuppressLint("MissingPermission")
     override suspend fun getCoarseLocation(): Result<CoarseLocationInfo> {
         if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
@@ -391,6 +325,39 @@ internal class AndroidDeviceDriver(
                 ageSeconds = ageSec,
             )
         )
+    }
+
+    override fun listInstalledApps(query: String?, limit: Int): Result<List<InstalledAppInfo>> = runCatching {
+        val pm = appContext.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolves = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+        val needle = query?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()
+        val byPkg = LinkedHashMap<String, InstalledAppInfo>()
+        for (ri in resolves) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            if (pkg in byPkg) continue
+            val label = ri.loadLabel(pm).toString().ifBlank { pkg }
+            if (needle != null && !label.lowercase().contains(needle) && !pkg.lowercase().contains(needle)) {
+                continue
+            }
+            byPkg[pkg] = InstalledAppInfo(label = label, packageName = pkg)
+        }
+        byPkg.values
+            .sortedBy { it.label.lowercase() }
+            .take(limit)
+    }
+
+    override fun openApp(packageName: String): Result<String> = runCatching {
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(packageName)
+            ?: throw IllegalArgumentException("App \"$packageName\" is not installed or has no launchable activity.")
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        appContext.startActivity(launchIntent)
+        "Opened app $packageName."
     }
 
     override fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?): Result<String> = runCatching {

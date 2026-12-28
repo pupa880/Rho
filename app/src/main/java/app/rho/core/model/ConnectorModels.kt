@@ -63,7 +63,7 @@ enum class ConnectorId(
     DEVICE(
         commandName = "device",
         label = "本机能力",
-        description = "读取时间/状态/位置/联系人，设置闹钟/计时器与定时提醒，读写日历与剪贴板，打开导航/拨号盘/分享/系统设置",
+        description = "读取时间/状态/位置与可启动应用列表，设置闹钟/计时器与定时提醒，读写日历与剪贴板，打开应用/导航/拨号盘/分享/系统设置",
         supportsAccountLogin = false,
     );
 

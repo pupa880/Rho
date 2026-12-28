@@ -57,7 +57,6 @@ internal fun DeviceOsPermission.toAndroidRuntimePermission(): String? = when (th
     DeviceOsPermission.EXACT_ALARM -> null
     DeviceOsPermission.CALENDAR_READ -> Manifest.permission.READ_CALENDAR
     DeviceOsPermission.CALENDAR_WRITE -> Manifest.permission.WRITE_CALENDAR
-    DeviceOsPermission.CONTACTS_READ -> Manifest.permission.READ_CONTACTS
     DeviceOsPermission.LOCATION_COARSE -> Manifest.permission.ACCESS_COARSE_LOCATION
 }
 

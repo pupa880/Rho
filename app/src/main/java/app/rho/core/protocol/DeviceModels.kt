@@ -22,8 +22,8 @@ object DevicePermissionIds {
     const val CALENDAR_WRITE = "calendar.write"
     const val CLIPBOARD_READ = "clipboard.read"
     const val CLIPBOARD_WRITE = "clipboard.write"
-    const val CONTACTS_READ = "contacts.read"
     const val LOCATION_READ = "location.read"
+    const val APPS_READ = "apps.read"
     const val OPEN_ACTION = "open.action"
 
     val ALL: List<ConnectorPermission> = listOf(
@@ -92,14 +92,6 @@ object DevicePermissionIds {
             defaultEnabled = false,
         ),
         ConnectorPermission(
-            id = CONTACTS_READ,
-            label = "读取联系人（只读）",
-            description = "按关键词搜索联系人姓名、电话与邮箱",
-            groupId = "contacts",
-            groupLabel = "联系人",
-            defaultEnabled = false,
-        ),
-        ConnectorPermission(
             id = LOCATION_READ,
             label = "获取单次粗略位置",
             description = "仅在前台请求一次粗略位置，不开启后台定位",
@@ -108,9 +100,17 @@ object DevicePermissionIds {
             defaultEnabled = false,
         ),
         ConnectorPermission(
+            id = APPS_READ,
+            label = "查看已安装应用",
+            description = "列出或搜索桌面可启动的应用名称与包名（仅限带启动图标的应用）",
+            groupId = "open",
+            groupLabel = "跨应用动作",
+            defaultEnabled = false,
+        ),
+        ConnectorPermission(
             id = OPEN_ACTION,
             label = "跨应用动作",
-            description = "打开地图导航、拨号盘、短信草稿、系统分享或系统设置（执行前会弹窗确认）",
+            description = "打开指定应用、地图导航、拨号盘、短信草稿、系统分享或系统设置（执行前会弹窗确认）",
             groupId = "open",
             groupLabel = "跨应用动作",
             defaultEnabled = false,
@@ -127,7 +127,6 @@ enum class DeviceOsPermission(
     EXACT_ALARM("精确闹钟", "可选；未开启时提醒仍会触发，但可能存在数分钟延迟", isSpecialAccess = true),
     CALENDAR_READ("读取日历", "用于查询日历账号与已有日程"),
     CALENDAR_WRITE("写入日历", "用于直写新建/修改/删除日程；未开启时新建可回退为系统日历编辑页"),
-    CONTACTS_READ("读取联系人", "仅用于搜索联系人姓名、电话与邮箱"),
     LOCATION_COARSE("粗略位置", "仅在前台单次获取大约位置"),
 }
 
@@ -276,14 +275,6 @@ data class ClipboardReadResult(
 )
 
 @Serializable
-data class ContactSummary(
-    val id: Long,
-    val displayName: String,
-    val phones: List<String> = emptyList(),
-    val emails: List<String> = emptyList(),
-)
-
-@Serializable
 data class CoarseLocationInfo(
     val latitude: Double,
     val longitude: Double,
@@ -291,6 +282,12 @@ data class CoarseLocationInfo(
     val provider: String,
     val capturedAt: String,
     val ageSeconds: Long,
+)
+
+@Serializable
+data class InstalledAppInfo(
+    val label: String,
+    val packageName: String,
 )
 
 @Serializable

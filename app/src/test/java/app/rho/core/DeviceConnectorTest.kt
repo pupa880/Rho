@@ -11,7 +11,6 @@ import app.rho.core.protocol.CliErrorCode
 import app.rho.core.protocol.ClipboardReadResult
 import app.rho.core.protocol.CoarseLocationInfo
 import app.rho.core.protocol.ConnectorExecutionContext
-import app.rho.core.protocol.ContactSummary
 import app.rho.core.protocol.DeviceBatteryInfo
 import app.rho.core.protocol.DeviceConnector
 import app.rho.core.protocol.DeviceDriver
@@ -25,6 +24,7 @@ import app.rho.core.protocol.DevicePermissionStatus
 import app.rho.core.protocol.DeviceStatusSnapshot
 import app.rho.core.protocol.DeviceTimeInfo
 import app.rho.core.protocol.DeviceTimeParser
+import app.rho.core.protocol.InstalledAppInfo
 import app.rho.core.protocol.ReminderRepeat
 import app.rho.core.protocol.ScheduledReminder
 import kotlinx.coroutines.async
@@ -51,6 +51,7 @@ class DeviceConnectorTest {
         var lastCalendarMode: String? = null
         var lastClipboardWrite: String? = null
         var lastOpenedDial: String? = null
+        var lastOpenedApp: String? = null
 
         override fun permissionStatuses(): List<DevicePermissionStatus> =
             DeviceOsPermission.entries.map {
@@ -147,11 +148,22 @@ class DeviceConnectorTest {
             return Result.success(Unit)
         }
 
-        override fun searchContacts(query: String?, limit: Int) =
-            Result.success(listOf(ContactSummary(1L, "Alice", listOf("13800000000"), listOf("alice@example.com"))))
-
         override suspend fun getCoarseLocation() =
             Result.success(CoarseLocationInfo(31.2304, 121.4737, 150f, "network", "2026-12-28 10:00", 2L))
+
+        override fun listInstalledApps(query: String?, limit: Int) = Result.success(
+            listOf(
+                InstalledAppInfo("WeChat", "com.tencent.mm"),
+                InstalledAppInfo("Bilibili", "tv.danmaku.bili"),
+            ).filter {
+                query.isNullOrBlank() || it.label.contains(query, true) || it.packageName.contains(query, true)
+            }.take(limit)
+        )
+
+        override fun openApp(packageName: String): Result<String> {
+            lastOpenedApp = packageName
+            return Result.success("Opened app $packageName.")
+        }
 
         override fun openMap(query: String?, latitude: Double?, longitude: Double?, label: String?) = Result.success("Opened map app.")
         override fun openDialer(phone: String): Result<String> {
@@ -269,6 +281,38 @@ class DeviceConnectorTest {
         assertTrue(res.isError)
         assertEquals(CliErrorCode.PERMISSION_DENIED, res.errorCode)
         assertNull(driver.lastOpenedDial)
+    }
+
+    @Test
+    fun appsListAndOpenAppEnforcePermissionsAndApproval() = runTest {
+        val driver = FakeDeviceDriver()
+        val gate = DeviceInteractionGate()
+        val connector = DeviceConnector(driver, gate, nowMs = { fixedNowMs }, zoneId = { zone })
+
+        val denied = connector.execute(listOf("apps"), ctx(emptySet()))
+        assertTrue(denied.isError)
+        assertEquals(CliErrorCode.PERMISSION_DENIED, denied.errorCode)
+
+        val listed = connector.execute(
+            listOf("apps", "wechat", "--json"),
+            ctx(setOf(DevicePermissionIds.APPS_READ)),
+        )
+        assertFalse(listed.isError)
+        assertTrue(listed.output.contains("com.tencent.mm"))
+
+        val job = async {
+            connector.execute(
+                listOf("open", "app", "com.tencent.mm"),
+                ctx(setOf(DevicePermissionIds.OPEN_ACTION)),
+            )
+        }
+        val approval = gate.currentPrompt.filterNotNull().first() as DevicePendingPrompt.ActionApproval
+        assertTrue(approval.summary.contains("WeChat"))
+        gate.resolve(approval.id, true)
+
+        val opened = job.await()
+        assertFalse(opened.isError)
+        assertEquals("com.tencent.mm", driver.lastOpenedApp)
     }
 
     @Test
