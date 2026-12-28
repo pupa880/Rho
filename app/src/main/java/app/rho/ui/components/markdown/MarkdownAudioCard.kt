@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -39,10 +40,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -150,10 +154,10 @@ internal fun MarkdownAudioCard(
         else -> colorScheme.onSurface
     }
 
-    val cardColor by animateColorAsState(targetCardColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_bg")
-    val borderColor by animateColorAsState(targetBorderColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_border")
-    val buttonBg by animateColorAsState(targetButtonBg, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_bg")
-    val buttonTint by animateColorAsState(targetButtonTint, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_tint")
+    val cardColor = animateColorAsState(targetCardColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_bg")
+    val borderColor = animateColorAsState(targetBorderColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_border")
+    val buttonBg = animateColorAsState(targetButtonBg, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_bg")
+    val buttonTint = animateColorAsState(targetButtonTint, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_tint")
 
     val buttonState = when {
         slice.isBuffering -> AudioButtonVisualState.BUFFERING
@@ -162,68 +166,91 @@ internal fun MarkdownAudioCard(
         else -> AudioButtonVisualState.IDLE
     }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = cardColor,
-        border = BorderStroke(0.5.dp, borderColor),
-        modifier = modifier.fillMaxWidth(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .drawBehind {
+                val corner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                drawRoundRect(color = cardColor.value, cornerRadius = corner)
+                val strokePx = 0.5.dp.toPx()
+                val half = strokePx / 2f
+                drawRoundRect(
+                    color = borderColor.value,
+                    topLeft = Offset(half, half),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx),
+                )
+            }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Surface(
-                onClick = { AudioPlaybackController.toggle(context, track) },
-                shape = CircleShape,
-                color = buttonBg,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        targetState = buttonState,
-                        transitionSpec = { previewIconFadeThroughTransform() },
-                        label = "audio_card_btn_icon",
-                    ) { visual ->
-                        when (visual) {
-                            AudioButtonVisualState.BUFFERING -> CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 1.8.dp,
-                                color = buttonTint,
-                            )
-                            AudioButtonVisualState.ERROR -> Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
-                                contentDescription = "重试播放",
-                                tint = buttonTint,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            AudioButtonVisualState.PLAYING -> Icon(
-                                imageVector = Icons.Outlined.Pause,
-                                contentDescription = "暂停",
-                                tint = buttonTint,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            AudioButtonVisualState.IDLE -> Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
-                                contentDescription = "播放",
-                                tint = buttonTint,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+        AudioPlayControlButton(
+            buttonState = buttonState,
+            buttonBg = buttonBg,
+            buttonTint = buttonTint,
+            onClick = { AudioPlaybackController.toggle(context, track) },
+        )
+
+        AudioCardTitleAndProgress(
+            trackKey = trackKey,
+            title = displayTitle,
+            isActive = slice.isActive,
+            errorMessage = slice.errorMessage,
+            durationMs = effectiveDuration,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun AudioPlayControlButton(
+    buttonState: AudioButtonVisualState,
+    buttonBg: State<Color>,
+    buttonTint: State<Color>,
+    onClick: () -> Unit,
+) {
+    val tint = buttonTint.value
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = buttonBg.value,
+        modifier = Modifier.size(34.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = buttonState,
+                transitionSpec = { previewIconFadeThroughTransform() },
+                label = "audio_card_btn_icon",
+            ) { visual ->
+                when (visual) {
+                    AudioButtonVisualState.BUFFERING -> CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 1.8.dp,
+                        color = tint,
+                    )
+                    AudioButtonVisualState.ERROR -> Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = "重试播放",
+                        tint = tint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AudioButtonVisualState.PLAYING -> Icon(
+                        imageVector = Icons.Outlined.Pause,
+                        contentDescription = "暂停",
+                        tint = tint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AudioButtonVisualState.IDLE -> Icon(
+                        imageVector = Icons.Outlined.PlayArrow,
+                        contentDescription = "播放",
+                        tint = tint,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
-
-            AudioCardTitleAndProgress(
-                trackKey = trackKey,
-                title = displayTitle,
-                isActive = slice.isActive,
-                errorMessage = slice.errorMessage,
-                durationMs = effectiveDuration,
-                modifier = Modifier.weight(1f),
-            )
         }
     }
 }

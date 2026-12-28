@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -203,9 +204,10 @@ internal fun buildHighlightedTitle(
 internal fun ChatDrawerSheetContent(
     conversations: List<DrawerConversationItem>,
     activeConversationId: String?,
-    isDrawerOpen: Boolean = false,
+    isDrawerOpenState: State<Boolean>,
     actions: ChatDrawerActions,
 ) {
+    val isDrawerOpen by isDrawerOpenState
     var searchQuery by remember { mutableStateOf("") }
     var keepSearchOnNextOpen by remember { mutableStateOf(false) }
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -222,13 +224,20 @@ internal fun ChatDrawerSheetContent(
 
     LaunchedEffect(isDrawerOpen) {
         if (isDrawerOpen) {
-            today = LocalDate.now()
+            val currentDay = LocalDate.now()
+            val effectiveEntries = if (currentDay != today) {
+                today = currentDay
+                buildDrawerEntries(conversations, "", currentDay)
+            } else {
+                entries
+            }
             if (searchQuery.isBlank()) {
-                val targetIdx = resolveScrollTargetIndex(
-                    buildDrawerEntries(conversations, "", today),
-                    activeConversationId,
-                )
-                listState.scrollToItem(targetIdx)
+                val targetIdx = resolveScrollTargetIndex(effectiveEntries, activeConversationId)
+                val alreadyVisible = listState.firstVisibleItemIndex == targetIdx ||
+                    listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+                if (!alreadyVisible) {
+                    listState.scrollToItem(targetIdx)
+                }
             }
         } else {
             allowSearchFocus = false
@@ -245,7 +254,9 @@ internal fun ChatDrawerSheetContent(
     LaunchedEffect(activeConversationId, isDrawerOpen, entries.size) {
         if (!isDrawerOpen && searchQuery.isBlank()) {
             val targetIdx = resolveScrollTargetIndex(entries, activeConversationId)
-            listState.scrollToItem(targetIdx)
+            if (listState.firstVisibleItemIndex != targetIdx) {
+                listState.scrollToItem(targetIdx)
+            }
         }
     }
 

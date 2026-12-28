@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -387,7 +388,7 @@ fun ActivityGroupCard(
     val foldTracker = remember(group.id) { ActivityFoldTracker() }
     val currentOnShrinkStart by rememberUpdatedState(onShrinkStart)
     val currentOnShrinkEnd by rememberUpdatedState(onShrinkEnd)
-    val chevronRotation by animateFloatAsState(
+    val chevronRotation = animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "activity_chevron",
@@ -767,7 +768,7 @@ private fun ActivitySummaryHeaderRow(
     hasThinking: Boolean,
     errorToolCount: Int,
     isExpanded: Boolean,
-    chevronRotation: Float,
+    chevronRotation: State<Float>,
     onHeaderHeightMeasured: (Float) -> Unit,
     onClick: () -> Unit,
 ) {
@@ -824,7 +825,7 @@ private fun ActivitySummaryHeaderRow(
             contentDescription = if (isExpanded) "收起" else "展开",
             modifier = Modifier
                 .size(18.dp)
-                .graphicsLayer { rotationZ = chevronRotation },
+                .graphicsLayer { rotationZ = chevronRotation.value },
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
     }

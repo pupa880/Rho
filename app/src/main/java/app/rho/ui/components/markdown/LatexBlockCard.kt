@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -225,118 +228,46 @@ internal fun LatexBlockCard(
         isNativePreview -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val containerColor by animateColorAsState(
+    val containerColor = animateColorAsState(
         targetValue = targetContainerColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "latex_container_color",
     )
-    val toolbarBgColor by animateColorAsState(
+    val toolbarBgColor = animateColorAsState(
         targetValue = targetToolbarBgColor,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "latex_toolbar_bg_color",
     )
-    val toolbarTint by animateColorAsState(
+    val toolbarTint = animateColorAsState(
         targetValue = targetToolbarTint,
         animationSpec = PREVIEW_COLOR_ANIM_SPEC,
         label = "latex_toolbar_tint",
     )
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .drawBehind { drawRect(containerColor.value) },
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
-                    .background(toolbarBgColor)
-                    .padding(
-                        start = if (isNativePreview) 2.dp else 12.dp,
-                        end = if (isNativePreview) 0.dp else 4.dp,
-                        top = if (isNativePreview) 0.dp else 2.dp,
-                        bottom = 2.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (isStreaming) {
-                        languageLabel
-                    } else {
-                        when (modeState) {
-                            "preview", "fallback" -> languageLabel
-                            "rendering" -> "$languageLabel · 渲染中"
-                            else -> "$languageLabel · 源码"
-                        }
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = toolbarTint,
-                )
-                if (isStreaming) {
-                    CodeStreamingBadge(lineCount = lineCount, tint = toolbarTint)
-                } else {
-                    val btnSize = if (isNativePreview) 28.dp else 32.dp
-                    val iconSize = if (isNativePreview) 15.dp else 16.dp
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { showSource = !showSource },
-                            modifier = Modifier.size(btnSize),
-                        ) {
-                            AnimatedContent(
-                                targetState = showSource,
-                                transitionSpec = { previewIconFadeThroughTransform() },
-                                label = "latex_toggle_icon",
-                            ) { inSource ->
-                                Icon(
-                                    imageVector = if (inSource) Icons.Outlined.Functions else Icons.Outlined.Code,
-                                    contentDescription = if (inSource) "返回公式预览" else "查看源码",
-                                    modifier = Modifier.size(iconSize),
-                                    tint = toolbarTint,
-                                )
-                            }
-                        }
-                        AnimatedVisibility(
-                            visible = showSource && onOpenCodeViewer != null,
-                            enter = previewToolbarActionEnter(),
-                            exit = previewToolbarActionExit(),
-                        ) {
-                            IconButton(
-                                onClick = { onOpenCodeViewer?.invoke(code, "latex") },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = "在新页面打开",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = toolbarTint,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                clipboard.copyPlainText(code)
-                                copied = true
-                            },
-                            modifier = Modifier.size(btnSize),
-                        ) {
-                            AnimatedContent(
-                                targetState = copied,
-                                transitionSpec = { previewIconFadeThroughTransform() },
-                                label = "latex_copy_icon",
-                            ) { isCopied ->
-                                Icon(
-                                    imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                    contentDescription = "复制公式源码",
-                                    modifier = Modifier.size(iconSize),
-                                    tint = toolbarTint,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        LatexToolbarHeader(
+            languageLabel = languageLabel,
+            modeState = modeState,
+            isStreaming = isStreaming,
+            isNativePreview = isNativePreview,
+            showSource = showSource,
+            copied = copied,
+            lineCount = lineCount,
+            toolbarBgColor = toolbarBgColor,
+            toolbarTint = toolbarTint,
+            hasOpenCodeViewer = onOpenCodeViewer != null,
+            onToggleSource = { showSource = !showSource },
+            onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "latex") },
+            onCopy = {
+                clipboard.copyPlainText(code)
+                copied = true
+            },
+        )
 
             val lastRenderedHolder = remember(code) { arrayOfNulls<CachedLatexImage>(1) }
             val lastFailureHolder = remember(code) { arrayOfNulls<LatexRenderState.Failed>(1) }
@@ -417,6 +348,111 @@ internal fun LatexBlockCard(
                             isStreaming = isStreaming,
                             fadeColor = CODE_BLOCK_DARK_BG,
                             topPadding = CODE_UNIFIED_TOP_PADDING,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+@Composable
+private fun LatexToolbarHeader(
+    languageLabel: String,
+    modeState: String,
+    isStreaming: Boolean,
+    isNativePreview: Boolean,
+    showSource: Boolean,
+    copied: Boolean,
+    lineCount: Int,
+    toolbarBgColor: State<Color>,
+    toolbarTint: State<Color>,
+    hasOpenCodeViewer: Boolean,
+    onToggleSource: () -> Unit,
+    onOpenCodeViewer: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val tint = toolbarTint.value
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
+            .drawBehind { drawRect(toolbarBgColor.value) }
+            .padding(
+                start = if (isNativePreview) 2.dp else 12.dp,
+                end = if (isNativePreview) 0.dp else 4.dp,
+                top = if (isNativePreview) 0.dp else 2.dp,
+                bottom = 2.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = if (isStreaming) {
+                languageLabel
+            } else {
+                when (modeState) {
+                    "preview", "fallback" -> languageLabel
+                    "rendering" -> "$languageLabel · 渲染中"
+                    else -> "$languageLabel · 源码"
+                }
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+        )
+        if (isStreaming) {
+            CodeStreamingBadge(lineCount = lineCount, tint = tint)
+        } else {
+            val btnSize = if (isNativePreview) 28.dp else 32.dp
+            val iconSize = if (isNativePreview) 15.dp else 16.dp
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onToggleSource,
+                    modifier = Modifier.size(btnSize),
+                ) {
+                    AnimatedContent(
+                        targetState = showSource,
+                        transitionSpec = { previewIconFadeThroughTransform() },
+                        label = "latex_toggle_icon",
+                    ) { inSource ->
+                        Icon(
+                            imageVector = if (inSource) Icons.Outlined.Functions else Icons.Outlined.Code,
+                            contentDescription = if (inSource) "返回公式预览" else "查看源码",
+                            modifier = Modifier.size(iconSize),
+                            tint = tint,
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showSource && hasOpenCodeViewer,
+                    enter = previewToolbarActionEnter(),
+                    exit = previewToolbarActionExit(),
+                ) {
+                    IconButton(
+                        onClick = onOpenCodeViewer,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = "在新页面打开",
+                            modifier = Modifier.size(16.dp),
+                            tint = tint,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onCopy,
+                    modifier = Modifier.size(btnSize),
+                ) {
+                    AnimatedContent(
+                        targetState = copied,
+                        transitionSpec = { previewIconFadeThroughTransform() },
+                        label = "latex_copy_icon",
+                    ) { isCopied ->
+                        Icon(
+                            imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = "复制公式源码",
+                            modifier = Modifier.size(iconSize),
+                            tint = tint,
                         )
                     }
                 }

@@ -72,6 +72,8 @@ data class ChatActions(
     val onSelectWebProvider: (String?) -> Unit = {},
     val onNewConversation: () -> Unit,
     val onOpenConversation: (String) -> Unit,
+    val findConversation: (String) -> Conversation? = { null },
+    val streamingMessageIdFor: (String) -> String? = { null },
     val onRenameConversation: (String, String) -> Unit,
     val onDeleteConversation: (String) -> Unit,
     val onSendMessage: (List<ContentBlock>, List<Attachment>) -> Unit,

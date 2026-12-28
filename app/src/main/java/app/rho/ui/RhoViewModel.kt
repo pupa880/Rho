@@ -611,6 +611,12 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         ReplyNotificationHelper.cancelForConversation(appContext, conversationId)
     }
 
+    fun findConversation(conversationId: String): Conversation? =
+        repository.conversations.value.firstOrNull { it.id == conversationId }
+
+    fun streamingMessageIdFor(conversationId: String): String? =
+        streamController.streamingMessageIds.value[conversationId]
+
     fun openConversationFromNotification(conversationId: String) {
         navigateToChat()
         ReplyNotificationHelper.cancelForConversation(appContext, conversationId)

@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
 import app.rho.ui.components.ProvideQuoteTextContextMenu
 import app.rho.ui.components.QuoteInterceptingClipboard
@@ -82,6 +83,51 @@ internal data class PreparedCode(
     val highlighted: AnnotatedString,
     val logicalLineStarts: IntArray,
 )
+
+private class GutterViewportHolder {
+    var heightPx: Float = 0f
+}
+
+/**
+ * Binary-searches the contiguous range of logical lines whose vertical bounds intersect
+ * `[viewportTopPx, viewportBottomPx]`, keeping line-number measurement O(visible lines).
+ */
+internal fun findVisibleLogicalLineRange(
+    lineCount: Int,
+    viewportTopPx: Float,
+    viewportBottomPx: Float,
+    lineTopAt: (Int) -> Float,
+    lineBottomAt: (Int) -> Float,
+): IntRange {
+    if (lineCount <= 0) return IntRange.EMPTY
+    var lo = 0
+    var hi = lineCount - 1
+    var firstVisible = lineCount
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (lineBottomAt(mid) >= viewportTopPx) {
+            firstVisible = mid
+            hi = mid - 1
+        } else {
+            lo = mid + 1
+        }
+    }
+    if (firstVisible >= lineCount) return IntRange.EMPTY
+
+    lo = firstVisible
+    hi = lineCount - 1
+    var lastVisible = firstVisible
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (lineTopAt(mid) <= viewportBottomPx) {
+            lastVisible = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return firstVisible..lastVisible
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,10 +313,12 @@ internal fun FullCodeViewerBody(
             )
         }
         var codeLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val viewportHolder = remember { GutterViewportHolder() }
 
         Box(
             modifier = modifier
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .onSizeChanged { viewportHolder.heightPx = it.height.toFloat() },
         ) {
             val currentPrepared = prepared
             if (mountCode && currentPrepared != null) {
@@ -306,7 +354,24 @@ internal fun FullCodeViewerBody(
                                         strokeWidth = 0.75.dp.toPx(),
                                     )
                                     val rightPad = 8.dp.toPx()
-                                    for (idx in logicalLineStarts.indices) {
+                                    val viewportHeight = viewportHolder.heightPx.takeIf { it > 0f } ?: 2400f
+                                    val overscanPx = 240f
+                                    val viewportTop = (vScroll.value - overscanPx).coerceAtLeast(0f)
+                                    val viewportBottom = vScroll.value + viewportHeight + overscanPx
+                                    val visibleRange = findVisibleLogicalLineRange(
+                                        lineCount = logicalLineStarts.size,
+                                        viewportTopPx = viewportTop,
+                                        viewportBottomPx = viewportBottom,
+                                        lineTopAt = { idx ->
+                                            val startOffset = logicalLineStarts[idx].coerceIn(0, textLen)
+                                            layout.getLineTop(layout.getLineForOffset(startOffset))
+                                        },
+                                        lineBottomAt = { idx ->
+                                            val startOffset = logicalLineStarts[idx].coerceIn(0, textLen)
+                                            layout.getLineBottom(layout.getLineForOffset(startOffset))
+                                        },
+                                    )
+                                    for (idx in visibleRange) {
                                         val startOffset = logicalLineStarts[idx].coerceIn(0, textLen)
                                         val visualLine = layout.getLineForOffset(startOffset)
                                         val top = layout.getLineTop(visualLine)
