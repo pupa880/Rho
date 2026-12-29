@@ -311,4 +311,29 @@ class QuickJsRunnerTest {
             ).startsWith("已启用")
         )
     }
+
+    @Test
+    fun `rejects nested QuickJs execution inside bridged cli call`() = runBlocking {
+        val bridge = QuickJsBridgeContext(
+            cliExecutor = { _ ->
+                val nested = runner.execute(code = "return 1;")
+                if (nested.isError) {
+                    CliResult.error(CliErrorCode.UNSUPPORTED, nested.output)
+                } else {
+                    CliResult.ok(nested.output)
+                }
+            },
+        )
+        val outer = runner.execute(
+            code = """
+                const r = await cli("nested");
+                return { ok: r.ok, code: r.errorCode, output: r.output };
+            """.trimIndent(),
+            bridge = bridge,
+        )
+        assertFalse(outer.output, outer.isError)
+        assertTrue(outer.output, outer.output.contains("\"ok\": false"))
+        assertTrue(outer.output, outer.output.contains("\"code\": \"UNSUPPORTED\""))
+        assertTrue(outer.output, outer.output.contains("Nested QuickJS execution is not supported"))
+    }
 }

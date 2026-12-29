@@ -8,10 +8,12 @@ import app.rho.core.model.AgentTaskKind
 import app.rho.core.model.AgentTaskSchedule
 import app.rho.core.model.CoreJson
 import app.rho.shell.core.CliErrorCode as ShellErrorCode
+import app.rho.shell.core.CommandAttachment
 import app.rho.shell.core.CommandCategory
 import app.rho.shell.core.CommandResult
 import app.rho.shell.core.CommandSpec
 import app.rho.shell.core.commandSpec
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.time.Instant
@@ -80,15 +82,20 @@ internal fun agentCliCommand(
     handlesOwnHelp = true,
 ) { ctx ->
     val result = executeAgentCli(ctx.args, runtime, workspaceFs, nowProvider, zoneId)
+    val meta = buildList<CommandAttachment> {
+        result.displaySummary?.let { add(CommandAttachment.Meta(VirtualCliRouter.META_DISPLAY_SUMMARY, it)) }
+        result.errorCode?.let { add(CommandAttachment.Meta(VirtualCliRouter.META_RHO_ERROR_CODE, it.code)) }
+    }
     if (result.isError) {
         CommandResult(
             stdout = "",
             stderr = if (result.output.endsWith('\n')) result.output else "${result.output}\n",
             exitCode = 1,
-            errorCode = ShellErrorCode.INVALID_ARGS,
+            errorCode = VirtualCliRouter.mapToShellErrorCode(result.errorCode),
+            attachments = meta,
         )
     } else {
-        CommandResult.ok(result.output)
+        CommandResult.ok(result.output, attachments = meta)
     }
 }
 
@@ -425,6 +432,13 @@ private suspend fun handleTaskTest(args: List<String>, runtime: AgentCliRuntime)
             displaySummary = "任务配置有效",
         )
     }
+    if (coroutineContext[ActiveQuickJsExecution.Key] != null) {
+        return CliResult.error(
+            CliErrorCode.UNSUPPORTED,
+            "Nested QuickJS execution is not supported: cannot run `agent task test` from inside a QuickJS script. Invoke `agent task test` directly at the top level.",
+            displaySummary = "不支持在脚本内嵌套试跑探针",
+        )
+    }
     val res = runtime.dryRunProbe(task.probeScript, task.stateJson)
     return formatProbeResult(res, parsed.wantsJson)
 }
@@ -446,6 +460,13 @@ private suspend fun handleTaskProbe(
     }
     if (script.isNullOrBlank()) {
         return CliResult.error(CliErrorCode.INVALID_ARGS, "Provide --probe-js or --probe-file.")
+    }
+    if (coroutineContext[ActiveQuickJsExecution.Key] != null) {
+        return CliResult.error(
+            CliErrorCode.UNSUPPORTED,
+            "Nested QuickJS execution is not supported: cannot run `agent task probe` from inside a QuickJS script. Invoke `agent task probe` directly at the top level.",
+            displaySummary = "不支持在脚本内嵌套试跑探针",
+        )
     }
     val stateJson = parsed.stringFlag("state-json")?.trim()?.takeIf { it.isNotEmpty() }
     val res = runtime.dryRunProbe(script, stateJson)

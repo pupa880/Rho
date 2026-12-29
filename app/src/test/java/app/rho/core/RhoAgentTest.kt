@@ -504,4 +504,112 @@ class RhoAgentTest {
         assertTrue(AgentCompactionService.shouldAutoCompactBeforeSend(fullConv, contextWindow = 100_000))
         assertFalse(AgentCompactionService.shouldAutoCompactBeforeSend(fullConv, contextWindow = 128_000))
     }
+
+    @Test
+    fun `agent task probe works at top level with async cli and rejects nested invocation from run_js`() = runTest {
+        val repo = RhoRepository(tempFolder.newFolder("nested-probe-repo"))
+        val agentConv = repo.ensureRhoAgentConversation()
+        repo.upsertConversation(
+            agentConv.copy(
+                enabledTools = agentConv.enabledTools + setOf(BuiltInToolId.WORKSPACE, BuiltInToolId.RUN_JS),
+                enabledConnectors = setOf(app.rho.core.model.ConnectorId.BILIBILI),
+            ),
+            persist = true,
+        )
+
+        val ws = repo.workspaceFsFor(Conversation.RHO_AGENT_ID)
+        ws.writeText("tmp/data.json", """{"count":3}""")
+        ws.writeText(
+            "tmp/async_probe.js",
+            """
+            const file = await fs_read('tmp/data.json');
+            const help = await cli('bili -h');
+            return {
+              triggered: true,
+              payload: { fileOk: file.ok, biliOk: help.ok, hasBili: help.output.includes('bili') },
+              state: { checked: true }
+            };
+            """.trimIndent(),
+        )
+
+        // 1. Top-level run_command -> agent task probe succeeds with async fs_read + connector cli
+        val topLevelRes = repo.executeBuiltInTool(
+            invocation = ToolCallInvocation(
+                id = "top_probe",
+                name = "run_command",
+                arguments = """{"command":"agent task probe --probe-file tmp/async_probe.js --json"}""",
+            ),
+            enabledTools = setOf(BuiltInToolId.WORKSPACE, BuiltInToolId.RUN_JS),
+            enabledConnectors = setOf(app.rho.core.model.ConnectorId.BILIBILI),
+            conversationId = Conversation.RHO_AGENT_ID,
+        )
+        assertFalse(topLevelRes.protocolResult.output, topLevelRes.isError)
+        assertTrue(topLevelRes.protocolResult.output, topLevelRes.protocolResult.output.contains("\"ok\":true"))
+        assertTrue(topLevelRes.protocolResult.output, topLevelRes.protocolResult.output.contains("\"triggered\":true"))
+        assertTrue(topLevelRes.protocolResult.output, topLevelRes.protocolResult.output.contains("hasBili"))
+
+        // 2. Nested run_js -> cli('agent task probe ...') is explicitly rejected with UNSUPPORTED
+        val nestedProbeArgs = app.rho.core.model.CoreJson.Default.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put(
+                    "code",
+                    kotlinx.serialization.json.JsonPrimitive(
+                        "const r = await cli('agent task probe --probe-file tmp/async_probe.js --json'); return r;"
+                    ),
+                )
+            },
+        )
+        val nestedProbeRes = repo.executeBuiltInTool(
+            invocation = ToolCallInvocation(
+                id = "nested_probe",
+                name = "run_js",
+                arguments = nestedProbeArgs,
+            ),
+            enabledTools = setOf(BuiltInToolId.WORKSPACE, BuiltInToolId.RUN_JS),
+            enabledConnectors = setOf(app.rho.core.model.ConnectorId.BILIBILI),
+            conversationId = Conversation.RHO_AGENT_ID,
+        )
+        assertFalse(nestedProbeRes.protocolResult.output, nestedProbeRes.isError)
+        assertTrue(nestedProbeRes.protocolResult.output, nestedProbeRes.protocolResult.output.contains("\"ok\": false"))
+        assertTrue(nestedProbeRes.protocolResult.output, nestedProbeRes.protocolResult.output.contains("\"errorCode\": \"UNSUPPORTED\""))
+        assertTrue(nestedProbeRes.protocolResult.output, nestedProbeRes.protocolResult.output.contains("Nested QuickJS execution is not supported"))
+
+        // 3. Nested run_js -> cli('agent task test <watcher_id>') is also rejected with UNSUPPORTED
+        val watcher = repo.upsertAgentTask(
+            AgentTask(
+                id = "w_nested",
+                name = "嵌套测试任务",
+                kind = AgentTaskKind.WATCHER,
+                schedule = AgentTaskSchedule.Interval(30),
+                probeScript = "return { triggered: false };",
+                prompt = "test",
+            )
+        )
+        val nestedTestArgs = app.rho.core.model.CoreJson.Default.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put(
+                    "code",
+                    kotlinx.serialization.json.JsonPrimitive(
+                        "const r = await cli('agent task test ${watcher.id} --json'); return r;"
+                    ),
+                )
+            },
+        )
+        val nestedTestRes = repo.executeBuiltInTool(
+            invocation = ToolCallInvocation(
+                id = "nested_test",
+                name = "run_js",
+                arguments = nestedTestArgs,
+            ),
+            enabledTools = setOf(BuiltInToolId.WORKSPACE, BuiltInToolId.RUN_JS),
+            enabledConnectors = setOf(app.rho.core.model.ConnectorId.BILIBILI),
+            conversationId = Conversation.RHO_AGENT_ID,
+        )
+        assertFalse(nestedTestRes.protocolResult.output, nestedTestRes.isError)
+        assertTrue(nestedTestRes.protocolResult.output, nestedTestRes.protocolResult.output.contains("\"ok\": false"))
+        assertTrue(nestedTestRes.protocolResult.output, nestedTestRes.protocolResult.output.contains("\"errorCode\": \"UNSUPPORTED\""))
+        assertTrue(nestedTestRes.protocolResult.output, nestedTestRes.protocolResult.output.contains("Nested QuickJS execution is not supported"))
+    }
 }

@@ -764,8 +764,8 @@ class VirtualCliRouter(
         const val MAX_CONNECTOR_CALLS_PER_COMMAND: Int = 10
         private const val META_FROM_CACHE = "rho.fromCache"
         private const val META_CACHED_AT = "rho.cachedAtMs"
-        private const val META_DISPLAY_SUMMARY = "rho.displaySummary"
-        private const val META_RHO_ERROR_CODE = "rho.errorCode"
+        internal const val META_DISPLAY_SUMMARY = "rho.displaySummary"
+        internal const val META_RHO_ERROR_CODE = "rho.errorCode"
 
         private val NO_WORKSPACE_PLACEHOLDER_DIR: File by lazy {
             File(System.getProperty("java.io.tmpdir") ?: ".", "rho_no_workspace")
@@ -801,7 +801,7 @@ class VirtualCliRouter(
             )
         }
 
-        private fun mapToShellErrorCode(code: CliErrorCode?): ShellErrorCode = when (code) {
+        internal fun mapToShellErrorCode(code: CliErrorCode?): ShellErrorCode = when (code) {
             CliErrorCode.PERMISSION_DENIED, CliErrorCode.AUTH_REQUIRED -> ShellErrorCode.PERMISSION_DENIED
             CliErrorCode.NOT_FOUND -> ShellErrorCode.NOT_FOUND
             CliErrorCode.UNKNOWN_COMMAND -> ShellErrorCode.UNKNOWN_COMMAND

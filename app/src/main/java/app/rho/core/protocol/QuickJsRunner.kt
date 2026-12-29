@@ -22,7 +22,18 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+
+/**
+ * Coroutine context marker set while a QuickJS script is executing bridged CLI calls.
+ * Prevents nested QuickJS runtimes (e.g. calling `agent task probe` from inside a script),
+ * which would otherwise share `quickjs-kt`'s internal evaluation session context and drop async jobs.
+ */
+internal object ActiveQuickJsExecution : AbstractCoroutineContextElement(Key) {
+    object Key : CoroutineContext.Key<ActiveQuickJsExecution>
+}
 
 data class QuickJsExecutionResult(
     val output: String,
@@ -84,6 +95,12 @@ class QuickJsRunner {
         bridge: QuickJsBridgeContext = QuickJsBridgeContext(),
         onProgress: ((String) -> Unit)? = null,
     ): QuickJsExecutionResult = withContext(Dispatchers.Default) {
+        if (coroutineContext[ActiveQuickJsExecution.Key] != null) {
+            return@withContext QuickJsExecutionResult(
+                output = NESTED_EXECUTION_ERROR,
+                isError = true,
+            )
+        }
         val norm = config.normalized()
         val trimmedCode = code.trim()
         if (trimmedCode.isEmpty()) {
@@ -211,9 +228,9 @@ class QuickJsRunner {
                     )
                 }
                 val execCtx = if (headlessMarker != null) {
-                    cliExecutionJob + verificationBudget + headlessMarker
+                    cliExecutionJob + verificationBudget + ActiveQuickJsExecution + headlessMarker
                 } else {
-                    cliExecutionJob + verificationBudget
+                    cliExecutionJob + verificationBudget + ActiveQuickJsExecution
                 }
                 val result = withContext(execCtx) { executor(command) }
                 BRIDGE_JSON.encodeToString(
@@ -432,6 +449,9 @@ class QuickJsRunner {
     }
 
     companion object {
+        internal const val NESTED_EXECUTION_ERROR: String =
+            "ERR [UNSUPPORTED]: Nested QuickJS execution is not supported. Invoke this command directly at the top level instead of from inside a QuickJS script."
+
         private val BRIDGE_JSON: Json = Json {
             encodeDefaults = true
             explicitNulls = true
