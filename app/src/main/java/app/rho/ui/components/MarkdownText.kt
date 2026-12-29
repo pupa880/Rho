@@ -81,7 +81,8 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import java.io.File
 
-private const val SYNC_PARSE_CHAR_THRESHOLD = 4000
+private const val SYNC_PARSE_CHAR_THRESHOLD = 1200
+private const val SYNC_STREAMING_PARSE_CHAR_THRESHOLD = 600
 
 private data class CachedMarkdownAst(
     val state: State.Success,
@@ -205,7 +206,10 @@ private val MARKDOWN_LINE_HEIGHT_STYLE = LineHeightStyle(
     trim = LineHeightStyle.Trim.None,
 )
 
-private class LastSuccessHolder(var value: CachedMarkdownAst? = null)
+private class LastSuccessHolder(
+    var key: String? = null,
+    var value: CachedMarkdownAst? = null,
+)
 
 /**
  * Provides all shared Markdown theme, padding, annotator, extended-span, animation, and custom
@@ -530,13 +534,24 @@ fun MarkdownProseChunk(
     val processed = remember(markdown) { preprocessLatexForMarkdown(markdown) }
     val lastSuccessHolder = remember { LastSuccessHolder() }
 
-    val syncState: CachedMarkdownAst? = remember(processed) {
+    val syncThreshold = if (isStreaming) SYNC_STREAMING_PARSE_CHAR_THRESHOLD else SYNC_PARSE_CHAR_THRESHOLD
+    val syncState: CachedMarkdownAst? = remember(processed, isStreaming) {
         val cached = synchronized(MARKDOWN_AST_CACHE) { MARKDOWN_AST_CACHE[processed] }
         if (cached != null) {
+            lastSuccessHolder.key = processed
             lastSuccessHolder.value = cached
             cached
-        } else if (processed.length <= SYNC_PARSE_CHAR_THRESHOLD) {
+        } else if (lastSuccessHolder.key == processed && lastSuccessHolder.value != null) {
+            val reused = lastSuccessHolder.value!!
+            if (!isStreaming) {
+                synchronized(MARKDOWN_AST_CACHE) {
+                    MARKDOWN_AST_CACHE[processed] = reused
+                }
+            }
+            reused
+        } else if (processed.length <= syncThreshold) {
             val parsed = parseMarkdownToCachedAst(processed)
+            lastSuccessHolder.key = processed
             lastSuccessHolder.value = parsed
             if (!isStreaming) {
                 synchronized(MARKDOWN_AST_CACHE) {
@@ -558,6 +573,7 @@ fun MarkdownProseChunk(
         ) {
             val cached = synchronized(MARKDOWN_AST_CACHE) { MARKDOWN_AST_CACHE[processed] }
             if (cached != null) {
+                lastSuccessHolder.key = processed
                 lastSuccessHolder.value = cached
                 value = cached
                 return@produceState
@@ -565,6 +581,7 @@ fun MarkdownProseChunk(
             val parsed = withContext(Dispatchers.Default) {
                 parseMarkdownToCachedAst(processed)
             }
+            lastSuccessHolder.key = processed
             lastSuccessHolder.value = parsed
             if (!isStreaming) {
                 synchronized(MARKDOWN_AST_CACHE) {

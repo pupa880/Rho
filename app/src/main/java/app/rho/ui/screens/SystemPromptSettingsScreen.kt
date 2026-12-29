@@ -42,18 +42,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
 import app.rho.ui.motion.RhoExpandChevron
 import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.rememberOverlayTransitionSettled
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SystemPromptSettingsScreen(
     systemPrompt: String,
-    injectedSections: List<InjectedSystemPromptSection>,
+    injectedSections: List<InjectedSystemPromptSection>?,
     onSave: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -62,6 +66,8 @@ fun SystemPromptSettingsScreen(
     var showUnsavedDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val transitionSettled = rememberOverlayTransitionSettled()
+    val mountHeavyEditor = transitionSettled || systemPrompt.length <= 400
     val isDirty = draft != systemPrompt
 
     fun requestBack() {
@@ -113,21 +119,38 @@ fun SystemPromptSettingsScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
 
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                placeholder = { Text("例如：回答尽量简洁，先给结论再展开细节。") },
-                supportingText = {
-                    val trimmedLen = draft.trim().length
-                    Text(
-                        if (trimmedLen == 0) "留空则不额外添加自定义内容"
-                        else "已输入 $trimmedLen 字符（发送时放在最前面）",
-                    )
-                },
-                minLines = 6,
-                maxLines = 14,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (mountHeavyEditor) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("例如：回答尽量简洁，先给结论再展开细节。") },
+                    supportingText = {
+                        val trimmedLen = draft.trim().length
+                        Text(
+                            if (trimmedLen == 0) "留空则不额外添加自定义内容"
+                            else "已输入 $trimmedLen 字符（发送时放在最前面）",
+                        )
+                    },
+                    minLines = 6,
+                    maxLines = 14,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LoadingFeedback("正在加载提示词…", immediate = true)
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(6.dp))
 
@@ -154,17 +177,28 @@ fun SystemPromptSettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            injectedSections.forEach { section ->
-                val isExpanded = section.id in expandedIds
-                InjectedPromptSectionCard(
-                    section = section,
-                    expanded = isExpanded,
-                    onToggleExpand = {
-                        if (section.content.isNotEmpty()) {
-                            expandedIds = if (isExpanded) expandedIds - section.id else expandedIds + section.id
-                        }
-                    },
-                )
+            if (injectedSections == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LoadingFeedback("正在生成注入预览…", immediate = true)
+                }
+            } else {
+                injectedSections.forEach { section ->
+                    val isExpanded = section.id in expandedIds
+                    InjectedPromptSectionCard(
+                        section = section,
+                        expanded = isExpanded,
+                        onToggleExpand = {
+                            if (section.content.isNotEmpty()) {
+                                expandedIds = if (isExpanded) expandedIds - section.id else expandedIds + section.id
+                            }
+                        },
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

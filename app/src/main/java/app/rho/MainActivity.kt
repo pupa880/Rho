@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
@@ -270,6 +271,9 @@ class MainActivity : ComponentActivity() {
                             isFirstRun = true,
                             onConfirm = viewModel::completeRhoAgentSetup,
                             onDismiss = viewModel::markRhoAgentSetupSkipped,
+                            onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                            onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                            onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
                         )
                     }
                     val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
@@ -374,11 +378,24 @@ class MainActivity : ComponentActivity() {
                             }
 
                             val revealChatOnPredictiveBack = overlayStack.size == 1
+                            val overlayDepth = overlayStack.size
 
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .drawWithContent {
+                                            // Avoid redrawing the heavy ChatScreen underneath when 2+ overlays are
+                                            // stacked or a single overlay has fully covered it without active drag.
+                                            val occludedByStack = overlayDepth >= 2
+                                            val occludedBySettledOverlay = overlayDepth == 1 &&
+                                                !settledChatForeground &&
+                                                chatParallax.value <= NAV_PARALLAX_FRACTION + 0.001f &&
+                                                predictiveBackState.dragFraction <= 0.001f
+                                            if (!occludedByStack && !occludedBySettledOverlay) {
+                                                drawContent()
+                                            }
+                                        }
                                         .graphicsLayer {
                                             val drag = if (revealChatOnPredictiveBack) predictiveBackState.dragFraction else 0f
                                             translationX = size.width * (chatParallax.value * (1f - drag))
@@ -490,8 +507,16 @@ private fun ChatRootHost(
             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
             onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
             onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
+            onOpenConnectorDetail = { id ->
+                if (id == ConnectorId.MCP) {
+                    viewModel.navigateTo(RhoScreen.McpSettings)
+                } else {
+                    viewModel.navigateTo(RhoScreen.ConnectorDetail(id))
+                }
+            },
             onOpenQuickJsSettings = { viewModel.navigateTo(RhoScreen.QuickJsSettings) },
             onOpenCurlSettings = { viewModel.navigateTo(RhoScreen.CurlSettings) },
+            onOpenWorkspaceSettings = { viewModel.navigateTo(RhoScreen.WorkspaceSettings) },
             onPreviewHtml = { html, title ->
                 viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title, startInCode = false))
             },
@@ -611,6 +636,8 @@ private fun OverlayScreenHost(
                             }
                         }
                     },
+                    onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                    onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
                     onBack = { viewModel.navigateBack() },
                 ),
             )
@@ -656,24 +683,37 @@ private fun OverlayScreenHost(
 
         RhoScreen.PermissionsSettings -> {
             val settings by viewModel.settings.collectAsState()
+            val activeConversation by viewModel.activeConversation.collectAsState()
+            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
+            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
             PermissionsSettingsScreen(
                 state = PermissionsSettingsUiState(
                     webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
                     autoApprovedDeviceScopes = settings.autoApprovedDeviceScopes,
+                    isDeviceConnectorEnabled = ConnectorId.DEVICE in enabledConnectors ||
+                        ConnectorId.DEVICE in settings.defaultEnabledConnectors,
                 ),
                 actions = PermissionsSettingsActions(
                     onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
                     onToggleDeviceScope = viewModel::setDeviceApprovalScopeAllowed,
                     onResetAllDeviceScopes = viewModel::clearAutoApprovedDeviceScopes,
+                    onOpenDeviceConnector = { viewModel.navigateTo(RhoScreen.ConnectorDetail(ConnectorId.DEVICE)) },
                     onBack = { viewModel.navigateBack() },
                 ),
             )
         }
 
         RhoScreen.RemindersSettings -> {
+            val settings by viewModel.settings.collectAsState()
+            val activeConversation by viewModel.activeConversation.collectAsState()
+            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
+            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
             RemindersSettingsScreen(
+                isDeviceConnectorEnabled = ConnectorId.DEVICE in enabledConnectors ||
+                    ConnectorId.DEVICE in settings.defaultEnabledConnectors,
                 onLoadReminders = viewModel::loadDeviceReminders,
                 onCancelReminder = viewModel::cancelDeviceReminder,
+                onOpenDeviceConnector = { viewModel.navigateTo(RhoScreen.ConnectorDetail(ConnectorId.DEVICE)) },
                 onBack = { viewModel.navigateBack() },
             )
         }
@@ -763,10 +803,13 @@ private fun OverlayScreenHost(
                     connectorConfigs,
                 )
             }
-            val injectedSections by produceState<List<InjectedSystemPromptSection>>(
-                initialValue = emptyList(),
+            val transitionSettled = app.rho.ui.motion.rememberOverlayTransitionSettled()
+            val injectedSections by produceState<List<InjectedSystemPromptSection>?>(
+                initialValue = null,
                 key1 = previewKey,
+                key2 = transitionSettled,
             ) {
+                if (!transitionSettled && value == null) return@produceState
                 value = withContext(Dispatchers.Default) {
                     viewModel.systemPromptPreviewSections()
                 }
@@ -843,6 +886,8 @@ private fun OverlayScreenHost(
                         isGranted = viewModel::isDevicePermissionGranted,
                         openExactAlarmSettings = viewModel::openExactAlarmSettings,
                         openAppPermissionSettings = viewModel::openAppPermissionSettings,
+                        openApprovalSettings = { viewModel.navigateTo(RhoScreen.PermissionsSettings) },
+                        openReminders = { viewModel.navigateTo(RhoScreen.RemindersSettings) },
                     )
                 } else {
                     null
@@ -1101,6 +1146,9 @@ private fun OverlayScreenHost(
                     onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
                     onOpenBatteryOptimizationSettings = viewModel::openBatteryOptimizationSettings,
                     onUpdateAgentConversation = viewModel::updateRhoAgentConversation,
+                    onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                    onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                    onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
                     onBack = { viewModel.navigateBack() },
                 )
             }

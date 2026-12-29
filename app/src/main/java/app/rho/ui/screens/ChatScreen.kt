@@ -25,6 +25,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import app.rho.core.model.Conversation
 import app.rho.ui.audio.AudioMiniBarHost
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
@@ -113,9 +115,17 @@ fun ChatScreen(
     var unsupportedAttachmentDialog by remember { mutableStateOf<AttachmentImportResult.Unsupported?>(null) }
 
     LaunchedEffect(state.statusBanner) {
-        if (!state.statusBanner.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(state.statusBanner)
+        val banner = state.statusBanner
+        if (!banner.isNullOrBlank()) {
+            val isMissingProvider = banner.contains("请先配置提供商")
+            val result = snackbarHostState.showSnackbar(
+                message = banner,
+                actionLabel = if (isMissingProvider) "去配置" else null,
+            )
             actions.onDismissBanner()
+            if (isMissingProvider && result == SnackbarResult.ActionPerformed) {
+                actions.onOpenProviders()
+            }
         }
     }
 
@@ -165,6 +175,49 @@ fun ChatScreen(
         }
     }
 
+    fun openConversationWithPrewarm(targetId: String, commitOpen: () -> Unit) {
+        drawerJobHolder.job?.cancel()
+        if (targetId == latestActiveConvId) {
+            drawerJobHolder.job = scope.launch { drawerState.close() }
+            return
+        }
+        val snapshotState = latestState
+        val targetConv = actions.findConversation(targetId)
+        val targetStreamId = actions.streamingMessageIdFor(targetId)
+        drawerJobHolder.job = scope.launch {
+            // Pre-build chat items and warm first-screen Markdown ASTs on a background
+            // thread in parallel with the drawer close animation, then swap seamlessly
+            // once the drawer has finished closing.
+            val prepJob = if (targetConv != null) {
+                launch(Dispatchers.Default) {
+                    try {
+                        prewarmedChatStore.prewarm(
+                            conversation = targetConv,
+                            streamId = targetStreamId,
+                            state = snapshotState,
+                            actions = actions,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Fall back to standard ChatPreparation on switch.
+                    }
+                }
+            } else {
+                null
+            }
+            drawerState.close()
+            if (prepJob != null) {
+                val completed = withTimeoutOrNull(60L) { prepJob.join(); true } == true
+                if (!completed) {
+                    // Cancel stale prewarm so foreground ChatPreparation doesn't compete on CPU.
+                    prepJob.cancel()
+                }
+            }
+            commitOpen()
+        }
+    }
+
     val drawerActions = remember(actions, drawerState) {
         ChatDrawerActions(
             onNewConversation = {
@@ -176,50 +229,11 @@ fun ChatScreen(
                 }
             },
             onOpenRhoAgent = {
-                drawerJobHolder.job?.cancel()
-                drawerJobHolder.job = scope.launch {
-                    drawerState.close()
-                    actions.onOpenRhoAgent()
-                }
+                openConversationWithPrewarm(Conversation.RHO_AGENT_ID, actions.onOpenRhoAgent)
             },
             onOpenRhoAgentHub = { openOverlayFromDrawer(actions.onOpenRhoAgentHub) },
             onOpenConversation = { id ->
-                drawerJobHolder.job?.cancel()
-                if (id == latestActiveConvId) {
-                    drawerJobHolder.job = scope.launch { drawerState.close() }
-                } else {
-                    val snapshotState = latestState
-                    val targetConv = actions.findConversation(id)
-                    val targetStreamId = actions.streamingMessageIdFor(id)
-                    drawerJobHolder.job = scope.launch {
-                        // Pre-build chat items and warm first-screen Markdown ASTs on a background
-                        // thread in parallel with the drawer close animation, then swap seamlessly
-                        // once the drawer has finished closing.
-                        val prepJob = if (targetConv != null) {
-                            launch(Dispatchers.Default) {
-                                try {
-                                    prewarmedChatStore.prewarm(
-                                        conversation = targetConv,
-                                        streamId = targetStreamId,
-                                        state = snapshotState,
-                                        actions = actions,
-                                    )
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    // Fall back to standard ChatPreparation on switch.
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                        drawerState.close()
-                        if (prepJob != null) {
-                            withTimeoutOrNull(180L) { prepJob.join() }
-                        }
-                        actions.onOpenConversation(id)
-                    }
-                }
+                openConversationWithPrewarm(id) { actions.onOpenConversation(id) }
             },
             onRenameRequest = { renameTarget = it },
             onDeleteConversation = actions.onDeleteConversation,

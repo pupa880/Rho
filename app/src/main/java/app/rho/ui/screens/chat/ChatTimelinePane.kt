@@ -335,7 +335,12 @@ internal fun ChatTimelinePane(
         if (preparation.failed) {
             RetryFeedback("会话加载失败", preparation::retry, Modifier.align(Alignment.Center))
         } else if (waitingForChat) {
-            LoadingFeedback("正在加载会话…", Modifier.align(Alignment.Center), immediate = initialChat)
+            LoadingFeedback(
+                label = "正在加载会话…",
+                modifier = Modifier.align(Alignment.Center),
+                immediate = initialChat,
+                delayMs = 50L,
+            )
         } else if (!hasMessages) {
             AnimatedVisibility(
                 visible = !state.emptyStateDismissed || !hasProviders,

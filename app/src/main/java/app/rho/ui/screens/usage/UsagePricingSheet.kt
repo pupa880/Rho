@@ -2,6 +2,7 @@ package app.rho.ui.screens.usage
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,12 +10,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -58,11 +65,17 @@ internal fun UsagePricingBottomSheet(
     onSaveModelPricing: (providerId: String, modelId: String, pricing: ModelPricing?) -> Unit,
     onSaveWebPricing: (webProviderId: String, pricing: WebProviderPricing?) -> Unit,
     onSaveExchangeRate: (Double) -> Unit,
+    onOpenProviders: () -> Unit = {},
+    onOpenWebToolsSettings: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var rateText by remember(usdToCnyRate) { mutableStateOf(UsageCostFormatter.formatRateNumber(usdToCnyRate)) }
     var editingModelTarget by remember { mutableStateOf<Pair<ProviderConfig, ModelConfig>?>(null) }
     var editingWebTarget by remember { mutableStateOf<WebProviderConfig?>(null) }
+
+    val modelPairs = remember(providers) {
+        providers.flatMap { p -> p.models.map { m -> p to m } }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFormSheetState()) {
         Column(
@@ -106,25 +119,49 @@ internal fun UsagePricingBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 item {
-                    Text(
-                        text = "LLM 模型（每百万 tokens）",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "LLM 模型（每百万 tokens）",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        TextButton(
+                            onClick = onOpenProviders,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.heightIn(min = 32.dp),
+                        ) {
+                            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("管理提供商", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
-                val modelPairs = providers.flatMap { p -> p.models.map { m -> p to m } }
                 if (modelPairs.isEmpty()) {
                     item {
-                        Text(
-                            text = "尚未配置 LLM 模型",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "尚未配置 LLM 模型",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FilledTonalButton(onClick = onOpenProviders) {
+                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("去配置提供商")
+                            }
+                        }
                     }
                 } else {
                     items(modelPairs, key = { "${it.first.id}|${it.second.id}" }) { (prov, model) ->
-                        val resolved = resolveModelPricing(prov, model)
+                        val resolved = remember(prov, model, resolveModelPricing) {
+                            resolveModelPricing(prov, model)
+                        }
                         val isManual = model.pricing?.source == CapabilitySource.MANUAL
                         val rateSummary = if (resolved == null) {
                             "未定价"
@@ -172,20 +209,41 @@ internal fun UsagePricingBottomSheet(
 
                 item {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                    Text(
-                        text = "搜索与抓取（每千次成功请求）",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "搜索与抓取（每千次成功请求）",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        TextButton(
+                            onClick = onOpenWebToolsSettings,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.heightIn(min = 32.dp),
+                        ) {
+                            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("管理搜索源", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
                 if (webProviders.isEmpty()) {
                     item {
-                        Text(
-                            text = "尚未配置搜索提供商",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "尚未配置搜索提供商",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FilledTonalButton(onClick = onOpenWebToolsSettings) {
+                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("去配置搜索提供商")
+                            }
+                        }
                     }
                 } else {
                     items(webProviders, key = { it.id }) { wp ->

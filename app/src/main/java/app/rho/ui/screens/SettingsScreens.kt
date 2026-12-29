@@ -220,9 +220,18 @@ fun SettingsScreen(
             HorizontalDivider()
             ListItem(
                 supportingContent = {
-                    val trimmedPrompt = systemPrompt.trim()
+                    val promptPreview = remember(systemPrompt) {
+                        val trimmed = systemPrompt.trim()
+                        if (trimmed.isEmpty()) {
+                            "未设置（仅注入内置规则）"
+                        } else {
+                            // Truncate before Text layout so multi-thousand-char prompts never block Settings frame 0.
+                            val prefix = trimmed.take(96).replace('\n', ' ').replace('\r', ' ').trim()
+                            if (trimmed.length > 96) "$prefix…" else prefix
+                        }
+                    }
                     Text(
-                        text = if (trimmedPrompt.isEmpty()) "未设置（仅注入内置规则）" else trimmedPrompt,
+                        text = promptPreview,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -258,16 +267,16 @@ fun SettingsScreen(
             ListItem(
                 supportingContent = {
                     val countLabel = if (state.autoApprovedDeviceScopeCount > 0) {
-                        "已默认允许 ${state.autoApprovedDeviceScopeCount} 项操作"
+                        "已设 ${state.autoApprovedDeviceScopeCount} 项自动执行"
                     } else {
-                        "所有本机操作默认每次询问"
+                        "全部本机操作每次询问"
                     }
-                    Text("$countLabel · 组件网络与操作确认弹窗")
+                    Text("$countLabel · 组件联网与操作确认策略")
                 },
                 leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
                 trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onOpenPermissions),
-            ) { Text("权限与弹窗") }
+            ) { Text("执行确认与弹窗") }
 
             SettingsSectionHeader(title = "外观与预览")
             ListItem(

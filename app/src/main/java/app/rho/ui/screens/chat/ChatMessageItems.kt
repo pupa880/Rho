@@ -96,13 +96,58 @@ internal sealed interface ChatListItem {
     }
 
     @Immutable
-    data class AgentImBubble(
+    data class AgentImActivity(
         override val key: String,
         override val messageId: String,
-        val model: AgentImBubbleModel,
+        override val isMessageStart: Boolean,
+        val createdAt: Long,
+        val proactiveLabel: String?,
+        val group: MessageSegment.ActivityGroup,
+        val isInterrupted: Boolean,
     ) : ChatListItem {
-        override val isMessageStart: Boolean = true
-        override val contentType: String = "agent_im_bubble"
+        override val contentType: String = "agent_im_activity"
+    }
+
+    @Immutable
+    data class AgentImBubbleChunk(
+        override val key: String,
+        override val messageId: String,
+        override val isMessageStart: Boolean,
+        val createdAt: Long,
+        val proactiveLabel: String?,
+        val bubbleGroupKey: String,
+        val isFirstInBubble: Boolean,
+        val isLastInBubble: Boolean,
+        val isMultiChunkBubble: Boolean,
+        val part: AgentBubblePart? = null,
+        val placeholderText: String? = null,
+    ) : ChatListItem {
+        override val contentType: String = when (part) {
+            is AgentBubblePart.Prose -> "agent_im_prose"
+            is AgentBubblePart.Code -> "agent_im_code"
+            is AgentBubblePart.Latex -> "agent_im_latex"
+            is AgentBubblePart.Svg -> "agent_im_svg"
+            is AgentBubblePart.Widget -> "agent_im_widget"
+            else -> "agent_im_placeholder"
+        }
+    }
+
+    @Immutable
+    data class AgentImFooter(
+        override val key: String,
+        override val messageId: String,
+        override val isMessageStart: Boolean,
+        val createdAt: Long,
+        val proactiveLabel: String?,
+        val message: ChatMessage,
+        val isMsgStreaming: Boolean,
+        val isLastAssistant: Boolean,
+        val hasCompletedToolRounds: Boolean,
+        val contextWindow: Int?,
+        val estimatedCostText: String?,
+        val branchInfo: BranchInfo?,
+    ) : ChatListItem {
+        override val contentType: String = "agent_im_footer"
     }
 
     @Immutable
@@ -359,23 +404,111 @@ internal suspend fun buildChatListItems(
                             usdToCnyRate = usageUsdToCnyRate,
                         )
                     } else null
-                    result.add(
-                        ChatListItem.AgentImBubble(
-                            key = "im:${msg.id}",
-                            messageId = msg.id,
-                            model = AgentImBubbleModel(
+                    val proactiveLabel = msg.proactiveMeta?.label
+                    var emittedFirst = false
+                    fun claimMessageStart(): Boolean {
+                        if (!emittedFirst) {
+                            emittedFirst = true
+                            return true
+                        }
+                        return false
+                    }
+
+                    // Split runs into virtualized LazyColumn items so long IM replies and
+                    // large tool timelines compose and measure incrementally per visible chunk.
+                    val pendingBubbleParts = mutableListOf<AgentBubblePart>()
+                    var bubbleGroupIdx = 0
+                    var hasAnyBubbleRun = false
+                    fun flushBubbleGroup() {
+                        if (pendingBubbleParts.isEmpty()) return
+                        hasAnyBubbleRun = true
+                        val groupKey = "im:${msg.id}:bg:$bubbleGroupIdx"
+                        bubbleGroupIdx++
+                        val multi = pendingBubbleParts.size > 1
+                        pendingBubbleParts.forEachIndexed { idx, bubblePart ->
+                            result.add(
+                                ChatListItem.AgentImBubbleChunk(
+                                    key = "im:${bubblePart.key}",
+                                    messageId = msg.id,
+                                    isMessageStart = claimMessageStart(),
+                                    createdAt = msg.createdAt,
+                                    proactiveLabel = proactiveLabel,
+                                    bubbleGroupKey = groupKey,
+                                    isFirstInBubble = idx == 0,
+                                    isLastInBubble = idx == pendingBubbleParts.lastIndex,
+                                    isMultiChunkBubble = multi,
+                                    part = bubblePart,
+                                )
+                            )
+                        }
+                        pendingBubbleParts.clear()
+                    }
+
+                    for (part in parts) {
+                        if (part is AgentBubblePart.Activity) {
+                            flushBubbleGroup()
+                            result.add(
+                                ChatListItem.AgentImActivity(
+                                    key = "im:${part.key}",
+                                    messageId = msg.id,
+                                    isMessageStart = claimMessageStart(),
+                                    createdAt = msg.createdAt,
+                                    proactiveLabel = proactiveLabel,
+                                    group = part.group,
+                                    isInterrupted = part.isInterrupted,
+                                )
+                            )
+                        } else {
+                            pendingBubbleParts.add(part)
+                        }
+                    }
+                    flushBubbleGroup()
+
+                    val placeholderText = if (!hasAnyBubbleRun && msg.blocks.isEmpty()) {
+                        when {
+                            isMsgStreaming -> "正在输入…"
+                            msg.isInterrupted -> "已停止生成"
+                            else -> null
+                        }
+                    } else {
+                        null
+                    }
+                    if (placeholderText != null) {
+                        result.add(
+                            ChatListItem.AgentImBubbleChunk(
+                                key = "im:${msg.id}:placeholder",
+                                messageId = msg.id,
+                                isMessageStart = claimMessageStart(),
+                                createdAt = msg.createdAt,
+                                proactiveLabel = proactiveLabel,
+                                bubbleGroupKey = "im:${msg.id}:bg:placeholder",
+                                isFirstInBubble = true,
+                                isLastInBubble = true,
+                                isMultiChunkBubble = false,
+                                placeholderText = placeholderText,
+                            )
+                        )
+                    }
+
+                    val needsFooterItem = !isMsgStreaming || msg.errorMessage != null || !emittedFirst
+                    if (needsFooterItem) {
+                        result.add(
+                            ChatListItem.AgentImFooter(
+                                key = "im:${msg.id}:ftr",
+                                messageId = msg.id,
+                                isMessageStart = claimMessageStart(),
+                                createdAt = msg.createdAt,
+                                proactiveLabel = proactiveLabel,
                                 message = msg,
-                                parts = parts,
                                 isMsgStreaming = isMsgStreaming,
                                 isLastAssistant = index == lastAssistantIndex,
                                 hasCompletedToolRounds = hasCompletedToolRounds,
                                 contextWindow = contextWindow,
                                 estimatedCostText = estimatedCostText,
                                 branchInfo = branchInfoMap[msg.id],
-                                proactiveLabel = msg.proactiveMeta?.label,
-                            ),
+                            )
                         )
-                    )
+                    }
                     return@forEachIndexed
                 }
 

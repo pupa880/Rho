@@ -142,26 +142,28 @@ fun ConnectorsSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            items(sortedConnectors, key = { it.name }) { id ->
+            items(sortedConnectors, key = { it.name }, contentType = { "connector_row" }) { id ->
                 val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
                 val isEnabled = id in enabledConnectors
                 val perms = remember(id, permissionsFor) { permissionsFor(id) }
-                val grantedCount = config.effectivePermissions(perms).size
-                val baseStatus = when {
-                    id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
-                    id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
-                    !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
-                    else -> buildString {
-                        if (config.isLoggedIn) {
-                            append("已登录")
-                            config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
-                        } else {
-                            append("未登录")
+                val statusText = remember(id, config, perms, isEnabled) {
+                    val grantedCount = config.effectivePermissions(perms).size
+                    val baseStatus = when {
+                        id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
+                        id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
+                        !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
+                        else -> buildString {
+                            if (config.isLoggedIn) {
+                                append("已登录")
+                                config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
+                            } else {
+                                append("未登录")
+                            }
+                            append(" · $grantedCount/${perms.size} 权限")
                         }
-                        append(" · $grantedCount/${perms.size} 权限")
                     }
+                    if (isEnabled) baseStatus else "未启用 · $baseStatus"
                 }
-                val statusText = if (isEnabled) baseStatus else "未启用 · $baseStatus"
                 val titleColor = if (isEnabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {

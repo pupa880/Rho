@@ -116,4 +116,68 @@ class UiTransitionPerfSupportTest {
         // Second consume returns null because the entry was already taken.
         assertNull(store.consumeIfMatches(conv, streamId = null, state = state))
     }
+
+    @Test
+    fun prewarmedChatStore_reusesStreamingPrefixWhenTailTokensArriveDuringDrawerClose() = runTest {
+        val userMsg = ChatMessage(
+            id = "u1",
+            role = MessageRole.USER,
+            blocks = listOf(ContentBlock.TextBlock(text = "Stream me")),
+        )
+        val asstInitial = ChatMessage(
+            id = "a1",
+            parentId = "u1",
+            role = MessageRole.ASSISTANT,
+            blocks = listOf(ContentBlock.TextBlock(text = "Hello")),
+        )
+        val convAtTap = Conversation(id = "c_stream", title = "Stream")
+            .appendMessage(userMsg)
+            .appendMessage(asstInitial)
+        val convAfterClose = convAtTap.updateMessage("a1") { msg ->
+            msg.copy(blocks = listOf(ContentBlock.TextBlock(text = "Hello world, streaming more tokens...")))
+        }
+
+        val state = ChatUiState(
+            providers = emptyList(),
+            drawerConversations = emptyList(),
+            activeConversation = null,
+            draftReasoningEffort = app.rho.core.model.ReasoningEffort.AUTO,
+            selectedPair = null,
+            streamingMessageId = "a1",
+            statusBanner = null,
+            scrollToUserMessageId = null,
+        )
+        val actions = ChatActions(
+            onAcknowledgeUserScroll = {},
+            onDismissBanner = {},
+            onSelectModel = { _, _ -> },
+            onSelectReasoningEffort = {},
+            onNewConversation = {},
+            onOpenConversation = {},
+            onRenameConversation = { _, _ -> },
+            onDeleteConversation = {},
+            onSendMessage = { _, _ -> },
+            onEditAndResendMessage = { _, _, _ -> },
+            onRegenerateMessage = {},
+            onStopStreaming = {},
+            onOpenSettings = {},
+            onOpenProviders = {},
+            onPreviewHtml = { _, _ -> },
+            onResolveAttachment = { _, _ ->
+                app.rho.ui.data.AttachmentImportResult.Unsupported("", "")
+            },
+        )
+
+        val store = PrewarmedChatStore()
+        store.prewarm(convAtTap, streamId = "a1", state = state, actions = actions)
+
+        // Even though the streaming message received new tokens while the drawer was closing,
+        // consumeForPreparation should still hit and hand over the StreamingPrefix for O(1) delta build.
+        val consumed = store.consumeForPreparation(convAfterClose, streamId = "a1", state = state)
+        assertNotNull(consumed)
+        assertNotNull(consumed!!.streamingPrefix)
+        assertNotNull(consumed.streamingPrefix!!.matchingTail(convAfterClose, "a1"))
+        // And it is consumed once.
+        assertNull(store.consumeForPreparation(convAfterClose, streamId = "a1", state = state))
+    }
 }

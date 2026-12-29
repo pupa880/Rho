@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,11 +20,13 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -79,8 +82,10 @@ private fun formatReminderTime(epochMs: Long): String = runCatching {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemindersSettingsScreen(
+    isDeviceConnectorEnabled: Boolean = true,
     onLoadReminders: suspend () -> List<ScheduledReminder>,
     onCancelReminder: suspend (String) -> Result<Boolean>,
+    onOpenDeviceConnector: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -165,11 +170,31 @@ fun RemindersSettingsScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "在「工具与连接器」中启用「本机能力」后，可在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒。",
+                                text = if (isDeviceConnectorEnabled) {
+                                    "已在对话中启用「本机能力」，直接在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒即可。"
+                                } else {
+                                    "请先在「本机能力」连接器中启用开关与通知权限，即可在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒。"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            if (onOpenDeviceConnector != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                if (isDeviceConnectorEnabled) {
+                                    TextButton(onClick = onOpenDeviceConnector) {
+                                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("查看本机能力设置")
+                                    }
+                                } else {
+                                    FilledTonalButton(onClick = onOpenDeviceConnector) {
+                                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("去开启本机能力")
+                                    }
+                                }
+                            }
                         }
                     }
                 }

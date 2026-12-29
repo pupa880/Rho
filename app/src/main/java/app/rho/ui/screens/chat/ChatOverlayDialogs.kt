@@ -81,6 +81,10 @@ internal fun ChatOverlayDialogs(
                     onDismissToolsSheet()
                     actions.onOpenConnectorsSettings()
                 },
+                onOpenConnectorDetail = { id ->
+                    onDismissToolsSheet()
+                    actions.onOpenConnectorDetail(id)
+                },
                 onManageQuickJs = {
                     onDismissToolsSheet()
                     actions.onOpenQuickJsSettings()
@@ -106,6 +110,7 @@ internal fun ChatOverlayDialogs(
             onDeleteFile = actions.onDeleteWorkspaceFile,
             onOpenCodeViewer = actions.onOpenCodeViewer,
             onImportError = onWorkspaceImportError,
+            onOpenWorkspaceSettings = actions.onOpenWorkspaceSettings,
             onDismiss = onDismissWorkspaceSheet,
         )
     }

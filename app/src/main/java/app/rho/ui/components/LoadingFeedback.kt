@@ -36,11 +36,12 @@ internal fun LoadingFeedback(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     immediate: Boolean = false,
+    delayMs: Long = 150L,
 ) {
     var visible by remember(immediate) { mutableStateOf(immediate) }
-    LaunchedEffect(immediate) {
+    LaunchedEffect(immediate, delayMs) {
         if (immediate) return@LaunchedEffect
-        delay(150)
+        delay(delayMs)
         visible = true
     }
     AnimatedVisibility(visible, modifier = modifier, enter = fadeIn(tween(120))) {

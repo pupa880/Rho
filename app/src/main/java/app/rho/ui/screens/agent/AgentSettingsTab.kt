@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import app.rho.ui.components.menuLabel
 import androidx.compose.material3.FilterChip
@@ -72,13 +74,14 @@ private val SETTINGS_TS_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM
 internal fun AgentSettingsTab(
     innerBottomPadding: Dp,
     state: RhoAgentHubUiState,
-    onUpdateSettings: ((AgentSettings) -> AgentSettings) -> Unit,
-    onRunCheckInNow: () -> Unit,
-    onOpenAppPermissionSettings: () -> Unit,
-    onOpenExactAlarmSettings: () -> Unit,
-    onOpenBatteryOptimizationSettings: () -> Unit,
-    onUpdateAgentConversation: ((app.rho.core.model.Conversation) -> app.rho.core.model.Conversation) -> Unit = {},
+    actions: RhoAgentHubActions,
 ) {
+    val onUpdateSettings = actions.onUpdateAgentSettings
+    val onRunCheckInNow = actions.onRunCheckInNow
+    val onOpenAppPermissionSettings = actions.onOpenAppPermissionSettings
+    val onOpenExactAlarmSettings = actions.onOpenExactAlarmSettings
+    val onOpenBatteryOptimizationSettings = actions.onOpenBatteryOptimizationSettings
+    val onUpdateAgentConversation = actions.onUpdateAgentConversation
     val cfg = state.agentSettings.normalized()
     val agentConv = state.agentConversation
     var showAddSlotDialog by remember { mutableStateOf(false) }
@@ -112,20 +115,19 @@ internal fun AgentSettingsTab(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = 16.dp,
-                end = 16.dp,
-                top = 12.dp,
-                bottom = innerBottomPadding + 20.dp,
-            ),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = innerBottomPadding + 20.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Independent primary chat configuration (isolated from normal chats)
         if (agentConv != null) {
+            item(key = "primary_chat_config") {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(16.dp),
@@ -141,11 +143,16 @@ internal fun AgentSettingsTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    SettingsSubSectionHeader(
+                        title = "主模型",
+                        actionLabel = "提供商设置",
+                        onAction = actions.onOpenProviders,
+                    )
                     OutlinedButton(
                         onClick = { showPrimaryModelPicker = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("主模型：$selectedPrimaryModelLabel")
+                        Text(selectedPrimaryModelLabel)
                     }
                     Text("思考深度", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val primaryCaps = selectedPrimaryModel?.capabilities
@@ -176,7 +183,11 @@ internal fun AgentSettingsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text("专属工具", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsSubSectionHeader(
+                        title = "专属工具",
+                        actionLabel = "工具设置",
+                        onAction = actions.onOpenToolsSettings,
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -199,7 +210,11 @@ internal fun AgentSettingsTab(
                             )
                         }
                     }
-                    Text("专属连接器", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsSubSectionHeader(
+                        title = "专属连接器",
+                        actionLabel = "连接器设置",
+                        onAction = actions.onOpenConnectorsSettings,
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -219,9 +234,11 @@ internal fun AgentSettingsTab(
                     }
                 }
             }
+            }
         }
 
         // Proactive Check-in card
+        item(key = "proactive_check_in") {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(16.dp),
@@ -321,8 +338,10 @@ internal fun AgentSettingsTab(
                 }
             }
         }
+        }
 
         // Background model card
+        item(key = "background_model") {
         Surface(
             onClick = { showModelPicker = true },
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -333,7 +352,17 @@ internal fun AgentSettingsTab(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("后台任务专用模型", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("后台任务专用模型", style = MaterialTheme.typography.titleSmall)
+                    CompactSettingsLinkButton(
+                        label = "提供商设置",
+                        onClick = actions.onOpenProviders,
+                    )
+                }
                 Text(
                     text = selectedBgModelLabel,
                     style = MaterialTheme.typography.bodyMedium,
@@ -346,8 +375,10 @@ internal fun AgentSettingsTab(
                 )
             }
         }
+        }
 
         // Android background reliability & permissions
+        item(key = "background_permissions") {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(16.dp),
@@ -381,8 +412,10 @@ internal fun AgentSettingsTab(
                 )
             }
         }
+        }
 
         // Execution limits & timeouts
+        item(key = "execution_limits") {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(16.dp),
@@ -392,9 +425,19 @@ internal fun AgentSettingsTab(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("后台执行限制与超时", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("后台执行限制与超时", style = MaterialTheme.typography.titleSmall)
+                    CompactSettingsLinkButton(
+                        label = "工具与连接器",
+                        onClick = actions.onOpenToolsSettings,
+                    )
+                }
                 Text(
-                    "调整后台任务与主动巡检的单次执行边界。更多工具限制（QuickJS、HTTP、工作区单文件上限）可在全局「工具与连接器」中设置。",
+                    "调整后台任务与主动巡检的单次执行边界。更多工具限制（QuickJS、HTTP、工作区单文件上限）可在「工具与连接器」中设置。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -419,6 +462,7 @@ internal fun AgentSettingsTab(
                     onEdit = { editingLimitKind = "maxFailures" },
                 )
             }
+        }
         }
     }
 
@@ -450,7 +494,9 @@ internal fun AgentSettingsTab(
     }
 
     if (showPrimaryModelPicker && agentConv != null) {
-        BackgroundModelPickerSheet(
+        AgentModelPickerSheet(
+            title = "选择主对话模型",
+            allowFollowPrimary = false,
             providers = state.providers.filter { it.enabled && it.models.isNotEmpty() },
             selectedProviderId = agentConv.selectedProviderId,
             selectedModelId = agentConv.selectedModelId,
@@ -459,6 +505,10 @@ internal fun AgentSettingsTab(
                 if (providerId != null && modelId != null) {
                     onUpdateAgentConversation { it.copy(selectedProviderId = providerId, selectedModelId = modelId) }
                 }
+            },
+            onOpenProviders = {
+                showPrimaryModelPicker = false
+                actions.onOpenProviders()
             },
             onDismiss = { showPrimaryModelPicker = false },
         )
@@ -479,13 +529,19 @@ internal fun AgentSettingsTab(
     }
 
     if (showModelPicker) {
-        BackgroundModelPickerSheet(
+        AgentModelPickerSheet(
+            title = "选择后台任务模型",
+            allowFollowPrimary = true,
             providers = state.providers.filter { it.enabled && it.models.isNotEmpty() },
             selectedProviderId = cfg.backgroundProviderId,
             selectedModelId = cfg.backgroundModelId,
             onSelect = { providerId, modelId ->
                 showModelPicker = false
                 onUpdateSettings { it.copy(backgroundProviderId = providerId, backgroundModelId = modelId) }
+            },
+            onOpenProviders = {
+                showModelPicker = false
+                actions.onOpenProviders()
             },
             onDismiss = { showModelPicker = false },
         )
@@ -572,13 +628,56 @@ private fun TimeInputDialog(
     )
 }
 
+@Composable
+private fun SettingsSubSectionHeader(
+    title: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        CompactSettingsLinkButton(label = actionLabel, onClick = onAction)
+    }
+}
+
+@Composable
+private fun CompactSettingsLinkButton(
+    label: String,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        modifier = Modifier.heightIn(min = 32.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Settings,
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BackgroundModelPickerSheet(
+private fun AgentModelPickerSheet(
+    title: String,
+    allowFollowPrimary: Boolean,
     providers: List<ProviderConfig>,
     selectedProviderId: String?,
     selectedModelId: String?,
     onSelect: (providerId: String?, modelId: String?) -> Unit,
+    onOpenProviders: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -588,53 +687,82 @@ private fun BackgroundModelPickerSheet(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("选择后台任务模型", style = MaterialTheme.typography.titleMedium)
-            val followActive = selectedProviderId == null || selectedModelId == null
-            Surface(
-                onClick = { onSelect(null, null) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (followActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    Text("跟随 rho agent 当前模型", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "自动使用你在 rho agent 顶栏选中的模型",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = onOpenProviders) { Text("管理提供商") }
             }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                providers.forEach { provider ->
-                    item(key = "bg_hdr_${provider.id}") {
+            if (allowFollowPrimary) {
+                val followActive = selectedProviderId == null || selectedModelId == null
+                Surface(
+                    onClick = { onSelect(null, null) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (followActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text("跟随 rho agent 当前模型", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = provider.name,
-                            style = MaterialTheme.typography.labelMedium,
+                            "自动使用主对话专属配置中选中的模型",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
                         )
                     }
-                    items(provider.models, key = { "bg_${provider.id}_${it.id}" }) { model ->
-                        val isSelected = selectedProviderId == provider.id && selectedModelId == model.id
-                        Surface(
-                            onClick = { onSelect(provider.id, model.id) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                }
+            }
+            if (providers.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "暂无可用模型，请先添加提供商并勾选模型。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(onClick = onOpenProviders) {
+                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("去配置提供商")
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    providers.forEach { provider ->
+                        item(key = "bg_hdr_${provider.id}") {
+                            Text(
+                                text = provider.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(provider.models, key = { "bg_${provider.id}_${it.id}" }) { model ->
+                            val isSelected = selectedProviderId == provider.id && selectedModelId == model.id
+                            Surface(
+                                onClick = { onSelect(provider.id, model.id) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                BrandIcon(modelId = model.id, providerName = provider.name, size = 20.dp)
-                                Text(model.effectiveName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    BrandIcon(modelId = model.id, providerName = provider.name, size = 20.dp)
+                                    Text(model.effectiveName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }

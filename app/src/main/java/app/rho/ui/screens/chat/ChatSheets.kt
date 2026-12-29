@@ -202,6 +202,7 @@ internal data class ToolsSheetActions(
     val onManageProviders: () -> Unit,
     val onToggleConnector: (ConnectorId) -> Unit = {},
     val onManageConnectors: () -> Unit = {},
+    val onOpenConnectorDetail: ((ConnectorId) -> Unit)? = null,
     val onManageQuickJs: () -> Unit = {},
     val onManageCurl: () -> Unit = {},
     val onOpenWorkspaceFiles: () -> Unit = {},
@@ -801,6 +802,7 @@ private fun ConnectorsToolsDetailContent(
     val connectorConfigs = state.connectorConfigs
     val onToggleConnector = actions.onToggleConnector
     val onManageConnectors = actions.onManageConnectors
+    val onOpenConnectorDetail = actions.onOpenConnectorDetail
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val maxListHeight = remember(screenHeightDp) {
         (screenHeightDp * 0.52f).dp.coerceIn(280.dp, 440.dp)
@@ -882,6 +884,19 @@ private fun ConnectorsToolsDetailContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (onOpenConnectorDetail != null) {
+                            IconButton(
+                                onClick = { onOpenConnectorDetail(id) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "配置${id.label}",
+                                    modifier = Modifier.size(19.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         Switch(
                             checked = isEnabled,

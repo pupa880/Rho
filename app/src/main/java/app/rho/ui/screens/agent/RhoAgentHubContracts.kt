@@ -42,5 +42,8 @@ data class RhoAgentHubActions(
     val onOpenExactAlarmSettings: () -> Unit,
     val onOpenBatteryOptimizationSettings: () -> Unit,
     val onUpdateAgentConversation: ((app.rho.core.model.Conversation) -> app.rho.core.model.Conversation) -> Unit = {},
+    val onOpenProviders: () -> Unit = {},
+    val onOpenToolsSettings: () -> Unit = {},
+    val onOpenConnectorsSettings: () -> Unit = {},
     val onBack: () -> Unit,
 )

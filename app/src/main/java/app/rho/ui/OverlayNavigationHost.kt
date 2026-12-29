@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -184,8 +185,10 @@ internal fun OverlayNavigationHost(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        val topActiveId = activeEntries.lastOrNull()?.id
+        val topActiveEntry = activeEntries.lastOrNull()
+        val topActiveId = topActiveEntry?.id
         val secondTopActiveId = if (activeEntries.size >= 2) activeEntries[activeEntries.lastIndex - 1].id else null
+        val hasExiting = exitingEntries.isNotEmpty() || pendingExitsSnapshot.isNotEmpty()
         for (entry in visibleEntries) {
             val isExiting = entry.id != topActiveId && activeEntries.none { it.id == entry.id }
             val isCovered = !isExiting && entry.id != topActiveId
@@ -194,6 +197,8 @@ internal fun OverlayNavigationHost(
             key(entry.id) {
                 OverlayLayerContainer(
                     entry = entry,
+                    topActiveEntry = topActiveEntry,
+                    hasExiting = hasExiting,
                     isExiting = isExiting,
                     isCovered = isCovered,
                     isTopActive = isTopActive,
@@ -211,6 +216,8 @@ internal fun OverlayNavigationHost(
 @Composable
 private fun OverlayLayerContainer(
     entry: OverlayLayerEntry,
+    topActiveEntry: OverlayLayerEntry?,
+    hasExiting: Boolean,
     isExiting: Boolean,
     isCovered: Boolean,
     isTopActive: Boolean,
@@ -307,6 +314,20 @@ private fun OverlayLayerContainer(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(entry.id.toFloat())
+            .drawWithContent {
+                // Skip drawing layers completely occluded by an opaque foreground screen to avoid
+                // multi-layer full-screen overdraw while preserving scroll and remembered state.
+                val shouldDraw = when {
+                    isTopActive || isExiting -> true
+                    !isImmediateUnderlay -> false
+                    hasExiting -> true
+                    predictiveBackState.dragFraction > 0.001f -> true
+                    else -> (topActiveEntry?.slideFraction?.value ?: 0f) > 0.001f
+                }
+                if (shouldDraw) {
+                    drawContent()
+                }
+            }
             .graphicsLayer {
                 val drag = predictiveBackState.dragFraction
                 val effectiveFraction = when {

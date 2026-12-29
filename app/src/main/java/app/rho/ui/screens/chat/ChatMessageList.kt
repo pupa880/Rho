@@ -193,12 +193,23 @@ internal fun ChatListItemContent(
 
         is ChatListItem.CompactionDivider -> CompactionDividerCard(meta = item.meta)
 
-        is ChatListItem.AgentImBubble -> AgentImBubbleItem(
-            model = item.model,
+        is ChatListItem.AgentImActivity -> AgentImActivityItem(
+            item = item,
             callbacks = callbacks,
             isConversationStreaming = isStreaming,
-            expandedActivityGroupIds = expandedActivityGroupIds,
+            expanded = item.group.id in expandedActivityGroupIds,
             isInLastTurn = isInLastTurn,
+        )
+
+        is ChatListItem.AgentImBubbleChunk -> AgentImBubbleChunkItem(
+            item = item,
+            callbacks = callbacks,
+        )
+
+        is ChatListItem.AgentImFooter -> AgentImFooterItem(
+            item = item,
+            callbacks = callbacks,
+            isConversationStreaming = isStreaming,
         )
 
         is ChatListItem.AssistantHeader -> AssistantHeaderRow(

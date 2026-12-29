@@ -285,7 +285,15 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun currentScreen(): RhoScreen = _screenStack.value.lastOrNull() ?: RhoScreen.Chat
 
     fun navigateTo(screen: RhoScreen) {
-        _screenStack.value = _screenStack.value + screen
+        val current = _screenStack.value
+        if (current.lastOrNull() == screen) return
+        val existingIdx = current.indexOfLast { it == screen }
+        _screenStack.value = if (existingIdx >= 0) {
+            // Pop back to existing instance so cross-linked settings never create circular stacks.
+            current.take(existingIdx + 1)
+        } else {
+            current + screen
+        }
         syncRhoAgentForegroundFlag()
     }
 

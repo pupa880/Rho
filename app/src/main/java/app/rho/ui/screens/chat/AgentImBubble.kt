@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,55 +30,57 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
-import app.rho.core.model.BranchInfo
-import app.rho.core.model.ChatMessage
 import app.rho.ui.RhoMark
 import app.rho.ui.audio.AudioSourceContext
 import app.rho.ui.audio.LocalAudioSourceContext
 import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.MessageSegment
-import app.rho.ui.motion.RhoReveal
 import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.LatexBlockCard
-import app.rho.ui.components.markdown.MarkdownRenderChunk
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.widget.RhoWidgetCard
+import app.rho.ui.motion.RhoReveal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val IM_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val AGENT_AVATAR_SIZE = 30.dp
+private val AGENT_AVATAR_GAP = 8.dp
+private val AGENT_INDENT_WIDTH = AGENT_AVATAR_SIZE + AGENT_AVATAR_GAP
 
 @Immutable
 internal sealed interface AgentBubblePart {
+    val key: String
+
     data class Activity(
-        val key: String,
+        override val key: String,
         val group: MessageSegment.ActivityGroup,
         val isInterrupted: Boolean,
     ) : AgentBubblePart
 
     data class Prose(
-        val key: String,
+        override val key: String,
         val markdown: String,
         val isStreaming: Boolean,
     ) : AgentBubblePart
 
     data class Latex(
-        val key: String,
+        override val key: String,
         val code: String,
         val languageLabel: String,
         val isStreaming: Boolean,
     ) : AgentBubblePart
 
     data class Svg(
-        val key: String,
+        override val key: String,
         val code: String,
         val isStreaming: Boolean,
     ) : AgentBubblePart
 
     data class Widget(
-        val key: String,
+        override val key: String,
         val code: String,
         val title: String,
         val heightHintDp: Int?,
@@ -84,347 +88,325 @@ internal sealed interface AgentBubblePart {
     ) : AgentBubblePart
 
     data class Code(
-        val key: String,
+        override val key: String,
         val language: String,
         val code: String,
         val isStreaming: Boolean,
     ) : AgentBubblePart
 }
 
-@Immutable
-internal data class AgentImBubbleModel(
-    val message: ChatMessage,
-    val parts: List<AgentBubblePart>,
-    val isMsgStreaming: Boolean,
-    val isLastAssistant: Boolean,
-    val hasCompletedToolRounds: Boolean,
-    val contextWindow: Int?,
-    val estimatedCostText: String?,
-    val branchInfo: BranchInfo?,
-    val proactiveLabel: String?,
-)
-
-private sealed interface AgentBubbleRun {
-    data class ActivityRun(val activity: AgentBubblePart.Activity) : AgentBubbleRun
-    data class Bubble(val parts: List<AgentBubblePart>) : AgentBubbleRun
-}
-
-/**
- * Left-aligned IM-style assistant bubble used exclusively in `rho agent` conversations,
- * pairing visually with the right-aligned [UserBubbleItem] while retaining full Markdown,
- * audio player, code, SVG, widget, and collapsible activity support.
- */
 @Composable
-internal fun AgentImBubbleItem(
-    model: AgentImBubbleModel,
-    callbacks: ChatItemRenderCallbacks,
-    isConversationStreaming: Boolean,
-    expandedActivityGroupIds: Set<String>,
-    isInLastTurn: Boolean,
+private fun AgentImRowFrame(
+    isMessageStart: Boolean,
+    createdAt: Long,
+    proactiveLabel: String?,
+    content: @Composable () -> Unit,
 ) {
-    val msg = model.message
     val maxBubbleWidth = (LocalConfiguration.current.screenWidthDp * 0.80f).dp
-    val timeText = remember(msg.createdAt) {
-        IM_TIME_FMT.format(Instant.ofEpochMilli(msg.createdAt).atZone(ZoneId.systemDefault()))
-    }
-    val bubbleShape = remember {
-        RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
-    }
-
-    // Group consecutive non-activity parts into reply bubbles while preserving exact
-    // chronological interleaving with ActivityGroupCard (matching normal chat flow).
-    val orderedRuns = remember(model.parts) {
-        buildList<AgentBubbleRun> {
-            val pendingContent = mutableListOf<AgentBubblePart>()
-            fun flushContent() {
-                if (pendingContent.isNotEmpty()) {
-                    add(AgentBubbleRun.Bubble(pendingContent.toList()))
-                    pendingContent.clear()
-                }
-            }
-            for (part in model.parts) {
-                if (part is AgentBubblePart.Activity) {
-                    flushContent()
-                    add(AgentBubbleRun.ActivityRun(part))
-                } else {
-                    pendingContent.add(part)
-                }
-            }
-            flushContent()
-        }
-    }
-
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        // Left agent avatar
-        Box(
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            RhoMark(size = 18.dp)
+        if (isMessageStart) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(AGENT_AVATAR_SIZE)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                RhoMark(size = 18.dp)
+            }
+            Spacer(modifier = Modifier.width(AGENT_AVATAR_GAP))
+        } else {
+            Spacer(modifier = Modifier.width(AGENT_INDENT_WIDTH))
         }
 
         Column(
             modifier = Modifier.widthIn(max = maxBubbleWidth),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Compact meta header: time + optional proactive task badge
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                )
-                if (!model.proactiveLabel.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                        shape = RoundedCornerShape(999.dp),
-                    ) {
-                        Text(
-                            text = model.proactiveLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
-                        )
+            if (isMessageStart) {
+                val timeText = remember(createdAt) {
+                    IM_TIME_FMT.format(Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    )
+                    if (!proactiveLabel.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = proactiveLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                            )
+                        }
                     }
                 }
             }
+            content()
+        }
+    }
+}
 
-            for (run in orderedRuns) {
-                when (run) {
-                    is AgentBubbleRun.ActivityRun -> {
-                        val act = run.activity
-                        ActivityGroupCard(
-                            group = act.group,
-                            expanded = act.group.id in expandedActivityGroupIds,
-                            onExpandedChange = { next -> callbacks.onToggleActivityGroup(act.group.id, next) },
-                            isInterrupted = act.isInterrupted,
-                            animateFoldTransitions = isInLastTurn && isConversationStreaming,
-                            stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
-                            onStickyHeaderChange = callbacks.onStickyHeaderChange,
-                            onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
-                            onShrinkStart = if (isInLastTurn) callbacks.onActivityShrinkStart else null,
-                            onShrinkEnd = if (isInLastTurn) callbacks.onActivityShrinkEnd else null,
-                        )
-                    }
+@Composable
+internal fun AgentImActivityItem(
+    item: ChatListItem.AgentImActivity,
+    callbacks: ChatItemRenderCallbacks,
+    isConversationStreaming: Boolean,
+    expanded: Boolean,
+    isInLastTurn: Boolean,
+) {
+    AgentImRowFrame(
+        isMessageStart = item.isMessageStart,
+        createdAt = item.createdAt,
+        proactiveLabel = item.proactiveLabel,
+    ) {
+        ActivityGroupCard(
+            group = item.group,
+            expanded = expanded,
+            onExpandedChange = { next -> callbacks.onToggleActivityGroup(item.group.id, next) },
+            isInterrupted = item.isInterrupted,
+            animateFoldTransitions = isInLastTurn && isConversationStreaming,
+            stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
+            onStickyHeaderChange = callbacks.onStickyHeaderChange,
+            onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
+            onShrinkStart = if (isInLastTurn) callbacks.onActivityShrinkStart else null,
+            onShrinkEnd = if (isInLastTurn) callbacks.onActivityShrinkEnd else null,
+        )
+    }
+}
 
-                    is AgentBubbleRun.Bubble -> {
-                        Surface(
-                            shape = bubbleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                for (part in run.parts) {
-                                    when (part) {
-                                        is AgentBubblePart.Prose -> {
-                                            val audioCtx = remember(callbacks.conversationId, part.key) {
-                                                AudioSourceContext(
-                                                    conversationId = callbacks.conversationId,
-                                                    itemKey = part.key,
-                                                )
-                                            }
-                                            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
-                                                SelectionContainer {
-                                                    MarkdownProseChunk(
-                                                        markdown = part.markdown,
-                                                        isStreaming = part.isStreaming,
-                                                    )
-                                                }
-                                            }
-                                        }
+@Composable
+internal fun AgentImBubbleChunkItem(
+    item: ChatListItem.AgentImBubbleChunk,
+    callbacks: ChatItemRenderCallbacks,
+) {
+    val shape = remember(item.isFirstInBubble, item.isLastInBubble) {
+        RoundedCornerShape(
+            topStart = if (item.isFirstInBubble) 4.dp else 0.dp,
+            topEnd = if (item.isFirstInBubble) 18.dp else 0.dp,
+            bottomEnd = if (item.isLastInBubble) 18.dp else 0.dp,
+            bottomStart = if (item.isLastInBubble) 18.dp else 0.dp,
+        )
+    }
+    val topPad = if (item.isFirstInBubble) 10.dp else 4.dp
+    val bottomPad = if (item.isLastInBubble) 10.dp else 4.dp
 
-                                        is AgentBubblePart.Latex -> LatexBlockCard(
-                                            code = part.code,
-                                            languageLabel = part.languageLabel,
-                                            isStreaming = part.isStreaming,
-                                            headerColor = callbacks.codeHeaderBg,
-                                            bodyColor = callbacks.codeBg,
-                                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                                        )
-
-                                        is AgentBubblePart.Svg -> SvgCodeBlockCard(
-                                            code = part.code,
-                                            svgKey = part.key,
-                                            isStreaming = part.isStreaming,
-                                            headerColor = callbacks.codeHeaderBg,
-                                            bodyColor = callbacks.codeBg,
-                                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                                        )
-
-                                        is AgentBubblePart.Widget -> RhoWidgetCard(
-                                            widgetKey = part.key,
-                                            code = part.code,
-                                            title = part.title,
-                                            heightHintDp = part.heightHintDp,
-                                            isStreaming = part.isStreaming,
-                                            headerColor = callbacks.codeHeaderBg,
-                                            bodyColor = callbacks.codeBg,
-                                            onPreviewFullscreen = callbacks.onPreviewWidget,
-                                            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
-                                        )
-
-                                        is AgentBubblePart.Code -> CodeBlockCard(
-                                            language = part.language,
-                                            code = part.code,
-                                            isStreaming = part.isStreaming,
-                                            headerColor = callbacks.codeHeaderBg,
-                                            bodyColor = callbacks.codeBg,
-                                            onPreviewHtml = callbacks.onPreviewHtml,
-                                            onOpenHtmlCode = callbacks.onOpenHtmlCode,
-                                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                                        )
-
-                                        is AgentBubblePart.Activity -> Unit
-                                    }
+    AgentImRowFrame(
+        isMessageStart = item.isMessageStart,
+        createdAt = item.createdAt,
+        proactiveLabel = item.proactiveLabel,
+    ) {
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = if (item.isMultiChunkBubble) Modifier.fillMaxWidth() else Modifier,
+        ) {
+            Box(
+                modifier = Modifier.padding(
+                    start = 13.dp,
+                    end = 13.dp,
+                    top = topPad,
+                    bottom = bottomPad,
+                ),
+            ) {
+                val placeholder = item.placeholderText
+                if (placeholder != null) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    when (val part = item.part) {
+                        is AgentBubblePart.Prose -> {
+                            val audioCtx = remember(callbacks.conversationId, part.key) {
+                                AudioSourceContext(
+                                    conversationId = callbacks.conversationId,
+                                    itemKey = part.key,
+                                )
+                            }
+                            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                                SelectionContainer {
+                                    MarkdownProseChunk(
+                                        markdown = part.markdown,
+                                        isStreaming = part.isStreaming,
+                                    )
                                 }
+                            }
+                        }
+
+                        is AgentBubblePart.Latex -> LatexBlockCard(
+                            code = part.code,
+                            languageLabel = part.languageLabel,
+                            isStreaming = part.isStreaming,
+                            headerColor = callbacks.codeHeaderBg,
+                            bodyColor = callbacks.codeBg,
+                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                        )
+
+                        is AgentBubblePart.Svg -> SvgCodeBlockCard(
+                            code = part.code,
+                            svgKey = part.key,
+                            isStreaming = part.isStreaming,
+                            headerColor = callbacks.codeHeaderBg,
+                            bodyColor = callbacks.codeBg,
+                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                        )
+
+                        is AgentBubblePart.Widget -> RhoWidgetCard(
+                            widgetKey = part.key,
+                            code = part.code,
+                            title = part.title,
+                            heightHintDp = part.heightHintDp,
+                            isStreaming = part.isStreaming,
+                            headerColor = callbacks.codeHeaderBg,
+                            bodyColor = callbacks.codeBg,
+                            onPreviewFullscreen = callbacks.onPreviewWidget,
+                            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
+                        )
+
+                        is AgentBubblePart.Code -> CodeBlockCard(
+                            language = part.language,
+                            code = part.code,
+                            isStreaming = part.isStreaming,
+                            headerColor = callbacks.codeHeaderBg,
+                            bodyColor = callbacks.codeBg,
+                            onPreviewHtml = callbacks.onPreviewHtml,
+                            onOpenHtmlCode = callbacks.onOpenHtmlCode,
+                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                        )
+
+                        is AgentBubblePart.Activity, null -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AgentImFooterItem(
+    item: ChatListItem.AgentImFooter,
+    callbacks: ChatItemRenderCallbacks,
+    isConversationStreaming: Boolean,
+) {
+    val msg = item.message
+    val errMsg = msg.errorMessage
+
+    AgentImRowFrame(
+        isMessageStart = item.isMessageStart,
+        createdAt = item.createdAt,
+        proactiveLabel = item.proactiveLabel,
+    ) {
+        RhoReveal(
+            value = errMsg,
+            resetKey = msg.id,
+            enterDurationMs = 200,
+            exitDurationMs = 160,
+        ) { shownErr ->
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = shownErr,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    RhoReveal(
+                        visible = !isConversationStreaming,
+                        enterDurationMs = 180,
+                        exitDurationMs = 150,
+                    ) {
+                        Surface(
+                            onClick = { callbacks.onRetryCurrentRound(msg.id) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (item.hasCompletedToolRounds) "重试当前轮" else "重试",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
                             }
                         }
                     }
                 }
             }
+        }
 
-            // Placeholder bubble when streaming/stopped with no rendered content yet
-            val hasBubbleRun = orderedRuns.any { it is AgentBubbleRun.Bubble }
-            val showPlaceholderBubble = !hasBubbleRun && (
-                (model.isMsgStreaming && msg.blocks.isEmpty()) ||
-                    (!model.isMsgStreaming && msg.isInterrupted && msg.blocks.isEmpty())
-                )
-            val placeholderText = if (showPlaceholderBubble) {
-                if (model.isMsgStreaming) "正在输入…" else "已停止生成"
-            } else {
-                null
-            }
-            RhoReveal(
-                value = placeholderText,
-                resetKey = msg.id,
-                enterDurationMs = 180,
-                exitDurationMs = 160,
-            ) { label ->
-                Surface(
-                    shape = bubbleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        RhoReveal(
+            visible = errMsg == null && !item.isMsgStreaming && msg.isInterrupted && item.hasCompletedToolRounds && !isConversationStreaming,
+            enterDurationMs = 200,
+            exitDurationMs = 160,
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clickable { callbacks.onRetryCurrentRound(msg.id) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        text = "继续当前轮",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
+        }
 
-            // Error / resume hint
-            val errMsg = msg.errorMessage
-            RhoReveal(
-                value = errMsg,
-                resetKey = msg.id,
-                enterDurationMs = 200,
-                exitDurationMs = 160,
-            ) { shownErr ->
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = shownErr,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        RhoReveal(
-                            visible = !isConversationStreaming,
-                            enterDurationMs = 180,
-                            exitDurationMs = 150,
-                        ) {
-                            Surface(
-                                onClick = { callbacks.onRetryCurrentRound(msg.id) },
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = if (model.hasCompletedToolRounds) "重试当前轮" else "重试",
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            RhoReveal(
-                visible = errMsg == null && !model.isMsgStreaming && msg.isInterrupted && model.hasCompletedToolRounds && !isConversationStreaming,
-                enterDurationMs = 200,
-                exitDurationMs = 160,
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clickable { callbacks.onRetryCurrentRound(msg.id) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "继续当前轮",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-
-            // Compact footer
-            RhoReveal(
-                visible = !model.isMsgStreaming,
-                enterDurationMs = 200,
-                exitDurationMs = 150,
-            ) {
-                AssistantFooterRow(
-                    message = msg,
-                    isLastAssistant = model.isLastAssistant,
-                    contextWindow = model.contextWindow,
-                    estimatedCostText = model.estimatedCostText,
-                    branchInfo = model.branchInfo,
-                    branchSwitchEnabled = !isConversationStreaming,
-                    onSwitchBranch = callbacks.onSwitchBranch,
-                    onRegenerate = { callbacks.onRegenerateMessage(msg.id) },
-                )
-            }
+        RhoReveal(
+            visible = !item.isMsgStreaming,
+            enterDurationMs = 200,
+            exitDurationMs = 150,
+        ) {
+            AssistantFooterRow(
+                message = msg,
+                isLastAssistant = item.isLastAssistant,
+                contextWindow = item.contextWindow,
+                estimatedCostText = item.estimatedCostText,
+                branchInfo = item.branchInfo,
+                branchSwitchEnabled = !isConversationStreaming,
+                onSwitchBranch = callbacks.onSwitchBranch,
+                onRegenerate = { callbacks.onRegenerateMessage(msg.id) },
+            )
         }
     }
 }

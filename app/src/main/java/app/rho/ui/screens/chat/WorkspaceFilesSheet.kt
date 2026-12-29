@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
@@ -90,6 +91,7 @@ internal fun WorkspaceFilesSheet(
     onDeleteFile: suspend (String) -> Boolean,
     onOpenCodeViewer: ((code: String, language: String) -> Unit)?,
     onImportError: (AttachmentImportResult.Unsupported) -> Unit,
+    onOpenWorkspaceSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -208,13 +210,32 @@ internal fun WorkspaceFilesSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilledTonalButton(
-                    enabled = !busyImporting,
-                    onClick = { importLauncher.launch(arrayOf("*/*")) },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(if (busyImporting) "导入中…" else "导入文件")
+                    if (onOpenWorkspaceSettings != null) {
+                        IconButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenWorkspaceSettings()
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "工作区设置",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    FilledTonalButton(
+                        enabled = !busyImporting,
+                        onClick = { importLauncher.launch(arrayOf("*/*")) },
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(if (busyImporting) "导入中…" else "导入文件")
+                    }
                 }
             }
 

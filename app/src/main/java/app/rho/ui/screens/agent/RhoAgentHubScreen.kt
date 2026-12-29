@@ -204,12 +204,7 @@ fun RhoAgentHubScreen(
                     AgentHubTab.SETTINGS -> AgentSettingsTab(
                         innerBottomPadding = innerPadding.calculateBottomPadding(),
                         state = state,
-                        onUpdateSettings = actions.onUpdateAgentSettings,
-                        onRunCheckInNow = actions.onRunCheckInNow,
-                        onOpenAppPermissionSettings = actions.onOpenAppPermissionSettings,
-                        onOpenExactAlarmSettings = actions.onOpenExactAlarmSettings,
-                        onOpenBatteryOptimizationSettings = actions.onOpenBatteryOptimizationSettings,
-                        onUpdateAgentConversation = actions.onUpdateAgentConversation,
+                        actions = actions,
                     )
                 }
             }

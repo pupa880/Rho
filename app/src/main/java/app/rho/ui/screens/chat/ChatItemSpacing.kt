@@ -104,6 +104,19 @@ internal fun computeChatItemTopSpacing(
     if (prev == null) return 0.dp
     if (current.isMessageStart) return CHAT_MESSAGE_START_SPACING
 
+    if (prev is ChatListItem.AgentImBubbleChunk &&
+        current is ChatListItem.AgentImBubbleChunk &&
+        prev.bubbleGroupKey == current.bubbleGroupKey
+    ) {
+        return 0.dp
+    }
+    if (current is ChatListItem.AgentImActivity ||
+        current is ChatListItem.AgentImBubbleChunk ||
+        current is ChatListItem.AgentImFooter
+    ) {
+        return 4.dp
+    }
+
     val currentLeading = (current as? ChatListItem.AssistantProse)?.leadingKind
     val prevTrailing = (prev as? ChatListItem.AssistantProse)?.trailingKind
     val currentIsList = currentLeading == ProseBlockKind.LIST

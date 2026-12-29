@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,15 +18,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +73,8 @@ data class DeviceOsPermissionsActions(
     val isGranted: (DeviceOsPermission) -> Boolean,
     val openExactAlarmSettings: () -> Unit,
     val openAppPermissionSettings: () -> Unit,
+    val openApprovalSettings: (() -> Unit)? = null,
+    val openReminders: (() -> Unit)? = null,
 )
 
 /**
@@ -157,9 +161,9 @@ private fun DeviceActionApprovalDialog(
                         )
                         Text(
                             text = if (isHighRisk) {
-                                "以后默认允许此类高危操作（请谨慎开启，可在 设置 → 权限与弹窗 中管理）"
+                                "以后默认自动执行此类高危操作（请谨慎开启，可在 设置 → 执行确认与弹窗 中撤销）"
                             } else {
-                                "以后默认允许此类操作（可在 设置 → 权限与弹窗 中管理）"
+                                "以后默认自动执行此类操作（可在 设置 → 执行确认与弹窗 中撤销）"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isHighRisk) {
@@ -261,6 +265,7 @@ private fun DevicePermissionRequestDialog(
 /**
  * Displays live Android OS permission states for `ConnectorId.DEVICE` with one-tap grant/settings buttons.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DevicePermissionsAccessCard(
     actions: DeviceOsPermissionsActions,
@@ -401,10 +406,29 @@ fun DevicePermissionsAccessCard(
             }
 
             Spacer(modifier = Modifier.height(2.dp))
-            TextButton(onClick = actions.openAppPermissionSettings) {
-                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("打开系统应用权限页")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(onClick = actions.openAppPermissionSettings) {
+                    Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("系统应用权限")
+                }
+                actions.openApprovalSettings?.let { openApproval ->
+                    TextButton(onClick = openApproval) {
+                        Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("执行确认与弹窗")
+                    }
+                }
+                actions.openReminders?.let { openReminders ->
+                    TextButton(onClick = openReminders) {
+                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("定时提醒")
+                    }
+                }
             }
         }
     }

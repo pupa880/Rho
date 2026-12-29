@@ -72,6 +72,7 @@ import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.WebProviderIcon
+import app.rho.ui.motion.rememberOverlayTransitionSettled
 import app.rho.ui.motion.rhoListItemModifier
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -99,6 +100,8 @@ data class UsageStatsActions(
     val onUpdateDisplaySettings: (convertToCny: Boolean, usdToCnyRate: Double) -> Unit,
     val onClearHistory: () -> Unit,
     val onOpenConversation: (String) -> Unit,
+    val onOpenProviders: () -> Unit = {},
+    val onOpenWebToolsSettings: () -> Unit = {},
     val onBack: () -> Unit,
 )
 
@@ -118,8 +121,10 @@ fun UsageStatsScreen(
     var refreshing by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
+    val transitionSettled = rememberOverlayTransitionSettled()
     val conversations by rememberUpdatedState(state.conversations)
-    LaunchedEffect(state.events, selectedRange, state.usdToCnyRate, attempt) {
+    LaunchedEffect(state.events, selectedRange, state.usdToCnyRate, attempt, transitionSettled) {
+        if (!transitionSettled && previous == null) return@LaunchedEffect
         val range = selectedRange
         // A streaming answer changes the conversation, but not the title used by the ledger.
         snapshotFlow { conversations }
@@ -345,6 +350,14 @@ fun UsageStatsScreen(
             onSaveWebPricing = actions.onSaveWebPricing,
             onSaveExchangeRate = { rate ->
                 actions.onUpdateDisplaySettings(state.convertToCny, rate)
+            },
+            onOpenProviders = {
+                showPricingSheet = false
+                actions.onOpenProviders()
+            },
+            onOpenWebToolsSettings = {
+                showPricingSheet = false
+                actions.onOpenWebToolsSettings()
             },
             onDismiss = { showPricingSheet = false },
         )
