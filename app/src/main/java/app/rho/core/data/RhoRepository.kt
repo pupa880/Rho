@@ -228,14 +228,24 @@ class RhoRepository(
         serversProvider = { _mcpServers.value },
         secretProvider = ::mcpSecretFor,
     )
-    private val deviceInteractionGate = DeviceInteractionGate()
+    private val deviceInteractionGate = DeviceInteractionGate(
+        isScopeAutoApproved = { scope -> scope in _settings.value.autoApprovedDeviceScopes },
+        onScopeAutoApproved = { scope ->
+            updateSettings { it.copy(autoApprovedDeviceScopes = it.autoApprovedDeviceScopes + scope) }
+        },
+    )
     private val activeDeviceDriver: DeviceDriver = deviceDriver ?: UnavailableDeviceDriver
     private val deviceConnector = DeviceConnector(
         driver = activeDeviceDriver,
         interactionGate = deviceInteractionGate,
     )
     val devicePendingPrompt = deviceInteractionGate.currentPrompt
-    fun resolveDevicePrompt(promptId: String, accepted: Boolean) = deviceInteractionGate.resolve(promptId, accepted)
+    fun resolveDevicePrompt(promptId: String, accepted: Boolean, alwaysAllow: Boolean = false) =
+        deviceInteractionGate.resolve(promptId, accepted, alwaysAllow)
+
+    fun clearAutoApprovedDeviceScopes() {
+        updateSettings { it.copy(autoApprovedDeviceScopes = emptySet()) }
+    }
     fun devicePermissionStatuses(): List<DevicePermissionStatus> = activeDeviceDriver.permissionStatuses()
     fun isDevicePermissionGranted(permission: DeviceOsPermission): Boolean = activeDeviceDriver.isGranted(permission)
     fun openExactAlarmSettings() = activeDeviceDriver.openExactAlarmSettings()

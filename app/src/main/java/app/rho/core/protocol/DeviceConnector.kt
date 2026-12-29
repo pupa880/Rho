@@ -139,6 +139,7 @@ class DeviceConnector(
                     title = "设置闹钟",
                     summary = "请求在系统时钟中创建闹钟 $hhmm",
                     details = details,
+                    approvalScope = "alarm.set",
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to set the alarm.")
                 driver.setAlarm(hour, minute, label, days, skipUi).fold(
@@ -171,6 +172,7 @@ class DeviceConnector(
                         add("时长" to "${seconds} 秒")
                         if (!label.isNullOrBlank()) add("标签" to label)
                     },
+                    approvalScope = "alarm.timer",
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to start the timer.")
                 driver.setTimer(seconds, label, skipUi).fold(
@@ -241,6 +243,7 @@ class DeviceConnector(
                         if (repeat != ReminderRepeat.NONE) add("重复" to repeat.cliName)
                     },
                     backgroundScope = AgentBackgroundScope.REMINDER_CREATE,
+                    approvalScope = "remind.add",
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to create the reminder.")
                 if (!ensureOsPermission(DeviceOsPermission.NOTIFICATIONS, "发送本地定时提醒需要通知权限。")) {
@@ -303,6 +306,17 @@ class DeviceConnector(
             "events" -> handleCalendarEvents(rest, context)
             "get", "info" -> handleCalendarGet(rest, context)
             "add", "create" -> handleCalendarAdd(rest, context)
+            "batch-add", "batch_add", "bulk-add" -> executeCalendarBatchAdd(
+                args = rest,
+                context = context,
+                driver = driver,
+                interactionGate = interactionGate,
+                ensureOsPermission = ::ensureOsPermission,
+                zoneId = zoneId,
+                nowMs = nowMs,
+                checkToggle = ::checkToggle,
+                osDenied = ::osDenied,
+            )
             "update", "edit" -> handleCalendarUpdate(rest, context)
             "delete", "rm" -> handleCalendarDelete(rest, context)
             else -> CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "Unknown calendar subcommand \"$action\". Run `device calendar -h`.")
@@ -451,6 +465,7 @@ class DeviceConnector(
                 if (remindMin != null) add("提前提醒" to "${remindMin} 分钟")
             },
             backgroundScope = AgentBackgroundScope.CALENDAR_CREATE,
+            approvalScope = "calendar.add",
         )
         if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to create the calendar event.")
 
@@ -518,6 +533,7 @@ class DeviceConnector(
                 if (desc != null) add("新备注" to desc)
             },
             confirmLabel = "保存修改",
+            approvalScope = "calendar.update",
         )
         if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to update the calendar event.")
         if (!ensureOsPermission(DeviceOsPermission.CALENDAR_WRITE, "修改日程需要写入日历权限。")) {
@@ -601,6 +617,7 @@ class DeviceConnector(
                     title = "写入剪贴板",
                     summary = "请求覆盖当前剪贴板内容（共 ${text.length} 字符）",
                     details = listOf("内容预览" to preview),
+                    approvalScope = "clipboard.write",
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to write to the clipboard.")
                 driver.writeClipboard(text).fold(

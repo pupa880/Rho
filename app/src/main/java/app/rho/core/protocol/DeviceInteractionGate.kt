@@ -20,6 +20,8 @@ sealed interface DevicePendingPrompt {
         val details: List<Pair<String, String>> = emptyList(),
         val confirmLabel: String = "允许执行",
         val isDestructive: Boolean = false,
+        /** Non-null scope ID for non-destructive actions that support user opt-in "always allow". */
+        val approvalScope: String? = null,
     ) : DevicePendingPrompt
 
     data class PermissionRequest(
@@ -36,6 +38,8 @@ sealed interface DevicePendingPrompt {
  */
 class DeviceInteractionGate(
     private val timeoutMs: Long = 5 * 60_000L,
+    private val isScopeAutoApproved: (String) -> Boolean = { false },
+    private val onScopeAutoApproved: (String) -> Unit = {},
 ) {
     private class Entry(
         val prompt: DevicePendingPrompt,
@@ -54,17 +58,25 @@ class DeviceInteractionGate(
         confirmLabel: String = "允许执行",
         isDestructive: Boolean = false,
         backgroundScope: AgentBackgroundScope? = null,
-    ): Boolean = enqueue(
-        prompt = DevicePendingPrompt.ActionApproval(
-            id = UUID.randomUUID().toString(),
-            title = title,
-            summary = summary,
-            details = details,
-            confirmLabel = confirmLabel,
-            isDestructive = isDestructive,
-        ),
-        backgroundScope = backgroundScope,
-    )
+        approvalScope: String? = null,
+    ): Boolean {
+        val headless = coroutineContext[HeadlessBackgroundExecution]
+        if (headless == null && !isDestructive && approvalScope != null && isScopeAutoApproved(approvalScope)) {
+            return true
+        }
+        return enqueue(
+            prompt = DevicePendingPrompt.ActionApproval(
+                id = UUID.randomUUID().toString(),
+                title = title,
+                summary = summary,
+                details = details,
+                confirmLabel = confirmLabel,
+                isDestructive = isDestructive,
+                approvalScope = if (isDestructive) null else approvalScope,
+            ),
+            backgroundScope = backgroundScope,
+        )
+    }
 
     suspend fun requestPermission(
         permissions: List<DeviceOsPermission>,
@@ -80,7 +92,7 @@ class DeviceInteractionGate(
         )
     }
 
-    fun resolve(promptId: String, accepted: Boolean) {
+    fun resolve(promptId: String, accepted: Boolean, alwaysAllow: Boolean = false) {
         val target: Entry?
         synchronized(lock) {
             val head = queue.peekFirst()
@@ -90,6 +102,10 @@ class DeviceInteractionGate(
             } else {
                 target = queue.firstOrNull { it.prompt.id == promptId }?.also { queue.remove(it) }
             }
+        }
+        val approval = target?.prompt as? DevicePendingPrompt.ActionApproval
+        if (accepted && alwaysAllow && approval != null && !approval.isDestructive && approval.approvalScope != null) {
+            onScopeAutoApproved(approval.approvalScope)
         }
         target?.result?.complete(accepted)
     }

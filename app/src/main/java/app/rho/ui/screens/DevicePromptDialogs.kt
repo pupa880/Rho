@@ -21,7 +21,9 @@ import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,7 +78,7 @@ data class DeviceOsPermissionsActions(
 @Composable
 fun DevicePendingPromptHost(
     prompt: DevicePendingPrompt?,
-    onResolve: (promptId: String, accepted: Boolean) -> Unit,
+    onResolve: (promptId: String, accepted: Boolean, alwaysAllow: Boolean) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
 ) {
@@ -84,12 +86,12 @@ fun DevicePendingPromptHost(
         null -> Unit
         is DevicePendingPrompt.ActionApproval -> DeviceActionApprovalDialog(
             prompt = prompt,
-            onApprove = { onResolve(prompt.id, true) },
-            onReject = { onResolve(prompt.id, false) },
+            onApprove = { alwaysAllow -> onResolve(prompt.id, true, alwaysAllow) },
+            onReject = { onResolve(prompt.id, false, false) },
         )
         is DevicePendingPrompt.PermissionRequest -> DevicePermissionRequestDialog(
             prompt = prompt,
-            onResolve = { granted -> onResolve(prompt.id, granted) },
+            onResolve = { granted -> onResolve(prompt.id, granted, false) },
             onOpenExactAlarmSettings = onOpenExactAlarmSettings,
             onOpenAppSettings = onOpenAppSettings,
         )
@@ -99,9 +101,11 @@ fun DevicePendingPromptHost(
 @Composable
 private fun DeviceActionApprovalDialog(
     prompt: DevicePendingPrompt.ActionApproval,
-    onApprove: () -> Unit,
+    onApprove: (alwaysAllow: Boolean) -> Unit,
     onReject: () -> Unit,
 ) {
+    var alwaysAllow by remember(prompt.id) { mutableStateOf(false) }
+    val canAlwaysAllow = !prompt.isDestructive && !prompt.approvalScope.isNullOrBlank()
     AlertDialog(
         onDismissRequest = onReject,
         title = { Text(prompt.title) },
@@ -139,11 +143,27 @@ private fun DeviceActionApprovalDialog(
                         }
                     }
                 }
+                if (canAlwaysAllow) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = alwaysAllow,
+                            onCheckedChange = { alwaysAllow = it },
+                        )
+                        Text(
+                            text = "以后默认允许此类操作（可在 rho agent 设置中重置）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = onApprove,
+                onClick = { onApprove(canAlwaysAllow && alwaysAllow) },
                 colors = if (prompt.isDestructive) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,

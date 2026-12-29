@@ -38,6 +38,8 @@ data class ShellHttpRequest(
     val maxResponseBytes: Int = 2 * 1024 * 1024,
     /** When true (e.g. `xh -o <file>`), response body is written directly to workspace and capped by [HttpPolicy.maxFileDownloadBytes]. */
     val saveToFile: Boolean = false,
+    /** Optional destination file for streaming downloads directly to disk without buffering in memory. */
+    val saveTargetFile: java.io.File? = null,
 )
 
 data class ShellHttpResponse(
@@ -48,6 +50,7 @@ data class ShellHttpResponse(
     val headers: List<Pair<String, String>>,
     val body: ByteArray,
     val truncated: Boolean,
+    val savedBytes: Long? = null,
 ) {
     fun header(name: String): String? =
         headers.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
@@ -60,7 +63,7 @@ data class HttpPolicy(
     val maxTimeoutSeconds: Int = 60,
     val maxResponseBytes: Int = 2 * 1024 * 1024,
     /** Separate byte ceiling when downloading binary/media directly into workspace via `-o` / `-d`. */
-    val maxFileDownloadBytes: Int = 32 * 1024 * 1024,
+    val maxFileDownloadBytes: Long = 50L * 1024L * 1024L,
     val maxRedirects: Int = 10,
     val defaultUserAgent: String = "xh/0.24 rho-cli",
     /** Optional host-scoped resolver for `${secret:NAME}` placeholders; returns null if missing or host forbidden. */
@@ -177,8 +180,17 @@ class OkHttpTransport(
             var currentBody = reqBody
             var currentHeaders = headersBuilder.build()
             var redirects = 0
-            val policyLimit = if (request.saveToFile) policy.maxFileDownloadBytes else policy.maxResponseBytes
-            val cap = minOf(request.maxResponseBytes, policyLimit)
+            val policyLimit = if (request.saveToFile || request.saveTargetFile != null) {
+                policy.maxFileDownloadBytes
+            } else {
+                policy.maxResponseBytes.toLong()
+            }
+            val reqLimit = if (request.saveToFile || request.saveTargetFile != null) {
+                policyLimit
+            } else {
+                request.maxResponseBytes.toLong()
+            }
+            val cap = minOf(reqLimit, policyLimit)
 
             try {
                 while (true) {
@@ -232,25 +244,54 @@ class OkHttpTransport(
                     }
 
                     val bodyStream = resp.body.byteStream()
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(8192)
+                    val streamTarget = request.saveTargetFile
+                    val buf = ByteArray(16 * 1024)
                     var truncated = false
-                    if (currentMethod != "HEAD") {
-                        while (true) {
-                            val read = bodyStream.read(buf)
-                            if (read == -1) break
-                            val remaining = cap - out.size()
-                            if (remaining <= 0) {
-                                truncated = true
-                                break
+                    var savedBytes: Long? = null
+                    val bodyBytes: ByteArray
+                    if (streamTarget != null && currentMethod != "HEAD") {
+                        streamTarget.parentFile?.mkdirs()
+                        var written = 0L
+                        try {
+                            streamTarget.outputStream().use { fos ->
+                                while (true) {
+                                    val read = bodyStream.read(buf)
+                                    if (read == -1) break
+                                    if (written + read > cap) {
+                                        throw IllegalStateException(
+                                            "Download size exceeds limit (${cap / (1024 * 1024)} MB / $cap bytes)"
+                                        )
+                                    }
+                                    fos.write(buf, 0, read)
+                                    written += read
+                                }
                             }
-                            if (read > remaining) {
-                                out.write(buf, 0, remaining)
-                                truncated = true
-                                break
-                            }
-                            out.write(buf, 0, read)
+                            savedBytes = written
+                            bodyBytes = ByteArray(0)
+                        } catch (e: Exception) {
+                            runCatching { streamTarget.delete() }
+                            throw e
                         }
+                    } else {
+                        val out = ByteArrayOutputStream()
+                        if (currentMethod != "HEAD") {
+                            while (true) {
+                                val read = bodyStream.read(buf)
+                                if (read == -1) break
+                                val remaining = cap - out.size().toLong()
+                                if (remaining <= 0L) {
+                                    truncated = true
+                                    break
+                                }
+                                if (read.toLong() > remaining) {
+                                    out.write(buf, 0, remaining.toInt())
+                                    truncated = true
+                                    break
+                                }
+                                out.write(buf, 0, read)
+                            }
+                        }
+                        bodyBytes = out.toByteArray()
                     }
                     val respHeaders = ArrayList<Pair<String, String>>(resp.headers.size)
                     for (i in 0 until resp.headers.size) {
@@ -262,8 +303,9 @@ class OkHttpTransport(
                         protocol = resp.protocol.toString().uppercase(),
                         finalUrl = redactSecrets(resp.request.url.toString()),
                         headers = respHeaders,
-                        body = out.toByteArray(),
+                        body = bodyBytes,
                         truncated = truncated,
+                        savedBytes = savedBytes,
                     )
                 }
             }

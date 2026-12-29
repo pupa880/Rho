@@ -238,6 +238,7 @@ internal data class ChatInputCapabilities(
     val isStreaming: Boolean,
     val queuedMessages: List<QueuedChatMessage> = emptyList(),
     val applyImePadding: Boolean = true,
+    val isRhoAgent: Boolean = false,
 )
 
 @Immutable

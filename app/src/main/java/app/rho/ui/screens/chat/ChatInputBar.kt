@@ -401,7 +401,7 @@ internal fun ChatInputOverlay(
                             )
                         }
 
-                        if (supportsReasoning) {
+                        if (!capabilities.isRhoAgent && supportsReasoning) {
                             val activeCaps = selectedPair?.second?.capabilities
                             val effortOptions = remember(activeCaps) {
                                 activeCaps?.effectiveEffortOptions() ?: listOf(ReasoningEffort.AUTO)
@@ -470,37 +470,39 @@ internal fun ChatInputOverlay(
                             }
                         }
 
-                        val isToolsActive = supportsTools && activeToolCount > 0
-                        Surface(
-                            onClick = actions.onOpenToolsSheet,
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (isToolsActive) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                Color.Transparent
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        if (!capabilities.isRhoAgent) {
+                            val isToolsActive = supportsTools && activeToolCount > 0
+                            Surface(
+                                onClick = actions.onOpenToolsSheet,
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isToolsActive) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Build,
-                                    contentDescription = if (supportsTools) "工具" else "工具（当前模型不支持）",
-                                    modifier = Modifier.size(19.dp),
-                                    tint = when {
-                                        isToolsActive -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                                if (isToolsActive) {
-                                    Text(
-                                        text = activeToolCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Build,
+                                        contentDescription = if (supportsTools) "工具" else "工具（当前模型不支持）",
+                                        modifier = Modifier.size(19.dp),
+                                        tint = when {
+                                            isToolsActive -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     )
+                                    if (isToolsActive) {
+                                        Text(
+                                            text = activeToolCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
                                 }
                             }
                         }

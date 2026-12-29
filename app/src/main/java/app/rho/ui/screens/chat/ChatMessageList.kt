@@ -79,10 +79,14 @@ internal fun ChatTopBar(
         },
         title = {
             Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenModelSheet)
-                    .padding(vertical = 2.dp),
+                modifier = if (isRhoAgent) {
+                    Modifier.padding(vertical = 2.dp)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenModelSheet)
+                        .padding(vertical = 2.dp)
+                },
             ) {
                 Text(
                     text = title,
@@ -95,18 +99,20 @@ internal fun ChatTopBar(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = modelLabel,
+                        text = if (isRhoAgent) "个人助理 · $modelLabel" else modelLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = "切换模型",
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (!isRhoAgent) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "切换模型",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         },
@@ -123,8 +129,10 @@ internal fun ChatTopBar(
             IconButton(onClick = onOpenWorkspaceSheet) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "工作区文件")
             }
-            IconButton(onClick = onNewConversation) {
-                Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
+            if (!isRhoAgent) {
+                IconButton(onClick = onNewConversation) {
+                    Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
+                }
             }
         },
     )

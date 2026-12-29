@@ -222,6 +222,7 @@ internal fun ChatComposerHost(
         isStreaming = isStreaming,
         queuedMessages = state.queuedMessages,
         applyImePadding = drawerClosed,
+        isRhoAgent = activeConversation?.isRhoAgent == true,
     )
 
     ChatComposerOverlaySection(

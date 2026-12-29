@@ -137,10 +137,11 @@ class AgentTaskExecutor(
             appendLine(script)
         }
 
+        val probeTimeoutSec = repository.agentSettings.value.normalized().probeTimeoutSeconds
         val res = quickJsRunner.execute(
             code = wrapped,
             config = repository.settings.value.quickJsConfig.normalized(),
-            requestedTimeoutSeconds = PROBE_TIMEOUT_SECONDS,
+            requestedTimeoutSeconds = probeTimeoutSec,
             bridge = bridge,
         )
         if (res.isError) {
@@ -493,8 +494,13 @@ class AgentTaskExecutor(
     ): AgentTaskExecutionOutcome {
         val finishedAt = nowProvider()
         // Transient offline/network failures must not trip auto-pause; WorkManager retries once network returns.
+        val effectiveMaxFailures = if (task.maxFailuresBeforePause != AgentTask.DEFAULT_MAX_FAILURES) {
+            task.maxFailuresBeforePause
+        } else {
+            repository.agentSettings.value.normalized().maxFailuresBeforePause
+        }
         val failures = if (isTransientNetwork) task.consecutiveFailures else task.consecutiveFailures + 1
-        val autoPaused = !isTransientNetwork && failures >= task.maxFailuresBeforePause
+        val autoPaused = !isTransientNetwork && failures >= effectiveMaxFailures
         val nextRun = when {
             autoPaused -> null
             isTransientNetwork -> task.nextRunAtMs ?: finishedAt
@@ -554,8 +560,9 @@ class AgentTaskExecutor(
         proactiveMeta: ProactiveMessageMeta,
         suppressIfNoAction: Boolean = false,
     ): Result<ChatMessage?> = runCatching {
+        val agentCfg = repository.agentSettings.value.normalized()
         withContext(Dispatchers.IO) {
-            withTimeout(LLM_LOOP_TIMEOUT_MS) {
+            withTimeout(agentCfg.taskTimeoutSeconds * 1_000L) {
             val conv = repository.ensureRhoAgentConversation()
             val activeWeb = repository.activeWebProvider()
             val supportsTools = repository.effectiveSupportsTools(provider, model)
@@ -612,7 +619,7 @@ class AgentTaskExecutor(
             val allowedToolNames = tools.map { it.name }.toSet()
             val startMs = nowProvider()
 
-            for (round in 0 until MAX_TOOL_ROUNDS) {
+            for (round in 0 until agentCfg.maxTaskToolRounds) {
                 val roundText = StringBuilder()
                 val roundReasoning = StringBuilder()
                 val toolOrder = mutableListOf<String>()
@@ -802,9 +809,6 @@ class AgentTaskExecutor(
 
     companion object {
         const val CHECK_IN_LOG_TASK_ID: String = "__checkin__"
-        private const val PROBE_TIMEOUT_SECONDS: Int = 45
-        private const val LLM_LOOP_TIMEOUT_MS: Long = 240_000L
-        private const val MAX_TOOL_ROUNDS: Int = 14
 
         internal fun looksLikeNetworkFailure(message: String?): Boolean {
             if (message.isNullOrBlank()) return false

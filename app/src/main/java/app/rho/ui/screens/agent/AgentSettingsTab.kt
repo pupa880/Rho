@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.WarningAmber
+import app.rho.ui.components.menuLabel
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,20 +73,20 @@ internal fun AgentSettingsTab(
     innerBottomPadding: Dp,
     state: RhoAgentHubUiState,
     onUpdateSettings: ((AgentSettings) -> AgentSettings) -> Unit,
-    onSaveSecret: (name: String, value: String?, allowedHosts: List<String>) -> Result<AgentSecretMeta>,
-    onDeleteSecret: (name: String) -> Unit,
     onRunCheckInNow: () -> Unit,
     onOpenAppPermissionSettings: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
+    onResetAutoApprovedScopes: () -> Unit = {},
+    onUpdateAgentConversation: ((app.rho.core.model.Conversation) -> app.rho.core.model.Conversation) -> Unit = {},
 ) {
     val cfg = state.agentSettings.normalized()
+    val agentConv = state.agentConversation
     var showAddSlotDialog by remember { mutableStateOf(false) }
     var editingQuietTime by remember { mutableStateOf<String?>(null) } // "start" or "end"
     var showModelPicker by remember { mutableStateOf(false) }
-    var showSecretEditor by remember { mutableStateOf(false) }
-    var editingSecret by remember { mutableStateOf<AgentSecretMeta?>(null) }
-    var deleteConfirmSecret by remember { mutableStateOf<AgentSecretMeta?>(null) }
+    var showPrimaryModelPicker by remember { mutableStateOf(false) }
+    var editingLimitKind by remember { mutableStateOf<String?>(null) }
 
     val nextCheckInMs = remember(cfg) {
         AgentScheduleCalculator.nextCheckInEpochMs(cfg, System.currentTimeMillis())
@@ -96,6 +98,19 @@ internal fun AgentSettingsTab(
             "${provider.name} · ${model.effectiveName}"
         } else {
             "跟随 rho agent 当前模型"
+        }
+    }
+    val selectedPrimaryModel = remember(agentConv?.selectedProviderId, agentConv?.selectedModelId, state.providers) {
+        val provider = state.providers.firstOrNull { it.id == agentConv?.selectedProviderId && it.enabled }
+        provider?.models?.firstOrNull { it.id == agentConv?.selectedModelId }
+    }
+    val selectedPrimaryModelLabel = remember(agentConv?.selectedProviderId, agentConv?.selectedModelId, state.providers) {
+        val provider = state.providers.firstOrNull { it.id == agentConv?.selectedProviderId && it.enabled }
+        val model = provider?.models?.firstOrNull { it.id == agentConv?.selectedModelId }
+        if (provider != null && model != null) {
+            "${provider.name} · ${model.effectiveName}"
+        } else {
+            "未选择模型"
         }
     }
 
@@ -111,6 +126,103 @@ internal fun AgentSettingsTab(
             ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Independent primary chat configuration (isolated from normal chats)
+        if (agentConv != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("主对话专属配置", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "与普通聊天完全隔离；rho agent 聊天页不再显示这些切换按钮。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { showPrimaryModelPicker = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("主模型：$selectedPrimaryModelLabel")
+                    }
+                    Text("思考深度", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val primaryCaps = selectedPrimaryModel?.capabilities
+                    val supportsEffort = primaryCaps?.let { it.supportsReasoning || it.supportsEffortControl } == true
+                    if (supportsEffort) {
+                        val effortOptions = remember(primaryCaps) { primaryCaps.effectiveEffortOptions() }
+                        val displayEffort = remember(primaryCaps, agentConv.reasoningEffort) {
+                            primaryCaps.effectiveDisplayEffort(agentConv.reasoningEffort)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            effortOptions.forEach { effort ->
+                                FilterChip(
+                                    selected = displayEffort == effort,
+                                    onClick = {
+                                        onUpdateAgentConversation { it.copy(reasoningEffort = effort) }
+                                    },
+                                    label = { Text(effort.menuLabel()) },
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = if (selectedPrimaryModel == null) "请先选择主模型" else "当前主模型不支持思考深度调节",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text("专属工具", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        app.rho.core.model.BuiltInToolId.entries.forEach { tool ->
+                            val isWorkspace = tool == app.rho.core.model.BuiltInToolId.WORKSPACE
+                            val checked = isWorkspace || tool in agentConv.enabledTools
+                            FilterChip(
+                                selected = checked,
+                                enabled = !isWorkspace,
+                                onClick = {
+                                    if (!isWorkspace) {
+                                        onUpdateAgentConversation { c ->
+                                            val next = if (tool in c.enabledTools) c.enabledTools - tool else c.enabledTools + tool
+                                            c.copy(enabledTools = next + app.rho.core.model.BuiltInToolId.WORKSPACE)
+                                        }
+                                    }
+                                },
+                                label = { Text(if (isWorkspace) "${tool.label}（必选）" else tool.label) },
+                            )
+                        }
+                    }
+                    Text("专属连接器", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        app.rho.core.model.ConnectorId.entries.forEach { conn ->
+                            FilterChip(
+                                selected = conn in agentConv.enabledConnectors,
+                                onClick = {
+                                    onUpdateAgentConversation { c ->
+                                        val next = if (conn in c.enabledConnectors) c.enabledConnectors - conn else c.enabledConnectors + conn
+                                        c.copy(enabledConnectors = next)
+                                    }
+                                },
+                                label = { Text(conn.label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Proactive Check-in card
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -287,91 +399,6 @@ internal fun AgentSettingsTab(
             }
         }
 
-        // API Secrets vault (Keystore + host allowlist)
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("API 密钥变量（加密托管）", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "用于 TTS 等自定义 HTTP 接口；密钥密文存于本机 Keystore，模型仅见占位符 \${secret:名称}，且仅允许发往绑定域名。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                if (cfg.secrets.isEmpty()) {
-                    Text(
-                        text = "暂未配置密钥变量",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    for (secret in cfg.secrets) {
-                        Surface(
-                            onClick = {
-                                editingSecret = secret
-                                showSecretEditor = true
-                            },
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Key,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("\${secret:${secret.name}}", style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = "允许域名：${secret.allowedHosts.joinToString(", ")}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                IconButton(onClick = { deleteConfirmSecret = secret }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "删除密钥",
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        editingSecret = null
-                        showSecretEditor = true
-                    },
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("添加 API 密钥")
-                }
-            }
-        }
-
         // Android background reliability & permissions
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -406,6 +433,124 @@ internal fun AgentSettingsTab(
                 )
             }
         }
+
+        // Execution limits & timeouts
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("后台执行限制与超时", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "调整后台任务与主动巡检的单次执行边界。更多工具限制（QuickJS、HTTP、工作区单文件上限）可在全局「工具与连接器」中设置。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LimitSettingRow(
+                    title = "单次任务最大工具轮数",
+                    valueText = "${cfg.maxTaskToolRounds} 轮",
+                    onEdit = { editingLimitKind = "rounds" },
+                )
+                LimitSettingRow(
+                    title = "后台任务总超时",
+                    valueText = "${cfg.taskTimeoutSeconds} 秒",
+                    onEdit = { editingLimitKind = "taskTimeout" },
+                )
+                LimitSettingRow(
+                    title = "Watcher 探测脚本超时",
+                    valueText = "${cfg.probeTimeoutSeconds} 秒",
+                    onEdit = { editingLimitKind = "probeTimeout" },
+                )
+                LimitSettingRow(
+                    title = "连续失败自动暂停阈值",
+                    valueText = "${cfg.maxFailuresBeforePause} 次",
+                    onEdit = { editingLimitKind = "maxFailures" },
+                )
+            }
+        }
+
+        // Auto-approved device actions & setup wizard re-entry
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("操作确认", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("已默认允许的操作", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (state.autoApprovedDeviceScopes.isEmpty()) {
+                                "当前所有写操作仍会弹窗确认"
+                            } else {
+                                state.autoApprovedDeviceScopes.sorted().joinToString("、")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (state.autoApprovedDeviceScopes.isNotEmpty()) {
+                        TextButton(onClick = onResetAutoApprovedScopes) {
+                            Text("全部重置")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingLimitKind?.let { kind ->
+        val (title, current, min, max) = when (kind) {
+            "rounds" -> LimitSpec("最大工具轮数 (4–60)", cfg.maxTaskToolRounds, 4, 60)
+            "taskTimeout" -> LimitSpec("后台任务总超时秒数 (30–1200)", cfg.taskTimeoutSeconds, 30, 1_200)
+            "probeTimeout" -> LimitSpec("探测脚本超时秒数 (10–300)", cfg.probeTimeoutSeconds, 10, 300)
+            else -> LimitSpec("连续失败自动暂停阈值 (1–20)", cfg.maxFailuresBeforePause, 1, 20)
+        }
+        NumberLimitInputDialog(
+            title = title,
+            initialValue = current,
+            min = min,
+            max = max,
+            onConfirm = { v ->
+                editingLimitKind = null
+                onUpdateSettings { s ->
+                    when (kind) {
+                        "rounds" -> s.copy(maxTaskToolRounds = v)
+                        "taskTimeout" -> s.copy(taskTimeoutSeconds = v)
+                        "probeTimeout" -> s.copy(probeTimeoutSeconds = v)
+                        else -> s.copy(maxFailuresBeforePause = v)
+                    }
+                }
+            },
+            onDismiss = { editingLimitKind = null },
+        )
+    }
+
+    if (showPrimaryModelPicker && agentConv != null) {
+        BackgroundModelPickerSheet(
+            providers = state.providers.filter { it.enabled && it.models.isNotEmpty() },
+            selectedProviderId = agentConv.selectedProviderId,
+            selectedModelId = agentConv.selectedModelId,
+            onSelect = { providerId: String?, modelId: String? ->
+                showPrimaryModelPicker = false
+                if (providerId != null && modelId != null) {
+                    onUpdateAgentConversation { it.copy(selectedProviderId = providerId, selectedModelId = modelId) }
+                }
+            },
+            onDismiss = { showPrimaryModelPicker = false },
+        )
     }
 
     if (showAddSlotDialog) {
@@ -434,43 +579,6 @@ internal fun AgentSettingsTab(
                 }
             },
             onDismiss = { editingQuietTime = null },
-        )
-    }
-
-    if (showSecretEditor) {
-        AgentSecretEditorDialog(
-            initial = editingSecret,
-            onSave = { name, value, hosts ->
-                val res = onSaveSecret(name, value, hosts)
-                if (res.isSuccess) {
-                    showSecretEditor = false
-                    editingSecret = null
-                }
-                res.exceptionOrNull()?.message
-            },
-            onDismiss = {
-                showSecretEditor = false
-                editingSecret = null
-            },
-        )
-    }
-
-    deleteConfirmSecret?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteConfirmSecret = null },
-            title = { Text("删除密钥变量") },
-            text = { Text("确定删除 \${secret:${target.name}} 吗？使用该密钥的定时任务将无法鉴权。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteConfirmSecret = null
-                        onDeleteSecret(target.name)
-                    },
-                ) { Text("删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteConfirmSecret = null }) { Text("取消") }
-            },
         )
     }
 
@@ -519,66 +627,6 @@ private fun PermissionStatusRow(
             TextButton(onClick = onAction) { Text(actionLabel) }
         }
     }
-}
-
-@Composable
-private fun AgentSecretEditorDialog(
-    initial: AgentSecretMeta?,
-    onSave: (name: String, value: String?, allowedHosts: List<String>) -> String?,
-    onDismiss: () -> Unit,
-) {
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    val secretState = rememberTextFieldState()
-    var secretVisible by remember { mutableStateOf(false) }
-    var hostsText by remember { mutableStateOf(initial?.allowedHosts?.joinToString(", ").orEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    FormDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "添加 API 密钥" else "编辑密钥 ${initial.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; error = null },
-                    enabled = initial == null,
-                    label = { Text("变量名（如 TTS_API_KEY）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SecretOutlinedTextField(
-                    state = secretState,
-                    visible = secretVisible,
-                    onToggleVisible = { secretVisible = !secretVisible },
-                    label = { Text(if (initial == null) "密钥值" else "新密钥值（留空则保持不变）") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = hostsText,
-                    onValueChange = { hostsText = it; error = null },
-                    label = { Text("允许发送的域名（逗号分隔）") },
-                    placeholder = { Text("例如 api.openai.com, *.minimax.chat") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (error != null) {
-                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val hosts = hostsText.split(',', '，', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                    val rawSecret = secretState.text.toString().takeIf { it.isNotBlank() }
-                    error = onSave(name, rawSecret, hosts)
-                },
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
 }
 
 @Composable
@@ -699,4 +747,77 @@ private fun BackgroundModelPickerSheet(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
+
+private data class LimitSpec(
+    val title: String,
+    val current: Int,
+    val min: Int,
+    val max: Int,
+)
+
+@Composable
+private fun LimitSettingRow(
+    title: String,
+    valueText: String,
+    onEdit: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = onEdit) {
+            Text(valueText)
+        }
+    }
+}
+
+@Composable
+private fun NumberLimitInputDialog(
+    title: String,
+    initialValue: Int,
+    min: Int,
+    max: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember(title, initialValue) { mutableStateOf(initialValue.toString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        error = null
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val parsed = text.trim().toIntOrNull()
+                    if (parsed == null || parsed !in min..max) {
+                        error = "请输入 $min–$max 之间的整数"
+                    } else {
+                        onConfirm(parsed)
+                    }
+                },
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }

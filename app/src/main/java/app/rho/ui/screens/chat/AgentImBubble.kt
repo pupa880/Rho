@@ -103,6 +103,11 @@ internal data class AgentImBubbleModel(
     val proactiveLabel: String?,
 )
 
+private sealed interface AgentBubbleRun {
+    data class ActivityRun(val activity: AgentBubblePart.Activity) : AgentBubbleRun
+    data class Bubble(val parts: List<AgentBubblePart>) : AgentBubbleRun
+}
+
 /**
  * Left-aligned IM-style assistant bubble used exclusively in `rho agent` conversations,
  * pairing visually with the right-aligned [UserBubbleItem] while retaining full Markdown,
@@ -125,11 +130,27 @@ internal fun AgentImBubbleItem(
         RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
     }
 
-    val activityParts = remember(model.parts) {
-        model.parts.filterIsInstance<AgentBubblePart.Activity>()
-    }
-    val contentParts = remember(model.parts) {
-        model.parts.filterNot { it is AgentBubblePart.Activity }
+    // Group consecutive non-activity parts into reply bubbles while preserving exact
+    // chronological interleaving with ActivityGroupCard (matching normal chat flow).
+    val orderedRuns = remember(model.parts) {
+        buildList<AgentBubbleRun> {
+            val pendingContent = mutableListOf<AgentBubblePart>()
+            fun flushContent() {
+                if (pendingContent.isNotEmpty()) {
+                    add(AgentBubbleRun.Bubble(pendingContent.toList()))
+                    pendingContent.clear()
+                }
+            }
+            for (part in model.parts) {
+                if (part is AgentBubblePart.Activity) {
+                    flushContent()
+                    add(AgentBubbleRun.ActivityRun(part))
+                } else {
+                    pendingContent.add(part)
+                }
+            }
+            flushContent()
+        }
     }
 
     Row(
@@ -178,108 +199,119 @@ internal fun AgentImBubbleItem(
                 }
             }
 
-            // Collapsible thinking / tool activity outside the main bubble so the reply bubble stays clean & IM-like
-            for (act in activityParts) {
-                ActivityGroupCard(
-                    group = act.group,
-                    expanded = act.group.id in expandedActivityGroupIds,
-                    onExpandedChange = { next -> callbacks.onToggleActivityGroup(act.group.id, next) },
-                    isInterrupted = act.isInterrupted,
-                    animateFoldTransitions = isInLastTurn && isConversationStreaming,
-                    stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
-                    onStickyHeaderChange = callbacks.onStickyHeaderChange,
-                    onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
-                    onShrinkStart = if (isInLastTurn) callbacks.onActivityShrinkStart else null,
-                    onShrinkEnd = if (isInLastTurn) callbacks.onActivityShrinkEnd else null,
-                )
-            }
+            for (run in orderedRuns) {
+                when (run) {
+                    is AgentBubbleRun.ActivityRun -> {
+                        val act = run.activity
+                        ActivityGroupCard(
+                            group = act.group,
+                            expanded = act.group.id in expandedActivityGroupIds,
+                            onExpandedChange = { next -> callbacks.onToggleActivityGroup(act.group.id, next) },
+                            isInterrupted = act.isInterrupted,
+                            animateFoldTransitions = isInLastTurn && isConversationStreaming,
+                            stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
+                            onStickyHeaderChange = callbacks.onStickyHeaderChange,
+                            onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
+                            onShrinkStart = if (isInLastTurn) callbacks.onActivityShrinkStart else null,
+                            onShrinkEnd = if (isInLastTurn) callbacks.onActivityShrinkEnd else null,
+                        )
+                    }
 
-            // Main IM reply bubble
-            val showBubble = contentParts.isNotEmpty() ||
-                (model.isMsgStreaming && msg.blocks.isEmpty()) ||
-                (!model.isMsgStreaming && msg.isInterrupted && msg.blocks.isEmpty())
-
-            if (showBubble) {
-                Surface(
-                    shape = bubbleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (contentParts.isEmpty()) {
-                            Text(
-                                text = if (model.isMsgStreaming) "正在输入…" else "已停止生成",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            for (part in contentParts) {
-                                when (part) {
-                                    is AgentBubblePart.Prose -> {
-                                        val audioCtx = remember(callbacks.conversationId, part.key) {
-                                            AudioSourceContext(
-                                                conversationId = callbacks.conversationId,
-                                                itemKey = part.key,
-                                            )
-                                        }
-                                        CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
-                                            SelectionContainer {
-                                                MarkdownProseChunk(
-                                                    markdown = part.markdown,
-                                                    isStreaming = part.isStreaming,
+                    is AgentBubbleRun.Bubble -> {
+                        Surface(
+                            shape = bubbleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                for (part in run.parts) {
+                                    when (part) {
+                                        is AgentBubblePart.Prose -> {
+                                            val audioCtx = remember(callbacks.conversationId, part.key) {
+                                                AudioSourceContext(
+                                                    conversationId = callbacks.conversationId,
+                                                    itemKey = part.key,
                                                 )
                                             }
+                                            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                                                SelectionContainer {
+                                                    MarkdownProseChunk(
+                                                        markdown = part.markdown,
+                                                        isStreaming = part.isStreaming,
+                                                    )
+                                                }
+                                            }
                                         }
+
+                                        is AgentBubblePart.Latex -> LatexBlockCard(
+                                            code = part.code,
+                                            languageLabel = part.languageLabel,
+                                            isStreaming = part.isStreaming,
+                                            headerColor = callbacks.codeHeaderBg,
+                                            bodyColor = callbacks.codeBg,
+                                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                                        )
+
+                                        is AgentBubblePart.Svg -> SvgCodeBlockCard(
+                                            code = part.code,
+                                            svgKey = part.key,
+                                            isStreaming = part.isStreaming,
+                                            headerColor = callbacks.codeHeaderBg,
+                                            bodyColor = callbacks.codeBg,
+                                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                                        )
+
+                                        is AgentBubblePart.Widget -> RhoWidgetCard(
+                                            widgetKey = part.key,
+                                            code = part.code,
+                                            title = part.title,
+                                            heightHintDp = part.heightHintDp,
+                                            isStreaming = part.isStreaming,
+                                            headerColor = callbacks.codeHeaderBg,
+                                            bodyColor = callbacks.codeBg,
+                                            onPreviewFullscreen = callbacks.onPreviewWidget,
+                                            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
+                                        )
+
+                                        is AgentBubblePart.Code -> CodeBlockCard(
+                                            language = part.language,
+                                            code = part.code,
+                                            isStreaming = part.isStreaming,
+                                            headerColor = callbacks.codeHeaderBg,
+                                            bodyColor = callbacks.codeBg,
+                                            onPreviewHtml = callbacks.onPreviewHtml,
+                                            onOpenHtmlCode = callbacks.onOpenHtmlCode,
+                                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                                        )
+
+                                        is AgentBubblePart.Activity -> Unit
                                     }
-
-                                    is AgentBubblePart.Latex -> LatexBlockCard(
-                                        code = part.code,
-                                        languageLabel = part.languageLabel,
-                                        isStreaming = part.isStreaming,
-                                        headerColor = callbacks.codeHeaderBg,
-                                        bodyColor = callbacks.codeBg,
-                                        onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                                    )
-
-                                    is AgentBubblePart.Svg -> SvgCodeBlockCard(
-                                        code = part.code,
-                                        svgKey = part.key,
-                                        isStreaming = part.isStreaming,
-                                        headerColor = callbacks.codeHeaderBg,
-                                        bodyColor = callbacks.codeBg,
-                                        onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                                    )
-
-                                    is AgentBubblePart.Widget -> RhoWidgetCard(
-                                        widgetKey = part.key,
-                                        code = part.code,
-                                        title = part.title,
-                                        heightHintDp = part.heightHintDp,
-                                        isStreaming = part.isStreaming,
-                                        headerColor = callbacks.codeHeaderBg,
-                                        bodyColor = callbacks.codeBg,
-                                        onPreviewFullscreen = callbacks.onPreviewWidget,
-                                        onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
-                                    )
-
-                                    is AgentBubblePart.Code -> CodeBlockCard(
-                                        language = part.language,
-                                        code = part.code,
-                                        isStreaming = part.isStreaming,
-                                        headerColor = callbacks.codeHeaderBg,
-                                        bodyColor = callbacks.codeBg,
-                                        onPreviewHtml = callbacks.onPreviewHtml,
-                                        onOpenHtmlCode = callbacks.onOpenHtmlCode,
-                                        onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                                    )
-
-                                    is AgentBubblePart.Activity -> Unit
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            // Placeholder bubble when streaming/stopped with no rendered content yet
+            val hasBubbleRun = orderedRuns.any { it is AgentBubbleRun.Bubble }
+            val showPlaceholderBubble = !hasBubbleRun && (
+                (model.isMsgStreaming && msg.blocks.isEmpty()) ||
+                    (!model.isMsgStreaming && msg.isInterrupted && msg.blocks.isEmpty())
+                )
+            if (showPlaceholderBubble) {
+                Surface(
+                    shape = bubbleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = if (model.isMsgStreaming) "正在输入…" else "已停止生成",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                    )
                 }
             }
 

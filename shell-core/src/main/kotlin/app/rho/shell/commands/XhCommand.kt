@@ -244,8 +244,20 @@ Flags:
     val saveTarget = outputFile?.takeIf { it != "-" } ?: if (download) {
         normalizedUrl.substringBefore('?').substringAfterLast('/').ifBlank { "download.bin" }
     } else null
-    val effectiveMaxBytes = if (saveTarget != null && ctx.fs.enabled) {
-        minOf(ctx.httpPolicy.maxFileDownloadBytes, ctx.fs.maxFileBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    val streamingDownload = saveTarget != null && ctx.fs.enabled
+    val resolvedTarget = if (streamingDownload) {
+        val f = ctx.fs.resolve(saveTarget, ctx.cwd)
+        if (f.isDirectory) {
+            return@commandSpec CommandResult.err("xh: Cannot write to directory: '$saveTarget'", CliErrorCode.INVALID_ARGS, 2)
+        }
+        f
+    } else null
+    val tempDownloadFile = if (resolvedTarget != null) {
+        resolvedTarget.parentFile?.mkdirs()
+        java.io.File(resolvedTarget.parentFile, ".rho_dl_${System.nanoTime()}.tmp")
+    } else null
+    val effectiveMaxBytes = if (streamingDownload) {
+        minOf(ctx.httpPolicy.maxFileDownloadBytes, ctx.fs.maxFileBytes).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     } else {
         ctx.httpPolicy.maxResponseBytes
     }
@@ -263,11 +275,13 @@ Flags:
                 followRedirects = follow,
                 timeoutSeconds = timeoutSec,
                 maxResponseBytes = effectiveMaxBytes,
-                saveToFile = saveTarget != null && ctx.fs.enabled,
+                saveToFile = streamingDownload,
+                saveTargetFile = tempDownloadFile,
             ),
             ctx.httpPolicy,
         )
     } catch (e: Exception) {
+        tempDownloadFile?.delete()
         return@commandSpec CommandResult.err("xh: ${e.message ?: e.javaClass.simpleName}", CliErrorCode.NETWORK_ERROR, 1)
     }
 
@@ -277,7 +291,13 @@ Flags:
             exitCode = if (checkStatus && resp.statusCode >= 400) 4 else 0,
         )
     }
-    if (saveTarget != null) {
+    if (resolvedTarget != null && tempDownloadFile != null) {
+        if (resolvedTarget.exists()) resolvedTarget.delete()
+        if (!tempDownloadFile.renameTo(resolvedTarget)) {
+            tempDownloadFile.copyTo(resolvedTarget, overwrite = true)
+            tempDownloadFile.delete()
+        }
+    } else if (saveTarget != null) {
         ctx.fs.writeBytes(saveTarget, resp.body, ctx.cwd)
     }
 

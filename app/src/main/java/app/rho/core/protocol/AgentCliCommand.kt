@@ -293,12 +293,28 @@ private suspend fun handleTaskCreate(
         updatedAt = nowMs,
     )
     val saved = runtime.createTask(task)
+    val quietConflict = if (saved.respectQuietHours) {
+        runtime.getAgentSettings().normalized().quietHoursConflictWindow(saved.schedule, zone)
+    } else {
+        null
+    }
     val out = if (parsed.wantsJson) {
         CoreJson.Default.encodeToString(saved)
     } else {
-        "Created task [${saved.id}] \"${saved.name}\" (${saved.kind.cliName}, ${AgentScheduleCalculator.formatScheduleLabel(saved.schedule, zone)}, next=${saved.nextRunAtMs?.let { formatTs(it, zone) } ?: "-"})."
+        buildString {
+            append("Created task [${saved.id}] \"${saved.name}\" (${saved.kind.cliName}, ${AgentScheduleCalculator.formatScheduleLabel(saved.schedule, zone)}, next=${saved.nextRunAtMs?.let { formatTs(it, zone) } ?: "-"}).")
+            if (quietConflict != null) {
+                appendLine()
+                append("WARNING: Scheduled time falls inside quiet hours ($quietConflict) and will be deferred until quiet hours end. Pass --ignore-quiet (or update with --ignore-quiet) if it must fire on time.")
+            }
+        }
     }
-    return CliResult.ok(out, displaySummary = "已创建任务：${saved.name}")
+    val summary = if (quietConflict != null) {
+        "已创建任务（命中免打扰时段）：${saved.name}"
+    } else {
+        "已创建任务：${saved.name}"
+    }
+    return CliResult.ok(out, displaySummary = summary)
 }
 
 private fun handleTaskUpdate(

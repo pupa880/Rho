@@ -20,6 +20,8 @@ data class RhoAgentHubUiState(
     val notificationsGranted: Boolean,
     val exactAlarmsGranted: Boolean,
     val batteryOptimizationIgnored: Boolean,
+    val autoApprovedDeviceScopes: Set<String> = emptySet(),
+    val agentConversation: app.rho.core.model.Conversation? = null,
 )
 
 @Immutable
@@ -40,5 +42,7 @@ data class RhoAgentHubActions(
     val onOpenAppPermissionSettings: () -> Unit,
     val onOpenExactAlarmSettings: () -> Unit,
     val onOpenBatteryOptimizationSettings: () -> Unit,
+    val onResetAutoApprovedScopes: () -> Unit = {},
+    val onUpdateAgentConversation: ((app.rho.core.model.Conversation) -> app.rho.core.model.Conversation) -> Unit = {},
     val onBack: () -> Unit,
 )

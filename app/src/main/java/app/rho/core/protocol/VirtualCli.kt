@@ -4,6 +4,7 @@ import app.rho.core.model.AppSettings
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.CurlConfig
+import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.ToolDefinition
 import app.rho.shell.DefaultShellFactory
 import app.rho.shell.core.CliErrorCode as ShellErrorCode
@@ -103,9 +104,20 @@ class ConnectorExecutionContext(
     private val beforeExecute: (suspend () -> Unit)? = null,
     /** Stable non-secret scope identifier separating anonymous and per-account cache buckets. */
     val accountScope: String = if (isLoggedIn) "auth" else "anon",
+    val workspaceFs: WorkspaceFs? = null,
 ) {
     fun hasPermission(permissionId: String): Boolean = permissionId in grantedPermissions
     fun readCookie(): String? = cookieProvider()?.takeIf { it.isNotBlank() }
+    fun withWorkspaceFs(fs: WorkspaceFs?): ConnectorExecutionContext =
+        if (fs == null || workspaceFs === fs) this else ConnectorExecutionContext(
+            isLoggedIn = isLoggedIn,
+            grantedPermissions = grantedPermissions,
+            defaultUserAgent = defaultUserAgent,
+            cookieProvider = cookieProvider,
+            beforeExecute = beforeExecute,
+            accountScope = accountScope,
+            workspaceFs = fs,
+        )
     suspend fun prepare() {
         beforeExecute?.invoke()
     }
@@ -491,7 +503,9 @@ class VirtualCliRouter(
                 exitCode = 1,
             )
         }
-        val res = executeSingleConnectorCommand(connector, ctx.args, env.contextFor)
+        val res = executeSingleConnectorCommand(connector, ctx.args) { id ->
+            env.contextFor(id).withWorkspaceFs(env.workspaceFs)
+        }
         val meta = buildList<CommandAttachment> {
             if (res.fromCache) add(CommandAttachment.Meta(META_FROM_CACHE, "true"))
             res.cachedAtMs?.let { add(CommandAttachment.Meta(META_CACHED_AT, it.toString())) }
@@ -767,9 +781,11 @@ class VirtualCliRouter(
             } else {
                 setOf("GET", "HEAD")
             }
-            val downloadCap = (maxFileDownloadBytes ?: (20L * 1024L * 1024L))
-                .coerceIn(norm.maxResponseKb.toLong() * 1024L, 50L * 1024L * 1024L)
-                .toInt()
+            val downloadCap = (maxFileDownloadBytes ?: (50L * 1024L * 1024L))
+                .coerceIn(
+                    norm.maxResponseKb.toLong() * 1024L,
+                    WorkspaceConfig.MAX_SINGLE_FILE_MB.toLong() * 1024L * 1024L,
+                )
             return HttpPolicy(
                 allowedMethods = methods,
                 blockPrivateNetworks = !norm.allowPrivateNetwork,

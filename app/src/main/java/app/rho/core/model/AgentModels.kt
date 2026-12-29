@@ -199,6 +199,16 @@ data class AgentSettings(
     val unreadProactiveCount: Int = 0,
     /** Metadata for Keystore-encrypted API secrets exposed to rho agent as host-restricted placeholders. */
     val secrets: List<AgentSecretMeta> = emptyList(),
+    /** Whether the user has completed the initial rho agent setup wizard. */
+    val setupCompleted: Boolean = false,
+    /** Max tool-call rounds allowed during a single background agent task or check-in. */
+    val maxTaskToolRounds: Int = DEFAULT_MAX_TASK_TOOL_ROUNDS,
+    /** Overall timeout (seconds) for a single background LLM loop. */
+    val taskTimeoutSeconds: Int = DEFAULT_TASK_TIMEOUT_SECONDS,
+    /** Timeout (seconds) for Stage-1 QuickJS watcher probe scripts. */
+    val probeTimeoutSeconds: Int = DEFAULT_PROBE_TIMEOUT_SECONDS,
+    /** Default consecutive non-network failures before a task auto-pauses. */
+    val maxFailuresBeforePause: Int = AgentTask.DEFAULT_MAX_FAILURES,
 ) {
     fun normalized(): AgentSettings {
         val cleanCheckIns = checkInTimesMinutes
@@ -212,8 +222,35 @@ data class AgentSettings(
             quietStartMinutes = quietStartMinutes.coerceIn(0, MINUTES_PER_DAY - 1),
             quietEndMinutes = quietEndMinutes.coerceIn(0, MINUTES_PER_DAY - 1),
             unreadProactiveCount = unreadProactiveCount.coerceAtLeast(0),
+            maxTaskToolRounds = maxTaskToolRounds.coerceIn(4, 60),
+            taskTimeoutSeconds = taskTimeoutSeconds.coerceIn(30, 1_200),
+            probeTimeoutSeconds = probeTimeoutSeconds.coerceIn(10, 300),
+            maxFailuresBeforePause = maxFailuresBeforePause.coerceIn(1, 20),
         )
     }
+
+    /** Returns a human-readable quiet-hours window string if [schedule] fires inside quiet hours. */
+    fun quietHoursConflictWindow(
+        schedule: AgentTaskSchedule,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String? {
+        if (!quietHoursEnabled || quietStartMinutes == quietEndMinutes) return null
+        val firesInQuiet = when (schedule) {
+            is AgentTaskSchedule.Once -> isInQuietHours(schedule.triggerAtEpochMs, zoneId)
+            is AgentTaskSchedule.Daily -> isMinuteInQuietHours(schedule.effectiveHour * 60 + schedule.effectiveMinute)
+            is AgentTaskSchedule.Weekly -> isMinuteInQuietHours(schedule.effectiveHour * 60 + schedule.effectiveMinute)
+            is AgentTaskSchedule.Interval -> false
+        }
+        if (!firesInQuiet) return null
+        return "${formatMinutesOfDay(quietStartMinutes)}-${formatMinutesOfDay(quietEndMinutes)}"
+    }
+
+    private fun isMinuteInQuietHours(minuteOfDay: Int): Boolean =
+        if (quietStartMinutes < quietEndMinutes) {
+            minuteOfDay in quietStartMinutes until quietEndMinutes
+        } else {
+            minuteOfDay >= quietStartMinutes || minuteOfDay < quietEndMinutes
+        }
 
     fun isInQuietHours(nowMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): Boolean {
         if (!quietHoursEnabled) return false
@@ -245,6 +282,9 @@ data class AgentSettings(
         const val MAX_CHECK_IN_SLOTS: Int = 6
         const val DEFAULT_QUIET_START_MINUTES: Int = 23 * 60
         const val DEFAULT_QUIET_END_MINUTES: Int = 8 * 60
+        const val DEFAULT_MAX_TASK_TOOL_ROUNDS: Int = 14
+        const val DEFAULT_TASK_TIMEOUT_SECONDS: Int = 240
+        const val DEFAULT_PROBE_TIMEOUT_SECONDS: Int = 45
         val DEFAULT_CHECK_IN_TIMES: List<Int> = listOf(9 * 60, 20 * 60)
 
         fun formatMinutesOfDay(minutes: Int): String {

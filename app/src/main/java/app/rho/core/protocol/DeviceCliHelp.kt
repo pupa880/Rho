@@ -43,9 +43,10 @@ internal object DeviceCliHelp {
             appendLine("  list     [$readTag] List available calendars")
             appendLine("  events   [$readTag] List events in a time range")
             appendLine("  get      [$readTag] Show full details for one event")
-            appendLine("  add      [$writeTag] Create an event (confirmation required; falls back to editor if write denied)")
-            appendLine("  update   [$writeTag] Update an existing event (confirmation required)")
-            appendLine("  delete   [$writeTag] Delete an event (confirmation required)")
+            appendLine("  add       [$writeTag] Create an event (confirmation required; falls back to editor if write denied)")
+            appendLine("  batch-add [$writeTag] Create up to 50 events from a JSON array with a single confirmation")
+            appendLine("  update    [$writeTag] Update an existing event (confirmation required)")
+            appendLine("  delete    [$writeTag] Delete an event (confirmation required)")
             append("Detailed flags and output schema: device calendar <subcommand> -h")
         }
         "clipboard" -> buildString {
@@ -173,6 +174,17 @@ internal object DeviceCliHelp {
               --remind-min <min>     Optional reminder minutes before start
               --json                 Output compact JSON
             JSON schema: {mode,eventId,title,start,end,note}
+        """.trimIndent()
+        "calendar" to "batch-add" -> """
+            Usage: device calendar batch-add (--events <jsonArray> | --file <workspacePath>) [--calendar <id>] [--json]
+            Creates up to 50 calendar events with a single confirmation prompt.
+            Item schema: {title,start,end?,allDay?,location?,desc?,calendar?,remindMin?}
+            Flags:
+              --events <json>      JSON array of event objects
+              --file, -f <path>    Workspace path containing a JSON array of events
+              --calendar, -c <id>  Default target calendar ID when item omits `calendar`
+              --json               Output compact JSON summary
+            JSON schema: {total,succeeded,failed,items:[{mode,eventId,title,start,end}],errors:[{index,title,error}]}
         """.trimIndent()
         "calendar" to "update" -> """
             Usage: device calendar update <eventId> [--title <text>] [--start <time>] [--end <time>] [--location <text>] [--desc <text>] [--json]

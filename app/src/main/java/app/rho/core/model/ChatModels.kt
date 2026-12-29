@@ -587,6 +587,8 @@ data class AppSettings(
     val usageConvertToCny: Boolean = false,
     /** Editable manual reference exchange rate used only when [usageConvertToCny] is enabled. */
     val usageUsdToCnyRate: Double = 7.2,
+    /** Non-destructive device connector approval scopes the user chose to auto-allow in foreground. */
+    val autoApprovedDeviceScopes: Set<String> = emptySet(),
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

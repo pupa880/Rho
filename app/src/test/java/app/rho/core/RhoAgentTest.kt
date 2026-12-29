@@ -455,7 +455,7 @@ class RhoAgentTest {
         val transport = OkHttpTransport(mockHttp)
         val policy = HttpPolicy(
             maxResponseBytes = 64 * 1024,
-            maxFileDownloadBytes = 10 * 1024 * 1024,
+            maxFileDownloadBytes = 10L * 1024L * 1024L,
             secretResolver = repo::resolveAgentSecret,
         )
         // Allowed host + saveToFile downloads full 400KB payload with resolved Bearer token

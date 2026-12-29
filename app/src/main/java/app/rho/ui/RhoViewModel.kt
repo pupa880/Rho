@@ -90,7 +90,10 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun dismissCoolapkVerificationRequest() = repository.dismissCoolapkVerificationRequest()
     fun finishCoolapkVerification() = repository.finishCoolapkVerification()
     val devicePendingPrompt = repository.devicePendingPrompt
-    fun resolveDevicePrompt(promptId: String, accepted: Boolean) = repository.resolveDevicePrompt(promptId, accepted)
+    fun resolveDevicePrompt(promptId: String, accepted: Boolean, alwaysAllow: Boolean = false) =
+        repository.resolveDevicePrompt(promptId, accepted, alwaysAllow)
+
+    fun clearAutoApprovedDeviceScopes() = repository.clearAutoApprovedDeviceScopes()
     fun devicePermissionStatuses() = repository.devicePermissionStatuses()
     fun isDevicePermissionGranted(permission: app.rho.core.protocol.DeviceOsPermission) = repository.isDevicePermissionGranted(permission)
     fun openExactAlarmSettings() = repository.openExactAlarmSettings()
@@ -790,6 +793,46 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun updateAgentSettings(transform: (AgentSettings) -> AgentSettings) {
         repository.updateAgentSettings(transform)
+    }
+
+    fun completeRhoAgentSetup(result: app.rho.ui.screens.agent.RhoAgentSetupResult) {
+        val conv = repository.ensureRhoAgentConversation()
+        repository.upsertConversation(
+            conv.copy(
+                selectedProviderId = result.providerId,
+                selectedModelId = result.modelId,
+                reasoningEffort = result.reasoningEffort,
+                enabledTools = result.enabledTools + BuiltInToolId.WORKSPACE,
+                enabledConnectors = result.enabledConnectors,
+                updatedAt = System.currentTimeMillis(),
+            ),
+            persist = true,
+        )
+        repository.updateAgentSettings {
+            it.copy(
+                setupCompleted = true,
+                checkInEnabled = result.checkInEnabled,
+                quietHoursEnabled = result.quietHoursEnabled,
+            )
+        }
+    }
+
+    fun markRhoAgentSetupSkipped() {
+        repository.updateAgentSettings { it.copy(setupCompleted = true) }
+    }
+
+    fun updateRhoAgentConversation(transform: (Conversation) -> Conversation) {
+        val conv = repository.ensureRhoAgentConversation()
+        val next = transform(conv).let {
+            it.copy(
+                id = Conversation.RHO_AGENT_ID,
+                title = Conversation.RHO_AGENT_TITLE,
+                isTitleCustom = true,
+                enabledTools = it.enabledTools + BuiltInToolId.WORKSPACE,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+        repository.upsertConversation(next, persist = true)
     }
 
     fun saveAgentSecret(name: String, secretValue: String?, allowedHosts: List<String>): Result<app.rho.core.model.AgentSecretMeta> =

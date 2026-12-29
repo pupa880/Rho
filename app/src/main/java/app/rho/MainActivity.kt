@@ -91,6 +91,7 @@ import app.rho.ui.screens.WorkspaceSettingsScreen
 import app.rho.ui.screens.agent.RhoAgentHubActions
 import app.rho.ui.screens.agent.RhoAgentHubScreen
 import app.rho.ui.screens.agent.RhoAgentHubUiState
+import app.rho.ui.screens.agent.RhoAgentSetupDialog
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.usage.UsageStatsActions
@@ -234,6 +235,26 @@ class MainActivity : ComponentActivity() {
                     onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
                     onOpenAppSettings = viewModel::openAppPermissionSettings,
                 )
+                val activeConv by viewModel.activeConversation.collectAsState()
+                val globalAgentSettings by viewModel.agentSettings.collectAsState()
+                val globalProviders by viewModel.providers.collectAsState()
+                val firstRunAgentConv = remember(activeConv, globalAgentSettings.setupCompleted, currentScreen) {
+                    if (currentScreen == RhoScreen.Chat && !globalAgentSettings.setupCompleted) {
+                        activeConv?.takeIf { it.isRhoAgent && it.nodes.isEmpty() }
+                    } else {
+                        null
+                    }
+                }
+                if (firstRunAgentConv != null) {
+                    RhoAgentSetupDialog(
+                        conversation = firstRunAgentConv,
+                        agentSettings = globalAgentSettings,
+                        providers = globalProviders,
+                        isFirstRun = true,
+                        onConfirm = viewModel::completeRhoAgentSetup,
+                        onDismiss = viewModel::markRhoAgentSetupSkipped,
+                    )
+                }
                 val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
                 if (showOnboarding) {
                     OnboardingScreen(
@@ -941,6 +962,9 @@ private fun OverlayScreenHost(
             val uncompactedCount = remember(rhoAgentConv) {
                 AgentCompactionService.uncompactedMessageCount(rhoAgentConv)
             }
+            val settings by viewModel.settings.collectAsState()
+            val hubConversations by viewModel.conversations.collectAsState()
+            val agentConv = remember(hubConversations) { hubConversations.firstOrNull { it.isRhoAgent } }
             val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
             var permRefreshTick by remember { mutableStateOf(0) }
@@ -977,6 +1001,8 @@ private fun OverlayScreenHost(
                     onOpenAppPermissionSettings = viewModel::openAppPermissionSettings,
                     onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
                     onOpenBatteryOptimizationSettings = viewModel::openBatteryOptimizationSettings,
+                    onResetAutoApprovedScopes = viewModel::clearAutoApprovedDeviceScopes,
+                    onUpdateAgentConversation = viewModel::updateRhoAgentConversation,
                     onBack = { viewModel.navigateBack() },
                 )
             }
@@ -993,6 +1019,8 @@ private fun OverlayScreenHost(
                     notificationsGranted = notificationsGranted,
                     exactAlarmsGranted = exactAlarmsGranted,
                     batteryOptimizationIgnored = batteryIgnored,
+                    autoApprovedDeviceScopes = settings.autoApprovedDeviceScopes,
+                    agentConversation = agentConv,
                 ),
                 actions = hubActions,
             )
