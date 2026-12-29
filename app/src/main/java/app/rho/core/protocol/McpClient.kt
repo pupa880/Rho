@@ -1,5 +1,6 @@
 package app.rho.core.protocol
 
+import app.rho.BuildConfig
 import app.rho.core.model.CoreJson
 import app.rho.core.model.McpServerConfig
 import app.rho.core.model.McpServerSecret
@@ -235,7 +236,7 @@ class McpClient(
                     "clientInfo",
                     buildJsonObject {
                         put("name", "Rho")
-                        put("version", "0.2.0")
+                        put("version", BuildConfig.VERSION_NAME)
                     }
                 )
             }
@@ -358,7 +359,7 @@ class McpClient(
                     "clientInfo",
                     buildJsonObject {
                         put("name", "Rho")
-                        put("version", "0.2.0")
+                        put("version", BuildConfig.VERSION_NAME)
                     }
                 )
             }

@@ -78,3 +78,9 @@
 - **高频回调零 Snapshot 写入**：`onGloballyPositioned` 等随滚动逐像素触发的回调中，使用普通 `remember` 对象保存坐标/尺寸，**禁止写入 `mutableStateOf`**；正则一律预编译，图片/公式位图在后台转为 `ImageBitmap` 后直接缓存，不在组合期反复转换。
 - **重渲染隔离并发并限额缓存**：LaTeX（JLaTeXMath）、SVG、语法高亮等重渲染必须放后台线程并做字节上限 LRU 缓存；存在静态全局状态或冷启密集解析的库使用独立 `Dispatchers.Default.limitedParallelism(1)` 串行调度，避免并发竞态或饿死主线程池。
 - **性能问题先量化再动手**：排查卡顿优先用 `adb` 实测——`top -H` 与 `dumpsys gfxinfo app.rho` 检查静止态是否 **0% CPU / 0 帧空刷**，再用 `am profile start --sampling` 抓取卡顿帧调用栈精准定位，不靠猜；评估帧耗时时注意区分 Debug 包（含 Compose 调试插桩、未 R8 优化）与 Release 包的差异。
+
+## 四、版本发布流程
+
+- **先写更新文档再打标签**：发布前对照上一个 tag 到当前 HEAD 的 `git log`，整理中文更新说明并写入 `docs/release-notes/v<version>.md`（如 `docs/release-notes/v0.3.0.md`）。发布 workflow 会优先读取该文件作为 GitHub Release 正文；文件缺失时才回退到自动生成的 release notes。
+- 发布前更新 `app/build.gradle.kts` 的 `versionName` 与 `versionCode`（`versionCode` 每次发布递增 1）；界面与协议中的版本号统一读取 `BuildConfig.VERSION_NAME`，不得硬编码。
+- 版本号提交（如 `chore(release): bump version to 0.3.0`）与发版文档一并提交后，再创建 annotated tag（`git tag -a vX.Y.Z -m "Rho vX.Y.Z"`）并推送到 GitHub 触发 `Android Release` workflow；tag 名带 `-`（如 `v0.3.0-beta.1`）会自动标记为 Pre-release。

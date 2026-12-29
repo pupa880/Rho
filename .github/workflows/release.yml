@@ -106,13 +106,18 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           APK_OUT="Rho-${TAG_NAME}.apk"
+          NOTES_FILE="docs/release-notes/${TAG_NAME}.md"
           EXTRA_ARGS=()
           if [[ "$TAG_NAME" == *-* ]]; then
             EXTRA_ARGS+=(--prerelease)
           fi
+          if [[ -f "$NOTES_FILE" ]]; then
+            EXTRA_ARGS+=(--notes-file "$NOTES_FILE")
+          else
+            EXTRA_ARGS+=(--generate-notes)
+          fi
           gh release create "$TAG_NAME" "$APK_OUT" \
             --title "Rho ${TAG_NAME}" \
-            --generate-notes \
             "${EXTRA_ARGS[@]}"
 
       - name: Clean up signing files
