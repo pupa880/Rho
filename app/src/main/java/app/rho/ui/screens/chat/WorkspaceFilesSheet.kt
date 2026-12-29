@@ -4,6 +4,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -216,62 +223,82 @@ internal fun WorkspaceFilesSheet(
                 }
             }
 
-            if (loading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LoadingFeedback("正在加载工作区文件…", immediate = true)
-                }
-            } else if (files.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
+            val sheetBodyState = when {
+                loading -> 0
+                files.isEmpty() -> 1
+                else -> 2
+            }
+            AnimatedContent(
+                targetState = sheetBodyState,
+                transitionSpec = {
+                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(140, easing = FastOutSlowInEasing)))
+                        .using(SizeTransform(clip = true) { _, _ -> tween(220, easing = FastOutSlowInEasing) })
+                },
+                label = "workspace_files_body",
+            ) { bodyState ->
+                when (bodyState) {
+                    0 -> Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(32.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "工作区为空",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "你上传的图片、文档或模型生成的文件都会保存在当前会话的工作目录中。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        LoadingFeedback("正在加载工作区文件…", immediate = true)
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(files, key = { it.relativePath }) { info ->
-                        WorkspaceFileRow(
-                            info = info,
-                            localFile = remember(info.relativePath, workspaceRoot) { resolveLocalFile(info) },
-                            onClick = { openFile(info) },
-                            onShare = {
-                                resolveLocalFile(info)?.let { shareFile(it, info.mimeType) }
-                            },
-                            onDelete = { deleteTarget = info },
-                        )
+
+                    1 -> Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(32.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "工作区为空",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = "你上传的图片、文档或模型生成的文件都会保存在当前会话的工作目录中。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    else -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(files, key = { it.relativePath }) { info ->
+                            WorkspaceFileRow(
+                                info = info,
+                                localFile = remember(info.relativePath, workspaceRoot) { resolveLocalFile(info) },
+                                onClick = { openFile(info) },
+                                onShare = {
+                                    resolveLocalFile(info)?.let { shareFile(it, info.mimeType) }
+                                },
+                                onDelete = { deleteTarget = info },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                    placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                    fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -330,6 +357,7 @@ private fun WorkspaceFileRow(
     onClick: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val mime = info.mimeType.lowercase()
@@ -339,7 +367,7 @@ private fun WorkspaceFileRow(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),

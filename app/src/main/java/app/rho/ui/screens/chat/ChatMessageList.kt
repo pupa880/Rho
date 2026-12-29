@@ -1,6 +1,11 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,8 +18,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -31,6 +34,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import app.rho.ui.components.RotatingExpandChevron
+import app.rho.ui.components.previewToolbarActionEnter
+import app.rho.ui.components.previewToolbarActionExit
 import app.rho.ui.components.verticalRevealEnter
 import app.rho.ui.components.verticalRevealExit
 import androidx.compose.runtime.Composable
@@ -78,46 +84,56 @@ internal fun ChatTopBar(
             }
         },
         title = {
-            Column(
-                modifier = if (isRhoAgent) {
-                    Modifier.padding(vertical = 2.dp)
-                } else {
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenModelSheet)
-                        .padding(vertical = 2.dp)
-                },
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+            AnimatedContent(
+                targetState = Triple(title, modelLabel, isRhoAgent),
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                label = "chat_topbar_title",
+            ) { (curTitle, curModelLabel, curIsAgent) ->
+                Column(
+                    modifier = if (curIsAgent) {
+                        Modifier.padding(vertical = 2.dp)
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenModelSheet)
+                            .padding(vertical = 2.dp)
+                    },
                 ) {
                     Text(
-                        text = if (isRhoAgent) "个人助理 · $modelLabel" else modelLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = curTitle,
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!isRhoAgent) {
-                        Icon(
-                            imageVector = Icons.Outlined.KeyboardArrowDown,
-                            contentDescription = "切换模型",
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (curIsAgent) "个人助理 · $curModelLabel" else curModelLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (!curIsAgent) {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "切换模型",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
         },
         actions = {
-            if (isRhoAgent) {
+            AnimatedVisibility(
+                visible = isRhoAgent,
+                enter = previewToolbarActionEnter(),
+                exit = previewToolbarActionExit(),
+            ) {
                 IconButton(onClick = onOpenRhoAgentHub) {
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
@@ -129,7 +145,11 @@ internal fun ChatTopBar(
             IconButton(onClick = onOpenWorkspaceSheet) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "工作区文件")
             }
-            if (!isRhoAgent) {
+            AnimatedVisibility(
+                visible = !isRhoAgent,
+                enter = previewToolbarActionEnter(),
+                exit = previewToolbarActionExit(),
+            ) {
                 IconButton(onClick = onNewConversation) {
                     Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
                 }
@@ -289,7 +309,11 @@ internal fun ChatListItemContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
-                if (!isStreaming) {
+                AnimatedVisibility(
+                    visible = !isStreaming,
+                    enter = verticalRevealEnter(durationMs = 180),
+                    exit = verticalRevealExit(durationMs = 150),
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -329,7 +353,11 @@ internal fun ChatListItemContent(
             }
         }
 
-        is ChatListItem.AssistantResumeHint -> if (!isStreaming) {
+        is ChatListItem.AssistantResumeHint -> AnimatedVisibility(
+            visible = !isStreaming,
+            enter = verticalRevealEnter(durationMs = 180),
+            exit = verticalRevealExit(durationMs = 150),
+        ) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
@@ -414,8 +442,8 @@ private fun CompactionDividerCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Icon(
-                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    RotatingExpandChevron(
+                        expanded = expanded,
                         contentDescription = if (expanded) "收起摘要" else "展开摘要",
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,

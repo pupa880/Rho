@@ -1,6 +1,8 @@
 package app.rho.ui.components.markdown
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -39,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -311,17 +314,22 @@ internal fun ScrollableCodeBody(
             }
         }
         if (!isStreaming) RefreshProgress(highlighted == null, Modifier.align(Alignment.TopCenter))
-        if (showBottomFade && fadeColor != null) {
+        if (fadeColor != null) {
+            val bottomFadeAlpha = animateFloatAsState(
+                targetValue = if (showBottomFade) 1f else 0f,
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                label = "code_bottom_fade",
+            )
+            val fadeBrush = remember(fadeColor) {
+                Brush.verticalGradient(colors = listOf(Color.Transparent, fadeColor))
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(24.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, fadeColor),
-                        ),
-                    ),
+                    .graphicsLayer { alpha = bottomFadeAlpha.value }
+                    .background(fadeBrush),
             )
         }
     }

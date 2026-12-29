@@ -1,11 +1,6 @@
 package app.rho.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,6 +60,11 @@ import app.rho.core.model.McpServerSecret
 import app.rho.core.model.McpToolInfo
 import app.rho.core.model.McpTransport
 import app.rho.ui.components.FormDialog
+import app.rho.ui.components.RotatingExpandChevron
+import app.rho.ui.components.previewToolbarActionEnter
+import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,6 +200,23 @@ fun McpSettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                AnimatedVisibility(
+                                    visible = tools.isNotEmpty(),
+                                    enter = previewToolbarActionEnter(),
+                                    exit = previewToolbarActionExit(),
+                                ) {
+                                    IconButton(
+                                        onClick = { expandedServerId = if (isExpanded) null else server.id },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        RotatingExpandChevron(
+                                            expanded = isExpanded,
+                                            contentDescription = if (isExpanded) "收起工具列表" else "展开工具列表",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                                 Switch(
                                     checked = server.enabled,
                                     onCheckedChange = { onToggleServer(server.id, it) },
@@ -258,11 +275,18 @@ fun McpSettingsScreen(
                                 }
                             }
 
-                            if (status != null) {
+                            val lastStatusHolder = remember(server.id) { arrayOfNulls<Pair<Boolean, String>>(1) }
+                            if (status != null) lastStatusHolder[0] = status
+                            AnimatedVisibility(
+                                visible = status != null,
+                                enter = verticalRevealEnter(durationMs = 180),
+                                exit = verticalRevealExit(durationMs = 150),
+                            ) {
+                                val shownStatus = status ?: lastStatusHolder[0] ?: return@AnimatedVisibility
                                 Text(
-                                    text = status.second,
+                                    text = shownStatus.second,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (status.first) {
+                                    color = if (shownStatus.first) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.error
@@ -273,8 +297,8 @@ fun McpSettingsScreen(
 
                             AnimatedVisibility(
                                 visible = isExpanded && tools.isNotEmpty(),
-                                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-                                exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+                                enter = verticalRevealEnter(),
+                                exit = verticalRevealExit(),
                             ) {
                                 Column(modifier = Modifier.padding(top = 8.dp)) {
                                     HorizontalDivider()

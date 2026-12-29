@@ -3,6 +3,8 @@ package app.rho.ui.screens.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -221,13 +223,22 @@ internal fun ToolsQuickSheet(
         AnimatedContent(
             targetState = selectedCategory,
             transitionSpec = {
-                if (targetState != null) {
-                    (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(220)) { -it / 4 } + fadeOut(tween(150)))
+                val transform = if (targetState != null) {
+                    (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeIn(tween(180, easing = FastOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 4 } +
+                            fadeOut(tween(150, easing = FastOutSlowInEasing)))
                 } else {
-                    (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(150)))
+                    (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 4 } +
+                        fadeIn(tween(180, easing = FastOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } +
+                            fadeOut(tween(150, easing = FastOutSlowInEasing)))
                 }
+                transform.using(
+                    SizeTransform(clip = true) { _, _ ->
+                        tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    },
+                )
             },
             label = "tools_sheet_level",
         ) { category ->
@@ -656,42 +667,52 @@ private fun InternetToolsDetailContent(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-                if (fetchSupported) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleTool(BuiltInToolId.WEB_FETCH) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                AnimatedContent(
+                    targetState = fetchSupported,
+                    transitionSpec = {
+                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)))
+                            .using(SizeTransform(clip = true) { _, _ -> tween(200, easing = FastOutSlowInEasing) })
+                    },
+                    label = "internet_fetch_supported",
+                ) { supported ->
+                    if (supported) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleTool(BuiltInToolId.WEB_FETCH) }
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Column {
-                                Text(BuiltInToolId.WEB_FETCH.label, style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    BuiltInToolId.WEB_FETCH.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Column {
+                                    Text(BuiltInToolId.WEB_FETCH.label, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        BuiltInToolId.WEB_FETCH.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
+                            Switch(
+                                checked = BuiltInToolId.WEB_FETCH in enabledTools,
+                                onCheckedChange = { onToggleTool(BuiltInToolId.WEB_FETCH) },
+                            )
                         }
-                        Switch(
-                            checked = BuiltInToolId.WEB_FETCH in enabledTools,
-                            onCheckedChange = { onToggleTool(BuiltInToolId.WEB_FETCH) },
+                    } else {
+                        Text(
+                            text = "当前提供商（${activeProvider?.name.orEmpty()}）不支持网页抓取",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
                         )
                     }
-                } else {
-                    Text(
-                        text = "当前提供商（${activeProvider.name}）不支持网页抓取",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
                 }
             }
         }

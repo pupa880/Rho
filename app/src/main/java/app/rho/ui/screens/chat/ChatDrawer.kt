@@ -1,5 +1,10 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +72,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import app.rho.core.model.Conversation
 import app.rho.ui.RhoMark
+import app.rho.ui.components.horizontalBadgeEnter
+import app.rho.ui.components.horizontalBadgeExit
+import app.rho.ui.components.previewIconFadeThroughTransform
+import app.rho.ui.components.previewToolbarActionEnter
+import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -345,83 +357,107 @@ internal fun ChatDrawerSheetContent(
 
             val showPinnedAgent = searchQuery.isBlank() ||
                 Conversation.RHO_AGENT_TITLE.contains(searchQuery.trim(), ignoreCase = true)
-            if (showPinnedAgent) {
-                PinnedRhoAgentDrawerCard(
-                    state = pinnedAgentState,
-                    isActive = activeConversationId == Conversation.RHO_AGENT_ID,
-                    onClick = {
-                        resetSearchAndExit()
-                        actions.onOpenRhoAgent()
-                    },
-                    onOpenHub = {
-                        resetSearchAndExit()
-                        actions.onOpenRhoAgentHub()
-                    },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+            AnimatedVisibility(
+                visible = showPinnedAgent,
+                enter = verticalRevealEnter(durationMs = 180),
+                exit = verticalRevealExit(durationMs = 160),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PinnedRhoAgentDrawerCard(
+                        state = pinnedAgentState,
+                        isActive = activeConversationId == Conversation.RHO_AGENT_ID,
+                        onClick = {
+                            resetSearchAndExit()
+                            actions.onOpenRhoAgent()
+                        },
+                        onOpenHub = {
+                            resetSearchAndExit()
+                            actions.onOpenRhoAgentHub()
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
             }
 
             val highlightBg = MaterialTheme.colorScheme.primaryContainer
             val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
 
-            if (entries.isEmpty() && searchQuery.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "未找到匹配的会话",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    itemsIndexed(
-                        items = entries,
-                        key = { _, entry -> entry.key },
-                        contentType = { _, entry -> entry.contentType },
-                    ) { index, entry ->
-                        when (entry) {
-                            is ChatDrawerListEntry.Header -> {
-                                Text(
-                                    text = entry.bucket.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
-                                        top = if (index == 0) 2.dp else 10.dp,
-                                        bottom = 4.dp,
-                                    ),
-                                )
-                            }
-                            is ChatDrawerListEntry.Item -> {
-                                val conv = entry.conv
-                                val isActive = conv.id == activeConversationId
-                                DrawerConversationRow(
-                                    conv = conv,
-                                    isActive = isActive,
-                                    searchQuery = searchQuery,
-                                    highlightBg = highlightBg,
-                                    highlightFg = highlightFg,
-                                    onClick = {
-                                        keepSearchOnNextOpen = searchQuery.isNotBlank()
-                                        actions.onOpenConversation(conv.id)
-                                    },
-                                    onRenameRequest = { actions.onRenameRequest(conv) },
-                                    onDeleteConversation = { actions.onDeleteConversation(conv.id) },
-                                )
+            Crossfade(
+                targetState = entries.isEmpty() && searchQuery.isNotBlank(),
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                label = "drawer_search_results",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { showEmptySearch ->
+                if (showEmptySearch) {
+                    Box(
+                        modifier = Modifier.fillMaxHeight().fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "未找到匹配的会话",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxHeight().fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        itemsIndexed(
+                            items = entries,
+                            key = { _, entry -> entry.key },
+                            contentType = { _, entry -> entry.contentType },
+                        ) { index, entry ->
+                            when (entry) {
+                                is ChatDrawerListEntry.Header -> {
+                                    Text(
+                                        text = entry.bucket.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = tween(150, easing = FastOutSlowInEasing),
+                                                placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                            )
+                                            .padding(
+                                                start = 12.dp,
+                                                end = 12.dp,
+                                                top = if (index == 0) 2.dp else 10.dp,
+                                                bottom = 4.dp,
+                                            ),
+                                    )
+                                }
+                                is ChatDrawerListEntry.Item -> {
+                                    val conv = entry.conv
+                                    val isActive = conv.id == activeConversationId
+                                    DrawerConversationRow(
+                                        conv = conv,
+                                        isActive = isActive,
+                                        searchQuery = searchQuery,
+                                        highlightBg = highlightBg,
+                                        highlightFg = highlightFg,
+                                        onClick = {
+                                            keepSearchOnNextOpen = searchQuery.isNotBlank()
+                                            actions.onOpenConversation(conv.id)
+                                        },
+                                        onRenameRequest = { actions.onRenameRequest(conv) },
+                                        onDeleteConversation = { actions.onDeleteConversation(conv.id) },
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(150, easing = FastOutSlowInEasing),
+                                            placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -489,19 +525,25 @@ private fun PinnedRhoAgentDrawerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (state.isStreaming) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
+            AnimatedContent(
+                targetState = state.isStreaming,
+                transitionSpec = { previewIconFadeThroughTransform() },
+                label = "pinned_agent_status_icon",
+            ) { streaming ->
+                if (streaming) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -515,14 +557,26 @@ private fun PinnedRhoAgentDrawerCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val lastUnreadHolder = remember { arrayOf("1") }
                     if (state.unreadProactiveCount > 0) {
+                        lastUnreadHolder[0] = state.unreadProactiveCount.coerceAtMost(99).toString()
+                    }
+                    AnimatedVisibility(
+                        visible = state.unreadProactiveCount > 0,
+                        enter = horizontalBadgeEnter(),
+                        exit = horizontalBadgeExit(),
+                    ) {
                         Box(
                             modifier = Modifier
                                 .background(MaterialTheme.colorScheme.primary, CircleShape)
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                         ) {
                             Text(
-                                text = state.unreadProactiveCount.coerceAtMost(99).toString(),
+                                text = if (state.unreadProactiveCount > 0) {
+                                    state.unreadProactiveCount.coerceAtMost(99).toString()
+                                } else {
+                                    lastUnreadHolder[0]
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
@@ -578,8 +632,12 @@ private fun DrawerSearchField(
                     modifier = Modifier.size(18.dp),
                 )
             },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
+            trailingIcon = {
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = previewToolbarActionEnter(),
+                    exit = previewToolbarActionExit(),
+                ) {
                     IconButton(
                         onClick = onClear,
                         modifier = Modifier.size(32.dp),
@@ -591,8 +649,6 @@ private fun DrawerSearchField(
                         )
                     }
                 }
-            } else {
-                null
             },
             singleLine = true,
             shape = RoundedCornerShape(24.dp),
@@ -628,6 +684,7 @@ private fun DrawerConversationRow(
     onClick: () -> Unit,
     onRenameRequest: () -> Unit,
     onDeleteConversation: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val titleText = remember(conv.title, searchQuery, highlightBg, highlightFg) {
@@ -637,14 +694,18 @@ private fun DrawerConversationRow(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (conv.isStreaming) {
+            AnimatedVisibility(
+                visible = conv.isStreaming,
+                enter = horizontalBadgeEnter(),
+                exit = horizontalBadgeExit(),
+            ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(13.dp),
                     strokeWidth = 1.8.dp,

@@ -371,7 +371,6 @@ private fun LatexToolbarHeader(
     onOpenCodeViewer: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    val tint = toolbarTint.value
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -386,7 +385,7 @@ private fun LatexToolbarHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
+        LatexTintedLabel(
             text = if (isStreaming) {
                 languageLabel
             } else {
@@ -396,11 +395,10 @@ private fun LatexToolbarHeader(
                     else -> "$languageLabel · 源码"
                 }
             },
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
+            tintState = toolbarTint,
         )
         if (isStreaming) {
-            CodeStreamingBadge(lineCount = lineCount, tint = tint)
+            LatexStreamingBadge(lineCount = lineCount, tintState = toolbarTint)
         } else {
             val btnSize = if (isNativePreview) 28.dp else 32.dp
             val iconSize = if (isNativePreview) 15.dp else 16.dp
@@ -414,11 +412,11 @@ private fun LatexToolbarHeader(
                         transitionSpec = { previewIconFadeThroughTransform() },
                         label = "latex_toggle_icon",
                     ) { inSource ->
-                        Icon(
+                        LatexTintedIcon(
                             imageVector = if (inSource) Icons.Outlined.Functions else Icons.Outlined.Code,
                             contentDescription = if (inSource) "返回公式预览" else "查看源码",
-                            modifier = Modifier.size(iconSize),
-                            tint = tint,
+                            size = iconSize,
+                            tintState = toolbarTint,
                         )
                     }
                 }
@@ -431,11 +429,11 @@ private fun LatexToolbarHeader(
                         onClick = onOpenCodeViewer,
                         modifier = Modifier.size(32.dp),
                     ) {
-                        Icon(
+                        LatexTintedIcon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = "在新页面打开",
-                            modifier = Modifier.size(16.dp),
-                            tint = tint,
+                            size = 16.dp,
+                            tintState = toolbarTint,
                         )
                     }
                 }
@@ -448,17 +446,46 @@ private fun LatexToolbarHeader(
                         transitionSpec = { previewIconFadeThroughTransform() },
                         label = "latex_copy_icon",
                     ) { isCopied ->
-                        Icon(
+                        LatexTintedIcon(
                             imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                             contentDescription = "复制公式源码",
-                            modifier = Modifier.size(iconSize),
-                            tint = tint,
+                            size = iconSize,
+                            tintState = toolbarTint,
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LatexTintedLabel(text: String, tintState: State<Color>) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = tintState.value,
+    )
+}
+
+@Composable
+private fun LatexStreamingBadge(lineCount: Int, tintState: State<Color>) {
+    CodeStreamingBadge(lineCount = lineCount, tint = tintState.value)
+}
+
+@Composable
+private fun LatexTintedIcon(
+    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String?,
+    size: androidx.compose.ui.unit.Dp,
+    tintState: State<Color>,
+) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        modifier = Modifier.size(size),
+        tint = tintState.value,
+    )
 }
 
 private fun renderLatexToCachedImage(

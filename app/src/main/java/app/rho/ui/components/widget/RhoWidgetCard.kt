@@ -461,7 +461,6 @@ private fun WidgetToolbarHeader(
     onToggleSource: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    val tint = toolbarIconTint.value
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -481,18 +480,15 @@ private fun WidgetToolbarHeader(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.weight(1f, fill = false),
         ) {
-            Icon(
+            WidgetTintedIcon(
                 imageVector = Icons.Outlined.Widgets,
                 contentDescription = null,
-                modifier = Modifier.size(13.dp),
-                tint = tint,
+                size = 13.dp,
+                tintState = toolbarIconTint,
             )
-            Text(
+            WidgetTintedTitle(
                 text = displayTitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                tintState = toolbarIconTint,
             )
         }
 
@@ -511,11 +507,11 @@ private fun WidgetToolbarHeader(
                         onClick = onReload,
                         modifier = Modifier.size(btnSize),
                     ) {
-                        Icon(
+                        WidgetTintedIcon(
                             imageVector = Icons.Outlined.Refresh,
                             contentDescription = "重新加载",
-                            modifier = Modifier.size(iconSize),
-                            tint = tint,
+                            size = iconSize,
+                            tintState = toolbarIconTint,
                         )
                     }
                 }
@@ -524,11 +520,11 @@ private fun WidgetToolbarHeader(
                         onClick = onFullscreen,
                         modifier = Modifier.size(btnSize),
                     ) {
-                        Icon(
+                        WidgetTintedIcon(
                             imageVector = Icons.Outlined.Fullscreen,
                             contentDescription = if (showSource) "全屏查看源码" else "全屏交互",
-                            modifier = Modifier.size(iconSize + 1.dp),
-                            tint = tint,
+                            size = iconSize + 1.dp,
+                            tintState = toolbarIconTint,
                         )
                     }
                 }
@@ -541,11 +537,11 @@ private fun WidgetToolbarHeader(
                         transitionSpec = { previewIconFadeThroughTransform() },
                         label = "widget_toggle_icon",
                     ) { inSource ->
-                        Icon(
+                        WidgetTintedIcon(
                             imageVector = if (inSource) Icons.Outlined.Widgets else Icons.Outlined.Code,
                             contentDescription = if (inSource) "返回视图" else "查看源码",
-                            modifier = Modifier.size(iconSize),
-                            tint = tint,
+                            size = iconSize,
+                            tintState = toolbarIconTint,
                         )
                     }
                 }
@@ -563,11 +559,11 @@ private fun WidgetToolbarHeader(
                             transitionSpec = { previewIconFadeThroughTransform() },
                             label = "widget_copy_icon",
                         ) { isCopied ->
-                            Icon(
+                            WidgetTintedIcon(
                                 imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                                 contentDescription = "复制源码",
-                                modifier = Modifier.size(iconSize),
-                                tint = tint,
+                                size = iconSize,
+                                tintState = toolbarIconTint,
                             )
                         }
                     }
@@ -575,6 +571,32 @@ private fun WidgetToolbarHeader(
             }
         }
     }
+}
+
+@Composable
+private fun WidgetTintedTitle(text: String, tintState: State<Color>) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = tintState.value,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun WidgetTintedIcon(
+    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String?,
+    size: androidx.compose.ui.unit.Dp,
+    tintState: State<Color>,
+) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        modifier = Modifier.size(size),
+        tint = tintState.value,
+    )
 }
 
 @Composable

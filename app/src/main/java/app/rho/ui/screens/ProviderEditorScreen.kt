@@ -1,6 +1,7 @@
 package app.rho.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,8 +30,6 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -81,9 +80,12 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
+import app.rho.ui.components.RotatingExpandChevron
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.scrollableForm
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import app.rho.ui.screens.provider.EditModelCapabilitiesDialog
 import app.rho.ui.screens.provider.ManualAddModelDialog
 import app.rho.ui.screens.provider.ModelCapabilityListItem
@@ -338,9 +340,15 @@ fun ProviderEditorScreen(
                 }
             }
 
-            fetchError?.let { err ->
+            val lastFetchErrorHolder = remember { arrayOfNulls<String>(1) }
+            if (fetchError != null) lastFetchErrorHolder[0] = fetchError
+            AnimatedVisibility(
+                visible = fetchError != null,
+                enter = verticalRevealEnter(durationMs = 180),
+                exit = verticalRevealExit(durationMs = 160),
+            ) {
                 Text(
-                    text = err,
+                    text = fetchError ?: lastFetchErrorHolder[0].orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -394,69 +402,79 @@ fun ProviderEditorScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Icon(
-                    if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
+                RotatingExpandChevron(
+                    expanded = showAdvanced,
+                    contentDescription = if (showAdvanced) "收起高级选项" else "展开高级选项",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            if (showAdvanced) {
-                SwitchRow(
-                    title = "默认 Firefox User-Agent",
-                    subtitle = "防止 Cloudflare 拦截无 UA 请求",
-                    checked = useDefaultUa,
-                    onCheckedChange = { useDefaultUa = it },
-                )
-                if (protocol == LlmProtocolType.OPENAI_RESPONSES) {
+            AnimatedVisibility(
+                visible = showAdvanced,
+                enter = verticalRevealEnter(),
+                exit = verticalRevealExit(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SwitchRow(
-                        title = "默认有状态对话",
-                        subtitle = "优先使用 previous_response_id，失败自动回退无状态",
-                        checked = statefulResponses,
-                        onCheckedChange = { statefulResponses = it },
+                        title = "默认 Firefox User-Agent",
+                        subtitle = "防止 Cloudflare 拦截无 UA 请求",
+                        checked = useDefaultUa,
+                        onCheckedChange = { useDefaultUa = it },
                     )
-                }
-                SwitchRow(
-                    title = "启用此提供商",
-                    subtitle = "停用后不会出现在模型切换列表中",
-                    checked = enabled,
-                    onCheckedChange = { enabled = it },
-                )
-
-                Text(
-                    text = "自定义请求头",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                headers.forEachIndexed { idx, pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    AnimatedVisibility(
+                        visible = protocol == LlmProtocolType.OPENAI_RESPONSES,
+                        enter = verticalRevealEnter(durationMs = 180),
+                        exit = verticalRevealExit(durationMs = 160),
                     ) {
-                        OutlinedTextField(
-                            value = pair.first,
-                            onValueChange = { headers[idx] = it to pair.second },
-                            label = { Text("Header") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
+                        SwitchRow(
+                            title = "默认有状态对话",
+                            subtitle = "优先使用 previous_response_id，失败自动回退无状态",
+                            checked = statefulResponses,
+                            onCheckedChange = { statefulResponses = it },
                         )
-                        OutlinedTextField(
-                            value = pair.second,
-                            onValueChange = { headers[idx] = pair.first to it },
-                            label = { Text("Value") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { headers.removeAt(idx) }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除请求头")
+                    }
+                    SwitchRow(
+                        title = "启用此提供商",
+                        subtitle = "停用后不会出现在模型切换列表中",
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
+                    )
+
+                    Text(
+                        text = "自定义请求头",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    headers.forEachIndexed { idx, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = pair.first,
+                                onValueChange = { headers[idx] = it to pair.second },
+                                label = { Text("Header") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = pair.second,
+                                onValueChange = { headers[idx] = pair.first to it },
+                                label = { Text("Value") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { headers.removeAt(idx) }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除请求头")
+                            }
                         }
                     }
-                }
-                OutlinedButton(onClick = { headers.add("" to "") }) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("添加请求头")
+                    OutlinedButton(onClick = { headers.add("" to "") }) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("添加请求头")
+                    }
                 }
             }
 

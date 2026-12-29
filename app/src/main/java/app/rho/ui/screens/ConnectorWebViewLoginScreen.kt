@@ -10,8 +10,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -55,6 +58,7 @@ import app.rho.core.protocol.ConnectorWebSession
 import app.rho.core.protocol.ReadApiException
 import app.rho.core.protocol.DoubanApiException
 import app.rho.core.protocol.CliErrorCode
+import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RetryFeedback
 import kotlin.coroutines.resume
@@ -160,14 +164,8 @@ fun ConnectorWebViewLoginScreen(
     var isError by remember { mutableStateOf(false) }
     var lastFailedCookie by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var mountWebView by remember { mutableStateOf(false) }
+    val mountWebView = LocalOverlayTransitionSettled.current
     val session = remember(config) { ConnectorWebSession(config.completionHosts, config.hasRequiredCookies) }
-
-    // Defer WebView instantiation until the page slide-in finishes so navigation stays smooth.
-    LaunchedEffect(Unit) {
-        delay(310L)
-        mountWebView = true
-    }
 
     fun retryPage() {
         if (isVerifying || loginCompleted) return
@@ -443,10 +441,15 @@ fun ConnectorWebViewLoginScreen(
                         }
                     }
                 }
-                if (!pageFailed && loadProgress in 1..99) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !pageFailed && loadProgress in 1..99,
+                    enter = fadeIn(tween(120)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                ) {
                     LinearProgressIndicator(
                         progress = { loadProgress / 100f },
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

@@ -1,5 +1,8 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -179,6 +182,7 @@ internal fun QueuedMessagesPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 112.dp)
+                    .animateContentSize(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {

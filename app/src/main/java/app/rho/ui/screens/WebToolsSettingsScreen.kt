@@ -32,8 +32,6 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
@@ -89,10 +87,13 @@ import app.rho.core.model.WebProviderPreset
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.findMatchingLlmProviderForWebPreset
+import app.rho.ui.components.RotatingExpandChevron
 import app.rho.ui.components.SettingsSectionHeader
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.WebProviderIcon
 import app.rho.ui.components.scrollableForm
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -646,9 +647,22 @@ fun WebProviderEditorScreen(
                 }
             }
 
+            val lastTestResultHolder = remember { arrayOfNulls<Pair<Boolean, String>>(1) }
             if (testResultText != null) {
+                lastTestResultHolder[0] = testIsError to testResultText.orEmpty()
+            }
+            AnimatedVisibility(
+                visible = testResultText != null,
+                enter = verticalRevealEnter(durationMs = 200),
+                exit = verticalRevealExit(durationMs = 160),
+            ) {
+                val (shownError, shownText) = if (testResultText != null) {
+                    testIsError to testResultText.orEmpty()
+                } else {
+                    lastTestResultHolder[0] ?: (false to "")
+                }
                 Surface(
-                    color = if (testIsError) {
+                    color = if (shownError) {
                         MaterialTheme.colorScheme.errorContainer
                     } else {
                         MaterialTheme.colorScheme.secondaryContainer
@@ -662,9 +676,9 @@ fun WebProviderEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = if (testIsError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                            imageVector = if (shownError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
                             contentDescription = null,
-                            tint = if (testIsError) {
+                            tint = if (shownError) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -672,9 +686,9 @@ fun WebProviderEditorScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = testResultText.orEmpty(),
+                            text = shownText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (testIsError) {
+                            color = if (shownError) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -695,13 +709,17 @@ fun WebProviderEditorScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("高级选项", style = MaterialTheme.typography.titleSmall)
-                Icon(
-                    imageVector = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
+                RotatingExpandChevron(
+                    expanded = showAdvanced,
+                    contentDescription = if (showAdvanced) "收起高级选项" else "展开高级选项",
                 )
             }
 
-            AnimatedVisibility(visible = showAdvanced) {
+            AnimatedVisibility(
+                visible = showAdvanced,
+                enter = verticalRevealEnter(),
+                exit = verticalRevealExit(),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = baseUrl,

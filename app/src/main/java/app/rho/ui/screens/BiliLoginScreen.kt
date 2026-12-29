@@ -6,10 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +72,7 @@ import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.ui.components.imeAwareContent
+import app.rho.ui.components.tabHorizontalSlideTransform
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -162,7 +159,9 @@ fun BiliLoginScreen(
 
             AnimatedContent(
                 targetState = selectedTab,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                transitionSpec = {
+                    tabHorizontalSlideTransform(forward = targetState.ordinal >= initialState.ordinal)
+                },
                 label = "bili_login_tab",
                 modifier = Modifier
                     .weight(1f)

@@ -8,12 +8,20 @@ import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +59,7 @@ import app.rho.ui.NAV_PUSH_MS
 import app.rho.ui.NAV_SCRIM_ALPHA
 import app.rho.ui.NAV_SLIDE_EASING
 import app.rho.ui.OverlayNavigationHost
+import app.rho.ui.OverlayPredictiveBackState
 import app.rho.ui.ReplyNotificationHelper
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
@@ -104,13 +113,16 @@ import app.rho.ui.screens.usage.UsageStatsActions
 import app.rho.ui.screens.usage.UsageStatsScreen
 import app.rho.ui.screens.usage.UsageStatsUiState
 import app.rho.ui.theme.RhoTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val startup: StartupViewModel by viewModels()
@@ -191,169 +203,218 @@ class MainActivity : ComponentActivity() {
         findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
         setContent {
             val boot by startupState.collectAsState()
-            val ready = boot as? StartupState.Ready
-            if (ready == null) {
-                StartupScreen(boot == StartupState.Failed, startup::retry)
-                return@setContent
-            }
-            val factory = remember(ready) {
-                viewModelFactory { initializer { RhoViewModel(application, ready.repository) } }
-            }
-            val viewModel: RhoViewModel = viewModel(factory = factory)
-            val locateAudioTrigger by pendingLocateAudioTrigger.collectAsState()
-            LaunchedEffect(locateAudioTrigger, viewModel) {
-                if (locateAudioTrigger > 0) {
-                    pendingLocateAudioTrigger.value = 0
-                    AudioPlaybackController.state.value.activeTrack?.let(viewModel::locateAudioTrack)
+            Crossfade(
+                targetState = boot as? StartupState.Ready,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "startup_ready_transition",
+            ) { ready ->
+                if (ready == null) {
+                    StartupScreen(boot == StartupState.Failed, startup::retry)
+                    return@Crossfade
                 }
-            }
-            val openConvId by pendingOpenConversationId.collectAsState()
-            LaunchedEffect(openConvId, viewModel) {
-                val targetId = openConvId ?: return@LaunchedEffect
-                pendingOpenConversationId.value = null
-                viewModel.openConversationFromNotification(targetId)
-            }
-            // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
-            val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }
-            val themeMode by themeModeFlow.collectAsState(initial = viewModel.settings.value.themeMode)
-            RhoTheme(themeMode = themeMode) {
-                val stack by viewModel.screenStack.collectAsState()
-
-                BackHandler(enabled = stack.size > 1) {
-                    viewModel.navigateBack()
+                val factory = remember(ready) {
+                    viewModelFactory { initializer { RhoViewModel(application, ready.repository) } }
                 }
-
-                val currentScreen = stack.lastOrNull() ?: RhoScreen.Chat
-                val verifyCoolapk by viewModel.coolapkVerificationRequested.collectAsState()
-                if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
-                    CoolapkVerificationPrompt(
-                        onVerify = {
-                            viewModel.beginCoolapkVerification()
-                            viewModel.navigateTo(RhoScreen.CoolapkVerification)
-                        },
-                        onDismiss = viewModel::dismissCoolapkVerificationRequest,
-                    )
-                }
-                val devicePrompt by viewModel.devicePendingPrompt.collectAsState()
-                DevicePendingPromptHost(
-                    prompt = devicePrompt,
-                    onResolve = viewModel::resolveDevicePrompt,
-                    onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
-                    onOpenAppSettings = viewModel::openAppPermissionSettings,
-                )
-                val activeConv by viewModel.activeConversation.collectAsState()
-                val globalAgentSettings by viewModel.agentSettings.collectAsState()
-                val globalProviders by viewModel.providers.collectAsState()
-                val firstRunAgentConv = remember(activeConv, globalAgentSettings.setupCompleted, currentScreen) {
-                    if (currentScreen == RhoScreen.Chat && !globalAgentSettings.setupCompleted) {
-                        activeConv?.takeIf { it.isRhoAgent && it.nodes.isEmpty() }
-                    } else {
-                        null
+                val viewModel: RhoViewModel = viewModel(factory = factory)
+                val locateAudioTrigger by pendingLocateAudioTrigger.collectAsState()
+                LaunchedEffect(locateAudioTrigger, viewModel) {
+                    if (locateAudioTrigger > 0) {
+                        pendingLocateAudioTrigger.value = 0
+                        AudioPlaybackController.state.value.activeTrack?.let(viewModel::locateAudioTrack)
                     }
                 }
-                if (firstRunAgentConv != null) {
-                    RhoAgentSetupDialog(
-                        conversation = firstRunAgentConv,
-                        agentSettings = globalAgentSettings,
-                        providers = globalProviders,
-                        isFirstRun = true,
-                        onConfirm = viewModel::completeRhoAgentSetup,
-                        onDismiss = viewModel::markRhoAgentSetupSkipped,
-                    )
+                val openConvId by pendingOpenConversationId.collectAsState()
+                LaunchedEffect(openConvId, viewModel) {
+                    val targetId = openConvId ?: return@LaunchedEffect
+                    pendingOpenConversationId.value = null
+                    viewModel.openConversationFromNotification(targetId)
                 }
-                val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
-                if (showOnboarding) {
-                    OnboardingScreen(
-                        lookupCapabilities = viewModel::lookupCapabilities,
-                        onFetchModels = viewModel::fetchModels,
-                        onTestModel = viewModel::testModel,
-                        onCompleteWithProvider = { provider ->
-                            viewModel.saveProvider(provider)
-                            viewModel.finishOnboarding()
-                        },
-                        onSkip = { viewModel.finishOnboarding() },
-                    )
-                } else {
-                    // Keep ChatScreen alive underneath pushed screens (CodeViewer, Settings, HtmlPreview, etc.)
-                    // so returning back to Chat never re-composes LazyColumn/Markdown/LaTeX or loses scroll offset.
-                    val overlayStack = remember(stack) {
-                        stack.filter { it != RhoScreen.Chat && it != RhoScreen.Onboarding }
-                    }
-                    val hasOverlay = overlayStack.isNotEmpty()
-                    val rootFocusManager = LocalFocusManager.current
-                    val rootKeyboard = LocalSoftwareKeyboardController.current
-                    LaunchedEffect(hasOverlay) {
-                        if (hasOverlay) {
-                            rootFocusManager.clearFocus(force = true)
-                            rootKeyboard?.hide()
-                        }
-                    }
-
-                    // Delay toggling Chat's foreground flag until slide animations settle so pushing or
-                    // popping an overlay never recomposes ChatRootHost or resumes WebViews mid-transition.
-                    var settledChatForeground by remember { mutableStateOf(!hasOverlay) }
-                    LaunchedEffect(hasOverlay) {
-                        if (hasOverlay) {
-                            delay(NAV_PUSH_MS.toLong() + 20L)
-                            settledChatForeground = false
-                        } else {
-                            delay(NAV_POP_MS.toLong() + 20L)
-                            settledChatForeground = true
-                        }
-                    }
-
-                    val chatParallaxFraction = animateFloatAsState(
-                        targetValue = if (hasOverlay) NAV_PARALLAX_FRACTION else 0f,
-                        animationSpec = tween(
-                            durationMillis = if (hasOverlay) NAV_PUSH_MS else NAV_POP_MS,
-                            easing = NAV_SLIDE_EASING,
-                        ),
-                        label = "chat_parallax",
-                    )
-                    val chatScrimAlpha = animateFloatAsState(
-                        targetValue = if (hasOverlay) NAV_SCRIM_ALPHA else 0f,
-                        animationSpec = tween(
-                            durationMillis = if (hasOverlay) NAV_PUSH_MS else NAV_POP_MS,
-                            easing = NAV_SLIDE_EASING,
-                        ),
-                        label = "chat_scrim",
-                    )
-
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    translationX = size.width * chatParallaxFraction.value
-                                },
-                        ) {
-                            ChatRootHost(
-                                viewModel = viewModel,
-                                isForeground = settledChatForeground,
-                            )
-                        }
-
-                        // Subtle scrim over underlying chat page while an overlay screen is pushed.
-                        // Drawn in drawBehind so animating alpha never triggers recomposition.
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawBehind {
-                                    val alpha = chatScrimAlpha.value
-                                    if (alpha > 0.001f) {
-                                        drawRect(Color.Black.copy(alpha = alpha))
-                                    }
-                                },
+                // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
+                val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }
+                val themeMode by themeModeFlow.collectAsState(initial = viewModel.settings.value.themeMode)
+                RhoTheme(themeMode = themeMode) {
+                    val stack by viewModel.screenStack.collectAsState()
+                    val currentScreen = stack.lastOrNull() ?: RhoScreen.Chat
+                    val verifyCoolapk by viewModel.coolapkVerificationRequested.collectAsState()
+                    if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
+                        CoolapkVerificationPrompt(
+                            onVerify = {
+                                viewModel.beginCoolapkVerification()
+                                viewModel.navigateTo(RhoScreen.CoolapkVerification)
+                            },
+                            onDismiss = viewModel::dismissCoolapkVerificationRequest,
                         )
-
-                        OverlayNavigationHost(
-                            overlayStack = overlayStack,
-                            modifier = Modifier.fillMaxSize(),
-                        ) { screen ->
-                            OverlayScreenHost(
-                                screen = screen,
-                                viewModel = viewModel,
+                    }
+                    val devicePrompt by viewModel.devicePendingPrompt.collectAsState()
+                    DevicePendingPromptHost(
+                        prompt = devicePrompt,
+                        onResolve = viewModel::resolveDevicePrompt,
+                        onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
+                        onOpenAppSettings = viewModel::openAppPermissionSettings,
+                    )
+                    val activeConv by viewModel.activeConversation.collectAsState()
+                    val globalAgentSettings by viewModel.agentSettings.collectAsState()
+                    val globalProviders by viewModel.providers.collectAsState()
+                    val firstRunAgentConv = remember(activeConv, globalAgentSettings.setupCompleted, currentScreen) {
+                        if (currentScreen == RhoScreen.Chat && !globalAgentSettings.setupCompleted) {
+                            activeConv?.takeIf { it.isRhoAgent && it.nodes.isEmpty() }
+                        } else {
+                            null
+                        }
+                    }
+                    if (firstRunAgentConv != null) {
+                        RhoAgentSetupDialog(
+                            conversation = firstRunAgentConv,
+                            agentSettings = globalAgentSettings,
+                            providers = globalProviders,
+                            isFirstRun = true,
+                            onConfirm = viewModel::completeRhoAgentSetup,
+                            onDismiss = viewModel::markRhoAgentSetupSkipped,
+                        )
+                    }
+                    val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
+                    AnimatedContent(
+                        targetState = showOnboarding,
+                        transitionSpec = {
+                            (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.98f, animationSpec = tween(240, easing = FastOutSlowInEasing))) togetherWith
+                                fadeOut(tween(180, easing = FastOutSlowInEasing))
+                        },
+                        label = "onboarding_to_chat_transition",
+                    ) { inOnboarding ->
+                        if (inOnboarding) {
+                            OnboardingScreen(
+                                lookupCapabilities = viewModel::lookupCapabilities,
+                                onFetchModels = viewModel::fetchModels,
+                                onTestModel = viewModel::testModel,
+                                onCompleteWithProvider = { provider ->
+                                    viewModel.saveProvider(provider)
+                                    viewModel.finishOnboarding()
+                                },
+                                onSkip = { viewModel.finishOnboarding() },
                             )
+                        } else {
+                            // Keep ChatScreen alive underneath pushed screens (CodeViewer, Settings, HtmlPreview, etc.)
+                            // so returning back to Chat never re-composes LazyColumn/Markdown/LaTeX or loses scroll offset.
+                            val overlayStack = remember(stack) {
+                                stack.filter { it != RhoScreen.Chat && it != RhoScreen.Onboarding }
+                            }
+                            val hasOverlay = overlayStack.isNotEmpty()
+                            val navScope = rememberCoroutineScope()
+                            val predictiveBackState = remember { OverlayPredictiveBackState() }
+                            val chatParallax = remember { Animatable(if (hasOverlay) NAV_PARALLAX_FRACTION else 0f) }
+                            val chatScrim = remember { Animatable(if (hasOverlay) NAV_SCRIM_ALPHA else 0f) }
+
+                            BackHandler(enabled = stack.size > 1 && overlayStack.isEmpty()) {
+                                viewModel.navigateBack()
+                            }
+
+                            PredictiveBackHandler(enabled = overlayStack.isNotEmpty()) { events ->
+                                try {
+                                    events.collect { event ->
+                                        predictiveBackState.progress.snapTo(event.progress.coerceIn(0f, 1f))
+                                    }
+                                    val committedDrag = predictiveBackState.dragFraction
+                                    predictiveBackState.pendingCommittedDragFraction = committedDrag
+                                    if (overlayStack.size == 1 && committedDrag > 0.001f) {
+                                        chatParallax.snapTo(NAV_PARALLAX_FRACTION * (1f - committedDrag))
+                                        chatScrim.snapTo(NAV_SCRIM_ALPHA * (1f - committedDrag))
+                                    }
+                                    predictiveBackState.progress.snapTo(0f)
+                                    viewModel.navigateBack()
+                                } catch (e: CancellationException) {
+                                    navScope.launch {
+                                        predictiveBackState.progress.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = tween(durationMillis = 180, easing = NAV_SLIDE_EASING),
+                                        )
+                                    }
+                                    throw e
+                                }
+                            }
+
+                            val rootFocusManager = LocalFocusManager.current
+                            val rootKeyboard = LocalSoftwareKeyboardController.current
+                            LaunchedEffect(hasOverlay) {
+                                if (hasOverlay) {
+                                    rootFocusManager.clearFocus(force = true)
+                                    rootKeyboard?.hide()
+                                }
+                            }
+
+                            // Delay toggling Chat's foreground flag until slide animations settle so pushing or
+                            // popping an overlay never recomposes ChatRootHost or resumes WebViews mid-transition.
+                            var settledChatForeground by remember { mutableStateOf(!hasOverlay) }
+                            LaunchedEffect(hasOverlay) {
+                                val targetParallax = if (hasOverlay) NAV_PARALLAX_FRACTION else 0f
+                                val targetScrim = if (hasOverlay) NAV_SCRIM_ALPHA else 0f
+                                val remainingRatio = if (!hasOverlay && NAV_PARALLAX_FRACTION != 0f) {
+                                    (chatParallax.value / NAV_PARALLAX_FRACTION).coerceIn(0.25f, 1f)
+                                } else {
+                                    1f
+                                }
+                                val durationMs = ((if (hasOverlay) NAV_PUSH_MS else NAV_POP_MS) * remainingRatio)
+                                    .roundToInt()
+                                    .coerceAtLeast(110)
+                                coroutineScope {
+                                    launch {
+                                        chatParallax.animateTo(
+                                            targetValue = targetParallax,
+                                            animationSpec = tween(durationMillis = durationMs, easing = NAV_SLIDE_EASING),
+                                        )
+                                    }
+                                    launch {
+                                        chatScrim.animateTo(
+                                            targetValue = targetScrim,
+                                            animationSpec = tween(durationMillis = durationMs, easing = NAV_SLIDE_EASING),
+                                        )
+                                    }
+                                }
+                                settledChatForeground = !hasOverlay
+                            }
+
+                            val revealChatOnPredictiveBack = overlayStack.size == 1
+
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val drag = if (revealChatOnPredictiveBack) predictiveBackState.dragFraction else 0f
+                                            translationX = size.width * (chatParallax.value * (1f - drag))
+                                        },
+                                ) {
+                                    ChatRootHost(
+                                        viewModel = viewModel,
+                                        isForeground = settledChatForeground,
+                                    )
+                                }
+
+                                // Subtle scrim over underlying chat page while an overlay screen is pushed.
+                                // Drawn in drawBehind so animating alpha never triggers recomposition.
+                                Spacer(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .drawBehind {
+                                            val drag = if (revealChatOnPredictiveBack) predictiveBackState.dragFraction else 0f
+                                            val alpha = chatScrim.value * (1f - drag)
+                                            if (alpha > 0.001f) {
+                                                drawRect(Color.Black.copy(alpha = alpha))
+                                            }
+                                        },
+                                )
+
+                                OverlayNavigationHost(
+                                    overlayStack = overlayStack,
+                                    predictiveBackState = predictiveBackState,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) { screen ->
+                                    OverlayScreenHost(
+                                        screen = screen,
+                                        viewModel = viewModel,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -1,6 +1,8 @@
 package app.rho.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -69,10 +71,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.core.protocol.WIDGET_FENCE_LANGUAGE
+import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.SyntaxHighlighter
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
+import app.rho.ui.components.previewIconFadeThroughTransform
 import app.rho.ui.theme.LocalRhoIsDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -148,7 +152,7 @@ fun CodeViewerScreen(
     var copied by remember { mutableStateOf(false) }
     val isWidget = remember(language) { language.trim().equals(WIDGET_FENCE_LANGUAGE, ignoreCase = true) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
-    var mountCode by remember { mutableStateOf(false) }
+    val mountCode = LocalOverlayTransitionSettled.current
     var contentReady by remember(code, language) { mutableStateOf(false) }
 
     val prepared by produceState<PreparedCode?>(initialValue = null, key1 = code, key2 = language, key3 = isDark) {
@@ -161,13 +165,6 @@ fun CodeViewerScreen(
             }
             PreparedCode(highlighted = highlighted, logicalLineStarts = starts.toIntArray())
         }
-    }
-
-    // Defer heavy syntax highlighting and text layout until after the page slide-in animation completes
-    // so navigation feels instant with a smooth loading indicator.
-    LaunchedEffect(Unit) {
-        delay(310L)
-        mountCode = true
     }
 
     val interceptingClipboard = remember(realClipboard, onQuoteText) {
@@ -255,10 +252,16 @@ fun CodeViewerScreen(
                             copied = true
                         },
                     ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = "复制代码",
-                        )
+                        AnimatedContent(
+                            targetState = copied,
+                            transitionSpec = { previewIconFadeThroughTransform() },
+                            label = "code_viewer_copy_icon",
+                        ) { isCopied ->
+                            Icon(
+                                imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = "复制代码",
+                            )
+                        }
                     }
                 },
             )
@@ -426,8 +429,8 @@ internal fun FullCodeViewerBody(
 
             AnimatedVisibility(
                 visible = !contentReady,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(160)),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Column(

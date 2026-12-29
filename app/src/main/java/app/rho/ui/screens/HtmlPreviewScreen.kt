@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.WebPreviewNetworkPolicy
+import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.copyPlainText
@@ -122,7 +124,7 @@ fun HtmlPreviewScreen(
     var pageError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBackInWeb by remember { mutableStateOf(false) }
-    var mountContent by remember { mutableStateOf(false) }
+    val mountContent = LocalOverlayTransitionSettled.current
     var codeReady by remember(html, isWidget) { mutableStateOf(false) }
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -177,12 +179,6 @@ fun HtmlPreviewScreen(
         val wv = webViewRef ?: return@LaunchedEffect
         wv.setBackgroundColor(surfaceArgb)
         wv.evaluateJavascript(buildThemeUpdateScript(widgetThemeTokens), null)
-    }
-
-    // Defer heavy WebView / code layout until after the page slide-in finishes.
-    LaunchedEffect(Unit) {
-        delay(310L)
-        mountContent = true
     }
 
     LaunchedEffect(copied) {
@@ -331,18 +327,10 @@ fun HtmlPreviewScreen(
                 .padding(innerPadding),
         ) {
             if (hasVisitedPreview) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    AnimatedVisibility(visible = !showCode && loadProgress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { loadProgress / 100f },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        val content = preparedHtml
-                        if (mountContent && content != null) {
-                            AndroidView(
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val content = preparedHtml
+                    if (mountContent && content != null) {
+                        AndroidView(
                                 modifier = Modifier.fillMaxSize(),
                                 factory = { ctx ->
                                     WebView(ctx).apply {
@@ -458,8 +446,8 @@ fun HtmlPreviewScreen(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !pageReady && pageError == null,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        enter = fadeIn(tween(140)),
+                        exit = fadeOut(tween(160)),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         Column(
@@ -479,11 +467,29 @@ fun HtmlPreviewScreen(
                         }
                     }
 
-                    pageError?.let { err ->
+                    AnimatedVisibility(
+                        visible = !showCode && loadProgress in 1..99,
+                        enter = fadeIn(tween(120)),
+                        exit = fadeOut(tween(140)),
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { loadProgress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    val lastErrorHolder = remember(html, isWidget) { arrayOfNulls<String>(1) }
+                    if (pageError != null) lastErrorHolder[0] = pageError
+                    AnimatedVisibility(
+                        visible = pageError != null,
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(140)),
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        val err = pageError ?: lastErrorHolder[0].orEmpty()
                         Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                            modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -518,7 +524,6 @@ fun HtmlPreviewScreen(
                     }
                 }
             }
-        }
         AnimatedVisibility(
             visible = showCode,
             enter = previewFadeThroughEnter(),

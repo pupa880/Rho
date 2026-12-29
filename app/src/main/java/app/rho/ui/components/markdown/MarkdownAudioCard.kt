@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -212,46 +213,54 @@ private fun AudioPlayControlButton(
     buttonTint: State<Color>,
     onClick: () -> Unit,
 ) {
-    val tint = buttonTint.value
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = buttonBg.value,
-        modifier = Modifier.size(34.dp),
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .drawBehind { drawRect(buttonBg.value) }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            AnimatedContent(
-                targetState = buttonState,
-                transitionSpec = { previewIconFadeThroughTransform() },
-                label = "audio_card_btn_icon",
-            ) { visual ->
-                when (visual) {
-                    AudioButtonVisualState.BUFFERING -> CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 1.8.dp,
-                        color = tint,
-                    )
-                    AudioButtonVisualState.ERROR -> Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = "重试播放",
-                        tint = tint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    AudioButtonVisualState.PLAYING -> Icon(
-                        imageVector = Icons.Outlined.Pause,
-                        contentDescription = "暂停",
-                        tint = tint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    AudioButtonVisualState.IDLE -> Icon(
-                        imageVector = Icons.Outlined.PlayArrow,
-                        contentDescription = "播放",
-                        tint = tint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
+        AnimatedContent(
+            targetState = buttonState,
+            transitionSpec = { previewIconFadeThroughTransform() },
+            label = "audio_card_btn_icon",
+        ) { visual ->
+            AudioPlayControlGlyph(visual = visual, tintState = buttonTint)
         }
+    }
+}
+
+@Composable
+private fun AudioPlayControlGlyph(
+    visual: AudioButtonVisualState,
+    tintState: State<Color>,
+) {
+    val tint = tintState.value
+    when (visual) {
+        AudioButtonVisualState.BUFFERING -> CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 1.8.dp,
+            color = tint,
+        )
+        AudioButtonVisualState.ERROR -> Icon(
+            imageVector = Icons.Outlined.ErrorOutline,
+            contentDescription = "重试播放",
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+        AudioButtonVisualState.PLAYING -> Icon(
+            imageVector = Icons.Outlined.Pause,
+            contentDescription = "暂停",
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+        AudioButtonVisualState.IDLE -> Icon(
+            imageVector = Icons.Outlined.PlayArrow,
+            contentDescription = "播放",
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

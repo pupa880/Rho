@@ -11,6 +11,18 @@ import android.provider.MediaStore
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -130,54 +143,72 @@ fun AttachmentPanel(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (supportsVision) {
-                if (!hasMediaPermission) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "授权以快速预览最近照片",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = {
-                                val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                    arrayOf(
-                                        Manifest.permission.READ_MEDIA_IMAGES,
-                                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-                                    )
-                                } else {
-                                    arrayOf(mediaPermission)
-                                }
-                                permissionLauncher.launch(perms)
-                            }
+                val galleryStage = when {
+                    !hasMediaPermission -> 0
+                    recentPhotos == null -> 1
+                    !recentPhotos.isNullOrEmpty() -> 2
+                    else -> 3
+                }
+                AnimatedContent(
+                    targetState = galleryStage,
+                    transitionSpec = {
+                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(130, easing = FastOutSlowInEasing)))
+                            .using(SizeTransform(clip = true) { _, _ -> tween(200, easing = FastOutSlowInEasing) })
+                    },
+                    label = "attachment_gallery_stage",
+                ) { stage ->
+                    when (stage) {
+                        0 -> Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("授权")
-                        }
-                    }
-                } else if (recentPhotos == null) {
-                    Box(Modifier.fillMaxWidth().height(92.dp), contentAlignment = Alignment.Center) {
-                        LoadingFeedback("正在加载最近照片…")
-                    }
-                } else if (!recentPhotos.isNullOrEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(recentPhotos.orEmpty(), key = { it.uri.toString() }) { photo ->
-                            val photoUriStr = photo.uri.toString()
-                            val isSelected = isRecentPhotoSelected?.invoke(photoUriStr)
-                                ?: selectedAttachments.any { it.uri == photoUriStr }
-                            RecentPhotoTile(
-                                photo = photo,
-                                selected = isSelected,
-                                onClick = { onToggleRecentPhoto(photo) },
+                            Text(
+                                text = "授权以快速预览最近照片",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            TextButton(
+                                onClick = {
+                                    val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                        arrayOf(
+                                            Manifest.permission.READ_MEDIA_IMAGES,
+                                            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                                        )
+                                    } else {
+                                        arrayOf(mediaPermission)
+                                    }
+                                    permissionLauncher.launch(perms)
+                                }
+                            ) {
+                                Text("授权")
+                            }
                         }
+
+                        1 -> Box(Modifier.fillMaxWidth().height(92.dp), contentAlignment = Alignment.Center) {
+                            LoadingFeedback("正在加载最近照片…")
+                        }
+
+                        2 -> LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(recentPhotos.orEmpty(), key = { it.uri.toString() }) { photo ->
+                                val photoUriStr = photo.uri.toString()
+                                val isSelected = isRecentPhotoSelected?.invoke(photoUriStr)
+                                    ?: selectedAttachments.any { it.uri == photoUriStr }
+                                RecentPhotoTile(
+                                    photo = photo,
+                                    selected = isSelected,
+                                    onClick = { onToggleRecentPhoto(photo) },
+                                )
+                            }
+                        }
+
+                        else -> Unit
                     }
                 }
 
@@ -296,35 +327,57 @@ private fun RecentPhotoTile(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
     ) {
-        val result = thumbnail
-        when {
-            result == null -> LoadingFeedback("正在加载缩略图", Modifier.align(Alignment.Center), compact = true)
-            result.isFailure -> Icon(
-                Icons.Outlined.BrokenImage,
-                "缩略图加载失败",
-                Modifier.align(Alignment.Center),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            else -> Image(
-                bitmap = result.getOrThrow(),
-                contentDescription = photo.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+        val thumbStage = when {
+            thumbnail == null -> 0
+            thumbnail?.isFailure == true -> 1
+            else -> 2
         }
+        Crossfade(
+            targetState = thumbStage,
+            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            label = "recent_photo_thumb",
+        ) { stage ->
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when (stage) {
+                    0 -> LoadingFeedback("正在加载缩略图", compact = true)
+                    1 -> Icon(
+                        Icons.Outlined.BrokenImage,
+                        "缩略图加载失败",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> thumbnail?.getOrNull()?.let { bmp ->
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = photo.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+        val badgeColor = animateColorAsState(
+            targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f),
+            animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+            label = "recent_photo_badge_bg",
+        )
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(6.dp)
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(
-                    if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f)
-                )
+                .drawBehind { drawRect(badgeColor.value) }
                 .border(1.5.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = scaleIn(initialScale = 0.65f, animationSpec = tween(150, easing = FastOutSlowInEasing)) +
+                    fadeIn(tween(130)),
+                exit = scaleOut(targetScale = 0.65f, animationSpec = tween(110, easing = FastOutSlowInEasing)) +
+                    fadeOut(tween(100)),
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.Check,
                     contentDescription = "已选",

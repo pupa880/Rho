@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -127,7 +129,9 @@ fun ImageViewerDialog(
     var activeScale by remember { mutableFloatStateOf(1f) }
     var resetSignal by remember { mutableIntStateOf(0) }
     var copySignal by remember { mutableIntStateOf(0) }
-    var dragDismissProgress by remember { mutableFloatStateOf(0f) }
+    val dragDismissProgress = remember { mutableFloatStateOf(0f) }
+    val isDragBelowChromeThreshold by remember { derivedStateOf { dragDismissProgress.floatValue < 0.15f } }
+    val lastZoomLabelHolder = remember { arrayOf("2.5×") }
 
     val saveAction = rememberViewerSaveAction()
     val pages = remember(request.items) { request.items.map(::ViewerPageState) }
@@ -152,7 +156,7 @@ fun ImageViewerDialog(
 
     LaunchedEffect(pagerState.currentPage) {
         activeScale = 1f
-        dragDismissProgress = 0f
+        dragDismissProgress.floatValue = 0f
     }
 
     Dialog(
@@ -169,6 +173,9 @@ fun ImageViewerDialog(
         val currentItem = request.items.getOrNull(pagerState.currentPage) ?: request.items.first()
         val hasCaption = currentItem.title.isNotBlank() || !currentItem.subtitle.isNullOrBlank()
         val isZoomed = activeScale > ZOOMED_THRESHOLD
+        if (isZoomed) {
+            lastZoomLabelHolder[0] = "${String.format(Locale.US, "%.1f", activeScale)}×"
+        }
 
         Box(
             modifier = Modifier
@@ -178,7 +185,10 @@ fun ImageViewerDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = (1f - dragDismissProgress * 0.7f).coerceIn(0f, 1f))),
+                    .drawBehind {
+                        val bgAlpha = (1f - dragDismissProgress.floatValue * 0.7f).coerceIn(0f, 1f)
+                        drawRect(Color.Black.copy(alpha = bgAlpha))
+                    },
             )
 
             HorizontalPager(
@@ -205,14 +215,14 @@ fun ImageViewerDialog(
                         if (isCurrentPage) activeScale = nextScale
                     },
                     onDismissDragProgress = { progress ->
-                        if (isCurrentPage) dragDismissProgress = progress
+                        if (isCurrentPage) dragDismissProgress.floatValue = progress
                     },
                     onRequestDismiss = requestClose,
                 )
             }
 
             AnimatedVisibility(
-                visible = showChrome && dragDismissProgress < 0.15f,
+                visible = showChrome && isDragBelowChromeThreshold,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -257,7 +267,11 @@ fun ImageViewerDialog(
                     ) {
                         ViewerSaveButton(saveAction, currentItem)
                     }
-                    if (isZoomed) {
+                    AnimatedVisibility(
+                        visible = isZoomed,
+                        enter = horizontalBadgeEnter(expandFrom = Alignment.End),
+                        exit = horizontalBadgeExit(shrinkTowards = Alignment.End),
+                    ) {
                         Surface(
                             color = Color.White.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(16.dp),
@@ -271,7 +285,11 @@ fun ImageViewerDialog(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
                                 Text(
-                                    text = "${String.format(Locale.US, "%.1f", activeScale)}×",
+                                    text = if (isZoomed) {
+                                        "${String.format(Locale.US, "%.1f", activeScale)}×"
+                                    } else {
+                                        lastZoomLabelHolder[0]
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                 )
@@ -290,7 +308,7 @@ fun ImageViewerDialog(
             ViewerCopyToast(copySignal, Modifier.align(Alignment.TopCenter))
 
             AnimatedVisibility(
-                visible = showChrome && hasCaption && dragDismissProgress < 0.15f &&
+                visible = showChrome && hasCaption && isDragBelowChromeThreshold &&
                     (request.items.size > 1 || !currentItem.subtitle.isNullOrBlank()),
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(150)),
@@ -389,9 +407,9 @@ private fun ZoomableImagePage(
 
     LaunchedEffect(resetSignal) {
         if (resetSignal > 0 && isActivePage) {
+            onScaleChanged(MIN_ZOOM_SCALE)
             launch {
                 scaleAnim.animateTo(MIN_ZOOM_SCALE, spring(stiffness = Spring.StiffnessMediumLow))
-                onScaleChanged(MIN_ZOOM_SCALE)
             }
             launch {
                 offsetAnim.animateTo(Offset.Zero, spring(stiffness = Spring.StiffnessMediumLow))
@@ -410,10 +428,10 @@ private fun ZoomableImagePage(
                         if (!imageReady) return@detectTapGestures
                         val curScale = scaleAnim.value
                         if (curScale > ZOOMED_THRESHOLD) {
+                            onScaleChanged(MIN_ZOOM_SCALE)
                             scope.launch {
                                 launch { scaleAnim.animateTo(MIN_ZOOM_SCALE, spring(stiffness = Spring.StiffnessMediumLow)) }
                                 launch { offsetAnim.animateTo(Offset.Zero, spring(stiffness = Spring.StiffnessMediumLow)) }
-                                onScaleChanged(MIN_ZOOM_SCALE)
                             }
                         } else {
                             val targetScale = DOUBLE_TAP_ZOOM_SCALE
@@ -522,7 +540,6 @@ private fun ZoomableImagePage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val dismissScale = (1f - (abs(dismissOffsetY.value) / (dismissDistancePx * 6f))).coerceIn(0.82f, 1f)
         SubcomposeAsyncImage(
             model = request,
             contentDescription = item.title.ifBlank { "图片" },
@@ -569,10 +586,12 @@ private fun ZoomableImagePage(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val dragY = dismissOffsetY.value
+                            val dismissScale = (1f - (abs(dragY) / (dismissDistancePx * 6f))).coerceIn(0.82f, 1f)
                             scaleX = scaleAnim.value * dismissScale
                             scaleY = scaleAnim.value * dismissScale
                             translationX = offsetAnim.value.x
-                            translationY = offsetAnim.value.y + dismissOffsetY.value
+                            translationY = offsetAnim.value.y + dragY
                         },
                 )
             },

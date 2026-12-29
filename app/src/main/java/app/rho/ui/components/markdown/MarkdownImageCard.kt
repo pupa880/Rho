@@ -1,5 +1,12 @@
 package app.rho.ui.components.markdown
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -247,21 +254,37 @@ private fun MarkdownAsyncImage(
         modifier = Modifier.fillMaxWidth(),
     ) {
         val state by painter.state.collectAsState()
-        when (val current = state) {
-            is AsyncImagePainter.State.Success -> {
-                val image = current.result.image
-                val ratio = if (image.width > 0 && image.height > 0) {
-                    (image.width.toFloat() / image.height).coerceIn(0.45f, 3f)
-                } else 16f / 9f
-                SubcomposeAsyncImageContent(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(ratio)
-                        .clickable(onClickLabel = "查看大图", onClick = onOpen),
-                )
+        val visualStage = when (state) {
+            is AsyncImagePainter.State.Success -> 2
+            is AsyncImagePainter.State.Error -> 1
+            else -> 0
+        }
+        AnimatedContent(
+            targetState = visualStage,
+            transitionSpec = {
+                (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(140, easing = FastOutSlowInEasing)))
+                    .using(SizeTransform(clip = true) { _, _ -> tween(220, easing = FastOutSlowInEasing) })
+            },
+            label = "markdown_image_state",
+        ) { stage ->
+            when (stage) {
+                2 -> {
+                    val current = state as? AsyncImagePainter.State.Success
+                    val image = current?.result?.image
+                    val ratio = if (image != null && image.width > 0 && image.height > 0) {
+                        (image.width.toFloat() / image.height).coerceIn(0.45f, 3f)
+                    } else 16f / 9f
+                    SubcomposeAsyncImageContent(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(ratio)
+                            .clickable(onClickLabel = "查看大图", onClick = onOpen),
+                    )
+                }
+                1 -> ImageFailure(onRetry = painter::restart)
+                else -> ImageLoadingPlaceholder()
             }
-            is AsyncImagePainter.State.Error -> ImageFailure(onRetry = painter::restart)
-            else -> ImageLoadingPlaceholder()
         }
     }
 }

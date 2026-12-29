@@ -2,12 +2,9 @@ package app.rho.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,9 +72,13 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.formatCacheBytes
 import app.rho.core.model.groupConnectorPermissions
+import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RetryFeedback
+import app.rho.ui.components.RotatingExpandChevron
+import app.rho.ui.components.verticalRevealEnter
+import app.rho.ui.components.verticalRevealExit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,15 +108,10 @@ fun ConnectorsSettingsScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var isClearingCache by remember { mutableStateOf(false) }
 
+    val transitionSettled = LocalOverlayTransitionSettled.current
     var cacheRead by remember { mutableStateOf(CacheRead.LOADING) }
-    var initialDelayApplied by remember { mutableStateOf(false) }
-    LaunchedEffect(cacheRead) {
-        if (cacheRead != CacheRead.LOADING) return@LaunchedEffect
-        if (!initialDelayApplied) {
-            initialDelayApplied = true
-            // Wait for page slide-in animation to finish before triggering cache state swap.
-            delay(310L)
-        }
+    LaunchedEffect(cacheRead, transitionSettled) {
+        if (cacheRead != CacheRead.LOADING || !transitionSettled) return@LaunchedEffect
         cacheRead = try {
             onRefreshCacheStats()
             CacheRead.READY
@@ -554,11 +550,6 @@ fun ConnectorDetailScreen(
                 val enabledCount = groupPermIds.count { it in effectivePermissions }
                 val anyEnabled = enabledCount > 0
                 val isExpanded = group.id in expandedGroupIds
-                val chevronRotation = animateFloatAsState(
-                    targetValue = if (isExpanded) 180f else 0f,
-                    animationSpec = tween(200),
-                    label = "group_chevron_${group.id}",
-                )
 
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -599,13 +590,11 @@ fun ConnectorDetailScreen(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
-                            Icon(
-                                imageVector = Icons.Outlined.ExpandMore,
+                            RotatingExpandChevron(
+                                expanded = isExpanded,
                                 contentDescription = if (isExpanded) "收起" else "展开",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer { rotationZ = chevronRotation.value },
+                                modifier = Modifier.size(20.dp),
                             )
                             Switch(
                                 checked = anyEnabled,
@@ -616,8 +605,8 @@ fun ConnectorDetailScreen(
                         // Expandable child permissions area with subtle indent, vertical guide bar, and Checkboxes.
                         AnimatedVisibility(
                             visible = isExpanded,
-                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+                            enter = verticalRevealEnter(),
+                            exit = verticalRevealExit(),
                         ) {
                             Column(
                                 modifier = Modifier

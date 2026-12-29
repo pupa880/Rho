@@ -5,7 +5,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -15,12 +18,14 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.CoreJson
 import app.rho.core.protocol.CoolapkAccessChallenge
 import app.rho.core.protocol.ReadApiException
+import app.rho.ui.LocalOverlayTransitionSettled
+import app.rho.ui.components.previewFadeThroughEnter
+import app.rho.ui.components.previewFadeThroughExit
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -34,6 +39,10 @@ data class CoolapkAccessActions(
     val onVerificationClosed: () -> Unit = {},
 )
 
+private class CoolapkSubpageHolder {
+    var lastSubpage: String = "verify"
+}
+
 /** Account sign-in and human verification are independent operations; both reuse the production session. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,12 +52,17 @@ fun CoolapkAccessScreen(
     onBack: () -> Unit,
     startWithVerification: Boolean = false,
 ) {
-    var page by remember { mutableStateOf(if (startWithVerification) "verify" else "menu") }
-    val back = { if (page == "menu" || startWithVerification) onBack() else page = "menu" }
+    if (startWithVerification) {
+        CoolapkVerificationScreen(actions = actions, onSuccess = onSuccess, onBack = onBack)
+        return
+    }
+    var page by remember { mutableStateOf("menu") }
+    val subpageHolder = remember { CoolapkSubpageHolder() }
+    if (page != "menu") {
+        subpageHolder.lastSubpage = page
+    }
+    val back = { if (page == "menu") onBack() else page = "menu" }
     BackHandler(page != "menu") { back() }
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(page) { shown = page != "menu" }
-    val alpha = animateFloatAsState(if (shown) 1f else 0f, label = "coolapk_access")
     Box(Modifier.fillMaxSize()) {
         Scaffold(topBar = {
             TopAppBar(title = { Text("酷安账号与验证") }, navigationIcon = {
@@ -65,15 +79,16 @@ fun CoolapkAccessScreen(
                 }
             }
         }
-        if (page != "menu") {
-            Box(Modifier.fillMaxSize().graphicsLayer {
-                val a = alpha.value
-                this.alpha = a
-                scaleX = 0.98f + 0.02f * a
-                scaleY = scaleX
-            }) {
-                if (page == "login") ConnectorWebViewLoginScreen(ConnectorWebViewLoginConfigs.COOLAPK, actions.saveCookie, onSuccess, back)
-                else CoolapkVerificationScreen(actions, onSuccess, back)
+        AnimatedVisibility(
+            visible = page != "menu",
+            enter = previewFadeThroughEnter(),
+            exit = previewFadeThroughExit(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (subpageHolder.lastSubpage == "login") {
+                ConnectorWebViewLoginScreen(ConnectorWebViewLoginConfigs.COOLAPK, actions.saveCookie, onSuccess, back)
+            } else {
+                CoolapkVerificationScreen(actions, onSuccess, back)
             }
         }
     }
@@ -84,16 +99,12 @@ fun CoolapkAccessScreen(
 @Composable
 private fun CoolapkVerificationScreen(actions: CoolapkAccessActions, onSuccess: () -> Unit, onBack: () -> Unit) {
     DisposableEffect(Unit) { onDispose { actions.onVerificationClosed() } }
+    val mountWebView = LocalOverlayTransitionSettled.current
     var challenge by remember { mutableStateOf<CoolapkAccessChallenge?>(null) }
     var status by remember { mutableStateOf("正在检查访问状态…") }
     var busy by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
     var browser by remember { mutableStateOf<WebView?>(null) }
-    var mountWebView by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(310L)
-        mountWebView = true
-    }
     LaunchedEffect(attempt) {
         busy = true; challenge = null; status = "正在检查访问状态…"
         actions.prepareVerification().fold(onSuccess = {
@@ -129,8 +140,17 @@ private fun CoolapkVerificationScreen(actions: CoolapkAccessActions, onSuccess: 
         }, actions = { IconButton(onClick = { if (!busy) attempt++ }, enabled = !busy) { Icon(Icons.Outlined.Refresh, "重新验证") } })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(status, Modifier.padding(16.dp))
+            Box(Modifier.fillMaxWidth()) {
+                Text(status, Modifier.padding(16.dp))
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = busy,
+                    enter = fadeIn(tween(120)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
             if (current != null && mountWebView) AndroidView(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 factory = { context -> WebView(context).apply {

@@ -1,5 +1,6 @@
 package app.rho.ui.screens.usage
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -273,7 +274,16 @@ fun UsageStatsScreen(
                 when (selectedTab) {
                     0 -> {
                         if (overview.byConversation.isEmpty()) {
-                            item(key = "empty_conv") { EmptyUsageHint("该时间段暂无会话消耗记录") }
+                            item(key = "empty_conv") {
+                                EmptyUsageHint(
+                                    "该时间段暂无会话消耗记录",
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                    ),
+                                )
+                            }
                         } else {
                             items(overview.byConversation, key = { "c_${it.conversationId}" }) { item ->
                                 ConversationUsageRow(
@@ -285,6 +295,11 @@ fun UsageStatsScreen(
                                     } else {
                                         null
                                     },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                    ),
                                 )
                             }
                         }
@@ -292,13 +307,27 @@ fun UsageStatsScreen(
 
                     1 -> {
                         if (overview.byModel.isEmpty()) {
-                            item(key = "empty_model") { EmptyUsageHint("该时间段暂无模型调用记录") }
+                            item(key = "empty_model") {
+                                EmptyUsageHint(
+                                    "该时间段暂无模型调用记录",
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                    ),
+                                )
+                            }
                         } else {
                             items(overview.byModel, key = { "m_${it.key}" }) { item ->
                                 ModelUsageRow(
                                     summary = item,
                                     convertToCny = state.convertToCny,
                                     usdToCnyRate = state.usdToCnyRate,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                    ),
                                 )
                             }
                         }
@@ -306,7 +335,16 @@ fun UsageStatsScreen(
 
                     else -> {
                         if (overview.byWebProvider.isEmpty()) {
-                            item(key = "empty_web") { EmptyUsageHint("该时间段暂无搜索或网页抓取记录") }
+                            item(key = "empty_web") {
+                                EmptyUsageHint(
+                                    "该时间段暂无搜索或网页抓取记录",
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                    ),
+                                )
+                            }
                         } else {
                             items(overview.byWebProvider, key = { "w_${it.key}" }) { item ->
                                 WebUsageRow(
@@ -314,6 +352,11 @@ fun UsageStatsScreen(
                                     kind = item.providerId?.let { webKindById[it] },
                                     convertToCny = state.convertToCny,
                                     usdToCnyRate = state.usdToCnyRate,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
+                                    ),
                                 )
                             }
                         }
@@ -505,6 +548,7 @@ private fun ConversationUsageRow(
     convertToCny: Boolean,
     usdToCnyRate: Double,
     onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val costText = UsageCostFormatter.formatCurrencyTotals(
         totals = summary.totals,
@@ -574,14 +618,14 @@ private fun ConversationUsageRow(
             onClick = onClick,
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             content = body,
         )
     } else {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             content = body,
         )
     }
@@ -592,6 +636,7 @@ private fun ModelUsageRow(
     summary: ModelUsageSummary,
     convertToCny: Boolean,
     usdToCnyRate: Double,
+    modifier: Modifier = Modifier,
 ) {
     val costText = UsageCostFormatter.formatCurrencyTotals(
         totals = summary.totals,
@@ -607,7 +652,7 @@ private fun ModelUsageRow(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -655,6 +700,7 @@ private fun WebUsageRow(
     kind: app.rho.core.model.WebProviderKind?,
     convertToCny: Boolean,
     usdToCnyRate: Double,
+    modifier: Modifier = Modifier,
 ) {
     val costText = UsageCostFormatter.formatCurrencyTotals(
         totals = summary.totals,
@@ -666,7 +712,7 @@ private fun WebUsageRow(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -714,11 +760,14 @@ private fun WebUsageRow(
 }
 
 @Composable
-private fun EmptyUsageHint(text: String) {
+private fun EmptyUsageHint(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 24.dp),
+        modifier = modifier.padding(vertical = 24.dp),
     )
 }

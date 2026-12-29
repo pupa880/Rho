@@ -1,6 +1,11 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,14 +17,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -63,6 +70,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -79,12 +87,16 @@ import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.AttachmentThumbnailImage
 import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.QUOTE_PLACEHOLDER_CHAR
 import app.rho.ui.components.QuoteComposer
 import app.rho.ui.components.QuoteOutputTransformation
 import app.rho.ui.components.badgeLabel
+import app.rho.ui.components.horizontalBadgeEnter
+import app.rho.ui.components.horizontalBadgeExit
 import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
+import app.rho.ui.components.previewIconFadeThroughTransform
 import app.rho.ui.components.quoteHighlights
 import app.rho.ui.components.verticalRevealEnter
 import app.rho.ui.components.verticalRevealExit
@@ -94,6 +106,8 @@ private class InputExitSnapshotHolder {
     var editingPreview: String = ""
     var queuedMessages: List<QueuedChatMessage> = emptyList()
     var attachments: List<Attachment> = emptyList()
+    var effortBadgeLabel: String = ""
+    var activeToolCountLabel: String = ""
 }
 
 @Composable
@@ -203,14 +217,14 @@ internal fun ChatInputOverlay(
     val renderedQueuedMessages = if (queuedMessages.isNotEmpty()) queuedMessages else exitSnapshots.queuedMessages
     val renderedAttachments = if (selectedAttachments.isNotEmpty()) selectedAttachments else exitSnapshots.attachments
 
+    val imeAboveNavBars = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+    val shouldReserveIme = capabilities.applyImePadding && (inputFocused || keepImePaddingUntilClosed)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { actions.onOverlayHeightChanged(it.height) }
             .background(Color.Transparent)
-            // A widget can open its own IME. Keep the composer behind that keyboard, while
-            // staying attached during our own keyboard dismiss animation so it never snaps down early.
-            .then(if (capabilities.applyImePadding && (inputFocused || keepImePaddingUntilClosed)) Modifier.imePadding() else Modifier)
             .navigationBarsPadding(),
     ) {
         AnimatedVisibility(
@@ -306,6 +320,11 @@ internal fun ChatInputOverlay(
                             if (att.isImageAttachment()) {
                                 Box(
                                     modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                            placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                        )
                                         .size(60.dp)
                                         .clip(RoundedCornerShape(12.dp)),
                                 ) {
@@ -336,6 +355,11 @@ internal fun ChatInputOverlay(
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                     shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                    ),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -391,13 +415,19 @@ internal fun ChatInputOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val plusRotation = animateFloatAsState(
+                            targetValue = if (showAttachmentPanel) 45f else 0f,
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            label = "attachment_plus_rotation",
+                        )
                         IconButton(
                             onClick = onToggleAttachmentPanel,
                             modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
-                                imageVector = if (showAttachmentPanel) Icons.Outlined.Close else Icons.Outlined.Add,
-                                contentDescription = "附件",
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = if (showAttachmentPanel) "关闭附件面板" else "附件",
+                                modifier = Modifier.graphicsLayer { rotationZ = plusRotation.value },
                             )
                         }
 
@@ -412,36 +442,53 @@ internal fun ChatInputOverlay(
                             val badgeLabel = displayEffort.badgeLabel()
                             val isEffortOff = displayEffort == ReasoningEffort.NONE
                             val isEffortHighlighted = badgeLabel != null && !isEffortOff
+                            if (badgeLabel != null) {
+                                exitSnapshots.effortBadgeLabel = badgeLabel
+                            }
+                            val effortBg by animateColorAsState(
+                                targetValue = if (isEffortHighlighted) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                label = "effort_chip_bg",
+                            )
+                            val effortTint by animateColorAsState(
+                                targetValue = when {
+                                    isEffortHighlighted -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    isEffortOff -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                label = "effort_chip_tint",
+                            )
                             Box {
                                 Surface(
                                     onClick = { showEffortMenu = true },
                                     shape = RoundedCornerShape(18.dp),
-                                    color = if (isEffortHighlighted) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        Color.Transparent
-                                    },
+                                    color = effortBg,
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Psychology,
                                             contentDescription = if (isEffortOff) "思考已关闭" else "思考深度",
                                             modifier = Modifier.size(20.dp),
-                                            tint = when {
-                                                isEffortHighlighted -> MaterialTheme.colorScheme.onSecondaryContainer
-                                                isEffortOff -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
+                                            tint = effortTint,
                                         )
-                                        if (isEffortHighlighted) {
+                                        AnimatedVisibility(
+                                            visible = isEffortHighlighted,
+                                            enter = horizontalBadgeEnter(),
+                                            exit = horizontalBadgeExit(),
+                                        ) {
                                             Text(
-                                                text = badgeLabel,
+                                                text = badgeLabel ?: exitSnapshots.effortBadgeLabel,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(start = 4.dp),
                                             )
                                         }
                                     }
@@ -472,35 +519,52 @@ internal fun ChatInputOverlay(
 
                         if (!capabilities.isRhoAgent) {
                             val isToolsActive = supportsTools && activeToolCount > 0
-                            Surface(
-                                onClick = actions.onOpenToolsSheet,
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (isToolsActive) {
+                            if (activeToolCount > 0) {
+                                exitSnapshots.activeToolCountLabel = activeToolCount.toString()
+                            }
+                            val toolsBg by animateColorAsState(
+                                targetValue = if (isToolsActive) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
                                     Color.Transparent
                                 },
+                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                label = "tools_chip_bg",
+                            )
+                            val toolsTint by animateColorAsState(
+                                targetValue = when {
+                                    isToolsActive -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                label = "tools_chip_tint",
+                            )
+                            Surface(
+                                onClick = actions.onOpenToolsSheet,
+                                shape = RoundedCornerShape(18.dp),
+                                color = toolsBg,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Build,
                                         contentDescription = if (supportsTools) "工具" else "工具（当前模型不支持）",
                                         modifier = Modifier.size(19.dp),
-                                        tint = when {
-                                            isToolsActive -> MaterialTheme.colorScheme.onSecondaryContainer
-                                            !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        tint = toolsTint,
                                     )
-                                    if (isToolsActive) {
+                                    AnimatedVisibility(
+                                        visible = isToolsActive,
+                                        enter = horizontalBadgeEnter(),
+                                        exit = horizontalBadgeExit(),
+                                    ) {
                                         Text(
-                                            text = activeToolCount.toString(),
+                                            text = if (activeToolCount > 0) activeToolCount.toString() else exitSnapshots.activeToolCountLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(start = 4.dp),
                                         )
                                     }
                                 }
@@ -516,7 +580,11 @@ internal fun ChatInputOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        AnimatedVisibility(visible = showDualStopAndSend) {
+                        AnimatedVisibility(
+                            visible = showDualStopAndSend,
+                            enter = horizontalBadgeEnter(expandFrom = Alignment.End),
+                            exit = horizontalBadgeExit(shrinkTowards = Alignment.End),
+                        ) {
                             FilledTonalIconButton(
                                 onClick = actions.onStopStreaming,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -541,31 +609,55 @@ internal fun ChatInputOverlay(
                             ),
                             modifier = Modifier.size(38.dp),
                         ) {
-                            Icon(
-                                imageVector = if (showOnlyStop) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = when {
-                                    showOnlyStop -> "停止"
-                                    showDualStopAndSend -> "加入待发送队列"
-                                    else -> "发送"
-                                },
-                                modifier = Modifier.size(18.dp),
-                            )
+                            AnimatedContent(
+                                targetState = showOnlyStop,
+                                transitionSpec = { previewIconFadeThroughTransform() },
+                                label = "composer_primary_action_icon",
+                            ) { stopMode ->
+                                Icon(
+                                    imageVector = if (stopMode) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = when {
+                                        stopMode -> "停止"
+                                        showDualStopAndSend -> "加入待发送队列"
+                                        else -> "发送"
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        AnimatedVisibility(visible = showAttachmentPanel) {
-            AttachmentPanel(
-                supportsVision = supportsVision,
-                selectedAttachments = selectedAttachments,
-                onToggleRecentPhoto = actions.onToggleRecentPhoto,
-                onTakePhoto = actions.onTakePhoto,
-                onPickFromGallery = actions.onPickFromGallery,
-                onPickFile = actions.onPickFile,
-                isRecentPhotoSelected = composerState::isRecentPhotoSelected,
-            )
+        // Coordinate IME inset and AttachmentPanel inside one shared bottom slot so height is
+        // max(ime, panel) rather than ime + panel, eliminating bounce when toggling between them.
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            if (shouldReserveIme) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsBottomHeight(imeAboveNavBars),
+                )
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showAttachmentPanel,
+                enter = verticalRevealEnter(expandFrom = Alignment.Bottom),
+                exit = verticalRevealExit(shrinkTowards = Alignment.Bottom),
+            ) {
+                AttachmentPanel(
+                    supportsVision = supportsVision,
+                    selectedAttachments = selectedAttachments,
+                    onToggleRecentPhoto = actions.onToggleRecentPhoto,
+                    onTakePhoto = actions.onTakePhoto,
+                    onPickFromGallery = actions.onPickFromGallery,
+                    onPickFile = actions.onPickFile,
+                    isRecentPhotoSelected = composerState::isRecentPhotoSelected,
+                )
+            }
         }
     }
 }

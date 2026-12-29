@@ -1,5 +1,8 @@
 package app.rho.ui.screens.usage
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -34,6 +38,14 @@ internal fun UsageTrendChartCard(
     val barColor = MaterialTheme.colorScheme.primary
     val webColor = MaterialTheme.colorScheme.tertiary
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val growthProgress = remember { Animatable(0f) }
+    LaunchedEffect(range, buckets) {
+        growthProgress.snapTo(0f)
+        growthProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        )
+    }
 
     val title = when (range) {
         UsageTimeRange.TODAY -> "今日趋势（按 4 小时）"
@@ -111,14 +123,17 @@ internal fun UsageTrendChartCard(
                         else -> 0f
                     }.coerceIn(0f, 1f)
                     if (fraction > 0f) {
-                        val barH = (fraction * heightPx).coerceAtLeast(4.dp.toPx())
-                        val color = if (bucket.totalTokens > 0L) barColor else webColor
-                        drawRoundRect(
-                            color = color,
-                            topLeft = Offset(left, heightPx - barH),
-                            size = Size(barWidth, barH),
-                            cornerRadius = corner,
-                        )
+                        val animatedFraction = fraction * growthProgress.value
+                        if (animatedFraction > 0.001f) {
+                            val barH = (animatedFraction * heightPx).coerceAtLeast(4.dp.toPx() * growthProgress.value)
+                            val color = if (bucket.totalTokens > 0L) barColor else webColor
+                            drawRoundRect(
+                                color = color,
+                                topLeft = Offset(left, heightPx - barH),
+                                size = Size(barWidth, barH),
+                                cornerRadius = corner,
+                            )
+                        }
                     }
                 }
             }

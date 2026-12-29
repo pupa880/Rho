@@ -1,6 +1,13 @@
 package app.rho.ui.screens.agent
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,8 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
@@ -54,6 +59,7 @@ import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AgentTaskRunStatus
 import app.rho.core.model.AgentTaskSchedule
 import app.rho.ui.components.FormDialog
+import app.rho.ui.components.RotatingExpandChevron
 import app.rho.ui.components.verticalRevealEnter
 import app.rho.ui.components.verticalRevealExit
 import java.time.Instant
@@ -171,9 +177,9 @@ internal fun AgentTasksTab(
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
-                Icon(
-                    imageVector = if (showLogs) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
+                RotatingExpandChevron(
+                    expanded = showLogs,
+                    contentDescription = if (showLogs) "收起运行记录" else "展开运行记录",
                 )
             }
         }
@@ -458,22 +464,32 @@ private fun AgentTaskEditorDialog(
                         label = { Text("每天定点") },
                     )
                 }
-                if (useDaily) {
-                    OutlinedTextField(
-                        value = dailyTimeText,
-                        onValueChange = { dailyTimeText = it },
-                        label = { Text("触发时间（HH:MM）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = intervalText,
-                        onValueChange = { intervalText = it.filter(Char::isDigit) },
-                        label = { Text("检查间隔（分钟，最低 15）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                AnimatedContent(
+                    targetState = useDaily,
+                    transitionSpec = {
+                        (fadeIn(tween(160, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(120, easing = FastOutSlowInEasing)))
+                            .using(SizeTransform(clip = false) { _, _ -> tween(180, easing = FastOutSlowInEasing) })
+                    },
+                    label = "task_schedule_mode",
+                ) { daily ->
+                    if (daily) {
+                        OutlinedTextField(
+                            value = dailyTimeText,
+                            onValueChange = { dailyTimeText = it },
+                            label = { Text("触发时间（HH:MM）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = intervalText,
+                            onValueChange = { intervalText = it.filter(Char::isDigit) },
+                            label = { Text("检查间隔（分钟，最低 15）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = prompt,
@@ -483,7 +499,11 @@ private fun AgentTaskEditorDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (kind == AgentTaskKind.WATCHER) {
+                AnimatedVisibility(
+                    visible = kind == AgentTaskKind.WATCHER,
+                    enter = verticalRevealEnter(durationMs = 200),
+                    exit = verticalRevealExit(durationMs = 170),
+                ) {
                     OutlinedTextField(
                         value = probeScript,
                         onValueChange = { probeScript = it },
@@ -513,9 +533,15 @@ private fun AgentTaskEditorDialog(
                         }
                     }
                 }
-                if (errorMsg != null) {
+                val lastErrorHolder = remember { arrayOfNulls<String>(1) }
+                if (errorMsg != null) lastErrorHolder[0] = errorMsg
+                AnimatedVisibility(
+                    visible = errorMsg != null,
+                    enter = verticalRevealEnter(durationMs = 180),
+                    exit = verticalRevealExit(durationMs = 150),
+                ) {
                     Text(
-                        text = errorMsg!!,
+                        text = errorMsg ?: lastErrorHolder[0].orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

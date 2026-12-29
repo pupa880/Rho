@@ -353,7 +353,6 @@ private fun SvgToolbarHeader(
     onOpenCodeViewer: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    val tint = iconTint.value
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -368,7 +367,7 @@ private fun SvgToolbarHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
+        SvgTintedLabel(
             text = if (isStreaming) {
                 "svg"
             } else {
@@ -378,8 +377,7 @@ private fun SvgToolbarHeader(
                     else -> "svg · 源码"
                 }
             },
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
+            tintState = iconTint,
         )
         if (isStreaming) {
             CodeStreamingBadge(lineCount = lineCount)
@@ -395,11 +393,11 @@ private fun SvgToolbarHeader(
                             transitionSpec = { previewIconFadeThroughTransform() },
                             label = "svg_toggle_icon",
                         ) { inSource ->
-                            Icon(
+                            SvgTintedIcon(
                                 imageVector = if (inSource) Icons.Outlined.Image else Icons.Outlined.Code,
                                 contentDescription = if (inSource) "返回绘图" else "查看源码",
-                                modifier = Modifier.size(15.dp),
-                                tint = tint,
+                                size = 15.dp,
+                                tintState = iconTint,
                             )
                         }
                     }
@@ -413,11 +411,11 @@ private fun SvgToolbarHeader(
                         onClick = onOpenCodeViewer,
                         modifier = Modifier.size(32.dp),
                     ) {
-                        Icon(
+                        SvgTintedIcon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = "在新页面打开",
-                            modifier = Modifier.size(16.dp),
-                            tint = tint,
+                            size = 16.dp,
+                            tintState = iconTint,
                         )
                     }
                 }
@@ -435,11 +433,11 @@ private fun SvgToolbarHeader(
                             transitionSpec = { previewIconFadeThroughTransform() },
                             label = "svg_copy_icon",
                         ) { isCopied ->
-                            Icon(
+                            SvgTintedIcon(
                                 imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                                 contentDescription = "复制 SVG",
-                                modifier = Modifier.size(15.dp),
-                                tint = tint,
+                                size = 15.dp,
+                                tintState = iconTint,
                             )
                         }
                     }
@@ -447,6 +445,30 @@ private fun SvgToolbarHeader(
             }
         }
     }
+}
+
+@Composable
+private fun SvgTintedLabel(text: String, tintState: State<Color>) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = tintState.value,
+    )
+}
+
+@Composable
+private fun SvgTintedIcon(
+    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String?,
+    size: androidx.compose.ui.unit.Dp,
+    tintState: State<Color>,
+) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        modifier = Modifier.size(size),
+        tint = tintState.value,
+    )
 }
 
 @Composable

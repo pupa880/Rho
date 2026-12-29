@@ -228,7 +228,10 @@ internal fun ChatTimelinePane(
     }
 
     val widgetImeHeight = rememberWidgetImeHeight(listState, widgetWebViewPool, state.isForeground)
-    val bottomOverlayHeightDp = maxOf(with(density) { bottomOverlayMetrics.heightPx.toDp() }, widgetImeHeight)
+    val currentWidgetImeHeight by rememberUpdatedState(widgetImeHeight)
+    val resolveBottomOverlayHeightDp = remember(bottomOverlayMetrics, density) {
+        { maxOf(with(density) { bottomOverlayMetrics.heightPx.toDp() }, currentWidgetImeHeight) }
+    }
 
     val viewportMetrics = remember { ViewportMetricsHolder() }
     var stickyThinkingHeader by remember(activeConvId) { mutableStateOf<StickyThinkingHeader?>(null) }
@@ -256,7 +259,6 @@ internal fun ChatTimelinePane(
     val currentListState by rememberUpdatedState(listState)
     val currentScrollController by rememberUpdatedState(scrollController)
     val currentViewportHeight by rememberUpdatedState(viewportHeight)
-    val currentBottomOverlayHeightDp by rememberUpdatedState(bottomOverlayHeightDp)
     val currentLastUserItemIndex by rememberUpdatedState(lastUserItemIndex)
     val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
     val currentLastUserTopSpacingPx by rememberUpdatedState(with(density) { lastUserTopSpacingDp.roundToPx() })
@@ -295,7 +297,7 @@ internal fun ChatTimelinePane(
             onActivityShrinkStart = { token, heightPx, heightIncludedInOuter ->
                 val usableHeightPx = computeChatListUsableHeightPx(
                     viewportHeight = currentViewportHeight,
-                    bottomOverlayHeightDp = currentBottomOverlayHeightDp,
+                    bottomOverlayHeightDp = resolveBottomOverlayHeightDp(),
                     density = density,
                 )
                 currentScrollController.beginShrinkReserve(
@@ -350,7 +352,7 @@ internal fun ChatTimelinePane(
                     onOpenProviders = actions.onOpenProviders,
                     isRhoAgent = state.activeConversation?.isRhoAgent == true,
                     onOpenRhoAgentHub = actions.onOpenRhoAgentHub,
-                    modifier = Modifier.padding(bottom = bottomOverlayHeightDp),
+                    modifier = Modifier.padding(bottom = resolveBottomOverlayHeightDp()),
                 )
             }
         } else {
@@ -368,90 +370,22 @@ internal fun ChatTimelinePane(
                         LocalTextToolbar provides quoteToolbar,
                         LocalWidgetWebViewPool provides widgetWebViewPool,
                     ) {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = CHAT_LIST_TOP_PADDING,
-                                bottom = bottomOverlayHeightDp + CHAT_LIST_BOTTOM_EXTRA_PADDING,
-                            ),
-                            verticalArrangement = Arrangement.Top,
-                            modifier = chatBackground
-                                .graphicsLayer { alpha = listAlpha.value }
-                                .onGloballyPositioned { coords ->
-                                    viewportMetrics.topInWindowY = coords.positionInWindow().y
-                                },
-                        ) {
-                            itemsIndexed(
-                                items = chatItems,
-                                key = { _, item -> item.key },
-                                contentType = { _, item -> item.contentType },
-                            ) { index, item ->
-                                val isInLastTurn = lastUserItemIndex >= 0 && index >= lastUserItemIndex
-                                val animateLastTurnItem = isInLastTurn && item !is ChatListItem.UserMessage
-                                val topSpacing = computeChatItemTopSpacing(
-                                    prev = chatItems.getOrNull(index - 1),
-                                    current = item,
-                                )
-                                val isActivityExpanded = item is ChatListItem.AssistantActivity &&
-                                    item.group.id in expandedActivityGroupIds
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(
-                                            if (isInLastTurn) {
-                                                Modifier
-                                                    .then(
-                                                        if (animateLastTurnItem) {
-                                                            Modifier.animateItem(
-                                                                fadeInSpec = if (isStreaming) {
-                                                                    tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                                                                } else {
-                                                                    null
-                                                                },
-                                                                placementSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                                                fadeOutSpec = if (isStreaming) {
-                                                                    null
-                                                                } else {
-                                                                    tween(durationMillis = 150)
-                                                                },
-                                                            )
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    )
-                                                    .onSizeChanged { size ->
-                                                        scrollController.recordTurnItemHeight(item.key, size.height)
-                                                    }
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .padding(top = topSpacing),
-                                ) {
-                                    ChatListItemContent(
-                                        item = item,
-                                        callbacks = itemCallbacks,
-                                        isStreaming = isStreaming,
-                                        isActivityExpanded = isActivityExpanded,
-                                        expandedActivityGroupIds = expandedActivityGroupIds,
-                                        isInLastTurn = isInLastTurn,
-                                    )
-                                }
-                            }
-                            item(key = "__bottom_spacer__") {
-                                val spacerDp = scrollController.computeBottomSpacerDp(
-                                    viewportHeight = viewportHeight,
-                                    bottomOverlayHeightDp = bottomOverlayHeightDp,
-                                    lastUserItemIndex = lastUserItemIndex,
-                                    lastTurnItemKeys = lastTurnItemKeys,
-                                    lastUserTopSpacingDp = lastUserTopSpacingDp,
-                                    density = density,
-                                )
-                                Spacer(modifier = Modifier.height(spacerDp))
-                            }
-                        }
+                        ChatTimelineLazyColumn(
+                            listState = listState,
+                            chatItems = chatItems,
+                            lastUserItemIndex = lastUserItemIndex,
+                            lastTurnItemKeys = lastTurnItemKeys,
+                            lastUserTopSpacingDp = lastUserTopSpacingDp,
+                            viewportHeight = viewportHeight,
+                            bottomOverlayHeightDpProvider = resolveBottomOverlayHeightDp,
+                            listAlpha = listAlpha,
+                            isStreaming = isStreaming,
+                            expandedActivityGroupIds = expandedActivityGroupIds,
+                            itemCallbacks = itemCallbacks,
+                            scrollController = scrollController,
+                            chatBackground = chatBackground,
+                            onViewportTopChanged = { viewportMetrics.topInWindowY = it },
+                        )
                     }
                 }
             }
@@ -469,6 +403,116 @@ internal fun ChatTimelinePane(
             onAllow = { widgetWebViewPool.respondToNetworkPrompt(allow = true) },
             onDeny = { widgetWebViewPool.respondToNetworkPrompt(allow = false) },
         )
+    }
+}
+
+/**
+ * Isolated scope for [bottomOverlayHeightDpProvider] reads so frame-by-frame IME and composer
+ * banner height animations only re-measure the LazyColumn padding & bottom spacer without
+ * recomposing [ChatTimelinePane]'s CompositionLocals, WebView pool setup, or overlays.
+ */
+@Composable
+private fun ChatTimelineLazyColumn(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    chatItems: List<ChatListItem>,
+    lastUserItemIndex: Int,
+    lastTurnItemKeys: Set<String>,
+    lastUserTopSpacingDp: Dp,
+    viewportHeight: Dp,
+    bottomOverlayHeightDpProvider: () -> Dp,
+    listAlpha: androidx.compose.runtime.State<Float>,
+    isStreaming: Boolean,
+    expandedActivityGroupIds: Set<String>,
+    itemCallbacks: ChatItemRenderCallbacks,
+    scrollController: ChatScrollController,
+    chatBackground: Modifier,
+    onViewportTopChanged: (Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    val bottomOverlayHeightDp = bottomOverlayHeightDpProvider()
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = CHAT_LIST_TOP_PADDING,
+            bottom = bottomOverlayHeightDp + CHAT_LIST_BOTTOM_EXTRA_PADDING,
+        ),
+        verticalArrangement = Arrangement.Top,
+        modifier = chatBackground
+            .graphicsLayer { alpha = listAlpha.value }
+            .onGloballyPositioned { coords ->
+                onViewportTopChanged(coords.positionInWindow().y)
+            },
+    ) {
+        itemsIndexed(
+            items = chatItems,
+            key = { _, item -> item.key },
+            contentType = { _, item -> item.contentType },
+        ) { index, item ->
+            val isInLastTurn = lastUserItemIndex >= 0 && index >= lastUserItemIndex
+            val animateLastTurnItem = isInLastTurn && item !is ChatListItem.UserMessage
+            val topSpacing = computeChatItemTopSpacing(
+                prev = chatItems.getOrNull(index - 1),
+                current = item,
+            )
+            val isActivityExpanded = item is ChatListItem.AssistantActivity &&
+                item.group.id in expandedActivityGroupIds
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isInLastTurn) {
+                            Modifier
+                                .then(
+                                    if (animateLastTurnItem) {
+                                        Modifier.animateItem(
+                                            fadeInSpec = if (isStreaming) {
+                                                tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                                            } else {
+                                                null
+                                            },
+                                            placementSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = if (isStreaming) {
+                                                null
+                                            } else {
+                                                tween(durationMillis = 150)
+                                            },
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .onSizeChanged { size ->
+                                    scrollController.recordTurnItemHeight(item.key, size.height)
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(top = topSpacing),
+            ) {
+                ChatListItemContent(
+                    item = item,
+                    callbacks = itemCallbacks,
+                    isStreaming = isStreaming,
+                    isActivityExpanded = isActivityExpanded,
+                    expandedActivityGroupIds = expandedActivityGroupIds,
+                    isInLastTurn = isInLastTurn,
+                )
+            }
+        }
+        item(key = "__bottom_spacer__") {
+            val spacerDp = scrollController.computeBottomSpacerDp(
+                viewportHeight = viewportHeight,
+                bottomOverlayHeightDp = bottomOverlayHeightDp,
+                lastUserItemIndex = lastUserItemIndex,
+                lastTurnItemKeys = lastTurnItemKeys,
+                lastUserTopSpacingDp = lastUserTopSpacingDp,
+                density = density,
+            )
+            Spacer(modifier = Modifier.height(spacerDp))
+        }
     }
 }
 

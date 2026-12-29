@@ -6,18 +6,30 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 
 internal const val PREVIEW_ENTER_DURATION_MS = 220
 internal const val PREVIEW_EXIT_DURATION_MS = 160
@@ -164,3 +176,89 @@ internal fun verticalRevealExit(
             easing = FastOutSlowInEasing,
         ),
     )
+
+/**
+ * Horizontal expand + fade + micro-scale transition for toolbar pills, badges, and dual action buttons.
+ */
+internal fun horizontalBadgeEnter(
+    expandFrom: Alignment.Horizontal = Alignment.Start,
+    durationMs: Int = 180,
+): EnterTransition =
+    expandHorizontally(
+        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+        expandFrom = expandFrom,
+    ) + fadeIn(
+        animationSpec = tween(durationMillis = (durationMs * 0.85f).toInt(), easing = FastOutSlowInEasing),
+    ) + scaleIn(
+        initialScale = 0.88f,
+        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+    )
+
+internal fun horizontalBadgeExit(
+    shrinkTowards: Alignment.Horizontal = Alignment.Start,
+    durationMs: Int = 150,
+): ExitTransition =
+    shrinkHorizontally(
+        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+        shrinkTowards = shrinkTowards,
+    ) + fadeOut(
+        animationSpec = tween(durationMillis = (durationMs * 0.75f).toInt(), easing = FastOutSlowInEasing),
+    ) + scaleOut(
+        targetScale = 0.88f,
+        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+    )
+
+/**
+ * Subtle directional slide + fade transition for horizontal tab and segmented-control switches.
+ */
+internal fun tabHorizontalSlideTransform(
+    forward: Boolean,
+    durationMs: Int = 200,
+): ContentTransform {
+    val enterOffset: (Int) -> Int = { fullWidth -> if (forward) fullWidth / 10 else -fullWidth / 10 }
+    val exitOffset: (Int) -> Int = { fullWidth -> if (forward) -fullWidth / 12 else fullWidth / 12 }
+    return ContentTransform(
+        targetContentEnter = slideInHorizontally(
+            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+            initialOffsetX = enterOffset,
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = (durationMs * 0.85f).toInt(), easing = FastOutSlowInEasing),
+        ),
+        initialContentExit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = (durationMs * 0.8f).toInt(), easing = FastOutSlowInEasing),
+            targetOffsetX = exitOffset,
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = (durationMs * 0.65f).toInt(), easing = FastOutSlowInEasing),
+        ),
+        sizeTransform = SizeTransform(clip = false) { _, _ ->
+            tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
+        },
+    )
+}
+
+/**
+ * Shared GPU-driven rotating chevron for collapsible sections so expand/collapse indicators
+ * rotate smoothly without recomposing parent rows.
+ */
+@Composable
+internal fun RotatingExpandChevron(
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+    tint: Color = LocalContentColor.current,
+    imageVector: ImageVector = Icons.Outlined.ExpandMore,
+    collapsedDegrees: Float = 0f,
+    expandedDegrees: Float = 180f,
+) {
+    val rotation = animateFloatAsState(
+        targetValue = if (expanded) expandedDegrees else collapsedDegrees,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "expand_chevron_rotation",
+    )
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = modifier.graphicsLayer { rotationZ = rotation.value },
+    )
+}

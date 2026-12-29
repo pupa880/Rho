@@ -1,5 +1,8 @@
 package app.rho.ui.screens.agent
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,20 +77,25 @@ internal fun AgentMemoryTab(
     var viewingLogContent by remember { mutableStateOf<String?>(null) }
     var deleteConfirmLog by remember { mutableStateOf<DailyMemoryLogEntry?>(null) }
 
-    if (loading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LoadingFeedback("正在读取记忆文件…")
+    Crossfade(
+        targetState = loading,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "agent_memory_loading",
+    ) { isLoading ->
+        if (isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LoadingFeedback("正在读取记忆文件…")
+            }
+            return@Crossfade
         }
-        return
-    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollableForm(PaddingValues(bottom = innerBottomPadding))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollableForm(PaddingValues(bottom = innerBottomPadding))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         // Compaction action card
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -274,6 +282,7 @@ internal fun AgentMemoryTab(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        }
     }
 
     viewingLogTitle?.let { title ->
