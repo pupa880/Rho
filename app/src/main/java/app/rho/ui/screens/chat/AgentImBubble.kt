@@ -1,18 +1,13 @@
 package app.rho.ui.screens.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -27,8 +22,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import app.rho.ui.RhoMark
 import app.rho.ui.audio.AudioSourceContext
@@ -46,9 +39,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val IM_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private val AGENT_AVATAR_SIZE = 30.dp
-private val AGENT_AVATAR_GAP = 8.dp
-private val AGENT_INDENT_WIDTH = AGENT_AVATAR_SIZE + AGENT_AVATAR_GAP
+private val AGENT_MARK_SIZE = 18.dp
 
 @Immutable
 internal sealed interface AgentBubblePart {
@@ -102,61 +93,40 @@ private fun AgentImRowFrame(
     proactiveLabel: String?,
     content: @Composable () -> Unit,
 ) {
-    val maxBubbleWidth = (LocalConfiguration.current.screenWidthDp * 0.80f).dp
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isMessageStart) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(AGENT_AVATAR_SIZE)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                RhoMark(size = 18.dp)
+            val timeText = remember(createdAt) {
+                IM_TIME_FMT.format(Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()))
             }
-            Spacer(modifier = Modifier.width(AGENT_AVATAR_GAP))
-        } else {
-            Spacer(modifier = Modifier.width(AGENT_INDENT_WIDTH))
-        }
-
-        Column(
-            modifier = Modifier.widthIn(max = maxBubbleWidth),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (isMessageStart) {
-                val timeText = remember(createdAt) {
-                    IM_TIME_FMT.format(Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()))
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    )
-                    if (!proactiveLabel.isNullOrBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                            shape = RoundedCornerShape(999.dp),
-                        ) {
-                            Text(
-                                text = proactiveLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
-                            )
-                        }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                RhoMark(size = AGENT_MARK_SIZE)
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                )
+                if (!proactiveLabel.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = proactiveLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                        )
                     }
                 }
             }
-            content()
         }
+        content()
     }
 }
 
