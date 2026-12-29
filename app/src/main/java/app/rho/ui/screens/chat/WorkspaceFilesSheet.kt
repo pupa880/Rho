@@ -1,11 +1,9 @@
 package app.rho.ui.screens.chat
 
-import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,17 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -53,12 +42,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
+import app.rho.core.data.WorkspaceBrowserEntry
+import app.rho.core.data.WorkspaceBrowserSort
+import app.rho.core.data.WorkspaceBrowserSupport
 import app.rho.core.protocol.WorkspaceFileInfo
 import app.rho.core.protocol.WorkspaceFs
 import app.rho.core.protocol.WorkspaceUsageStats
@@ -67,20 +55,21 @@ import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.VideoPlayerDialog
+import app.rho.ui.components.WORKSPACE_MAX_PREVIEW_TEXT_BYTES
+import app.rho.ui.components.WorkspaceBreadcrumbBar
+import app.rho.ui.components.WorkspaceDirectoryRow
+import app.rho.ui.components.WorkspaceFileRow
+import app.rho.ui.components.isPreviewableWorkspaceText
+import app.rho.ui.components.resolveWorkspaceLocalFile
+import app.rho.ui.components.shareWorkspaceFile
 import app.rho.ui.data.AttachmentImportResult
+import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.RhoStateContent
 import app.rho.ui.motion.rhoListItemModifier
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private const val MAX_PREVIEW_TEXT_BYTES = 512L * 1024L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,9 +91,24 @@ internal fun WorkspaceFilesSheet(
     var busyImporting by remember { mutableStateOf(false) }
     var files by remember { mutableStateOf<List<WorkspaceFileInfo>>(emptyList()) }
     var usage by remember { mutableStateOf(WorkspaceUsageStats(0, 0L)) }
-    var deleteTarget by remember { mutableStateOf<WorkspaceFileInfo?>(null) }
+    var currentDir by remember(workspaceRoot?.absolutePath) { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<WorkspaceBrowserEntry?>(null) }
     var imageViewer by remember { mutableStateOf<ImageViewerRequest?>(null) }
     var videoPlayerTarget by remember { mutableStateOf<Pair<File, String>?>(null) }
+
+    val dirView = remember(files, currentDir) {
+        WorkspaceBrowserSupport.buildDirectoryView(
+            allFiles = files,
+            requestedDir = currentDir,
+            sort = WorkspaceBrowserSort.NAME_ASC,
+        )
+    }
+
+    LaunchedEffect(dirView.currentDir) {
+        if (currentDir != dirView.currentDir) {
+            currentDir = dirView.currentDir
+        }
+    }
 
     suspend fun reload() {
         loading = true
@@ -135,27 +139,8 @@ internal fun WorkspaceFilesSheet(
         }
     }
 
-    fun resolveLocalFile(info: WorkspaceFileInfo): File? {
-        val root = workspaceRoot ?: return null
-        return runCatching { WorkspaceFs(root).resolve(info.relativePath) }
-            .getOrNull()
-            ?.takeIf { it.isFile }
-    }
-
-    fun shareFile(file: File, mimeType: String) {
-        runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType.ifBlank { "*/*" }
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, "分享工作区文件"))
-        }
-    }
-
     fun openFile(info: WorkspaceFileInfo) {
-        val file = resolveLocalFile(info) ?: return
+        val file = resolveWorkspaceLocalFile(workspaceRoot, info.relativePath) ?: return
         val mime = info.mimeType.lowercase()
         when {
             mime.startsWith("image/") -> {
@@ -167,7 +152,9 @@ internal fun WorkspaceFilesSheet(
             mime.startsWith("video/") -> {
                 videoPlayerTarget = file to info.relativePath
             }
-            isPreviewableText(mime, file.extension) && file.length() <= MAX_PREVIEW_TEXT_BYTES && onOpenCodeViewer != null -> {
+            isPreviewableWorkspaceText(mime, file.extension) &&
+                file.length() <= WORKSPACE_MAX_PREVIEW_TEXT_BYTES &&
+                onOpenCodeViewer != null -> {
                 scope.launch {
                     val text = withContext(Dispatchers.IO) {
                         runCatching { WorkspaceFs.decodeUtf8OrThrow(file.readBytes(), info.name) }.getOrNull()
@@ -176,15 +163,18 @@ internal fun WorkspaceFilesSheet(
                         onDismiss()
                         onOpenCodeViewer(text, file.extension.ifBlank { "text" })
                     } else {
-                        shareFile(file, info.mimeType)
+                        shareWorkspaceFile(context, file, info.mimeType)
                     }
                 }
             }
-            else -> shareFile(file, info.mimeType)
+            else -> shareWorkspaceFile(context, file, info.mimeType)
         }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        BackHandler(enabled = dirView.currentDir.isNotEmpty()) {
+            currentDir = WorkspaceBrowserSupport.parentDirOf(dirView.currentDir)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -237,6 +227,15 @@ internal fun WorkspaceFilesSheet(
                         Text(if (busyImporting) "导入中…" else "导入文件")
                     }
                 }
+            }
+
+            RhoReveal(visible = !loading && dirView.currentDir.isNotEmpty(), label = "sheet_breadcrumbs") {
+                WorkspaceBreadcrumbBar(
+                    currentDir = dirView.currentDir,
+                    dirFileCount = dirView.totalFileCount,
+                    dirBytes = dirView.totalBytes,
+                    onNavigateDir = { currentDir = it },
+                )
             }
 
             val sheetBodyState = when {
@@ -294,17 +293,45 @@ internal fun WorkspaceFilesSheet(
                             .heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(files, key = { it.relativePath }) { info ->
-                            WorkspaceFileRow(
-                                info = info,
-                                localFile = remember(info.relativePath, workspaceRoot) { resolveLocalFile(info) },
-                                onClick = { openFile(info) },
-                                onShare = {
-                                    resolveLocalFile(info)?.let { shareFile(it, info.mimeType) }
-                                },
-                                onDelete = { deleteTarget = info },
-                                modifier = rhoListItemModifier(),
-                            )
+                        items(
+                            items = dirView.entries,
+                            key = { entry ->
+                                when (entry) {
+                                    is WorkspaceBrowserEntry.Directory -> "d_${entry.relativePath}"
+                                    is WorkspaceBrowserEntry.FileItem -> "f_${entry.relativePath}"
+                                }
+                            },
+                            contentType = { entry ->
+                                if (entry is WorkspaceBrowserEntry.Directory) "dir" else "file"
+                            },
+                        ) { entry ->
+                            when (entry) {
+                                is WorkspaceBrowserEntry.Directory -> {
+                                    WorkspaceDirectoryRow(
+                                        dir = entry,
+                                        onClick = { currentDir = entry.relativePath },
+                                        onDelete = { deleteTarget = entry },
+                                        modifier = rhoListItemModifier(),
+                                    )
+                                }
+
+                                is WorkspaceBrowserEntry.FileItem -> {
+                                    val info = entry.info
+                                    WorkspaceFileRow(
+                                        info = info,
+                                        localFile = remember(info.relativePath, workspaceRoot) {
+                                            resolveWorkspaceLocalFile(workspaceRoot, info.relativePath)
+                                        },
+                                        onClick = { openFile(info) },
+                                        onShare = {
+                                            resolveWorkspaceLocalFile(workspaceRoot, info.relativePath)
+                                                ?.let { shareWorkspaceFile(context, it, info.mimeType) }
+                                        },
+                                        onDelete = { deleteTarget = entry },
+                                        modifier = rhoListItemModifier(),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -315,10 +342,17 @@ internal fun WorkspaceFilesSheet(
     }
 
     deleteTarget?.let { target ->
+        val isDir = target is WorkspaceBrowserEntry.Directory
+        val message = when (target) {
+            is WorkspaceBrowserEntry.Directory ->
+                "确定要删除目录「${target.relativePath}」及其中的 ${target.fileCount} 个文件（共 ${WorkspaceFs.formatHumanSize(target.sizeBytes)}）吗？"
+            is WorkspaceBrowserEntry.FileItem ->
+                "确定要从当前会话工作区删除「${target.relativePath}」吗？"
+        }
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("删除文件") },
-            text = { Text("确定要从当前会话工作区删除「${target.relativePath}」吗？") },
+            title = { Text(if (isDir) "删除目录" else "删除文件") },
+            text = { Text(message) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -355,119 +389,4 @@ internal fun WorkspaceFilesSheet(
             onDismiss = { videoPlayerTarget = null },
         )
     }
-}
-
-@Composable
-private fun WorkspaceFileRow(
-    info: WorkspaceFileInfo,
-    localFile: File?,
-    onClick: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val mime = info.mimeType.lowercase()
-    val dateText = remember(info.lastModifiedMs) {
-        SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(info.lastModifiedMs))
-    }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (mime.startsWith("image/") && localFile != null) {
-                AsyncImage(
-                    model = remember(context, localFile.absolutePath, info.lastModifiedMs) {
-                        ImageRequest.Builder(context).data(localFile).size(120, 120).build()
-                    },
-                    contentDescription = info.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = when {
-                            mime.startsWith("image/") -> Icons.Outlined.Image
-                            mime.startsWith("video/") -> Icons.Outlined.Videocam
-                            mime.startsWith("audio/") -> Icons.Outlined.AudioFile
-                            mime == "application/pdf" -> Icons.Outlined.PictureAsPdf
-                            mime.contains("zip") || mime.contains("gzip") -> Icons.Outlined.Archive
-                            mime.startsWith("text/") || mime.contains("json") || mime.contains("xml") -> Icons.Outlined.Description
-                            else -> Icons.Outlined.InsertDriveFile
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = info.relativePath,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${WorkspaceFs.formatHumanSize(info.sizeBytes)} · $dateText",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-
-            IconButton(onClick = onShare) {
-                Icon(
-                    imageVector = Icons.Outlined.Share,
-                    contentDescription = "分享",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
-                    contentDescription = "删除",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-private fun isPreviewableText(mime: String, ext: String): Boolean {
-    if (mime.startsWith("text/")) return true
-    if (mime in setOf("application/json", "application/xml", "application/yaml", "application/javascript", "application/typescript")) {
-        return true
-    }
-    return ext.lowercase() in setOf(
-        "txt", "md", "json", "jsonl", "csv", "tsv", "xml", "html", "css", "js", "ts",
-        "kt", "java", "py", "sh", "sql", "yaml", "yml", "toml", "ini", "log", "svg",
-    )
 }

@@ -6,10 +6,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.rho.core.data.AgentMemorySnapshot
 import app.rho.core.data.AgentCompactionService
+import app.rho.core.data.ConversationStorageItem
 import app.rho.core.data.ModelTestResult
+import app.rho.core.data.OrphanPruneResult
 import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.data.RhoRepository
 import app.rho.core.data.StagedBackup
+import app.rho.core.data.StorageUsageSnapshot
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.AgentTask
 import app.rho.core.model.AgentTaskRunLog
@@ -56,6 +59,9 @@ import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.core.protocol.DiscoveredModel
+import app.rho.core.protocol.WorkspaceFileInfo
+import app.rho.core.protocol.WorkspaceUsageStats
+import coil3.SingletonImageLoader
 import app.rho.ui.data.AgentWorkScheduler
 import app.rho.ui.data.AndroidAttachmentHelper
 import app.rho.ui.data.AttachmentImportResult
@@ -85,6 +91,11 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
     val connectorConfigs: StateFlow<Map<ConnectorId, ConnectorConfig>> = repository.connectorConfigs
     val connectorCacheStats: StateFlow<ConnectorCacheStats> = repository.connectorCacheStats
+    private val _storageRevision = MutableStateFlow(0L)
+    val storageRevision: StateFlow<Long> = _storageRevision.asStateFlow()
+    private fun bumpStorageRevision() {
+        _storageRevision.update { it + 1L }
+    }
     val coolapkVerificationRequested = repository.coolapkVerificationRequested
     fun beginCoolapkVerification() = repository.beginCoolapkVerification()
     fun dismissCoolapkVerificationRequest() = repository.dismissCoolapkVerificationRequest()
@@ -746,6 +757,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             _activeConversationId.value = null
         }
         repository.deleteConversation(conversationId)
+        bumpStorageRevision()
         if (_activeConversationId.value == null) {
             _activeConversationId.value = repository.conversations.value.firstOrNull { !it.isRhoAgent }?.id
         }
@@ -1551,10 +1563,95 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             uri = uri,
             conversationId = _activeConversationId.value,
             deleteSourceCacheFile = false,
-        )
+        ).also {
+            if (it is AttachmentImportResult.Success) bumpStorageRevision()
+        }
 
     suspend fun deleteActiveWorkspaceFile(relativePath: String): Boolean =
         withContext(Dispatchers.IO) {
-            repository.deleteWorkspaceFile(_activeConversationId.value, relativePath)
+            repository.deleteWorkspaceFile(_activeConversationId.value, relativePath).also { deleted ->
+                if (deleted) bumpStorageRevision()
+            }
         }
+
+    suspend fun scanStorageUsage(): StorageUsageSnapshot = withContext(Dispatchers.IO) {
+        repository.scanStorageUsage(appCacheDir = appContext.cacheDir)
+    }
+
+    suspend fun loadConversationStorageDetail(
+        conversationId: String,
+    ): Triple<ConversationStorageItem, List<WorkspaceFileInfo>, WorkspaceUsageStats> =
+        withContext(Dispatchers.IO) {
+            val item = repository.scanConversationStorage(conversationId)
+            val files = repository.listWorkspaceFiles(conversationId)
+            val usage = repository.workspaceUsage(conversationId)
+            Triple(item, files, usage)
+        }
+
+    suspend fun importFileToWorkspace(conversationId: String, uri: Uri): AttachmentImportResult =
+        attachmentHelper.importFromUri(
+            uri = uri,
+            conversationId = conversationId,
+            deleteSourceCacheFile = false,
+        ).also {
+            if (it is AttachmentImportResult.Success) bumpStorageRevision()
+        }
+
+    suspend fun deleteWorkspaceFile(conversationId: String, relativePath: String): Boolean =
+        withContext(Dispatchers.IO) {
+            repository.deleteWorkspaceFile(conversationId, relativePath).also { deleted ->
+                if (deleted) bumpStorageRevision()
+            }
+        }
+
+    suspend fun clearConversationWorkspace(conversationId: String): Int =
+        withContext(Dispatchers.IO) {
+            repository.clearConversationWorkspace(conversationId).also {
+                bumpStorageRevision()
+            }
+        }
+
+    suspend fun clearConversationToolImages(conversationId: String) =
+        withContext(Dispatchers.IO) {
+            repository.clearConversationToolImages(conversationId)
+            bumpStorageRevision()
+        }
+
+    suspend fun pruneOrphanStorage(): OrphanPruneResult =
+        withContext(Dispatchers.IO) {
+            repository.pruneOrphanStorageDirs().also {
+                bumpStorageRevision()
+            }
+        }
+
+    suspend fun clearAppCaches(): Long = withContext(Dispatchers.IO) {
+        val before = repository.scanStorageUsage(appCacheDir = appContext.cacheDir).cacheBytes
+        try {
+            SingletonImageLoader.get(appContext).diskCache?.clear()
+        } catch (_: Throwable) {
+            // Best-effort Coil disk cache clear.
+        }
+        deleteChildrenQuietly(File(appContext.cacheDir, "image_cache"))
+        deleteChildrenQuietly(File(appContext.cacheDir, "widget_snapshots"))
+        deleteChildrenQuietly(File(appContext.cacheDir, "camera"))
+        try {
+            repository.clearConnectorCache()
+        } catch (_: Throwable) {
+            // Best-effort connector cache clear.
+        }
+        bumpStorageRevision()
+        val after = repository.scanStorageUsage(appCacheDir = appContext.cacheDir).cacheBytes
+        (before - after).coerceAtLeast(0L)
+    }
+
+    private fun deleteChildrenQuietly(dir: File) {
+        if (!dir.isDirectory) return
+        dir.listFiles()?.forEach { child ->
+            try {
+                child.deleteRecursively()
+            } catch (_: Throwable) {
+                // Ignore individual cache delete failures.
+            }
+        }
+    }
 }
