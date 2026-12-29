@@ -64,3 +64,17 @@
 
 # PdfBox-Android optional JPEG2000 decoder (unused; page rendering uses Android PdfRenderer)
 -dontwarn com.gemalto.jp2.**
+
+# Official MCP Kotlin SDK + Ktor Client + SLF4J / kotlin-logging
+-keep,includedescriptorclasses class io.modelcontextprotocol.kotlin.sdk.types.**$$serializer { *; }
+-keepclassmembers class io.modelcontextprotocol.kotlin.sdk.types.** {
+    *** Companion;
+}
+-keepclasseswithmembers class io.modelcontextprotocol.kotlin.sdk.types.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-dontwarn io.ktor.**
+-dontwarn io.modelcontextprotocol.**
+-dontwarn io.github.oshai.kotlinlogging.**
+-dontwarn org.slf4j.**
+-dontwarn java.lang.invoke.**

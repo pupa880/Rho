@@ -39,6 +39,38 @@ data class McpToolInfo(
     val name: String,
     val description: String = "",
     val inputSchemaJson: String = "{}",
+    val outputSchemaJson: String? = null,
+)
+
+@Serializable
+data class McpResourceInfo(
+    val uri: String,
+    val name: String,
+    val description: String = "",
+    val mimeType: String? = null,
+    val size: Long? = null,
+)
+
+@Serializable
+data class McpResourceTemplateInfo(
+    val uriTemplate: String,
+    val name: String,
+    val description: String = "",
+    val mimeType: String? = null,
+)
+
+@Serializable
+data class McpPromptArgumentInfo(
+    val name: String,
+    val description: String = "",
+    val required: Boolean = false,
+)
+
+@Serializable
+data class McpPromptInfo(
+    val name: String,
+    val description: String = "",
+    val arguments: List<McpPromptArgumentInfo> = emptyList(),
 )
 
 /**

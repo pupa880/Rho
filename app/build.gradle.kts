@@ -100,6 +100,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.mcp.kotlin.sdk.client)
     implementation(libs.androidsvg)
     implementation(libs.jlatexmath)
     implementation(libs.markdown.renderer.m3)

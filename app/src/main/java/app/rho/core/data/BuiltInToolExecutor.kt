@@ -5,6 +5,7 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.CurlConfig
 import app.rho.core.model.QuickJsConfig
+import app.rho.core.model.ToolImageRef
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.UsageEventKind
 import app.rho.core.model.WebProviderConfig
@@ -12,6 +13,7 @@ import app.rho.core.model.int
 import app.rho.core.model.str
 import app.rho.core.protocol.AgentCliRuntime
 import app.rho.core.protocol.CliExecutionEnv
+import app.rho.core.protocol.CliMediaImage
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.ImageCompressor
 import app.rho.core.protocol.ImageReader
@@ -19,12 +21,14 @@ import app.rho.core.protocol.QuickJsBridgeContext
 import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
+import app.rho.core.protocol.ToolImageAttachment
 import app.rho.core.protocol.VirtualCliRouter
 import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.WebCliRuntime
 import app.rho.core.protocol.WebToolClient
 import app.rho.core.protocol.WorkspaceFs
 import kotlinx.serialization.json.JsonObject
+import java.util.Base64
 
 /**
  * Executes built-in tool invocations (`run_command`, `read_image`, `run_js`) and formats both
@@ -67,6 +71,7 @@ internal class BuiltInToolExecutor(
                 enabledConnectors = enabledConnectors,
                 connectorContextFor = connectorContextFor,
                 curlConfig = curlConfig,
+                conversationId = conversationId,
                 workspaceFs = workspaceFs,
                 agentCliRuntime = agentCliRuntime,
                 secretResolver = secretResolver,
@@ -312,6 +317,7 @@ internal class BuiltInToolExecutor(
         enabledConnectors: Set<ConnectorId>,
         connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
         curlConfig: CurlConfig,
+        conversationId: String?,
         workspaceFs: WorkspaceFs?,
         agentCliRuntime: AgentCliRuntime?,
         secretResolver: ((secretName: String, targetHost: String) -> String?)?,
@@ -354,6 +360,7 @@ internal class BuiltInToolExecutor(
                 secretResolver = secretResolver,
             ),
         )
+        val (attachments, savedRefs) = prepareCliImages(result.images, conversationId)
         val preview = if (result.output.length > 1600) {
             result.output.take(1600) + "\n…"
         } else {
@@ -362,6 +369,7 @@ internal class BuiltInToolExecutor(
         val display = buildString {
             if (result.fromCache) appendLine("（来自缓存）")
             result.spilledPath?.let { appendLine("（完整输出已保存至 $it）") }
+            if (attachments.isNotEmpty()) appendLine("（已附带 ${attachments.size} 张图片）")
             append(preview)
         }.trimEnd()
         return ExecutedToolResult(
@@ -369,9 +377,58 @@ internal class BuiltInToolExecutor(
                 callId = invocation.id,
                 name = invocation.name,
                 output = result.output,
+                images = attachments,
             ),
             isError = result.isError,
             displayResult = display,
+            persistedImages = savedRefs,
         )
+    }
+
+    private suspend fun prepareCliImages(
+        rawImages: List<CliMediaImage>,
+        conversationId: String?,
+    ): Pair<List<ToolImageAttachment>, List<ToolImageRef>> {
+        if (rawImages.isEmpty()) return emptyList<ToolImageAttachment>() to emptyList()
+        val attachments = ArrayList<ToolImageAttachment>()
+        val savedRefs = ArrayList<ToolImageRef>()
+        for (raw in rawImages) {
+            val loaded = imageReader?.readFromBytes(
+                rawBytes = raw.bytes,
+                declaredMime = raw.mimeType,
+                sourceLabel = raw.sourceLabel,
+                detail = "auto",
+            )?.getOrNull()
+            if (loaded != null) {
+                for (item in loaded.items) {
+                    attachments.add(item.image)
+                    toolImageStorage?.save(
+                        conversationId = conversationId,
+                        attachment = item.image,
+                        width = item.width,
+                        height = item.height,
+                        byteSize = item.byteSize,
+                    )?.let { savedRefs.add(it) }
+                }
+            } else {
+                val mime = raw.mimeType.ifBlank { "image/png" }
+                val b64 = Base64.getEncoder().encodeToString(raw.bytes)
+                val attachment = ToolImageAttachment(
+                    dataUrl = "data:$mime;base64,$b64",
+                    mimeType = mime,
+                    sourceLabel = raw.sourceLabel,
+                    detail = "auto",
+                )
+                attachments.add(attachment)
+                toolImageStorage?.save(
+                    conversationId = conversationId,
+                    attachment = attachment,
+                    width = 0,
+                    height = 0,
+                    byteSize = raw.bytes.size,
+                )?.let { savedRefs.add(it) }
+            }
+        }
+        return attachments to savedRefs
     }
 }

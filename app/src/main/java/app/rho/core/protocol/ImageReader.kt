@@ -127,51 +127,91 @@ class ImageReader(
                 else -> downloadHttpImageCached(source, defaultUserAgent, referer)
             }
 
-            val sniffedMime = sniffImageMime(rawBytes)
-                ?: declaredMime.takeIf { it.startsWith("image/", ignoreCase = true) }
-                ?: throw IllegalArgumentException("URL did not return a recognized image (content-type: $declaredMime).")
+            processRawImage(
+                rawBytes = rawBytes,
+                declaredMime = declaredMime,
+                sourceLabel = sourceLabel,
+                normalizedDetail = normalizedDetail,
+                cleanSlicesSpec = cleanSlicesSpec,
+            )
+        }
+    }
 
-            val bounds = probeOriginalBounds(rawBytes, sniffedMime)
-            val origW = bounds?.width ?: 0
-            val origH = bounds?.height ?: 0
+    suspend fun readFromBytes(
+        rawBytes: ByteArray,
+        declaredMime: String,
+        sourceLabel: String,
+        detail: String = "auto",
+    ): Result<ReadImageResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(rawBytes.isNotEmpty()) { "Image payload is empty." }
+            require(rawBytes.size <= maxRawBytes) {
+                "Image exceeds ${maxRawBytes / (1024 * 1024)}MB limit."
+            }
+            val normalizedDetail = detail.trim().lowercase().let {
+                if (it in setOf("low", "high", "auto")) it else "auto"
+            }
+            processRawImage(
+                rawBytes = rawBytes,
+                declaredMime = declaredMime,
+                sourceLabel = sourceLabel,
+                normalizedDetail = normalizedDetail,
+                cleanSlicesSpec = null,
+            )
+        }
+    }
 
-            val singleMaxEdge = when (normalizedDetail) {
-                "low" -> min(maxLongEdgePx, LOW_DETAIL_MAX_LONG_EDGE_PX)
-                "high" -> highDetailMaxLongEdgePx
-                else -> maxLongEdgePx
-            }
-            val tileMaxEdge = when (normalizedDetail) {
-                "high" -> HIGH_DETAIL_TILE_MAX_LONG_EDGE_PX
-                else -> DEFAULT_TILE_MAX_LONG_EDGE_PX
-            }
+    private fun processRawImage(
+        rawBytes: ByteArray,
+        declaredMime: String,
+        sourceLabel: String,
+        normalizedDetail: String,
+        cleanSlicesSpec: String?,
+    ): ReadImageResult {
+        val sniffedMime = sniffImageMime(rawBytes)
+            ?: declaredMime.takeIf { it.startsWith("image/", ignoreCase = true) }
+            ?: throw IllegalArgumentException("Payload did not contain a recognized image (content-type: $declaredMime).")
 
-            val isLong = shouldAutoSlice(origW, origH, singleMaxEdge)
-            if (isLong && normalizedDetail != "low" && imageDriver != null) {
-                readLongImageSlices(
-                    rawBytes = rawBytes,
-                    origW = origW,
-                    origH = origH,
-                    sourceLabel = sourceLabel,
-                    detail = normalizedDetail,
-                    tileMaxEdge = tileMaxEdge,
-                    slicesSpec = cleanSlicesSpec,
-                )
-            } else {
-                // Validate slices syntax even on non-long images so malformed arguments fail clearly.
-                if (cleanSlicesSpec != null) {
-                    parseSliceIndices(cleanSlicesSpec, totalSlices = 1).exceptionOrNull()?.let { throw it }
-                }
-                readSingleImage(
-                    rawBytes = rawBytes,
-                    sniffedMime = sniffedMime,
-                    origW = origW,
-                    origH = origH,
-                    sourceLabel = sourceLabel,
-                    detail = normalizedDetail,
-                    singleMaxEdge = singleMaxEdge,
-                    slicesRequestedOnNonLong = cleanSlicesSpec != null && !isLong,
-                )
+        val bounds = probeOriginalBounds(rawBytes, sniffedMime)
+        val origW = bounds?.width ?: 0
+        val origH = bounds?.height ?: 0
+
+        val singleMaxEdge = when (normalizedDetail) {
+            "low" -> min(maxLongEdgePx, LOW_DETAIL_MAX_LONG_EDGE_PX)
+            "high" -> highDetailMaxLongEdgePx
+            else -> maxLongEdgePx
+        }
+        val tileMaxEdge = when (normalizedDetail) {
+            "high" -> HIGH_DETAIL_TILE_MAX_LONG_EDGE_PX
+            else -> DEFAULT_TILE_MAX_LONG_EDGE_PX
+        }
+
+        val isLong = shouldAutoSlice(origW, origH, singleMaxEdge)
+        return if (isLong && normalizedDetail != "low" && imageDriver != null) {
+            readLongImageSlices(
+                rawBytes = rawBytes,
+                origW = origW,
+                origH = origH,
+                sourceLabel = sourceLabel,
+                detail = normalizedDetail,
+                tileMaxEdge = tileMaxEdge,
+                slicesSpec = cleanSlicesSpec,
+            )
+        } else {
+            // Validate slices syntax even on non-long images so malformed arguments fail clearly.
+            if (cleanSlicesSpec != null) {
+                parseSliceIndices(cleanSlicesSpec, totalSlices = 1).exceptionOrNull()?.let { throw it }
             }
+            readSingleImage(
+                rawBytes = rawBytes,
+                sniffedMime = sniffedMime,
+                origW = origW,
+                origH = origH,
+                sourceLabel = sourceLabel,
+                detail = normalizedDetail,
+                singleMaxEdge = singleMaxEdge,
+                slicesRequestedOnNonLong = cleanSlicesSpec != null && !isLong,
+            )
         }
     }
 

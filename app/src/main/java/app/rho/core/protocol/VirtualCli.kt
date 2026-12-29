@@ -67,6 +67,30 @@ enum class CliErrorCode(val code: String) {
     UNSUPPORTED("UNSUPPORTED"),
 }
 
+data class CliMediaImage(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val sourceLabel: String,
+    val workspacePath: String? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CliMediaImage) return false
+        return bytes.contentEquals(other.bytes) &&
+            mimeType == other.mimeType &&
+            sourceLabel == other.sourceLabel &&
+            workspacePath == other.workspacePath
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + mimeType.hashCode()
+        result = 31 * result + sourceLabel.hashCode()
+        result = 31 * result + (workspacePath?.hashCode() ?: 0)
+        return result
+    }
+}
+
 data class CliResult(
     val output: String,
     val isError: Boolean = false,
@@ -75,10 +99,21 @@ data class CliResult(
     val fromCache: Boolean = false,
     val cachedAtMs: Long? = null,
     val spilledPath: String? = null,
+    val images: List<CliMediaImage> = emptyList(),
 ) {
     companion object {
-        fun ok(output: String, displaySummary: String? = null): CliResult =
-            CliResult(output = output, isError = false, errorCode = null, displaySummary = displaySummary)
+        fun ok(
+            output: String,
+            displaySummary: String? = null,
+            images: List<CliMediaImage> = emptyList(),
+        ): CliResult =
+            CliResult(
+                output = output,
+                isError = false,
+                errorCode = null,
+                displaySummary = displaySummary,
+                images = images,
+            )
 
         fun error(code: CliErrorCode, message: String, displaySummary: String? = null): CliResult {
             val formatted = if (message.startsWith("ERR [")) message else "ERR [${code.code}]: $message"
@@ -433,6 +468,7 @@ class VirtualCliRouter(
             ?: VirtualFs(rootDir = NO_WORKSPACE_PLACEHOLDER_DIR, enabled = false)
 
         val connectorCallCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val collectedImages = java.util.Collections.synchronizedList(ArrayList<CliMediaImage>())
         val extraCommands = buildList<CommandSpec> {
             if (env.workspaceFs != null) {
                 addAll(pdfCliCommands(pdfDriver, env.workspaceFs))
@@ -448,7 +484,7 @@ class VirtualCliRouter(
             }
             for (connector in connectorById.values) {
                 if (connector.id in env.enabledConnectors) {
-                    add(adaptConnectorCommand(connector, env, connectorCallCount))
+                    add(adaptConnectorCommand(connector, env, connectorCallCount, collectedImages))
                 }
             }
         }
@@ -484,13 +520,15 @@ class VirtualCliRouter(
         )
 
         val shellRes = executor.execute(trimmed, recordHistory = false)
-        return mapShellResult(shellRes, env)
+        val mediaImages = synchronized(collectedImages) { collectedImages.toList() }
+        return mapShellResult(shellRes, env, mediaImages)
     }
 
     private fun adaptConnectorCommand(
         connector: VirtualCliConnector,
         env: CliExecutionEnv,
         connectorCallCount: java.util.concurrent.atomic.AtomicInteger,
+        collectedImages: MutableList<CliMediaImage>,
     ): CommandSpec = commandSpec(
         name = connector.commandName,
         category = CommandCategory.CONNECTOR,
@@ -507,6 +545,9 @@ class VirtualCliRouter(
         }
         val res = executeSingleConnectorCommand(connector, ctx.args) { id ->
             env.contextFor(id).withWorkspaceFs(env.workspaceFs)
+        }
+        if (res.images.isNotEmpty()) {
+            collectedImages.addAll(res.images)
         }
         val meta = buildList<CommandAttachment> {
             if (res.fromCache) add(CommandAttachment.Meta(META_FROM_CACHE, "true"))
@@ -532,7 +573,11 @@ class VirtualCliRouter(
         }
     }
 
-    private fun mapShellResult(res: CommandResult, env: CliExecutionEnv): CliResult {
+    private fun mapShellResult(
+        res: CommandResult,
+        env: CliExecutionEnv,
+        images: List<CliMediaImage> = emptyList(),
+    ): CliResult {
         val metas = res.attachments.filterIsInstance<CommandAttachment.Meta>()
         val fromCache = metas.any { it.key == META_FROM_CACHE && it.value == "true" }
         val cachedAtMs = metas.lastOrNull { it.key == META_CACHED_AT }?.value?.toLongOrNull()
@@ -563,6 +608,7 @@ class VirtualCliRouter(
                 fromCache = fromCache,
                 cachedAtMs = cachedAtMs,
                 spilledPath = res.spilledPath,
+                images = images,
             )
         }
 
@@ -582,6 +628,7 @@ class VirtualCliRouter(
                 fromCache = fromCache,
                 cachedAtMs = cachedAtMs,
                 spilledPath = res.spilledPath,
+                images = images,
             )
         }
 
@@ -594,6 +641,7 @@ class VirtualCliRouter(
             fromCache = fromCache,
             cachedAtMs = cachedAtMs,
             spilledPath = res.spilledPath,
+            images = images,
         )
     }
 
