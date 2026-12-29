@@ -171,6 +171,24 @@ object RhoMotion {
             sizeTransform = SizeTransform(clip = false) { _, _ -> snap() },
         )
 
+    /**
+     * Pure crossfade for fixed-height slots (such as the live thinking/tool preview slot) where
+     * layout dimensions must never animate or shift across state switches.
+     */
+    fun fixedSlotCrossfadeTransform(
+        enterDurationMs: Int = SHORT_MS,
+        exitDurationMs: Int = 110,
+    ): ContentTransform =
+        ContentTransform(
+            targetContentEnter = fadeIn(
+                animationSpec = tween(durationMillis = enterDurationMs, easing = StandardEasing),
+            ),
+            initialContentExit = fadeOut(
+                animationSpec = tween(durationMillis = exitDurationMs, easing = StandardEasing),
+            ),
+            sizeTransform = SizeTransform(clip = false) { _, _ -> snap() },
+        )
+
     fun toolbarActionEnter(): EnterTransition =
         fadeIn(animationSpec = tween(durationMillis = 160, easing = StandardEasing)) +
             scaleIn(

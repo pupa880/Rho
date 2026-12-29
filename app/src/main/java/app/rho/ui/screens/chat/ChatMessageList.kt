@@ -156,8 +156,6 @@ internal data class ChatItemRenderCallbacks(
     val onToggleActivityGroup: (groupId: String, expanded: Boolean) -> Unit,
     val onStickyHeaderChange: (groupId: String, state: StickyThinkingHeader?) -> Unit,
     val onCollapseScrollToHeader: (headerTopY: Float) -> Unit,
-    val onActivityShrinkStart: (token: String, heightPx: Int, heightIncludedInOuter: Boolean) -> Unit = { _, _, _ -> },
-    val onActivityShrinkEnd: (token: String) -> Unit = {},
     val onEditUserMessage: (ChatMessage) -> Unit,
     val onOpenImageViewer: (images: List<Attachment>, initialIndex: Int) -> Unit = { _, _ -> },
     val onRetryUserMessage: (ChatMessage) -> Unit = {},
@@ -227,8 +225,6 @@ internal fun ChatListItemContent(
             stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
             onStickyHeaderChange = callbacks.onStickyHeaderChange,
             onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
-            onShrinkStart = if (isInLastTurn) callbacks.onActivityShrinkStart else null,
-            onShrinkEnd = if (isInLastTurn) callbacks.onActivityShrinkEnd else null,
         )
 
         is ChatListItem.AssistantProse -> {

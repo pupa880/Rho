@@ -7,16 +7,18 @@ import app.rho.core.model.MessageRole
 import app.rho.core.model.Modality
 import app.rho.core.model.ToolCallStatus
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.unit.dp
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.activity.extractNewlyFoldedBlocks
 import app.rho.ui.components.activity.formatDuration
 import app.rho.ui.components.activity.splitToolOutputChunks
+import app.rho.ui.components.computeLivePreviewSlotHeightDp
 import app.rho.ui.components.groupContentBlocks
 import app.rho.ui.screens.chat.ChatScrollController
 import app.rho.ui.screens.chat.ChatScrollMode
 import app.rho.ui.screens.chat.QueuedChatMessage
-import app.rho.ui.screens.chat.computeBottomSpacerWithFloorPx
 import app.rho.ui.screens.chat.computeExactBottomSpacerPx
+import app.rho.ui.screens.chat.computeStreamingPinnedSpacerPx
 import app.rho.ui.screens.chat.mergeQueuedMessages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -307,76 +309,115 @@ class ChatActivityAndQueueTest {
     }
 
     @Test
-    fun computeBottomSpacerWithFloorPx_andShrinkReservePreventPrematureClamp() {
-        assertEquals(480, computeBottomSpacerWithFloorPx(exactDeficitPx = 400, shrinkFloorSpacerPx = 480))
-        assertEquals(520, computeBottomSpacerWithFloorPx(exactDeficitPx = 520, shrinkFloorSpacerPx = 480))
+    fun computeStreamingPinnedSpacerPx_holdsConstantPadDuringStreamingAndSettlesCleanly() {
+        // First turn (lastUserItemIndex == 0) never needs spacer.
+        assertEquals(
+            0,
+            computeStreamingPinnedSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 0,
+                userOuterHeightPx = 154,
+                lastUserTopSpacingPx = 0,
+            ),
+        )
+
+        // Unmeasured user bubble reserves full usableHeight so initial jump never falls short.
+        assertEquals(
+            1000,
+            computeStreamingPinnedSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                userOuterHeightPx = 0,
+                lastUserTopSpacingPx = 54,
+            ),
+        )
+
+        // Constant streaming pad = usableHeight - userVisibleHeight = 1000 - (154 - 54) = 900.
+        assertEquals(
+            900,
+            computeStreamingPinnedSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                userOuterHeightPx = 154,
+                lastUserTopSpacingPx = 54,
+            ),
+        )
 
         val controller = ChatScrollController(
             listState = LazyListState(),
             initialMode = ChatScrollMode.PINNED_TO_LAST_USER_TURN,
+            initialStreamingPad = true,
         )
         val keys = setOf("u:2", "a:2:act:th1")
-        controller.recordTurnItemHeight("u:2", 154)
-        controller.recordTurnItemHeight("a:2:act:th1", 200) // total outer = 354, visible = 300
+        controller.recordTurnItemHeight("u:2", 154, isLastUserItem = true)
+        controller.recordTurnItemHeight("a:2:act:th1", 320)
 
-        // Preview shrink already included in outer (heightIncludedInOuter = true):
-        // post-shrink outer = 354 - 80 = 274 -> visible = 220 -> floor spacer = 1000 - 220 = 780.
-        controller.beginShrinkReserve(
-            token = "preview:th1",
-            heightPx = 80,
-            heightIncludedInOuter = true,
-            usableHeightPx = 1000,
-            lastUserItemIndex = 4,
-            lastTurnItemKeys = keys,
-            lastUserTopSpacingPx = 54,
+        // While pinned + streaming, spacer stays constant at 900 regardless of wild assistant
+        // height fluctuations (thinking <-> tools <-> collapse) so LazyColumn can never clamp.
+        assertEquals(
+            900,
+            controller.computeBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                lastUserItemKey = "u:2",
+                lastTurnItemKeys = keys,
+                lastUserTopSpacingPx = 54,
+            ),
         )
-        assertEquals(780, controller.shrinkFloorSpacerPx)
-
-        // Fresh fold block NOT yet in outer height (heightIncludedInOuter = false):
-        // preShrinkOuter = 354 + 120 = 474, totalShrinking = 80 + 120 = 200 -> targetOuter = 274 -> floor = 780 (not double-subtracted!).
-        controller.beginShrinkReserve(
-            token = "fold:th1:1",
-            heightPx = 120,
-            heightIncludedInOuter = false,
-            usableHeightPx = 1000,
-            lastUserItemIndex = 4,
-            lastTurnItemKeys = keys,
-            lastUserTopSpacingPx = 54,
+        controller.recordTurnItemHeight("a:2:act:th1", 60)
+        assertEquals(
+            900,
+            controller.computeBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                lastUserItemKey = "u:2",
+                lastTurnItemKeys = keys,
+                lastUserTopSpacingPx = 54,
+            ),
         )
-        assertEquals(780, controller.shrinkFloorSpacerPx)
 
-        // Ending reserves drops floor back to 0 cleanly.
-        controller.endShrinkReserve("preview:th1")
-        assertEquals(780, controller.shrinkFloorSpacerPx)
-        controller.endShrinkReserve("fold:th1:1")
-        assertEquals(0, controller.shrinkFloorSpacerPx)
-
-        // User drag immediately clears any active shrink reserve and switches to free browsing.
-        controller.beginShrinkReserve(
-            token = "preview:th1",
-            heightPx = 80,
-            heightIncludedInOuter = true,
-            usableHeightPx = 1000,
-            lastUserItemIndex = 4,
-            lastTurnItemKeys = keys,
-            lastUserTopSpacingPx = 54,
+        // Once streaming settles, spacer drops cleanly to exactDeficit (1000 - (100 + 60) = 840),
+        // leaving turnVisibleHeight + spacer == 1000 (zero jump, zero extra blank space).
+        controller.updateStreamingPad(false)
+        assertEquals(
+            840,
+            controller.computeBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                lastUserItemKey = "u:2",
+                lastTurnItemKeys = keys,
+                lastUserTopSpacingPx = 54,
+            ),
         )
-        assertTrue(controller.shrinkFloorSpacerPx > 0)
+
+        // Long reply exceeding viewport settles to 0 spacer.
+        controller.recordTurnItemHeight("a:2:act:th1", 1100)
+        assertEquals(
+            0,
+            controller.computeBottomSpacerPx(
+                usableHeightPx = 1000,
+                lastUserItemIndex = 4,
+                lastUserItemKey = "u:2",
+                lastTurnItemKeys = keys,
+                lastUserTopSpacingPx = 54,
+            ),
+        )
+
+        // User drag immediately releases streaming pad and switches to FREE_BROWSING.
+        controller.pinToLastUserTurn(streamingPad = true)
+        assertTrue(controller.isStreamingPadActive)
         controller.onUserDragStarted()
-        assertEquals(0, controller.shrinkFloorSpacerPx)
+        assertFalse(controller.isStreamingPadActive)
         assertEquals(ChatScrollMode.FREE_BROWSING, controller.mode)
+    }
 
-        // First turn (lastUserItemIndex == 0) never reserves spacer.
-        controller.pinToLastUserTurn()
-        controller.beginShrinkReserve(
-            token = "preview:th0",
-            heightPx = 80,
-            heightIncludedInOuter = true,
-            usableHeightPx = 1000,
-            lastUserItemIndex = 0,
-            lastTurnItemKeys = keys,
-            lastUserTopSpacingPx = 0,
-        )
-        assertEquals(0, controller.shrinkFloorSpacerPx)
+    @Test
+    fun computeLivePreviewSlotHeightDp_accommodatesBothThreeLinesAndTwoToolRows() {
+        // Default 1.0x fontScale: bodyLarge lineHeight = 24.dp -> 3 lines = 72.dp >= 2 tool rows (68.dp).
+        assertEquals(72.dp, computeLivePreviewSlotHeightDp(24.dp))
+        // Compact fontScale (0.8x): 3 * 19.dp = 57.dp < 2 * 19.dp + 20.dp = 58.dp -> takes 58.dp so 2 tool rows never clip.
+        assertEquals(58.dp, computeLivePreviewSlotHeightDp(19.dp))
+        // Large fontScale (1.25x): 3 * 30.dp = 90.dp >= 2 * 30.dp + 20.dp = 80.dp -> takes 90.dp so 3 thinking lines never clip.
+        assertEquals(90.dp, computeLivePreviewSlotHeightDp(30.dp))
     }
 }

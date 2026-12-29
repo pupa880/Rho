@@ -182,8 +182,6 @@ internal fun AgentImActivityItem(
             stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
             onStickyHeaderChange = callbacks.onStickyHeaderChange,
             onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
-            onShrinkStart = if (isInLastTurn) callbacks.onActivityShrinkStart else null,
-            onShrinkEnd = if (isInLastTurn) callbacks.onActivityShrinkEnd else null,
         )
     }
 }

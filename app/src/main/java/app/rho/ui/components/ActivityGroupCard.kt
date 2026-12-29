@@ -1,5 +1,6 @@
 package app.rho.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,9 +51,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
@@ -347,7 +350,13 @@ private class StickyMeasureState {
     var lastPinnedHasError: Boolean = false
 }
 
+private enum class ActivePreviewMode {
+    THINKING,
+    TOOLS,
+}
+
 private data class ActivePreviewSnapshot(
+    val mode: ActivePreviewMode = ActivePreviewMode.THINKING,
     val thinkingText: String? = null,
     val tools: List<ContentBlock.ToolCallBlock> = emptyList(),
 ) {
@@ -357,8 +366,22 @@ private data class ActivePreviewSnapshot(
 
 private class ActivePreviewCache {
     var snapshot: ActivePreviewSnapshot = ActivePreviewSnapshot()
-    var lastHeightPx: Int = 0
-    var reserveActive: Boolean = false
+    var lastThinkingText: String = ""
+    var lastTools: List<ContentBlock.ToolCallBlock> = emptyList()
+}
+
+/**
+ * Computes the fixed vertical height of the live thinking/tool preview slot so switching between
+ * 1–3 lines of thinking and 1–N concurrent tool rows never alters card height during streaming.
+ */
+internal fun computeLivePreviewSlotHeightDp(
+    bodyLargeLineHeightDp: Dp,
+): Dp {
+    val threeThinkingLines = bodyLargeLineHeightDp * 3
+    // Two ToolCallCompactRow items: each has 4.dp vertical padding on top & bottom plus 1 bodyLarge
+    // line, separated by 4.dp spacing (2 * (line + 8.dp) + 4.dp = 2 * line + 20.dp).
+    val twoToolRows = bodyLargeLineHeightDp * 2 + 20.dp
+    return maxOf(threeThinkingLines, twoToolRows)
 }
 
 @Composable
@@ -373,8 +396,6 @@ fun ActivityGroupCard(
     stickyThresholdProvider: () -> Float = { stickyThresholdInWindowY },
     onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
     onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
-    onShrinkStart: ((token: String, heightPx: Int, heightIncludedInOuter: Boolean) -> Unit)? = null,
-    onShrinkEnd: ((token: String) -> Unit)? = null,
 ) {
     var localExpanded by remember(group.id) { mutableStateOf(false) }
     val isExpanded = expanded ?: localExpanded
@@ -387,8 +408,12 @@ fun ActivityGroupCard(
     val measure = remember(group.id) { StickyMeasureState() }
     val previewCache = remember(group.id) { ActivePreviewCache() }
     val foldTracker = remember(group.id) { ActivityFoldTracker() }
-    val currentOnShrinkStart by rememberUpdatedState(onShrinkStart)
-    val currentOnShrinkEnd by rememberUpdatedState(onShrinkEnd)
+    var dismissedFoldId by remember(group.id) { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val bodyLargeLineHeight = MaterialTheme.typography.bodyLarge.lineHeight
+    val livePreviewSlotHeight = remember(density, bodyLargeLineHeight) {
+        computeLivePreviewSlotHeightDp(with(density) { bodyLargeLineHeight.toDp() })
+    }
     val chevronRotation = animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -529,51 +554,35 @@ fun ActivityGroupCard(
     }
 
     val livePreview = if (group.isActive && !isExpanded) {
-        if (activeThinking != null) {
-            ActivePreviewSnapshot(thinkingText = activeThinking.text)
-        } else {
-            val previewTools = if (runningTools.isNotEmpty()) {
-                runningTools
-            } else {
-                listOfNotNull(toolBlocks.lastOrNull())
-            }
-            ActivePreviewSnapshot(tools = previewTools)
+        when {
+            activeThinking != null && activeThinking.text.isNotBlank() ->
+                ActivePreviewSnapshot(mode = ActivePreviewMode.THINKING, thinkingText = activeThinking.text)
+            // Keep the previous preview across blank leading reasoning tokens (e.g. "\n")
+            // emitted right after tools so the live preview slot never flickers closed/open.
+            activeThinking != null && previewCache.snapshot.hasContent ->
+                previewCache.snapshot
+            runningTools.isNotEmpty() ->
+                ActivePreviewSnapshot(mode = ActivePreviewMode.TOOLS, tools = runningTools)
+            toolBlocks.isNotEmpty() ->
+                ActivePreviewSnapshot(mode = ActivePreviewMode.TOOLS, tools = listOf(toolBlocks.last()))
+            else -> null
         }
     } else {
         null
     }
     if (livePreview != null && livePreview.hasContent) {
         previewCache.snapshot = livePreview
+        if (!livePreview.thinkingText.isNullOrBlank()) {
+            previewCache.lastThinkingText = livePreview.thinkingText
+        }
+        if (livePreview.tools.isNotEmpty()) {
+            previewCache.lastTools = livePreview.tools
+        }
     }
     val renderedPreview = livePreview ?: previewCache.snapshot
     val showLivePreview = group.isActive && !isExpanded && livePreview != null && livePreview.hasContent
     val previewTransition = remember(group.id) { MutableTransitionState(showLivePreview) }
     previewTransition.targetState = showLivePreview
-    val previewReserveToken = "preview:${group.id}"
-
-    LaunchedEffect(showLivePreview, previewReserveToken) {
-        if (!showLivePreview && previewCache.lastHeightPx > 0 && !previewCache.reserveActive) {
-            previewCache.reserveActive = true
-            currentOnShrinkStart?.invoke(previewReserveToken, previewCache.lastHeightPx, true)
-        } else if (showLivePreview && previewCache.reserveActive) {
-            previewCache.reserveActive = false
-            currentOnShrinkEnd?.invoke(previewReserveToken)
-        }
-    }
-    LaunchedEffect(previewTransition.isIdle, previewTransition.currentState, previewReserveToken) {
-        if (previewTransition.isIdle && !previewTransition.currentState && previewCache.reserveActive) {
-            previewCache.reserveActive = false
-            currentOnShrinkEnd?.invoke(previewReserveToken)
-        }
-    }
-    DisposableEffect(previewReserveToken) {
-        onDispose {
-            if (previewCache.reserveActive) {
-                previewCache.reserveActive = false
-                currentOnShrinkEnd?.invoke(previewReserveToken)
-            }
-        }
-    }
 
     val foldSnapshot = remember(group.items, group.isActive, isExpanded, animateFoldTransitions) {
         val prevIds = foldTracker.lastIds
@@ -619,7 +628,6 @@ fun ActivityGroupCard(
                 measure.cardHeightPx = coords.size.height.toFloat()
                 evaluateSticky()
             },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         ActivitySummaryHeaderRow(
             summaryText = staticSummaryText,
@@ -639,36 +647,61 @@ fun ActivityGroupCard(
             enter = RhoMotion.verticalEnter(durationMs = 240),
             exit = RhoMotion.verticalExit(durationMs = 240),
         ) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onSizeChanged { size ->
-                        if (showLivePreview && size.height > 0) {
-                            previewCache.lastHeightPx = size.height
-                        }
-                    },
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(top = 4.dp)
+                    .height(livePreviewSlotHeight),
+                contentAlignment = Alignment.TopStart,
             ) {
-                if (!renderedPreview.thinkingText.isNullOrBlank()) {
-                    ThinkingPreviewLines(text = renderedPreview.thinkingText)
-                } else {
-                    for (tool in renderedPreview.tools) {
-                        ToolCallCompactRow(
-                            tool = tool,
-                            onClick = { detailTool = tool },
-                        )
+                AnimatedContent(
+                    targetState = renderedPreview.mode,
+                    transitionSpec = { RhoMotion.fixedSlotCrossfadeTransform() },
+                    label = "activity_live_preview_mode",
+                ) { previewMode ->
+                    when (previewMode) {
+                        ActivePreviewMode.THINKING -> {
+                            val text = renderedPreview.thinkingText?.takeIf { it.isNotBlank() }
+                                ?: previewCache.lastThinkingText
+                            ThinkingPreviewLines(text = text)
+                        }
+
+                        ActivePreviewMode.TOOLS -> {
+                            val shownTools = renderedPreview.tools.ifEmpty { previewCache.lastTools }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (shownTools.size <= 2) {
+                                    for (tool in shownTools) {
+                                        ToolCallCompactRow(
+                                            tool = tool,
+                                            onClick = { detailTool = tool },
+                                        )
+                                    }
+                                } else {
+                                    val firstTool = shownTools.first()
+                                    ToolCallCompactRow(
+                                        tool = firstTool,
+                                        onClick = { detailTool = firstTool },
+                                    )
+                                    ConcurrentToolsOverflowRow(
+                                        extraCount = shownTools.size - 1,
+                                        onClick = { setExpanded(true) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (foldSnapshot != null && !isExpanded) {
+        if (foldSnapshot != null && foldSnapshot.id != dismissedFoldId && !isExpanded) {
             ActivityFoldExitSection(
-                groupId = group.id,
                 snapshot = foldSnapshot,
-                onShrinkStart = onShrinkStart,
-                onShrinkEnd = onShrinkEnd,
                 onFinished = { finishedId ->
+                    dismissedFoldId = finishedId
                     if (foldTracker.activeSnapshot?.id == finishedId) {
                         foldTracker.activeSnapshot = null
                     }
@@ -684,7 +717,7 @@ fun ActivityGroupCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, top = 4.dp),
+                    .padding(start = 16.dp, top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (item in group.items) {
@@ -1039,6 +1072,43 @@ internal fun ToolCallCompactRow(
         Icon(
             imageVector = Icons.Outlined.ChevronRight,
             contentDescription = "查看调用详情",
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+    }
+}
+
+@Composable
+private fun ConcurrentToolsOverflowRow(
+    extraCount: Int,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Build,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+        Text(
+            text = "另有 $extraCount 个工具正在并发执行",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = "展开查看全部工具",
             modifier = Modifier.size(18.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
