@@ -77,7 +77,6 @@ internal fun AgentSettingsTab(
     onOpenAppPermissionSettings: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
-    onResetAutoApprovedScopes: () -> Unit = {},
     onUpdateAgentConversation: ((app.rho.core.model.Conversation) -> app.rho.core.model.Conversation) -> Unit = {},
 ) {
     val cfg = state.agentSettings.normalized()
@@ -470,43 +469,6 @@ internal fun AgentSettingsTab(
                     valueText = "${cfg.maxFailuresBeforePause} 次",
                     onEdit = { editingLimitKind = "maxFailures" },
                 )
-            }
-        }
-
-        // Auto-approved device actions & setup wizard re-entry
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("操作确认", style = MaterialTheme.typography.titleSmall)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("已默认允许的操作", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            if (state.autoApprovedDeviceScopes.isEmpty()) {
-                                "当前所有写操作仍会弹窗确认"
-                            } else {
-                                state.autoApprovedDeviceScopes.sorted().joinToString("、")
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (state.autoApprovedDeviceScopes.isNotEmpty()) {
-                        TextButton(onClick = onResetAutoApprovedScopes) {
-                            Text("全部重置")
-                        }
-                    }
-                }
             }
         }
     }

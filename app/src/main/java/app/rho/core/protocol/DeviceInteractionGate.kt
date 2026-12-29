@@ -20,7 +20,7 @@ sealed interface DevicePendingPrompt {
         val details: List<Pair<String, String>> = emptyList(),
         val confirmLabel: String = "允许执行",
         val isDestructive: Boolean = false,
-        /** Non-null scope ID for non-destructive actions that support user opt-in "always allow". */
+        /** Non-null scope ID for foreground actions that support user opt-in "always allow". */
         val approvalScope: String? = null,
     ) : DevicePendingPrompt
 
@@ -61,7 +61,7 @@ class DeviceInteractionGate(
         approvalScope: String? = null,
     ): Boolean {
         val headless = coroutineContext[HeadlessBackgroundExecution]
-        if (headless == null && !isDestructive && approvalScope != null && isScopeAutoApproved(approvalScope)) {
+        if (headless == null && approvalScope != null && isScopeAutoApproved(approvalScope)) {
             return true
         }
         return enqueue(
@@ -72,7 +72,7 @@ class DeviceInteractionGate(
                 details = details,
                 confirmLabel = confirmLabel,
                 isDestructive = isDestructive,
-                approvalScope = if (isDestructive) null else approvalScope,
+                approvalScope = approvalScope,
             ),
             backgroundScope = backgroundScope,
         )
@@ -104,7 +104,7 @@ class DeviceInteractionGate(
             }
         }
         val approval = target?.prompt as? DevicePendingPrompt.ActionApproval
-        if (accepted && alwaysAllow && approval != null && !approval.isDestructive && approval.approvalScope != null) {
+        if (accepted && alwaysAllow && approval != null && approval.approvalScope != null) {
             onScopeAutoApproved(approval.approvalScope)
         }
         target?.result?.complete(accepted)

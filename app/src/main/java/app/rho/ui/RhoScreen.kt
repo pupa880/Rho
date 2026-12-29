@@ -21,6 +21,8 @@ sealed interface RhoScreen {
     data object QuickJsSettings : RhoScreen
     data object CurlSettings : RhoScreen
     data object WorkspaceSettings : RhoScreen
+    data object PermissionsSettings : RhoScreen
+    data object RemindersSettings : RhoScreen
     data object SystemPromptSettings : RhoScreen
     data object RhoAgentHub : RhoScreen
     data class HtmlPreview(
