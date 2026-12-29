@@ -138,6 +138,7 @@ internal fun ChatTimelinePane(
         lastUserItemIndex = lastUserItemIndex,
         lastUserTopSpacingDp = lastUserTopSpacingDp,
         lastTurnItemKeys = lastTurnItemKeys,
+        isStreaming = isStreaming,
         bottomOverlayHeightPxProvider = { bottomOverlayMetrics.heightPx },
         hasMessages = hasMessages,
         pendingJumpToLastUserTurn = state.pendingJumpToLastUserTurn,
@@ -252,18 +253,13 @@ internal fun ChatTimelinePane(
     val currentOnOpenImageViewer by rememberUpdatedState(onOpenImageViewer)
     val currentOnClearEditing by rememberUpdatedState(onClearEditing)
     val currentListState by rememberUpdatedState(listState)
-    val currentScrollController by rememberUpdatedState(scrollController)
-    val currentViewportHeight by rememberUpdatedState(viewportHeight)
-    val currentLastUserItemIndex by rememberUpdatedState(lastUserItemIndex)
-    val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
-    val currentLastUserTopSpacingPx by rememberUpdatedState(with(density) { lastUserTopSpacingDp.roundToPx() })
     val chatBackground = remember {
         Modifier.fillMaxSize().onChatBackgroundTap { currentOnBackgroundTap() }
     }
 
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val itemCallbacks = remember(activeConvId, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx, density) {
+    val itemCallbacks = remember(activeConvId, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
         ChatItemRenderCallbacks(
             conversationId = activeConvId,
             codeBg = codeBg,
@@ -288,25 +284,6 @@ internal fun ChatTimelinePane(
                     val delta = headerTopY - (topY + listTopPaddingPx)
                     if (delta < 0f) scope.launch { currentListState.animateScrollBy(delta) }
                 }
-            },
-            onActivityShrinkStart = { token, heightPx, heightIncludedInOuter ->
-                val usableHeightPx = computeChatListUsableHeightPx(
-                    viewportHeight = currentViewportHeight,
-                    bottomOverlayHeightDp = resolveBottomOverlayHeightDp(),
-                    density = density,
-                )
-                currentScrollController.beginShrinkReserve(
-                    token = token,
-                    heightPx = heightPx,
-                    heightIncludedInOuter = heightIncludedInOuter,
-                    usableHeightPx = usableHeightPx,
-                    lastUserItemIndex = currentLastUserItemIndex,
-                    lastTurnItemKeys = currentLastTurnItemKeys,
-                    lastUserTopSpacingPx = currentLastUserTopSpacingPx,
-                )
-            },
-            onActivityShrinkEnd = { token ->
-                currentScrollController.endShrinkReserve(token)
             },
             onEditUserMessage = { msg -> currentOnEditUserMessage(msg) },
             onOpenImageViewer = { images, initialIndex -> currentOnOpenImageViewer(images, initialIndex) },
@@ -425,6 +402,7 @@ private fun ChatTimelineLazyColumn(
 ) {
     val density = LocalDensity.current
     val bottomOverlayHeightDp = bottomOverlayHeightDpProvider()
+    val lastUserItemKey = chatItems.getOrNull(lastUserItemIndex)?.key
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(
@@ -479,7 +457,11 @@ private fun ChatTimelineLazyColumn(
                                     },
                                 )
                                 .onSizeChanged { size ->
-                                    scrollController.recordTurnItemHeight(item.key, size.height)
+                                    scrollController.recordTurnItemHeight(
+                                        key = item.key,
+                                        heightPx = size.height,
+                                        isLastUserItem = index == lastUserItemIndex,
+                                    )
                                 }
                         } else {
                             Modifier
@@ -502,6 +484,7 @@ private fun ChatTimelineLazyColumn(
                 viewportHeight = viewportHeight,
                 bottomOverlayHeightDp = bottomOverlayHeightDp,
                 lastUserItemIndex = lastUserItemIndex,
+                lastUserItemKey = lastUserItemKey,
                 lastTurnItemKeys = lastTurnItemKeys,
                 lastUserTopSpacingDp = lastUserTopSpacingDp,
                 density = density,

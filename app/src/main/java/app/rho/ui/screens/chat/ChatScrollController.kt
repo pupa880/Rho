@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -29,6 +30,9 @@ internal val CHAT_MESSAGE_START_SPACING = 18.dp
 internal val CHAT_LIST_TOP_PADDING = 12.dp
 internal val CHAT_LIST_BOTTOM_EXTRA_PADDING = 16.dp
 private const val IME_DISMISS_WAIT_TIMEOUT_MS = 400L
+// Grace period after streaming stops so ActivityGroupCard's 240ms preview exit and 220ms fold
+// exit finish cleanly under the constant streaming pad before settling to exactDeficitPx.
+internal const val STREAMING_PAD_SETTLE_DELAY_MS = 360L
 
 internal enum class ChatScrollMode {
     RESTORING,
@@ -58,13 +62,24 @@ internal fun computeExactBottomSpacerPx(
 }
 
 /**
- * Applies a temporary post-shrink spacer floor while collapse animations run inside the pinned
- * last turn so `turnVisibleHeight(t) + spacer >= usableHeight` on every frame without clamping.
+ * Constant bottom spacer held while the latest user turn is pinned and actively streaming.
+ *
+ * Because the user bubble's height is constant, `turnVisibleHeight + (usableHeight - userVisibleHeight)`
+ * equals `usableHeight + assistantHeight >= usableHeight` on every frame regardless of how much
+ * the assistant reply shrinks or folds, mathematically preventing `LazyColumn` clamping without
+ * 1-frame `onSizeChanged` lag or per-animation shrink reserves.
  */
-internal fun computeBottomSpacerWithFloorPx(
-    exactDeficitPx: Int,
-    shrinkFloorSpacerPx: Int,
-): Int = maxOf(exactDeficitPx, shrinkFloorSpacerPx)
+internal fun computeStreamingPinnedSpacerPx(
+    usableHeightPx: Int,
+    lastUserItemIndex: Int,
+    userOuterHeightPx: Int,
+    lastUserTopSpacingPx: Int,
+): Int {
+    if (lastUserItemIndex <= 0 || usableHeightPx <= 0) return 0
+    if (userOuterHeightPx <= 0) return usableHeightPx
+    val userVisibleHeightPx = (userOuterHeightPx - lastUserTopSpacingPx).coerceAtLeast(0)
+    return (usableHeightPx - userVisibleHeightPx).coerceAtLeast(0)
+}
 
 internal fun computeChatListUsableHeightPx(
     viewportHeight: Dp,
@@ -89,105 +104,118 @@ private data class PinGuardState(
  * - Cold/switch initial positioning (jump to latest user turn vs. restored scroll offset)
  * - Explicit mode transitions (user drag immediately releases pinning into [ChatScrollMode.FREE_BROWSING])
  * - Animated jump to newly sent user messages (including IME dismiss recalibration)
- * - Exact bottom spacer computation and layout-contraction pin recovery
+ * - Constant streaming bottom pad while pinned, settling cleanly to exact deficit once idle
  */
 @Stable
 internal class ChatScrollController(
     val listState: LazyListState,
     initialMode: ChatScrollMode,
+    initialStreamingPad: Boolean = false,
 ) {
     var mode by mutableStateOf(initialMode)
+        private set
+
+    var isStreamingPadActive by mutableStateOf(
+        initialStreamingPad && initialMode == ChatScrollMode.PINNED_TO_LAST_USER_TURN,
+    )
         private set
 
     var userDragGeneration by mutableStateOf(0)
         private set
 
     private val turnItemHeightsPx = mutableStateMapOf<String, Int>()
-    private val shrinkHeightsPx = HashMap<String, Int>()
-    private val shrinkFloorsPx = HashMap<String, Int>()
-    var shrinkFloorSpacerPx by mutableIntStateOf(0)
-        private set
+    private var measuredUserKey by mutableStateOf<String?>(null)
+    private var measuredUserOuterHeightPx by mutableIntStateOf(0)
 
     fun onUserDragStarted() {
         userDragGeneration++
         mode = ChatScrollMode.FREE_BROWSING
-        clearShrinkReserves()
+        isStreamingPadActive = false
     }
 
-    fun pinToLastUserTurn() {
+    fun pinToLastUserTurn(streamingPad: Boolean = false) {
         mode = ChatScrollMode.PINNED_TO_LAST_USER_TURN
+        if (streamingPad) {
+            isStreamingPadActive = true
+        }
+    }
+
+    fun updateStreamingPad(active: Boolean) {
+        val effective = active && mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN
+        if (isStreamingPadActive != effective) {
+            isStreamingPadActive = effective
+        }
     }
 
     fun releasePin() {
         if (mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN) {
             mode = ChatScrollMode.FREE_BROWSING
-            clearShrinkReserves()
+            isStreamingPadActive = false
         }
-    }
-
-    fun beginShrinkReserve(
-        token: String,
-        heightPx: Int,
-        heightIncludedInOuter: Boolean,
-        usableHeightPx: Int,
-        lastUserItemIndex: Int,
-        lastTurnItemKeys: Set<String>,
-        lastUserTopSpacingPx: Int,
-    ) {
-        if (heightPx <= 0 ||
-            mode != ChatScrollMode.PINNED_TO_LAST_USER_TURN ||
-            lastUserItemIndex <= 0 ||
-            lastTurnItemKeys.isEmpty()
-        ) {
-            return
-        }
-        val baseOuter = measuredTurnOuterHeightPx(lastTurnItemKeys)
-        if (baseOuter <= 0) return
-        val preShrinkOuter = if (heightIncludedInOuter) baseOuter else baseOuter + heightPx
-        val totalShrinking = shrinkHeightsPx.values.sum() - (shrinkHeightsPx[token] ?: 0) + heightPx
-        val targetOuter = (preShrinkOuter - totalShrinking).coerceAtLeast(0)
-        val targetSpacer = computeExactBottomSpacerPx(
-            usableHeightPx = usableHeightPx,
-            lastUserItemIndex = lastUserItemIndex,
-            lastTurnItemKeysEmpty = false,
-            turnOuterHeightPx = targetOuter,
-            lastUserTopSpacingPx = lastUserTopSpacingPx,
-        )
-        shrinkHeightsPx[token] = heightPx
-        shrinkFloorsPx[token] = targetSpacer
-        shrinkFloorSpacerPx = shrinkFloorsPx.values.maxOrNull() ?: 0
-    }
-
-    fun endShrinkReserve(token: String) {
-        if (shrinkHeightsPx.remove(token) == null && shrinkFloorsPx.remove(token) == null) return
-        shrinkFloorsPx.remove(token)
-        shrinkFloorSpacerPx = shrinkFloorsPx.values.maxOrNull() ?: 0
-    }
-
-    fun clearShrinkReserves() {
-        if (shrinkHeightsPx.isEmpty() && shrinkFloorsPx.isEmpty() && shrinkFloorSpacerPx == 0) return
-        shrinkHeightsPx.clear()
-        shrinkFloorsPx.clear()
-        shrinkFloorSpacerPx = 0
     }
 
     fun retainTurnItemKeys(keys: Set<String>) {
         turnItemHeightsPx.keys.retainAll(keys)
+        if (measuredUserKey != null && measuredUserKey !in keys) {
+            measuredUserKey = null
+            measuredUserOuterHeightPx = 0
+        }
     }
 
-    fun recordTurnItemHeight(key: String, heightPx: Int) {
+    fun recordTurnItemHeight(
+        key: String,
+        heightPx: Int,
+        isLastUserItem: Boolean = false,
+    ) {
         if (turnItemHeightsPx[key] != heightPx) {
             turnItemHeightsPx[key] = heightPx
+        }
+        if (isLastUserItem && (measuredUserKey != key || measuredUserOuterHeightPx != heightPx)) {
+            measuredUserKey = key
+            measuredUserOuterHeightPx = heightPx
         }
     }
 
     fun measuredTurnOuterHeightPx(lastTurnItemKeys: Set<String>): Int =
         lastTurnItemKeys.sumOf { turnItemHeightsPx[it] ?: 0 }
 
+    fun computeBottomSpacerPx(
+        usableHeightPx: Int,
+        lastUserItemIndex: Int,
+        lastUserItemKey: String?,
+        lastTurnItemKeys: Set<String>,
+        lastUserTopSpacingPx: Int,
+    ): Int {
+        if (isStreamingPadActive &&
+            mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN &&
+            lastUserItemIndex > 0
+        ) {
+            val userOuterPx = if (measuredUserKey == lastUserItemKey && lastUserItemKey != null) {
+                measuredUserOuterHeightPx
+            } else {
+                lastUserItemKey?.let { turnItemHeightsPx[it] } ?: 0
+            }
+            return computeStreamingPinnedSpacerPx(
+                usableHeightPx = usableHeightPx,
+                lastUserItemIndex = lastUserItemIndex,
+                userOuterHeightPx = userOuterPx,
+                lastUserTopSpacingPx = lastUserTopSpacingPx,
+            )
+        }
+        return computeExactBottomSpacerPx(
+            usableHeightPx = usableHeightPx,
+            lastUserItemIndex = lastUserItemIndex,
+            lastTurnItemKeysEmpty = lastTurnItemKeys.isEmpty(),
+            turnOuterHeightPx = measuredTurnOuterHeightPx(lastTurnItemKeys),
+            lastUserTopSpacingPx = lastUserTopSpacingPx,
+        )
+    }
+
     fun computeBottomSpacerDp(
         viewportHeight: Dp,
         bottomOverlayHeightDp: Dp,
         lastUserItemIndex: Int,
+        lastUserItemKey: String?,
         lastTurnItemKeys: Set<String>,
         lastUserTopSpacingDp: Dp,
         density: Density,
@@ -197,19 +225,13 @@ internal class ChatScrollController(
             bottomOverlayHeightDp = bottomOverlayHeightDp,
             density = density,
         )
-        val exactDeficitPx = computeExactBottomSpacerPx(
+        val spacerPx = computeBottomSpacerPx(
             usableHeightPx = usableHeightPx,
             lastUserItemIndex = lastUserItemIndex,
-            lastTurnItemKeysEmpty = lastTurnItemKeys.isEmpty(),
-            turnOuterHeightPx = measuredTurnOuterHeightPx(lastTurnItemKeys),
+            lastUserItemKey = lastUserItemKey,
+            lastTurnItemKeys = lastTurnItemKeys,
             lastUserTopSpacingPx = with(density) { lastUserTopSpacingDp.roundToPx() },
         )
-        val effectiveFloorPx = if (mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN && lastUserItemIndex > 0) {
-            shrinkFloorSpacerPx
-        } else {
-            0
-        }
-        val spacerPx = computeBottomSpacerWithFloorPx(exactDeficitPx, effectiveFloorPx)
         return with(density) { spacerPx.toDp() }
     }
 }
@@ -222,6 +244,7 @@ internal fun rememberChatScrollController(
     lastUserItemIndex: Int,
     lastUserTopSpacingDp: Dp,
     lastTurnItemKeys: Set<String>,
+    isStreaming: Boolean,
     bottomOverlayHeightPxProvider: () -> Int,
     hasMessages: Boolean,
     pendingJumpToLastUserTurn: Boolean,
@@ -258,6 +281,7 @@ internal fun rememberChatScrollController(
                 firstVisibleItemScrollOffset = initialOffset,
             ),
             initialMode = initialMode,
+            initialStreamingPad = isStreaming && initialMode == ChatScrollMode.PINNED_TO_LAST_USER_TURN,
         )
     }
 
@@ -267,6 +291,7 @@ internal fun rememberChatScrollController(
     val currentOnAckItemScroll by rememberUpdatedState(onAcknowledgeItemScroll)
     val currentChatItems by rememberUpdatedState(chatItems)
     val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
+    val currentIsStreaming by rememberUpdatedState(isStreaming)
     val currentBottomOverlayHeightPx by rememberUpdatedState(bottomOverlayHeightPxProvider)
     val currentPendingScroll by rememberUpdatedState(
         scrollToUserMessageId != null || scrollToItemKey != null || pendingJumpToLastUserTurn,
@@ -297,17 +322,31 @@ internal fun rememberChatScrollController(
         }
     }
 
+    // Keep the constant streaming pad active while pinned and streaming, then settle cleanly to
+    // exactDeficitPx once post-stream collapse animations finish.
+    val isPinned = controller.mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN
+    LaunchedEffect(isStreaming, isPinned, controller) {
+        if (!isPinned) {
+            controller.updateStreamingPad(false)
+        } else if (isStreaming) {
+            controller.updateStreamingPad(true)
+        } else if (controller.isStreamingPadActive) {
+            delay(STREAMING_PAD_SETTLE_DELAY_MS)
+            controller.updateStreamingPad(false)
+        }
+    }
+
     // Handle jump to latest user turn when opening a conversation from cold start / drawer.
     LaunchedEffect(activeConvId, pendingJumpToLastUserTurn, chatItems.size, lastUserTopSpacingPx, controller) {
         if (!pendingJumpToLastUserTurn) return@LaunchedEffect
         if (lastUserItemIndex >= 0) {
+            controller.pinToLastUserTurn(streamingPad = currentIsStreaming)
             if (controller.listState.firstVisibleItemIndex != lastUserItemIndex ||
                 controller.listState.firstVisibleItemScrollOffset != lastUserTopSpacingPx
             ) {
                 withFrameNanos { }
                 controller.listState.scrollToItem(index = lastUserItemIndex, scrollOffset = lastUserTopSpacingPx)
             }
-            controller.pinToLastUserTurn()
             currentOnAckJump()
         } else if (hasMessages) {
             currentOnAckJump()
@@ -324,7 +363,6 @@ internal fun rememberChatScrollController(
         if (waitingForChat) return@LaunchedEffect
         val targetId = scrollToUserMessageId ?: return@LaunchedEffect
         val dragGenAtStart = controller.userDragGeneration
-        controller.clearShrinkReserves()
         try {
             val idx = snapshotFlow {
                 currentChatItems.indexOfFirst { it is ChatListItem.UserMessage && it.messageId == targetId }
@@ -335,6 +373,13 @@ internal fun rememberChatScrollController(
                     current = currentChatItems[idx],
                 ).roundToPx()
             }
+            // Activate the constant streaming pad before scrolling so the full spacer is already
+            // present during animateScrollToItem, IME dismissal, and early streaming activity.
+            if (controller.userDragGeneration == dragGenAtStart &&
+                idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }
+            ) {
+                controller.pinToLastUserTurn(streamingPad = true)
+            }
             withFrameNanos { }
             controller.listState.animateScrollToItem(index = idx, scrollOffset = targetOffset)
             if (controller.userDragGeneration == dragGenAtStart &&
@@ -343,13 +388,6 @@ internal fun rememberChatScrollController(
                     controller.listState.firstVisibleItemScrollOffset != targetOffset)
             ) {
                 controller.listState.scrollToItem(index = idx, scrollOffset = targetOffset)
-            }
-            // Activate pin guard before waiting for IME dismiss so early streaming shrinks
-            // emitted while the keyboard animates down cannot clamp the new user turn backward.
-            if (controller.userDragGeneration == dragGenAtStart &&
-                idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }
-            ) {
-                controller.pinToLastUserTurn()
             }
             if (controller.userDragGeneration == dragGenAtStart && isImeVisible) {
                 withTimeoutOrNull(IME_DISMISS_WAIT_TIMEOUT_MS) {
@@ -367,7 +405,7 @@ internal fun rememberChatScrollController(
             if (controller.userDragGeneration == dragGenAtStart &&
                 idx == currentChatItems.indexOfLast { it is ChatListItem.UserMessage }
             ) {
-                controller.pinToLastUserTurn()
+                controller.pinToLastUserTurn(streamingPad = currentIsStreaming)
             }
         } finally {
             currentOnAckScroll(targetId)
@@ -394,13 +432,13 @@ internal fun rememberChatScrollController(
         }
     }
 
-    // Guard against layout contractions (collapsing activity timeline, switching preview/source,
-    // image/LaTeX settling, or IME/banner height transitions) clamping the list above the pinned
-    // latest user turn. Watching measured turn height and overlay height ensures recovery the
-    // moment the updated exact spacer becomes available on the next frame.
-    val isPinned = controller.mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN
-    LaunchedEffect(controller.listState, activeConvId, lastUserItemIndex, lastUserTopSpacingPx, waitingForChat, isPinned) {
-        if (!isPinned || waitingForChat || lastUserItemIndex <= 0) return@LaunchedEffect
+    // Guard against idle layout contractions (manually collapsing an expanded activity card,
+    // switching preview/source, or image/LaTeX settling) clamping the list above the pinned latest
+    // user turn. Disabled while the constant streaming pad is active because streaming height
+    // changes cannot clamp under `usableHeight - userVisibleHeight`.
+    val pinGuardEnabled = isPinned && !controller.isStreamingPadActive
+    LaunchedEffect(controller.listState, activeConvId, lastUserItemIndex, lastUserTopSpacingPx, waitingForChat, pinGuardEnabled) {
+        if (!pinGuardEnabled || waitingForChat || lastUserItemIndex <= 0) return@LaunchedEffect
         var lastAttemptedState: PinGuardState? = null
         snapshotFlow {
             PinGuardState(
@@ -422,6 +460,7 @@ internal fun rememberChatScrollController(
                     lastAttemptedState = snap
                     withFrameNanos { }
                     if (controller.mode == ChatScrollMode.PINNED_TO_LAST_USER_TURN &&
+                        !controller.isStreamingPadActive &&
                         !controller.listState.isScrollInProgress
                     ) {
                         controller.listState.scrollToItem(

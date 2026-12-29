@@ -13,14 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ContentBlock
 import app.rho.ui.components.MarkdownProseChunk
@@ -70,49 +68,24 @@ internal fun extractNewlyFoldedBlocks(
     return folded
 }
 
-private class FoldShrinkLatch {
-    var started: Boolean = false
-    var token: String = ""
-}
-
 /**
  * Renders the just-folded progress report / intermediate activity blocks at full height on frame 0
- * and smoothly collapses them to 0.dp, notifying [onShrinkStart]/[onShrinkEnd] so the pinned turn's
- * bottom spacer holds the post-shrink floor and never clamps backward.
+ * and smoothly collapses them to 0.dp. Top padding lives inside [AnimatedVisibility] so spacing
+ * shrinks away smoothly with no 4.dp snap at completion.
  */
 @Composable
 internal fun ActivityFoldExitSection(
-    groupId: String,
     snapshot: ActivityFoldSnapshot,
-    onShrinkStart: ((token: String, heightPx: Int, heightIncludedInOuter: Boolean) -> Unit)?,
-    onShrinkEnd: ((token: String) -> Unit)?,
     onFinished: (snapshotId: Int) -> Unit,
 ) {
     val transitionState = remember(snapshot.id) {
         MutableTransitionState(true).apply { targetState = false }
     }
-    val token = "fold:$groupId:${snapshot.id}"
-    val latch = remember(snapshot.id) { FoldShrinkLatch().apply { this.token = token } }
-    val currentOnShrinkStart by rememberUpdatedState(onShrinkStart)
-    val currentOnShrinkEnd by rememberUpdatedState(onShrinkEnd)
     val currentOnFinished by rememberUpdatedState(onFinished)
 
     LaunchedEffect(transitionState.isIdle, transitionState.currentState, snapshot.id) {
         if (transitionState.isIdle && !transitionState.currentState) {
-            if (latch.started) {
-                latch.started = false
-                currentOnShrinkEnd?.invoke(latch.token)
-            }
             currentOnFinished(snapshot.id)
-        }
-    }
-
-    DisposableEffect(snapshot.id) {
-        onDispose {
-            if (latch.started) {
-                latch.started = false
-                currentOnShrinkEnd?.invoke(latch.token)
-            }
         }
     }
 
@@ -128,18 +101,8 @@ internal fun ActivityFoldExitSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .onSizeChanged { size ->
-                    if (!latch.started && size.height > 0) {
-                        latch.started = true
-                        // Child onSizeChanged fires before the enclosing LazyColumn item reports its
-                        // newly expanded outer height, so tell the scroll controller not to subtract
-                        // this freshly mounted block's height twice.
-                        currentOnShrinkStart?.invoke(latch.token, size.height, false)
-                    }
-                }
-                // Outer ActivityGroupCard Column already adds 4.dp spacing above; +4.dp matches
-                // HEADER_CHILD_SPACING (8.dp) on frame 0 and shrinks away cleanly with the block.
-                .padding(top = 4.dp),
+                // Matches HEADER_CHILD_SPACING (8.dp) on frame 0 and shrinks away cleanly with the block.
+                .padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             for (block in snapshot.blocks) {
