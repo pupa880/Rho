@@ -50,12 +50,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.rho.core.protocol.ReminderRepeat
 import app.rho.core.protocol.ScheduledReminder
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoStateContent
+import app.rho.ui.motion.rhoListItemModifier
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
 private val REMINDER_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+private enum class RemindersBodyStage {
+    LOADING,
+    EMPTY,
+    LIST,
+}
 
 private fun repeatLabel(raw: String): String = when (ReminderRepeat.parse(raw)) {
     ReminderRepeat.DAILY -> "每天"
@@ -113,70 +122,79 @@ fun RemindersSettingsScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        when {
-            isLoading && reminders.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+        val bodyStage = when {
+            isLoading && reminders.isEmpty() -> RemindersBodyStage.LOADING
+            reminders.isEmpty() -> RemindersBodyStage.EMPTY
+            else -> RemindersBodyStage.LIST
+        }
+        RhoStateContent(
+            targetState = bodyStage,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            label = "reminders_body_stage",
+        ) { stage ->
+            when (stage) {
+                RemindersBodyStage.LOADING -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                    }
                 }
-            }
-            reminders.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(horizontal = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                RemindersBodyStage.EMPTY -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp),
+                            )
+                            Text(
+                                text = "暂无待触发的定时提醒",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = "在「工具与连接器」中启用「本机能力」后，可在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+                RemindersBodyStage.LIST -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(40.dp),
-                        )
-                        Text(
-                            text = "暂无待触发的定时提醒",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "在「工具与连接器」中启用「本机能力」后，可在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item(key = "header") {
-                        Text(
-                            text = "共 ${reminders.size} 条待触发提醒（含单次与重复）。取消重复提醒后将不再触发。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 2.dp),
-                        )
-                    }
-                    items(reminders, key = { it.id }) { reminder ->
-                        ReminderItemCard(
-                            reminder = reminder,
-                            isCancelling = cancellingId == reminder.id,
-                            onRequestCancel = { pendingCancel = reminder },
-                        )
+                        item(key = "header") {
+                            Text(
+                                text = "共 ${reminders.size} 条待触发提醒（含单次与重复）。取消重复提醒后将不再触发。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                        items(reminders, key = { it.id }) { reminder ->
+                            ReminderItemCard(
+                                reminder = reminder,
+                                isCancelling = cancellingId == reminder.id,
+                                onRequestCancel = { pendingCancel = reminder },
+                                modifier = rhoListItemModifier(),
+                            )
+                        }
                     }
                 }
             }
@@ -244,13 +262,14 @@ private fun ReminderItemCard(
     reminder: ScheduledReminder,
     isCancelling: Boolean,
     onRequestCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val repeatText = repeatLabel(reminder.repeat)
     val isRepeating = ReminderRepeat.parse(reminder.repeat) != ReminderRepeat.NONE
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -319,15 +338,25 @@ private fun ReminderItemCard(
                     }
                 }
             }
-            if (isCancelling) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                IconButton(onClick = onRequestCancel) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "取消提醒",
-                        tint = MaterialTheme.colorScheme.error,
-                    )
+            RhoIconCrossfade(
+                targetState = isCancelling,
+                label = "reminder_cancel_icon",
+            ) { cancelling ->
+                if (cancelling) {
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    IconButton(onClick = onRequestCancel) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "取消提醒",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }

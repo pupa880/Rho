@@ -52,16 +52,11 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
-import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
 import app.rho.ui.components.copyPlainText
-import app.rho.ui.components.previewFadeThroughContentTransform
-import app.rho.ui.components.previewFadeThroughEnter
-import app.rho.ui.components.previewFadeThroughExit
-import app.rho.ui.components.previewHeightTransition
-import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoToolbarActionReveal
+import app.rho.ui.motion.rhoPreviewHeightTransition
 import app.rho.ui.components.widget.CachedWidgetSnapshot
 import app.rho.ui.components.widget.LiveWidgetWebViewHost
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
@@ -135,17 +130,17 @@ internal fun SvgCodeBlockCard(
     }
     val containerColor = animateColorAsState(
         targetValue = targetContainerColor,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "svg_container_color",
     )
     val toolbarColor = animateColorAsState(
         targetValue = targetToolbarColor,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "svg_toolbar_color",
     )
     val iconTint = animateColorAsState(
         targetValue = targetIconTint,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "svg_icon_tint",
     )
 
@@ -169,7 +164,7 @@ internal fun SvgCodeBlockCard(
     LaunchedEffect(showSource, webViewFallback != null) {
         if (showSource && webViewFallback != null) {
             keepWebViewUnderlay = true
-            delay(PREVIEW_UNDERLAY_HOLD_MS)
+            delay(RhoMotion.UNDERLAY_HOLD_MS)
             keepWebViewUnderlay = false
         } else {
             keepWebViewUnderlay = false
@@ -215,7 +210,7 @@ internal fun SvgCodeBlockCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .previewHeightTransition(enabled = !isStreaming),
+                        .rhoPreviewHeightTransition(enabled = !isStreaming),
                 ) {
                     if (!showSource) {
                         SvgWebViewPreview(
@@ -243,8 +238,8 @@ internal fun SvgCodeBlockCard(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showSource,
-                        enter = previewFadeThroughEnter(),
-                        exit = previewFadeThroughExit(),
+                        enter = RhoMotion.fadeThroughEnter(),
+                        exit = RhoMotion.fadeThroughExit(),
                     ) {
                         Box(
                             modifier = Modifier
@@ -265,7 +260,7 @@ internal fun SvgCodeBlockCard(
             } else {
                 AnimatedContent(
                     targetState = modeState,
-                    transitionSpec = { previewFadeThroughContentTransform() },
+                    transitionSpec = { RhoMotion.fadeThroughContentTransform() },
                     label = "svg_block_state",
                 ) { state ->
                     when (state) {
@@ -388,9 +383,8 @@ private fun SvgToolbarHeader(
                         onClick = onToggleSource,
                         modifier = Modifier.size(if (isNativePreview) 28.dp else 32.dp),
                     ) {
-                        AnimatedContent(
+                        RhoIconCrossfade(
                             targetState = showSource,
-                            transitionSpec = { previewIconFadeThroughTransform() },
                             label = "svg_toggle_icon",
                         ) { inSource ->
                             SvgTintedIcon(
@@ -402,10 +396,9 @@ private fun SvgToolbarHeader(
                         }
                     }
                 }
-                AnimatedVisibility(
+                RhoToolbarActionReveal(
                     visible = showSource && hasOpenCodeViewer,
-                    enter = previewToolbarActionEnter(),
-                    exit = previewToolbarActionExit(),
+                    label = "svg_open_viewer_action",
                 ) {
                     IconButton(
                         onClick = onOpenCodeViewer,
@@ -419,18 +412,16 @@ private fun SvgToolbarHeader(
                         )
                     }
                 }
-                AnimatedVisibility(
+                RhoToolbarActionReveal(
                     visible = isDarkSource,
-                    enter = previewToolbarActionEnter(),
-                    exit = previewToolbarActionExit(),
+                    label = "svg_copy_action",
                 ) {
                     IconButton(
                         onClick = onCopy,
                         modifier = Modifier.size(32.dp),
                     ) {
-                        AnimatedContent(
+                        RhoIconCrossfade(
                             targetState = copied,
-                            transitionSpec = { previewIconFadeThroughTransform() },
                             label = "svg_copy_icon",
                         ) { isCopied ->
                             SvgTintedIcon(

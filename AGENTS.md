@@ -42,7 +42,7 @@
     - **横向角标 / 工具栏按钮 / 双态图标**：分别使用 `RhoHorizontalBadgeReveal`、`RhoToolbarActionReveal`、`RhoToggleIcon` / `RhoIconCrossfade`；
     - **多 Tab / 多态内容（加载/空态/失败/内容） / 列表项**：分别使用 `RhoTabContent`（自动按方向滑入）、`RhoStateContent`、`LazyItemScope.rhoListItemModifier()`；
     - **全屏弹层与重页面延迟挂载**：全屏弹层（含 `AndroidView`/播放器）复用 `RhoFullscreenModal`；重页面（WebView / 大代码高亮 / 磁盘扫描）订阅 `rememberOverlayTransitionSettled()`（由 `OverlayNavigationHost` 透出），禁止硬编码 `delay(310L)` 猜测转场时长；
-    - **含 `AndroidView`/`WebView` 的卡片**：继续用叠层淡入轻缩放替代 `Crossfade` 避免节点 detach 崩溃，非流式态容器复用 `PreviewTransition.kt` 的 `previewHeightTransition` 平滑过渡高度；列表内文本严禁滥用 `animateContentSize()`。
+    - **含 `AndroidView`/`WebView` 的卡片**：继续用叠层淡入轻缩放替代 `Crossfade` 避免节点 detach 崩溃，非流式态容器复用 `ui/motion/RhoMotion.kt` 的 `rhoPreviewHeightTransition` 平滑过渡高度；列表内文本严禁滥用 `animateContentSize()`。
 - **按钮形态**：
   - **小按钮 / 高频操作**（发送、停止、复制、重新生成、思考深度、`+` 等）：**纯图标，不显示文字**；
   - **较长或需说明的按钮**：默认使用 **图标 + 文字**。

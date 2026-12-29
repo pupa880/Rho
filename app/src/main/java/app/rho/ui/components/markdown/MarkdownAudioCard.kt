@@ -1,6 +1,5 @@
 package app.rho.ui.components.markdown
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -63,8 +62,8 @@ import app.rho.ui.audio.buildAudioTrackKey
 import app.rho.ui.audio.computeAudioProgressFraction
 import app.rho.ui.audio.formatAudioTime
 import app.rho.ui.audio.loadAudioMeta
-import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
-import app.rho.ui.components.previewIconFadeThroughTransform
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -155,10 +154,10 @@ internal fun MarkdownAudioCard(
         else -> colorScheme.onSurface
     }
 
-    val cardColor = animateColorAsState(targetCardColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_bg")
-    val borderColor = animateColorAsState(targetBorderColor, PREVIEW_COLOR_ANIM_SPEC, label = "audio_card_border")
-    val buttonBg = animateColorAsState(targetButtonBg, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_bg")
-    val buttonTint = animateColorAsState(targetButtonTint, PREVIEW_COLOR_ANIM_SPEC, label = "audio_btn_tint")
+    val cardColor = animateColorAsState(targetCardColor, RhoMotion.ColorSpec, label = "audio_card_bg")
+    val borderColor = animateColorAsState(targetBorderColor, RhoMotion.ColorSpec, label = "audio_card_border")
+    val buttonBg = animateColorAsState(targetButtonBg, RhoMotion.ColorSpec, label = "audio_btn_bg")
+    val buttonTint = animateColorAsState(targetButtonTint, RhoMotion.ColorSpec, label = "audio_btn_tint")
 
     val buttonState = when {
         slice.isBuffering -> AudioButtonVisualState.BUFFERING
@@ -221,9 +220,8 @@ private fun AudioPlayControlButton(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(
+        RhoIconCrossfade(
             targetState = buttonState,
-            transitionSpec = { previewIconFadeThroughTransform() },
             label = "audio_card_btn_icon",
         ) { visual ->
             AudioPlayControlGlyph(visual = visual, tintState = buttonTint)

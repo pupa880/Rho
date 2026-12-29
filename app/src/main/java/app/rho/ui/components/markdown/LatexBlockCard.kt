@@ -57,12 +57,10 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.copyPlainText
-import app.rho.ui.components.previewFadeThroughContentTransform
-import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoToolbarActionReveal
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -230,17 +228,17 @@ internal fun LatexBlockCard(
     }
     val containerColor = animateColorAsState(
         targetValue = targetContainerColor,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "latex_container_color",
     )
     val toolbarBgColor = animateColorAsState(
         targetValue = targetToolbarBgColor,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "latex_toolbar_bg_color",
     )
     val toolbarTint = animateColorAsState(
         targetValue = targetToolbarTint,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "latex_toolbar_tint",
     )
 
@@ -276,7 +274,7 @@ internal fun LatexBlockCard(
 
             AnimatedContent(
                 targetState = modeState,
-                transitionSpec = { previewFadeThroughContentTransform() },
+                transitionSpec = { RhoMotion.fadeThroughContentTransform() },
                 label = "latex_block_state",
             ) { state ->
                 when (state) {
@@ -407,9 +405,8 @@ private fun LatexToolbarHeader(
                     onClick = onToggleSource,
                     modifier = Modifier.size(btnSize),
                 ) {
-                    AnimatedContent(
+                    RhoIconCrossfade(
                         targetState = showSource,
-                        transitionSpec = { previewIconFadeThroughTransform() },
                         label = "latex_toggle_icon",
                     ) { inSource ->
                         LatexTintedIcon(
@@ -420,10 +417,9 @@ private fun LatexToolbarHeader(
                         )
                     }
                 }
-                AnimatedVisibility(
+                RhoToolbarActionReveal(
                     visible = showSource && hasOpenCodeViewer,
-                    enter = previewToolbarActionEnter(),
-                    exit = previewToolbarActionExit(),
+                    label = "latex_open_viewer_action",
                 ) {
                     IconButton(
                         onClick = onOpenCodeViewer,
@@ -441,9 +437,8 @@ private fun LatexToolbarHeader(
                     onClick = onCopy,
                     modifier = Modifier.size(btnSize),
                 ) {
-                    AnimatedContent(
+                    RhoIconCrossfade(
                         targetState = copied,
-                        transitionSpec = { previewIconFadeThroughTransform() },
                         label = "latex_copy_icon",
                     ) { isCopied ->
                         LatexTintedIcon(

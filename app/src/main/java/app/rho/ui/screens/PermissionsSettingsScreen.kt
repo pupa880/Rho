@@ -52,6 +52,7 @@ import app.rho.core.protocol.DeviceApprovalCategory
 import app.rho.core.protocol.DeviceApprovalScopeDef
 import app.rho.core.protocol.DeviceApprovalScopes
 import app.rho.ui.components.SettingsSectionHeader
+import app.rho.ui.motion.RhoToolbarActionReveal
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -110,7 +111,10 @@ fun PermissionsSettingsScreen(
                     }
                 },
                 actions = {
-                    if (hasAnyAllowed) {
+                    RhoToolbarActionReveal(
+                        visible = hasAnyAllowed,
+                        label = "permissions_reset_all_action",
+                    ) {
                         TextButton(
                             onClick = {
                                 actions.onResetAllDeviceScopes()

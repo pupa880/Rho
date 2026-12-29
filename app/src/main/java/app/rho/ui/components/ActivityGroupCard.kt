@@ -69,6 +69,7 @@ import app.rho.ui.components.activity.buildSummaryText as buildSummaryInternal
 import app.rho.ui.components.activity.extractNewlyFoldedBlocks
 import app.rho.ui.components.activity.formatToolCompactLabel
 import app.rho.ui.components.activity.rememberLiveDurationMs
+import app.rho.ui.motion.RhoMotion
 
 @Immutable
 sealed interface MessageSegment {
@@ -635,8 +636,8 @@ fun ActivityGroupCard(
 
         AnimatedVisibility(
             visibleState = previewTransition,
-            enter = verticalRevealEnter(durationMs = 240),
-            exit = verticalRevealExit(durationMs = 240),
+            enter = RhoMotion.verticalEnter(durationMs = 240),
+            exit = RhoMotion.verticalExit(durationMs = 240),
         ) {
             Column(
                 modifier = Modifier
@@ -677,8 +678,8 @@ fun ActivityGroupCard(
 
         AnimatedVisibility(
             visible = isExpanded,
-            enter = verticalRevealEnter(),
-            exit = verticalRevealExit(),
+            enter = RhoMotion.verticalEnter(),
+            exit = RhoMotion.verticalExit(),
         ) {
             Column(
                 modifier = Modifier

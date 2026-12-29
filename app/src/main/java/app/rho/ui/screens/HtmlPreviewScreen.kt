@@ -11,7 +11,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -70,9 +69,8 @@ import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.prepareHtmlForPreview
-import app.rho.ui.components.previewFadeThroughEnter
-import app.rho.ui.components.previewFadeThroughExit
-import app.rho.ui.components.previewIconFadeThroughTransform
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
 import app.rho.ui.components.widget.PREVIEW_BASE_URL
 import app.rho.ui.components.widget.WIDGET_BASE_URL
 import app.rho.ui.components.widget.WebNetworkPermissionDialog
@@ -227,9 +225,8 @@ fun HtmlPreviewScreen(
                     }
                 },
                 actions = {
-                    AnimatedContent(
+                    RhoIconCrossfade(
                         targetState = showCode,
-                        transitionSpec = { previewIconFadeThroughTransform() },
                         label = "html_preview_mode_action",
                     ) { inCodeMode ->
                         if (!inCodeMode) {
@@ -286,9 +283,8 @@ fun HtmlPreviewScreen(
                             showCode = next
                         },
                     ) {
-                        AnimatedContent(
+                        RhoIconCrossfade(
                             targetState = showCode,
-                            transitionSpec = { previewIconFadeThroughTransform() },
                             label = "html_preview_toggle_icon",
                         ) { inCodeMode ->
                             Icon(
@@ -303,9 +299,8 @@ fun HtmlPreviewScreen(
                             copied = true
                         },
                     ) {
-                        AnimatedContent(
+                        RhoIconCrossfade(
                             targetState = copied,
-                            transitionSpec = { previewIconFadeThroughTransform() },
                             label = "html_preview_copy_icon",
                         ) { isCopied ->
                             Icon(
@@ -526,8 +521,8 @@ fun HtmlPreviewScreen(
             }
         AnimatedVisibility(
             visible = showCode,
-            enter = previewFadeThroughEnter(),
-            exit = previewFadeThroughExit(),
+            enter = RhoMotion.fadeThroughEnter(),
+            exit = RhoMotion.fadeThroughExit(),
             modifier = Modifier.fillMaxSize(),
         ) {
             FullCodeViewerBody(

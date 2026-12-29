@@ -1,6 +1,5 @@
 package app.rho.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,8 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.ui.unit.dp
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoReveal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -279,10 +277,9 @@ fun ChatScreen(
                         },
                         onNewConversation = actions.onNewConversation,
                     )
-                    AnimatedVisibility(
+                    RhoReveal(
                         visible = showCompactionHint,
-                        enter = verticalRevealEnter(),
-                        exit = verticalRevealExit(),
+                        label = "chat_compaction_hint",
                     ) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),

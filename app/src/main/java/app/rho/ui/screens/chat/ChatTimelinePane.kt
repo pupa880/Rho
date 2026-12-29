@@ -60,8 +60,7 @@ import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoReveal
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.WebNetworkPermissionDialog
 import app.rho.ui.components.widget.WidgetTouchWebView
@@ -87,10 +86,6 @@ internal class BottomOverlayMetricsState {
  */
 private class ViewportMetricsHolder {
     var topInWindowY: Float = Float.NaN
-}
-
-private class StickyHeaderSnapshotHolder {
-    var last: StickyThinkingHeader? = null
 }
 
 private class QuoteMenuHideHolder {
@@ -521,19 +516,14 @@ private fun StickyThinkingHeaderOverlay(
     header: StickyThinkingHeader?,
     modifier: Modifier = Modifier,
 ) {
-    val snapshotHolder = remember { StickyHeaderSnapshotHolder() }
-    if (header != null) {
-        snapshotHolder.last = header
-    }
-    val rendered = header ?: snapshotHolder.last
-    AnimatedVisibility(
-        visible = header != null,
-        enter = verticalRevealEnter(expandFrom = Alignment.Top, durationMs = 160),
-        exit = verticalRevealExit(shrinkTowards = Alignment.Top, durationMs = 140),
+    RhoReveal(
+        value = header,
         modifier = modifier,
-    ) {
-        if (rendered != null) {
-            StickyThinkingHeaderBar(state = rendered)
-        }
+        expandFrom = Alignment.Top,
+        enterDurationMs = 160,
+        exitDurationMs = 140,
+        label = "sticky_thinking_header",
+    ) { rendered ->
+        StickyThinkingHeaderBar(state = rendered)
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,6 +24,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -238,3 +240,21 @@ fun LazyItemScope.rhoListItemModifier(
     placementSpec = tween(durationMillis = placementDurationMs, easing = RhoMotion.StandardEasing),
     fadeOutSpec = tween(durationMillis = fadeOutDurationMs, easing = RhoMotion.StandardEasing),
 )
+
+/**
+ * Smooth vertical height interpolation for preview/source cards that host an AndroidView/WebView
+ * outside Crossfade/AnimatedContent; disable while streaming to avoid per-token layout churn.
+ */
+fun Modifier.rhoPreviewHeightTransition(enabled: Boolean = true): Modifier =
+    clipToBounds().then(
+        if (enabled) {
+            Modifier.animateContentSize(
+                animationSpec = tween(
+                    durationMillis = RhoMotion.EMPHASIS_MS,
+                    easing = RhoMotion.StandardEasing,
+                ),
+            )
+        } else {
+            Modifier
+        },
+    )

@@ -62,17 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
-import app.rho.ui.components.PREVIEW_UNDERLAY_HOLD_MS
 import app.rho.ui.components.copyPlainText
-import app.rho.ui.components.previewFadeThroughEnter
-import app.rho.ui.components.previewFadeThroughExit
-import app.rho.ui.components.previewHeightTransition
-import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoToolbarActionReveal
+import app.rho.ui.motion.rhoPreviewHeightTransition
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_BG
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_MUTED
 import app.rho.ui.components.markdown.CodeStreamingBadge
@@ -203,17 +198,17 @@ internal fun RhoWidgetCard(
     }
     val outerContainerColor = animateColorAsState(
         targetValue = targetOuterContainerColor,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "widget_container_color",
     )
     val toolbarBgColor = animateColorAsState(
         targetValue = targetToolbarBgColor,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "widget_toolbar_bg_color",
     )
     val toolbarIconTint = animateColorAsState(
         targetValue = targetToolbarIconTint,
-        animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+        animationSpec = RhoMotion.ColorSpec,
         label = "widget_toolbar_tint",
     )
 
@@ -223,7 +218,7 @@ internal fun RhoWidgetCard(
     LaunchedEffect(showSource) {
         if (showSource) {
             keepSnapshotUnderlay = true
-            delay(PREVIEW_UNDERLAY_HOLD_MS)
+            delay(RhoMotion.UNDERLAY_HOLD_MS)
             keepSnapshotUnderlay = false
         } else {
             keepSnapshotUnderlay = false
@@ -282,7 +277,7 @@ internal fun RhoWidgetCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .previewHeightTransition(enabled = !isStreaming),
+                    .rhoPreviewHeightTransition(enabled = !isStreaming),
             ) {
                 when {
                     isStreaming -> WidgetPlaceholderBox(
@@ -357,8 +352,8 @@ internal fun RhoWidgetCard(
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !isStreaming && showSource,
-                    enter = previewFadeThroughEnter(),
-                    exit = previewFadeThroughExit(),
+                    enter = RhoMotion.fadeThroughEnter(),
+                    exit = RhoMotion.fadeThroughExit(),
                 ) {
                     Box(
                         modifier = Modifier
@@ -377,10 +372,11 @@ internal fun RhoWidgetCard(
                 }
             }
 
-            AnimatedVisibility(
+            RhoReveal(
                 visible = !isStreaming && !showSource && isHeightClipped && onPreviewFullscreen != null,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 180),
+                enterDurationMs = 200,
+                exitDurationMs = 180,
+                label = "widget_clipped_hint",
             ) {
                 Row(
                     modifier = Modifier
@@ -406,16 +402,13 @@ internal fun RhoWidgetCard(
                 }
             }
 
-            val lastScriptErrorHolder = remember(widgetKey) { arrayOfNulls<String>(1) }
-            if (scriptError != null) {
-                lastScriptErrorHolder[0] = scriptError
-            }
-            val displayedScriptError = scriptError ?: lastScriptErrorHolder[0].orEmpty()
-            AnimatedVisibility(
-                visible = !isStreaming && !showSource && scriptError != null,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 180),
-            ) {
+            RhoReveal(
+                value = if (!isStreaming && !showSource) scriptError else null,
+                resetKey = widgetKey,
+                enterDurationMs = 200,
+                exitDurationMs = 180,
+                label = "widget_script_error",
+            ) { displayedScriptError ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -498,10 +491,9 @@ private fun WidgetToolbarHeader(
             val btnSize = if (isNativeFlow) 28.dp else 32.dp
             val iconSize = if (isNativeFlow) 15.dp else 16.dp
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AnimatedVisibility(
+                RhoToolbarActionReveal(
                     visible = isActive && !showSource,
-                    enter = previewToolbarActionEnter(),
-                    exit = previewToolbarActionExit(),
+                    label = "widget_reload_action",
                 ) {
                     IconButton(
                         onClick = onReload,
@@ -532,9 +524,8 @@ private fun WidgetToolbarHeader(
                     onClick = onToggleSource,
                     modifier = Modifier.size(btnSize),
                 ) {
-                    AnimatedContent(
+                    RhoIconCrossfade(
                         targetState = showSource,
-                        transitionSpec = { previewIconFadeThroughTransform() },
                         label = "widget_toggle_icon",
                     ) { inSource ->
                         WidgetTintedIcon(
@@ -545,18 +536,16 @@ private fun WidgetToolbarHeader(
                         )
                     }
                 }
-                AnimatedVisibility(
+                RhoToolbarActionReveal(
                     visible = showSource,
-                    enter = previewToolbarActionEnter(),
-                    exit = previewToolbarActionExit(),
+                    label = "widget_copy_action",
                 ) {
                     IconButton(
                         onClick = onCopy,
                         modifier = Modifier.size(btnSize),
                     ) {
-                        AnimatedContent(
+                        RhoIconCrossfade(
                             targetState = copied,
-                            transitionSpec = { previewIconFadeThroughTransform() },
                             label = "widget_copy_icon",
                         ) { isCopied ->
                             WidgetTintedIcon(

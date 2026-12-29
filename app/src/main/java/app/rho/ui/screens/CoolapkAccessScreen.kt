@@ -24,8 +24,7 @@ import app.rho.core.model.CoreJson
 import app.rho.core.protocol.CoolapkAccessChallenge
 import app.rho.core.protocol.ReadApiException
 import app.rho.ui.LocalOverlayTransitionSettled
-import app.rho.ui.components.previewFadeThroughEnter
-import app.rho.ui.components.previewFadeThroughExit
+import app.rho.ui.motion.RhoMotion
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -81,8 +80,8 @@ fun CoolapkAccessScreen(
         }
         AnimatedVisibility(
             visible = page != "menu",
-            enter = previewFadeThroughEnter(),
-            exit = previewFadeThroughExit(),
+            enter = RhoMotion.fadeThroughEnter(),
+            exit = RhoMotion.fadeThroughExit(),
             modifier = Modifier.fillMaxSize(),
         ) {
             if (subpageHolder.lastSubpage == "login") {

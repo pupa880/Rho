@@ -86,7 +86,7 @@ class MotionContractTest {
     @Test
     fun animateContentSizeRestrictedToAllowlistedContainers() {
         val allowlist = setOf(
-            "PreviewTransition.kt",
+            "RhoMotion.kt",
             "QueuedMessagePanel.kt",
         )
         val violations = mutableListOf<String>()
@@ -100,7 +100,7 @@ class MotionContractTest {
             }
         }
         assertTrue(
-            "Avoid ad-hoc animateContentSize() (especially inside LazyColumn items). Use PreviewTransition.previewHeightTransition or add a documented non-list wrapper in ui/motion:\n${violations.joinToString("\n")}",
+            "Avoid ad-hoc animateContentSize() (especially inside LazyColumn items). Use rhoPreviewHeightTransition from ui/motion or add a documented non-list wrapper in ui/motion:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
         )
     }

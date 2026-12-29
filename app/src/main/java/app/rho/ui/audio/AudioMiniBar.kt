@@ -1,7 +1,5 @@
 package app.rho.ui.audio
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,13 +33,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
-
-private class MiniBarSnapshotHolder {
-    var lastState: AudioPlaybackUiState? = null
-}
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoReveal
 
 private enum class MiniBarIconState {
     IDLE,
@@ -62,31 +54,20 @@ fun AudioMiniBarHost(
     modifier: Modifier = Modifier,
 ) {
     val playbackState by AudioPlaybackController.state.collectAsState()
-    val snapshotHolder = remember { MiniBarSnapshotHolder() }
-    if (playbackState.activeTrack != null) {
-        snapshotHolder.lastState = playbackState
-    }
-    val renderedState = if (playbackState.activeTrack != null) {
-        playbackState
-    } else {
-        snapshotHolder.lastState
-    }
-
-    AnimatedVisibility(
-        visible = playbackState.activeTrack != null,
-        enter = verticalRevealEnter(expandFrom = Alignment.Top, durationMs = 180),
-        exit = verticalRevealExit(shrinkTowards = Alignment.Top, durationMs = 160),
+    RhoReveal(
+        value = playbackState.takeIf { it.activeTrack != null },
         modifier = modifier.fillMaxWidth(),
-    ) {
-        val state = renderedState
-        val track = state?.activeTrack
-        if (state != null && track != null) {
-            AudioMiniBar(
-                state = state,
-                track = track,
-                onLocateTrack = { onLocateTrack(track) },
-            )
-        }
+        expandFrom = Alignment.Top,
+        enterDurationMs = 180,
+        exitDurationMs = 160,
+        label = "audio_mini_bar_host",
+    ) { state ->
+        val track = state.activeTrack ?: return@RhoReveal
+        AudioMiniBar(
+            state = state,
+            track = track,
+            onLocateTrack = { onLocateTrack(track) },
+        )
     }
 }
 
@@ -137,9 +118,8 @@ private fun AudioMiniBar(
                     onClick = { AudioPlaybackController.toggleActive() },
                     modifier = Modifier.size(30.dp),
                 ) {
-                    AnimatedContent(
+                    RhoIconCrossfade(
                         targetState = iconState,
-                        transitionSpec = { previewIconFadeThroughTransform() },
                         label = "audio_mini_bar_icon",
                     ) { visual ->
                         when (visual) {
