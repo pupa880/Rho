@@ -60,12 +60,14 @@ internal fun splitMarkdownIntoRenderChunks(
 
     fun flushProse() {
         if (proseBuf.isEmpty()) return
-        val text = proseBuf.joinToString("\n").trim('\n')
+        val trimmedLines = proseBuf.dropLastWhile { it.isBlank() }
         proseBuf.clear()
+        if (trimmedLines.isEmpty()) return
+        val text = trimmedLines.joinToString("\n")
         if (text.isBlank()) return
         // Pure reference-link-definition chunks render no visible blocks; their definitions
         // are already collected in `refLinkDefs` and appended to visible chunks.
-        if (text.lines().all { it.isBlank() || REF_LINK_DEF_RE.matches(it) }) return
+        if (trimmedLines.all { it.isBlank() || REF_LINK_DEF_RE.matches(it) }) return
         val withRefs = if (refLinkDefs.isEmpty() || text.contains(refLinkDefs)) {
             text
         } else {
@@ -186,11 +188,10 @@ internal fun splitMarkdownIntoRenderChunks(
             continue
         }
 
-        // 4. Prose line — split at every top-level blank line so each heading, paragraph,
-        // table, or list block becomes its own lightweight LazyColumn item instead of
-        // measuring dozens of paragraphs in one frame on conversation entry.
-        if (trimmed.isEmpty()) {
-            flushProse()
+        // 4. Keep consecutive prose blocks (paragraphs, headings, lists, quotes, tables, dividers)
+        // in a single chunk so SelectionContainer allows cross-block text selection and copy in
+        // both main chat and agent IM bubbles. Only split at code/math/svg/widget card boundaries.
+        if (trimmed.isEmpty() && proseBuf.isEmpty()) {
             i++
             continue
         }

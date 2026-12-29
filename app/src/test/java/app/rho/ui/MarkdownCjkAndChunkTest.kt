@@ -158,27 +158,29 @@ class MarkdownCjkAndChunkTest {
         """.trimIndent()
 
         val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
-        assertEquals(7, chunks.size)
-        assertTrue(chunks[0] is MarkdownRenderChunk.Prose)
-        assertTrue(chunks[1] is MarkdownRenderChunk.Prose)
-        val latex1 = chunks[2] as MarkdownRenderChunk.LatexBlock
+        assertEquals(6, chunks.size)
+        val leadProse = chunks[0] as MarkdownRenderChunk.Prose
+        assertTrue(leadProse.markdown.contains("# 标题"))
+        assertTrue(leadProse.markdown.contains("前文 ${'$'}E=mc^2${'$'} 说明："))
+
+        val latex1 = chunks[1] as MarkdownRenderChunk.LatexBlock
         assertEquals("latex", latex1.languageLabel)
         assertTrue(latex1.isClosed)
         assertTrue(latex1.code.contains("\\frac"))
 
-        val latex2 = chunks[3] as MarkdownRenderChunk.LatexBlock
+        val latex2 = chunks[2] as MarkdownRenderChunk.LatexBlock
         assertEquals("latex", latex2.languageLabel)
         assertTrue(latex2.isClosed)
         assertTrue(latex2.code.contains("\\int"))
 
-        val code = chunks[4] as MarkdownRenderChunk.CodeBlock
+        val code = chunks[3] as MarkdownRenderChunk.CodeBlock
         assertEquals("kotlin", code.language)
         assertTrue(code.isClosed)
 
-        val svg = chunks[5] as MarkdownRenderChunk.SvgBlock
+        val svg = chunks[4] as MarkdownRenderChunk.SvgBlock
         assertTrue(svg.isClosed)
 
-        val tail = chunks[6] as MarkdownRenderChunk.Prose
+        val tail = chunks[5] as MarkdownRenderChunk.Prose
         assertEquals("总结文本。", tail.markdown)
     }
 
@@ -200,19 +202,54 @@ class MarkdownCjkAndChunkTest {
     }
 
     @Test
+    fun chunkSplitterMergesConsecutiveProseAcrossBlankLinesForCrossBlockSelection() {
+        val md = """
+            第一段介绍：
+
+            - 列表项一
+            - 列表项二
+
+            ## 小标题
+
+            > 引用文字
+
+            结尾段落。
+        """.trimIndent()
+
+        val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
+        assertEquals(1, chunks.size)
+        val prose = chunks[0] as MarkdownRenderChunk.Prose
+        assertTrue(prose.markdown.contains("第一段介绍："))
+        assertTrue(prose.markdown.contains("- 列表项一\n- 列表项二"))
+        assertTrue(prose.markdown.contains("## 小标题"))
+        assertTrue(prose.markdown.contains("> 引用文字"))
+        assertTrue(prose.markdown.contains("结尾段落。"))
+    }
+
+    @Test
     fun chunkSplitterOmitsStandaloneReferenceLinkDefinitionChunks() {
         val md = """
             第一段包含 [链接][ref]。
 
+            ```kotlin
+            println("sep")
+            ```
+
             末尾段落。
+
+            ```kotlin
+            println("sep2")
+            ```
 
             [ref]: https://example.com
         """.trimIndent()
 
         val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
-        assertEquals(2, chunks.size)
+        assertEquals(4, chunks.size)
         val first = chunks[0] as MarkdownRenderChunk.Prose
-        val second = chunks[1] as MarkdownRenderChunk.Prose
+        assertTrue(chunks[1] is MarkdownRenderChunk.CodeBlock)
+        val second = chunks[2] as MarkdownRenderChunk.Prose
+        assertTrue(chunks[3] is MarkdownRenderChunk.CodeBlock)
         assertTrue(first.markdown.contains("[ref]: https://example.com"))
         assertTrue(second.markdown.contains("末尾段落。"))
         assertTrue(second.markdown.contains("[ref]: https://example.com"))
