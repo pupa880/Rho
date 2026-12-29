@@ -171,7 +171,7 @@ data class StreamReplyOptions(
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RhoRepository(
-    dataDir: File,
+    private val dataDir: File,
     httpClient: OkHttpClient = LlmHttpClientFactory.create(),
     private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
     persistDispatcher: CoroutineDispatcher? = null,
@@ -179,7 +179,7 @@ class RhoRepository(
     private val imageDriver: ImageToolDriver? = null,
     private val pdfDriver: PdfToolDriver? = null,
     private val deviceDriver: DeviceDriver? = null,
-    cacheDir: File = File(dataDir, "connector_cache"),
+    private val cacheDir: File = File(dataDir, "connector_cache"),
     deferModelCache: Boolean = false,
 ) {
     private val store = JsonStore(dataDir)
@@ -1378,6 +1378,39 @@ class RhoRepository(
     fun deleteWorkspaceFile(conversationId: String?, relativePath: String): Boolean =
         runCatching { workspaceStorage.workspaceFsFor(conversationId).delete(relativePath, recursive = true, force = true) }
             .getOrDefault(false)
+
+    fun clearConversationWorkspace(conversationId: String): Int {
+        if (conversationId.isBlank()) return 0
+        val count = workspaceStorage.computeUsage(conversationId).fileCount
+        workspaceStorage.deleteConversationWorkspace(conversationId)
+        return count
+    }
+
+    fun clearConversationToolImages(conversationId: String) {
+        if (conversationId.isBlank()) return
+        toolImageStorage.deleteConversationImages(conversationId)
+    }
+
+    fun scanStorageUsage(appCacheDir: File? = null): StorageUsageSnapshot =
+        StorageUsageScanner.scan(
+            dataDir = dataDir,
+            appCacheDir = appCacheDir,
+            connectorCacheDir = cacheDir,
+            conversations = _conversations.value,
+        )
+
+    fun scanConversationStorage(conversationId: String): ConversationStorageItem =
+        StorageUsageScanner.scanSingleConversation(
+            dataDir = dataDir,
+            conversationId = conversationId,
+            conversation = _conversations.value.firstOrNull { it.id == conversationId },
+        )
+
+    fun pruneOrphanStorageDirs(): OrphanPruneResult =
+        StorageUsageScanner.pruneOrphanStorageDirs(
+            dataDir = dataDir,
+            activeConversationIds = _conversations.value.mapTo(HashSet()) { it.id },
+        )
 
     fun probePdfPageCount(pdfFile: File): Int? =
         runCatching { pdfDriver?.getInfo(pdfFile)?.pageCount }.getOrNull()

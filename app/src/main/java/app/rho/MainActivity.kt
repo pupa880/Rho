@@ -110,6 +110,12 @@ import app.rho.ui.screens.agent.RhoAgentHubUiState
 import app.rho.ui.screens.agent.RhoAgentSetupDialog
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatUiState
+import app.rho.ui.screens.storage.ConversationStorageActions
+import app.rho.ui.screens.storage.ConversationStorageScreen
+import app.rho.ui.screens.storage.ConversationStorageUiState
+import app.rho.ui.screens.storage.StorageUsageActions
+import app.rho.ui.screens.storage.StorageUsageScreen
+import app.rho.ui.screens.storage.StorageUsageUiState
 import app.rho.ui.screens.usage.UsageStatsActions
 import app.rho.ui.screens.usage.UsageStatsScreen
 import app.rho.ui.screens.usage.UsageStatsUiState
@@ -675,6 +681,7 @@ private fun OverlayScreenHost(
                     onOpenPermissions = { viewModel.navigateTo(RhoScreen.PermissionsSettings) },
                     onOpenReminders = { viewModel.navigateTo(RhoScreen.RemindersSettings) },
                     onOpenSystemPrompt = { viewModel.navigateTo(RhoScreen.SystemPromptSettings) },
+                    onOpenStorageUsage = { viewModel.navigateTo(RhoScreen.StorageUsage) },
                     onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
                     onBack = { viewModel.navigateBack() },
                 ),
@@ -819,6 +826,65 @@ private fun OverlayScreenHost(
                 injectedSections = injectedSections,
                 onSave = viewModel::setSystemPrompt,
                 onBack = { viewModel.navigateBack() },
+            )
+        }
+
+        RhoScreen.StorageUsage -> {
+            val storageRevision by viewModel.storageRevision.collectAsState()
+            val conversations by viewModel.conversations.collectAsState()
+            StorageUsageScreen(
+                state = StorageUsageUiState(
+                    storageRevision = storageRevision,
+                    conversationCount = conversations.size,
+                ),
+                actions = StorageUsageActions(
+                    onScanStorage = viewModel::scanStorageUsage,
+                    onClearCaches = viewModel::clearAppCaches,
+                    onPruneOrphans = viewModel::pruneOrphanStorage,
+                    onOpenConversationStorage = { convId ->
+                        viewModel.navigateTo(RhoScreen.ConversationStorage(convId))
+                    },
+                    onOpenWorkspaceSettings = { viewModel.navigateTo(RhoScreen.WorkspaceSettings) },
+                    onBack = { viewModel.navigateBack() },
+                ),
+            )
+        }
+
+        is RhoScreen.ConversationStorage -> {
+            val settings by viewModel.settings.collectAsState()
+            val storageRevision by viewModel.storageRevision.collectAsState()
+            val scope = rememberCoroutineScope()
+            val workspaceRoot = remember(screen.conversationId) {
+                viewModel.workspaceDirFor(screen.conversationId)
+            }
+            ConversationStorageScreen(
+                state = ConversationStorageUiState(
+                    conversationId = screen.conversationId,
+                    workspaceRoot = workspaceRoot,
+                    workspaceConfig = settings.workspaceConfig,
+                    storageRevision = storageRevision,
+                ),
+                actions = ConversationStorageActions(
+                    onLoadDetail = viewModel::loadConversationStorageDetail,
+                    onImportFile = viewModel::importFileToWorkspace,
+                    onDeleteFile = viewModel::deleteWorkspaceFile,
+                    onClearWorkspace = viewModel::clearConversationWorkspace,
+                    onClearToolImages = viewModel::clearConversationToolImages,
+                    onDeleteConversation = viewModel::deleteConversation,
+                    onOpenConversation = { convId ->
+                        scope.launch {
+                            viewModel.openConversation(convId)
+                            withFrameNanos {}
+                            withFrameNanos {}
+                            viewModel.navigateToChat()
+                        }
+                    },
+                    onOpenCodeViewer = { code, language ->
+                        viewModel.navigateTo(RhoScreen.CodeViewer(code = code, language = language))
+                    },
+                    onOpenWorkspaceSettings = { viewModel.navigateTo(RhoScreen.WorkspaceSettings) },
+                    onBack = { viewModel.navigateBack() },
+                ),
             )
         }
 

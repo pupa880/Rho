@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
@@ -110,6 +111,7 @@ data class SettingsActions(
     val onOpenPermissions: () -> Unit = {},
     val onOpenReminders: () -> Unit = {},
     val onOpenSystemPrompt: () -> Unit = {},
+    val onOpenStorageUsage: () -> Unit = {},
     val onOpenAbout: () -> Unit,
     val onBack: () -> Unit,
 )
@@ -136,6 +138,7 @@ fun SettingsScreen(
     val onOpenPermissions = actions.onOpenPermissions
     val onOpenReminders = actions.onOpenReminders
     val onOpenSystemPrompt = actions.onOpenSystemPrompt
+    val onOpenStorageUsage = actions.onOpenStorageUsage
     val onOpenAbout = actions.onOpenAbout
     val onBack = actions.onBack
     val scope = rememberCoroutineScope()
@@ -299,6 +302,13 @@ fun SettingsScreen(
             ) { Text("交互可视化") }
 
             SettingsSectionHeader(title = "数据与关于")
+            ListItem(
+                supportingContent = { Text("查看各会话与 Agent 存储占用，管理工作区文件与缓存") },
+                leadingContent = { Icon(Icons.Outlined.Storage, contentDescription = null) },
+                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onOpenStorageUsage),
+            ) { Text("会话文件管理") }
+            HorizontalDivider()
             ListItem(
                 supportingContent = {
                     Text(

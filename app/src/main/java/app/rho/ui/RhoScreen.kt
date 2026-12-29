@@ -24,6 +24,8 @@ sealed interface RhoScreen {
     data object PermissionsSettings : RhoScreen
     data object RemindersSettings : RhoScreen
     data object SystemPromptSettings : RhoScreen
+    data object StorageUsage : RhoScreen
+    data class ConversationStorage(val conversationId: String) : RhoScreen
     data object RhoAgentHub : RhoScreen
     data class HtmlPreview(
         val html: String,
