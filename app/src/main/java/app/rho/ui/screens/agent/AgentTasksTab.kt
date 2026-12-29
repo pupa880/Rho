@@ -416,7 +416,6 @@ private fun AgentTaskEditorDialog(
     }
     var prompt by remember { mutableStateOf(initial?.prompt.orEmpty()) }
     var probeScript by remember { mutableStateOf(initial?.probeScript.orEmpty()) }
-    var respectQuietHours by remember { mutableStateOf(initial?.respectQuietHours ?: true) }
     var allowedScopes by remember { mutableStateOf(initial?.allowedBackgroundScopes ?: emptySet()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -425,9 +424,7 @@ private fun AgentTaskEditorDialog(
         title = { Text(if (initial == null) "新建定时任务" else "编辑任务") },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedTextField(
@@ -496,13 +493,6 @@ private fun AgentTaskEditorDialog(
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("遵守免打扰时段", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = respectQuietHours, onCheckedChange = { respectQuietHours = it })
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -581,7 +571,6 @@ private fun AgentTaskEditorDialog(
                             schedule = schedule,
                             prompt = cleanPrompt,
                             probeScript = if (kind == AgentTaskKind.WATCHER) probeScript.trim() else null,
-                            respectQuietHours = respectQuietHours,
                             allowedBackgroundScopes = allowedScopes,
                             nextRunAtMs = nextRun,
                             updatedAt = now,

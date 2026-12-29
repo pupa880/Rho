@@ -53,7 +53,6 @@ data class RhoAgentSetupResult(
     val enabledTools: Set<BuiltInToolId>,
     val enabledConnectors: Set<ConnectorId>,
     val checkInEnabled: Boolean,
-    val quietHoursEnabled: Boolean,
 )
 
 /**
@@ -79,7 +78,6 @@ fun RhoAgentSetupDialog(
     }
     var enabledConnectors by remember(conversation.id) { mutableStateOf(conversation.enabledConnectors) }
     var checkInEnabled by remember(agentSettings.checkInEnabled) { mutableStateOf(agentSettings.checkInEnabled) }
-    var quietHoursEnabled by remember(agentSettings.quietHoursEnabled) { mutableStateOf(agentSettings.quietHoursEnabled) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -119,7 +117,6 @@ fun RhoAgentSetupDialog(
                                         enabledTools = enabledTools + BuiltInToolId.WORKSPACE,
                                         enabledConnectors = enabledConnectors,
                                         checkInEnabled = checkInEnabled,
-                                        quietHoursEnabled = quietHoursEnabled,
                                     )
                                 )
                             },
@@ -316,7 +313,7 @@ fun RhoAgentSetupDialog(
                     }
                 }
 
-                // Proactive check-in & quiet hours
+                // Proactive check-in
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(16.dp),
@@ -326,7 +323,7 @@ fun RhoAgentSetupDialog(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("定时提醒与免打扰", style = MaterialTheme.typography.titleSmall)
+                        Text("主动巡检", style = MaterialTheme.typography.titleSmall)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -340,20 +337,6 @@ fun RhoAgentSetupDialog(
                                 )
                             }
                             Switch(checked = checkInEnabled, onCheckedChange = { checkInEnabled = it })
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("免打扰时段", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "默认 ${AgentSettings.formatMinutesOfDay(agentSettings.quietStartMinutes)}–${AgentSettings.formatMinutesOfDay(agentSettings.quietEndMinutes)} 内顺延非紧急定时任务",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(checked = quietHoursEnabled, onCheckedChange = { quietHoursEnabled = it })
                         }
                     }
                 }

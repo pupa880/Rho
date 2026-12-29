@@ -63,22 +63,6 @@ class RhoAgentTest {
         LocalDateTime.of(year, month, day, hour, minute).atZone(shanghai).toInstant().toEpochMilli()
 
     @Test
-    fun `agentSettings quiet hours handles overnight wrap and next end time`() {
-        val settings = AgentSettings(
-            quietHoursEnabled = true,
-            quietStartMinutes = 23 * 60,
-            quietEndMinutes = 8 * 60,
-        )
-        assertTrue(settings.isInQuietHours(epochAt(2026, 12, 28, 23, 30), shanghai))
-        assertTrue(settings.isInQuietHours(epochAt(2026, 12, 29, 3, 15), shanghai))
-        assertFalse(settings.isInQuietHours(epochAt(2026, 12, 29, 8, 0), shanghai))
-        assertFalse(settings.isInQuietHours(epochAt(2026, 12, 28, 22, 59), shanghai))
-
-        val nextEnd = settings.nextQuietHoursEndEpochMs(epochAt(2026, 12, 28, 23, 30), shanghai)
-        assertEquals(epochAt(2026, 12, 29, 8, 0), nextEnd)
-    }
-
-    @Test
     fun `scheduleCalculator computes daily weekly interval and checkIn due correctly`() {
         val now = epochAt(2026, 12, 28, 10, 0) // Monday 10:00
         val dailyPast = AgentScheduleCalculator.computeInitialNextRunMs(AgentTaskSchedule.Daily(9, 0), now, shanghai)
@@ -97,9 +81,6 @@ class RhoAgentTest {
         val settings = AgentSettings(
             checkInEnabled = true,
             checkInTimesMinutes = listOf(9 * 60, 20 * 60),
-            quietHoursEnabled = true,
-            quietStartMinutes = 23 * 60,
-            quietEndMinutes = 8 * 60,
             lastCheckInAtMs = epochAt(2026, 12, 27, 20, 5),
         )
         assertTrue(AgentScheduleCalculator.isCheckInDue(settings, epochAt(2026, 12, 28, 9, 15), shanghai))
@@ -285,7 +266,6 @@ class RhoAgentTest {
         )
         repo.upsertProvider(provider)
         repo.updateSettings { it.copy(lastProviderId = provider.id, lastModelId = "mock-1") }
-        repo.updateAgentSettings { it.copy(quietHoursEnabled = false) }
         repo.ensureRhoAgentConversation()
 
         val noChangeTask = repo.upsertAgentTask(
@@ -352,7 +332,7 @@ class RhoAgentTest {
         // Backup roundtrip
         val src = RhoRepository(tempFolder.newFolder("bak-src"))
         src.ensureRhoAgentConversation()
-        src.updateAgentSettings { it.copy(quietStartMinutes = 22 * 60, checkInEnabled = false) }
+        src.updateAgentSettings { it.copy(maxTaskToolRounds = 20, checkInEnabled = false) }
         src.upsertAgentTask(
             AgentTask(
                 id = "t_bak",
@@ -369,7 +349,7 @@ class RhoAgentTest {
         dst.importBackup(parsed, BackupImportMode.REPLACE)
         assertEquals(1, dst.agentTasks.value.size)
         assertEquals("每日早报", dst.agentTasks.value.single().name)
-        assertEquals(22 * 60, dst.agentSettings.value.quietStartMinutes)
+        assertEquals(20, dst.agentSettings.value.maxTaskToolRounds)
         assertFalse(dst.agentSettings.value.checkInEnabled)
         assertTrue(dst.conversations.value.any { it.isRhoAgent })
         // rho agent cannot be deleted
@@ -498,7 +478,6 @@ class RhoAgentTest {
     fun `offlineMissedScheduleExpired skips stale daily task and autoCompact triggers at 90 percent`() = runTest {
         val repo = RhoRepository(tempFolder.newFolder("offline-repo"))
         repo.ensureRhoAgentConversation()
-        repo.updateAgentSettings { it.copy(quietHoursEnabled = false) }
         val staleTime = System.currentTimeMillis() - 6L * 60L * 60L * 1000L // 6 hours ago (> 4h grace)
         val task = repo.upsertAgentTask(
             AgentTask(

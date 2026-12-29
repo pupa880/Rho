@@ -52,9 +52,6 @@ interface AgentCliRuntime {
 private data class AgentCheckInStatusDto(
     val enabled: Boolean,
     val times: List<String>,
-    val quietHoursEnabled: Boolean,
-    val quietStart: String,
-    val quietEnd: String,
     val lastCheckInAt: String? = null,
     val nextCheckInAt: String? = null,
 )
@@ -192,7 +189,6 @@ private fun handleTaskGet(args: List<String>, runtime: AgentCliRuntime, zone: Zo
         appendLine("Enabled: ${task.enabled}")
         task.pausedReason?.let { appendLine("Paused reason: $it") }
         appendLine("Schedule: ${AgentScheduleCalculator.formatScheduleLabel(task.schedule, zone)}")
-        appendLine("Respect quiet hours: ${task.respectQuietHours}")
         appendLine("Next run: ${task.nextRunAtMs?.let { formatTs(it, zone) } ?: "-"}")
         appendLine("Last checked: ${task.lastCheckedAtMs?.let { formatTs(it, zone) } ?: "-"}")
         appendLine("Last triggered: ${task.lastTriggeredAtMs?.let { formatTs(it, zone) } ?: "-"}")
@@ -224,7 +220,7 @@ private suspend fun handleTaskCreate(
             "name", "kind", "prompt", "interval-min", "interval",
             "at", "daily", "weekly", "probe-js", "probe-file", "state-json", "allow-bg",
         ),
-        booleanFlags = setOf("help", "h", "json", "ignore-quiet", "disabled"),
+        booleanFlags = setOf("help", "h", "json", "disabled"),
     ).getOrElse {
         return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid arguments")
     }
@@ -286,35 +282,18 @@ private suspend fun handleTaskCreate(
         probeScript = probeScript,
         stateJson = stateJson,
         prompt = prompt,
-        respectQuietHours = "ignore-quiet" !in parsed.booleanFlags,
         allowedBackgroundScopes = requestedScopes,
         nextRunAtMs = nextRun,
         createdAt = nowMs,
         updatedAt = nowMs,
     )
     val saved = runtime.createTask(task)
-    val quietConflict = if (saved.respectQuietHours) {
-        runtime.getAgentSettings().normalized().quietHoursConflictWindow(saved.schedule, zone)
-    } else {
-        null
-    }
     val out = if (parsed.wantsJson) {
         CoreJson.Default.encodeToString(saved)
     } else {
-        buildString {
-            append("Created task [${saved.id}] \"${saved.name}\" (${saved.kind.cliName}, ${AgentScheduleCalculator.formatScheduleLabel(saved.schedule, zone)}, next=${saved.nextRunAtMs?.let { formatTs(it, zone) } ?: "-"}).")
-            if (quietConflict != null) {
-                appendLine()
-                append("WARNING: Scheduled time falls inside quiet hours ($quietConflict) and will be deferred until quiet hours end. Pass --ignore-quiet (or update with --ignore-quiet) if it must fire on time.")
-            }
-        }
+        "Created task [${saved.id}] \"${saved.name}\" (${saved.kind.cliName}, ${AgentScheduleCalculator.formatScheduleLabel(saved.schedule, zone)}, next=${saved.nextRunAtMs?.let { formatTs(it, zone) } ?: "-"})."
     }
-    val summary = if (quietConflict != null) {
-        "已创建任务（命中免打扰时段）：${saved.name}"
-    } else {
-        "已创建任务：${saved.name}"
-    }
-    return CliResult.ok(out, displaySummary = summary)
+    return CliResult.ok(out, displaySummary = "已创建任务：${saved.name}")
 }
 
 private fun handleTaskUpdate(
@@ -330,7 +309,7 @@ private fun handleTaskUpdate(
             "name", "prompt", "interval-min", "interval",
             "at", "daily", "weekly", "probe-js", "probe-file", "state-json",
         ),
-        booleanFlags = setOf("help", "h", "json", "enable", "disable", "ignore-quiet", "respect-quiet"),
+        booleanFlags = setOf("help", "h", "json", "enable", "disable"),
     ).getOrElse {
         return CliResult.error(CliErrorCode.INVALID_ARGS, it.message ?: "Invalid arguments")
     }
@@ -366,11 +345,6 @@ private fun handleTaskUpdate(
         "disable" in parsed.booleanFlags -> false
         else -> existing.enabled
     }
-    val nextQuiet = when {
-        "ignore-quiet" in parsed.booleanFlags -> false
-        "respect-quiet" in parsed.booleanFlags -> true
-        else -> existing.respectQuietHours
-    }
     val nextRun = when {
         !nextEnabled -> null
         hasScheduleFlag || !existing.enabled -> AgentScheduleCalculator.computeInitialNextRunMs(nextSchedule, nowMs, zone)
@@ -387,7 +361,6 @@ private fun handleTaskUpdate(
             enabled = nextEnabled,
             pausedReason = if (nextEnabled) null else existing.pausedReason,
             consecutiveFailures = if (nextEnabled) 0 else existing.consecutiveFailures,
-            respectQuietHours = nextQuiet,
             nextRunAtMs = nextRun,
             updatedAt = nowMs,
         )
@@ -533,9 +506,6 @@ private fun handleCheckIn(
     val dto = AgentCheckInStatusDto(
         enabled = settings.checkInEnabled,
         times = settings.checkInTimesMinutes.map(AgentSettings::formatMinutesOfDay),
-        quietHoursEnabled = settings.quietHoursEnabled,
-        quietStart = AgentSettings.formatMinutesOfDay(settings.quietStartMinutes),
-        quietEnd = AgentSettings.formatMinutesOfDay(settings.quietEndMinutes),
         lastCheckInAt = settings.lastCheckInAtMs?.let { formatTs(it, zone) },
         nextCheckInAt = next?.let { formatTs(it, zone) },
     )
@@ -545,7 +515,6 @@ private fun handleCheckIn(
     val text = buildString {
         appendLine("Proactive check-in: ${if (dto.enabled) "enabled" else "disabled"}")
         appendLine("Daily slots: ${dto.times.joinToString(", ")}")
-        appendLine("Quiet hours: ${if (dto.quietHoursEnabled) "${dto.quietStart} - ${dto.quietEnd}" else "disabled"}")
         appendLine("Last check-in: ${dto.lastCheckInAt ?: "-"}")
         appendLine("Next check-in: ${dto.nextCheckInAt ?: "-"}")
     }.trimEnd()
@@ -697,7 +666,7 @@ Actions:
   create --name <title> --kind <watcher|scheduled|once> --prompt <instructions>
          [--interval-min <15..10080> | --daily <HH:MM> | --weekly <mon,fri@HH:MM> | --at <YYYY-MM-DD HH:MM|+30m|+2h>]
          [--probe-js <js> | --probe-file <workspace_path>] [--state-json <json>]
-         [--allow-bg <calendar.create,reminder.create>] [--ignore-quiet]
+         [--allow-bg <calendar.create,reminder.create>]
   update <id> [--name ...] [--prompt ...] [--interval-min ...|--daily ...|--weekly ...|--at ...]
          [--probe-js ...|--probe-file ...] [--state-json ...] [--enable|--disable]
   pause <id> | resume <id> | delete <id>

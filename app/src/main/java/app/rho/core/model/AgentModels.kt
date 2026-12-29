@@ -123,6 +123,8 @@ enum class AgentTaskRunStatus(val label: String) {
     TRIGGERED("已触发"),
     NO_ACTION("静默跳过"),
     ERROR("执行失败"),
+    /** Legacy status retained only so previously persisted task/log history deserializes cleanly. */
+    @Deprecated("Quiet hours feature has been removed.")
     SKIPPED_QUIET_HOURS("免打扰顺延"),
     SKIPPED_OFFLINE_EXPIRED("离线过期跳过"),
 }
@@ -145,7 +147,6 @@ data class AgentTask(
     val stateJson: String? = null,
     /** Instruction sent to the LLM when the task triggers (or on schedule). */
     val prompt: String,
-    val respectQuietHours: Boolean = true,
     /** Narrow low-risk device write scopes explicitly pre-authorized by the user for unattended runs. */
     val allowedBackgroundScopes: Set<AgentBackgroundScope> = emptySet(),
     val consecutiveFailures: Int = 0,
@@ -191,10 +192,6 @@ data class AgentSettings(
     /** Minutes since midnight in local timezone (e.g. 540 = 09:00, 1200 = 20:00). */
     val checkInTimesMinutes: List<Int> = DEFAULT_CHECK_IN_TIMES,
     val lastCheckInAtMs: Long? = null,
-    /** Quiet hours during which non-urgent background tasks defer until quiet hours end. */
-    val quietHoursEnabled: Boolean = true,
-    val quietStartMinutes: Int = DEFAULT_QUIET_START_MINUTES,
-    val quietEndMinutes: Int = DEFAULT_QUIET_END_MINUTES,
     /** Unread proactive message count shown on the pinned rho agent entry in the drawer. */
     val unreadProactiveCount: Int = 0,
     /** Metadata for Keystore-encrypted API secrets exposed to rho agent as host-restricted placeholders. */
@@ -219,8 +216,6 @@ data class AgentSettings(
             .ifEmpty { DEFAULT_CHECK_IN_TIMES }
         return copy(
             checkInTimesMinutes = cleanCheckIns,
-            quietStartMinutes = quietStartMinutes.coerceIn(0, MINUTES_PER_DAY - 1),
-            quietEndMinutes = quietEndMinutes.coerceIn(0, MINUTES_PER_DAY - 1),
             unreadProactiveCount = unreadProactiveCount.coerceAtLeast(0),
             maxTaskToolRounds = maxTaskToolRounds.coerceIn(4, 60),
             taskTimeoutSeconds = taskTimeoutSeconds.coerceIn(30, 1_200),
@@ -229,59 +224,9 @@ data class AgentSettings(
         )
     }
 
-    /** Returns a human-readable quiet-hours window string if [schedule] fires inside quiet hours. */
-    fun quietHoursConflictWindow(
-        schedule: AgentTaskSchedule,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): String? {
-        if (!quietHoursEnabled || quietStartMinutes == quietEndMinutes) return null
-        val firesInQuiet = when (schedule) {
-            is AgentTaskSchedule.Once -> isInQuietHours(schedule.triggerAtEpochMs, zoneId)
-            is AgentTaskSchedule.Daily -> isMinuteInQuietHours(schedule.effectiveHour * 60 + schedule.effectiveMinute)
-            is AgentTaskSchedule.Weekly -> isMinuteInQuietHours(schedule.effectiveHour * 60 + schedule.effectiveMinute)
-            is AgentTaskSchedule.Interval -> false
-        }
-        if (!firesInQuiet) return null
-        return "${formatMinutesOfDay(quietStartMinutes)}-${formatMinutesOfDay(quietEndMinutes)}"
-    }
-
-    private fun isMinuteInQuietHours(minuteOfDay: Int): Boolean =
-        if (quietStartMinutes < quietEndMinutes) {
-            minuteOfDay in quietStartMinutes until quietEndMinutes
-        } else {
-            minuteOfDay >= quietStartMinutes || minuteOfDay < quietEndMinutes
-        }
-
-    fun isInQuietHours(nowMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): Boolean {
-        if (!quietHoursEnabled) return false
-        if (quietStartMinutes == quietEndMinutes) return false
-        val local = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalTime()
-        val nowMin = local.hour * 60 + local.minute
-        return if (quietStartMinutes < quietEndMinutes) {
-            nowMin in quietStartMinutes until quietEndMinutes
-        } else {
-            // Spans midnight (e.g. 23:00 .. 08:00)
-            nowMin >= quietStartMinutes || nowMin < quietEndMinutes
-        }
-    }
-
-    fun nextQuietHoursEndEpochMs(nowMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): Long {
-        if (!isInQuietHours(nowMs, zoneId)) return nowMs
-        val zoned = Instant.ofEpochMilli(nowMs).atZone(zoneId)
-        val endHour = quietEndMinutes / 60
-        val endMin = quietEndMinutes % 60
-        var candidate = zoned.withHour(endHour).withMinute(endMin).withSecond(0).withNano(0)
-        if (!candidate.isAfter(zoned)) {
-            candidate = candidate.plusDays(1)
-        }
-        return candidate.toInstant().toEpochMilli()
-    }
-
     companion object {
         const val MINUTES_PER_DAY: Int = 24 * 60
         const val MAX_CHECK_IN_SLOTS: Int = 6
-        const val DEFAULT_QUIET_START_MINUTES: Int = 23 * 60
-        const val DEFAULT_QUIET_END_MINUTES: Int = 8 * 60
         const val DEFAULT_MAX_TASK_TOOL_ROUNDS: Int = 14
         const val DEFAULT_TASK_TIMEOUT_SECONDS: Int = 240
         const val DEFAULT_PROBE_TIMEOUT_SECONDS: Int = 45
@@ -336,7 +281,7 @@ object AgentScheduleCalculator {
             for (slotMin in norm.checkInTimesMinutes) {
                 val dt = date.atTime(slotMin / 60, slotMin % 60).atZone(zoneId)
                 val epochMs = dt.toInstant().toEpochMilli()
-                if (epochMs > nowMs && !norm.isInQuietHours(epochMs, zoneId)) {
+                if (epochMs > nowMs) {
                     candidates.add(dt)
                 }
             }
@@ -346,7 +291,7 @@ object AgentScheduleCalculator {
 
     /**
      * Returns true if at least one configured check-in slot occurred after [lastCheckInAtMs]
-     * (within the last [graceWindowMs]) and we are not currently in quiet hours.
+     * (within the last [graceWindowMs]).
      */
     fun isCheckInDue(
         settings: AgentSettings,
@@ -356,7 +301,6 @@ object AgentScheduleCalculator {
     ): Boolean {
         val norm = settings.normalized()
         if (!norm.checkInEnabled || norm.checkInTimesMinutes.isEmpty()) return false
-        if (norm.isInQuietHours(nowMs, zoneId)) return false
         val last = norm.lastCheckInAtMs ?: 0L
         val zonedNow = Instant.ofEpochMilli(nowMs).atZone(zoneId)
         val windowStart = (nowMs - graceWindowMs).coerceAtLeast(last + 60_000L)
@@ -364,7 +308,7 @@ object AgentScheduleCalculator {
             val date: LocalDate = zonedNow.toLocalDate().plusDays(dayOffset)
             for (slotMin in norm.checkInTimesMinutes) {
                 val slotMs = date.atTime(slotMin / 60, slotMin % 60).atZone(zoneId).toInstant().toEpochMilli()
-                if (slotMs in windowStart..nowMs && !norm.isInQuietHours(slotMs, zoneId)) {
+                if (slotMs in windowStart..nowMs) {
                     return true
                 }
             }

@@ -170,8 +170,6 @@ class AgentTaskExecutor(
             )
         val headlessCtx = HeadlessBackgroundExecution(allowedScopes = task.allowedBackgroundScopes)
         withContext(headlessCtx) {
-            val agentSettings = repository.agentSettings.value.normalized()
-
             // Offline missed-window guard: skip stale timed schedules missed by > 4h and advance cleanly.
             if (!manualTrigger &&
                 AgentScheduleCalculator.isMissedScheduleExpired(task.schedule, task.nextRunAtMs, startedAt)
@@ -204,22 +202,6 @@ class AgentTaskExecutor(
                 return@withContext AgentTaskExecutionOutcome(
                     status = AgentTaskRunStatus.SKIPPED_OFFLINE_EXPIRED,
                     summary = "离线超时跳过，已推进至下个周期",
-                )
-            }
-
-            if (!manualTrigger && task.respectQuietHours && agentSettings.isInQuietHours(startedAt, zone)) {
-                val deferredUntil = agentSettings.nextQuietHoursEndEpochMs(startedAt, zone)
-                repository.upsertAgentTask(
-                    task.copy(
-                        nextRunAtMs = deferredUntil,
-                        lastStatus = AgentTaskRunStatus.SKIPPED_QUIET_HOURS,
-                        lastSummary = "免打扰时段内，已顺延至 ${AgentSettings.formatMinutesOfDay(agentSettings.quietEndMinutes)}",
-                        updatedAt = startedAt,
-                    )
-                )
-                return@withContext AgentTaskExecutionOutcome(
-                    status = AgentTaskRunStatus.SKIPPED_QUIET_HOURS,
-                    summary = "免打扰时段内已顺延",
                 )
             }
 
@@ -360,12 +342,6 @@ class AgentTaskExecutor(
                 return@withContext AgentTaskExecutionOutcome(
                     status = AgentTaskRunStatus.NO_ACTION,
                     summary = "主动巡检已关闭",
-                )
-            }
-            if (!manualTrigger && settings.isInQuietHours(startedAt, zone)) {
-                return@withContext AgentTaskExecutionOutcome(
-                    status = AgentTaskRunStatus.SKIPPED_QUIET_HOURS,
-                    summary = "免打扰时段内跳过巡检",
                 )
             }
             val modelPair = repository.resolveAgentBackgroundModel()

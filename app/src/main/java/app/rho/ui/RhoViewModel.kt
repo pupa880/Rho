@@ -812,7 +812,6 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             it.copy(
                 setupCompleted = true,
                 checkInEnabled = result.checkInEnabled,
-                quietHoursEnabled = result.quietHoursEnabled,
             )
         }
     }

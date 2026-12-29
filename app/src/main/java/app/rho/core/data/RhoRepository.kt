@@ -269,7 +269,7 @@ class RhoRepository(
     )
     val agentTaskExecutor = AgentTaskExecutor(repository = this)
 
-    /** Optional hook invoked whenever agent tasks or check-in/quiet-hours settings change so Android schedulers resync. */
+    /** Optional hook invoked whenever agent tasks or check-in settings change so Android schedulers resync. */
     @Volatile
     var onAgentScheduleChanged: (() -> Unit)? = null
 

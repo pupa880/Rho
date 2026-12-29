@@ -83,7 +83,6 @@ internal fun AgentSettingsTab(
     val cfg = state.agentSettings.normalized()
     val agentConv = state.agentConversation
     var showAddSlotDialog by remember { mutableStateOf(false) }
-    var editingQuietTime by remember { mutableStateOf<String?>(null) } // "start" or "end"
     var showModelPicker by remember { mutableStateOf(false) }
     var showPrimaryModelPicker by remember { mutableStateOf(false) }
     var editingLimitKind by remember { mutableStateOf<String?>(null) }
@@ -324,56 +323,6 @@ internal fun AgentSettingsTab(
             }
         }
 
-        // Quiet hours card
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("免打扰时段", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "免打扰期间主动巡检与普通监控任务将自动顺延至结束时间后执行。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = cfg.quietHoursEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateSettings { it.copy(quietHoursEnabled = enabled) }
-                        },
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { editingQuietTime = "start" },
-                        enabled = cfg.quietHoursEnabled,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("开始 ${AgentSettings.formatMinutesOfDay(cfg.quietStartMinutes)}")
-                    }
-                    OutlinedButton(
-                        onClick = { editingQuietTime = "end" },
-                        enabled = cfg.quietHoursEnabled,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("结束 ${AgentSettings.formatMinutesOfDay(cfg.quietEndMinutes)}")
-                    }
-                }
-            }
-        }
-
         // Background model card
         Surface(
             onClick = { showModelPicker = true },
@@ -564,21 +513,6 @@ internal fun AgentSettingsTab(
                 }
             },
             onDismiss = { showAddSlotDialog = false },
-        )
-    }
-
-    editingQuietTime?.let { which ->
-        val currentMins = if (which == "start") cfg.quietStartMinutes else cfg.quietEndMinutes
-        TimeInputDialog(
-            title = if (which == "start") "设置免打扰开始时间" else "设置免打扰结束时间",
-            initialText = AgentSettings.formatMinutesOfDay(currentMins),
-            onConfirm = { mins ->
-                editingQuietTime = null
-                onUpdateSettings { s ->
-                    if (which == "start") s.copy(quietStartMinutes = mins) else s.copy(quietEndMinutes = mins)
-                }
-            },
-            onDismiss = { editingQuietTime = null },
         )
     }
 
