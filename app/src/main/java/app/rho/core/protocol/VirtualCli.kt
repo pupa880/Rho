@@ -380,6 +380,7 @@ class VirtualCliRouter(
     private val cacheEnabledProvider: () -> Boolean = { true },
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val pdfDriver: PdfToolDriver? = null,
+    private val imageDriver: ImageToolDriver? = null,
     private val httpTransport: HttpTransport = OkHttpTransport(),
 ) {
     private val connectorByName = connectors.associateBy { it.commandName.lowercase() }
@@ -435,6 +436,7 @@ class VirtualCliRouter(
         val extraCommands = buildList<CommandSpec> {
             if (env.workspaceFs != null) {
                 addAll(pdfCliCommands(pdfDriver, env.workspaceFs))
+                addAll(imageCliCommands(imageDriver, env.workspaceFs))
             }
             val webRuntime = env.webRuntime
             if (webRuntime != null && webRuntime.hasAnyEnabled) {
@@ -697,7 +699,7 @@ class VirtualCliRouter(
             appendLine("## Virtual CLI (`run_command`)")
             if (workspaceEnabled) {
                 appendLine("Sandboxed workspace at `/` (uploads in `uploads/`); POSIX-like shell (pipes, `;`/`&&`/`||`, `\$VAR`, `\$(...)`, redirections/heredocs).")
-                appendLine("Built-ins: standard file/text/archive utils plus `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`.")
+                appendLine("Built-ins: standard file/text/archive utils plus `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`, `magick`/`identify`.")
             } else {
                 appendLine("Sandboxed CLI (file I/O disabled); POSIX-like pipelines with standard Unix filters plus `rg`/`sd`/`jq`/`yq`/`htmlq`/`awk`.")
             }
@@ -734,7 +736,7 @@ class VirtualCliRouter(
         }
         return buildString {
             if (env.workspaceFs != null) {
-                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, pdfinfo, pdftotext, pdf2img")
+                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, pdfinfo, pdftotext, pdf2img, magick, identify")
             }
             if (webSubs.isNotEmpty()) {
                 appendLine("Web: web (${webSubs.joinToString("/")})")

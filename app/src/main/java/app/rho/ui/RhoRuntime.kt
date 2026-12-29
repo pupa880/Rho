@@ -6,6 +6,7 @@ import app.rho.ui.components.installRhoImageLoader
 import app.rho.ui.data.AgentWorkScheduler
 import app.rho.ui.data.AndroidDeviceDriver
 import app.rho.ui.data.AndroidImageCompressor
+import app.rho.ui.data.AndroidImageToolDriver
 import app.rho.ui.data.AndroidKeystoreCredentialStore
 import app.rho.ui.data.AndroidPdfToolDriver
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ object RhoRuntime {
                 credentialStore = AndroidKeystoreCredentialStore(appCtx),
                 persistDispatcher = Dispatchers.IO,
                 imageCompressor = AndroidImageCompressor,
+                imageDriver = AndroidImageToolDriver,
                 pdfDriver = AndroidPdfToolDriver(appCtx),
                 deviceDriver = AndroidDeviceDriver(appCtx),
                 cacheDir = File(appCtx.cacheDir, "connector_cache"),

@@ -5,6 +5,7 @@ import app.rho.shell.core.CommandCategory
 import app.rho.shell.core.CommandResult
 import app.rho.shell.core.CommandSpec
 import app.rho.shell.core.GitIgnoreMatcher
+import app.rho.shell.core.ImageHeaderSniffer
 import app.rho.shell.core.ParsedArgs
 import app.rho.shell.core.VirtualFileInfo
 import app.rho.shell.core.VirtualFs
@@ -250,7 +251,13 @@ internal fun navCommands(): List<CommandSpec> = listOf(
                 sb.appendLine("$rel: directory ($cnt entries)")
             } else {
                 val mime = VirtualFs.sniffMime(f)
-                val extras = mutableListOf(mime, VirtualFs.formatHumanSize(f.length()))
+                val extras = mutableListOf(mime)
+                if (mime.startsWith("image/")) {
+                    ImageHeaderSniffer.probe(f)?.let { info ->
+                        extras.add("${info.width}x${info.height}")
+                    }
+                }
+                extras.add(VirtualFs.formatHumanSize(f.length()))
                 if (f.length() <= 5L * 1024L * 1024L && (mime.startsWith("text/") || mime in setOf("application/json", "application/yaml", "application/toml", "application/xml"))) {
                     runCatching {
                         if (!VirtualFs.isLikelyBinary(f.readBytes().take(8192).toByteArray())) {
