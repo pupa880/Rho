@@ -1,9 +1,6 @@
 package app.rho.ui.components
 
 import android.content.ClipData
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -30,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.nativeClipboardManager
 import androidx.compose.ui.text.input.KeyboardType
+import app.rho.ui.motion.RhoToggleIcon
+import app.rho.ui.motion.RhoToolbarActionReveal
 import kotlinx.coroutines.delay
 
 /**
@@ -63,11 +62,7 @@ fun SecretOutlinedTextField(
     val trailingIcons: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (showCopyWhenVisible) {
-                AnimatedVisibility(
-                    visible = visible && state.text.isNotEmpty(),
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
+                RhoToolbarActionReveal(visible = visible && state.text.isNotEmpty()) {
                     IconButton(
                         onClick = {
                             val text = state.text.toString()
@@ -79,22 +74,27 @@ fun SecretOutlinedTextField(
                             }
                         },
                     ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = if (copied) "已复制" else "复制密钥",
-                            tint = if (copied) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                        RhoToggleIcon(
+                            active = copied,
+                            activeIcon = Icons.Outlined.Check,
+                            inactiveIcon = Icons.Outlined.ContentCopy,
+                            contentDescription = "复制密钥",
+                            activeContentDescription = "已复制",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            label = "secret_copy_icon",
                         )
                     }
                 }
             }
             IconButton(onClick = onToggleVisible) {
-                Icon(
-                    imageVector = if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    contentDescription = if (visible) "隐藏 API Key" else "显示 API Key",
+                RhoToggleIcon(
+                    active = visible,
+                    activeIcon = Icons.Outlined.VisibilityOff,
+                    inactiveIcon = Icons.Outlined.Visibility,
+                    contentDescription = "显示 API Key",
+                    activeContentDescription = "隐藏 API Key",
+                    label = "secret_visibility_icon",
                 )
             }
         }

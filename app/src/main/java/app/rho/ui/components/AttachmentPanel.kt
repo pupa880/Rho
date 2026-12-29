@@ -11,18 +11,14 @@ import android.provider.MediaStore
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.rho.core.model.Attachment
 import app.rho.core.model.Modality
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoStateContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -149,13 +147,8 @@ fun AttachmentPanel(
                     !recentPhotos.isNullOrEmpty() -> 2
                     else -> 3
                 }
-                AnimatedContent(
+                RhoStateContent(
                     targetState = galleryStage,
-                    transitionSpec = {
-                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(130, easing = FastOutSlowInEasing)))
-                            .using(SizeTransform(clip = true) { _, _ -> tween(200, easing = FastOutSlowInEasing) })
-                    },
                     label = "attachment_gallery_stage",
                 ) { stage ->
                     when (stage) {
@@ -334,7 +327,7 @@ private fun RecentPhotoTile(
         }
         Crossfade(
             targetState = thumbStage,
-            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 160, easing = RhoMotion.StandardEasing),
             label = "recent_photo_thumb",
         ) { stage ->
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -358,7 +351,7 @@ private fun RecentPhotoTile(
         }
         val badgeColor = animateColorAsState(
             targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f),
-            animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+            animationSpec = RhoMotion.ColorSpec,
             label = "recent_photo_badge_bg",
         )
         Box(
@@ -373,9 +366,9 @@ private fun RecentPhotoTile(
         ) {
             AnimatedVisibility(
                 visible = selected,
-                enter = scaleIn(initialScale = 0.65f, animationSpec = tween(150, easing = FastOutSlowInEasing)) +
+                enter = scaleIn(initialScale = 0.65f, animationSpec = tween(RhoMotion.SHORT_MS, easing = RhoMotion.StandardEasing)) +
                     fadeIn(tween(130)),
-                exit = scaleOut(targetScale = 0.65f, animationSpec = tween(110, easing = FastOutSlowInEasing)) +
+                exit = scaleOut(targetScale = 0.65f, animationSpec = tween(110, easing = RhoMotion.StandardEasing)) +
                     fadeOut(tween(100)),
             ) {
                 Icon(

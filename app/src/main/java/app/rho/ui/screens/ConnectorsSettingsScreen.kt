@@ -1,7 +1,6 @@
 package app.rho.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,13 +71,12 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.formatCacheBytes
 import app.rho.core.model.groupConnectorPermissions
-import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RetryFeedback
-import app.rho.ui.components.RotatingExpandChevron
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoExpandChevron
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.rememberOverlayTransitionSettled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,7 +106,7 @@ fun ConnectorsSettingsScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var isClearingCache by remember { mutableStateOf(false) }
 
-    val transitionSettled = LocalOverlayTransitionSettled.current
+    val transitionSettled = rememberOverlayTransitionSettled()
     var cacheRead by remember { mutableStateOf(CacheRead.LOADING) }
     LaunchedEffect(cacheRead, transitionSettled) {
         if (cacheRead != CacheRead.LOADING || !transitionSettled) return@LaunchedEffect
@@ -590,7 +588,7 @@ fun ConnectorDetailScreen(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
-                            RotatingExpandChevron(
+                            RhoExpandChevron(
                                 expanded = isExpanded,
                                 contentDescription = if (isExpanded) "收起" else "展开",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -603,11 +601,7 @@ fun ConnectorDetailScreen(
                         }
 
                         // Expandable child permissions area with subtle indent, vertical guide bar, and Checkboxes.
-                        AnimatedVisibility(
-                            visible = isExpanded,
-                            enter = verticalRevealEnter(),
-                            exit = verticalRevealExit(),
-                        ) {
+                        RhoReveal(visible = isExpanded) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()

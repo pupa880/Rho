@@ -1,9 +1,7 @@
 package app.rho.ui.screens.chat
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -87,27 +85,23 @@ import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.AttachmentPanel
 import app.rho.ui.components.AttachmentThumbnailImage
 import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.PREVIEW_COLOR_ANIM_SPEC
 import app.rho.ui.components.QUOTE_PLACEHOLDER_CHAR
 import app.rho.ui.components.QuoteComposer
 import app.rho.ui.components.QuoteOutputTransformation
 import app.rho.ui.components.badgeLabel
-import app.rho.ui.components.horizontalBadgeEnter
-import app.rho.ui.components.horizontalBadgeExit
 import app.rho.ui.components.isImageAttachment
 import app.rho.ui.components.menuLabel
-import app.rho.ui.components.previewIconFadeThroughTransform
 import app.rho.ui.components.quoteHighlights
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoHorizontalBadgeReveal
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoToggleIcon
+import app.rho.ui.motion.rhoListItemModifier
 import kotlinx.coroutines.flow.first
 
 private class InputExitSnapshotHolder {
-    var editingPreview: String = ""
     var queuedMessages: List<QueuedChatMessage> = emptyList()
     var attachments: List<Attachment> = emptyList()
-    var effortBadgeLabel: String = ""
-    var activeToolCountLabel: String = ""
 }
 
 @Composable
@@ -202,9 +196,9 @@ internal fun ChatInputOverlay(
         }
     }
     val exitSnapshots = remember { InputExitSnapshotHolder() }
-    if (editingMessage != null) {
-        exitSnapshots.editingPreview = QuoteComposer.formatPreviewLine(
-            editingMessage.plainText.ifBlank { "（附件消息）" },
+    val editingPreview = editingMessage?.let {
+        QuoteComposer.formatPreviewLine(
+            it.plainText.ifBlank { "（附件消息）" },
             maxChars = 48,
         )
     }
@@ -227,10 +221,10 @@ internal fun ChatInputOverlay(
             .background(Color.Transparent)
             .navigationBarsPadding(),
     ) {
-        AnimatedVisibility(
+        RhoReveal(
             visible = queuedMessages.isNotEmpty(),
-            enter = verticalRevealEnter(expandFrom = Alignment.Bottom),
-            exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 200),
+            expandFrom = Alignment.Bottom,
+            exitDurationMs = 200,
         ) {
             QueuedMessagesPanel(
                 items = renderedQueuedMessages,
@@ -252,11 +246,12 @@ internal fun ChatInputOverlay(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
-                AnimatedVisibility(
-                    visible = editingMessage != null,
-                    enter = verticalRevealEnter(expandFrom = Alignment.Bottom, durationMs = 200),
-                    exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 180),
-                ) {
+                RhoReveal(
+                    value = editingPreview,
+                    expandFrom = Alignment.Bottom,
+                    enterDurationMs = 200,
+                    exitDurationMs = 180,
+                ) { previewText ->
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(12.dp),
@@ -276,7 +271,7 @@ internal fun ChatInputOverlay(
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = exitSnapshots.editingPreview,
+                                text = previewText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
@@ -298,18 +293,20 @@ internal fun ChatInputOverlay(
                     }
                 }
 
-                AnimatedVisibility(
+                RhoReveal(
                     visible = composerState.importingAttachments,
-                    enter = verticalRevealEnter(expandFrom = Alignment.Bottom, durationMs = 180),
-                    exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 160),
+                    expandFrom = Alignment.Bottom,
+                    enterDurationMs = 180,
+                    exitDurationMs = 160,
                 ) {
                     LoadingFeedback("正在导入附件…", Modifier.padding(start = 6.dp, bottom = 8.dp))
                 }
 
-                AnimatedVisibility(
+                RhoReveal(
                     visible = selectedAttachments.isNotEmpty(),
-                    enter = verticalRevealEnter(expandFrom = Alignment.Bottom, durationMs = 200),
-                    exit = verticalRevealExit(shrinkTowards = Alignment.Bottom, durationMs = 180),
+                    expandFrom = Alignment.Bottom,
+                    enterDurationMs = 200,
+                    exitDurationMs = 180,
                 ) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -319,14 +316,11 @@ internal fun ChatInputOverlay(
                         items(renderedAttachments, key = { it.id }) { att ->
                             if (att.isImageAttachment()) {
                                 Box(
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                            placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
-                                        )
-                                        .size(60.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
+                                    modifier = rhoListItemModifier(
+                                        Modifier
+                                            .size(60.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                    ),
                                 ) {
                                     AttachmentThumbnailImage(
                                         attachment = att,
@@ -355,11 +349,7 @@ internal fun ChatInputOverlay(
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
-                                    ),
+                                    modifier = rhoListItemModifier(),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -417,7 +407,7 @@ internal fun ChatInputOverlay(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val plusRotation = animateFloatAsState(
                             targetValue = if (showAttachmentPanel) 45f else 0f,
-                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            animationSpec = tween(durationMillis = RhoMotion.MEDIUM_MS, easing = RhoMotion.StandardEasing),
                             label = "attachment_plus_rotation",
                         )
                         IconButton(
@@ -442,16 +432,13 @@ internal fun ChatInputOverlay(
                             val badgeLabel = displayEffort.badgeLabel()
                             val isEffortOff = displayEffort == ReasoningEffort.NONE
                             val isEffortHighlighted = badgeLabel != null && !isEffortOff
-                            if (badgeLabel != null) {
-                                exitSnapshots.effortBadgeLabel = badgeLabel
-                            }
                             val effortBg by animateColorAsState(
                                 targetValue = if (isEffortHighlighted) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
                                     Color.Transparent
                                 },
-                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                animationSpec = RhoMotion.ColorSpec,
                                 label = "effort_chip_bg",
                             )
                             val effortTint by animateColorAsState(
@@ -460,7 +447,7 @@ internal fun ChatInputOverlay(
                                     isEffortOff -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                animationSpec = RhoMotion.ColorSpec,
                                 label = "effort_chip_tint",
                             )
                             Box {
@@ -479,13 +466,12 @@ internal fun ChatInputOverlay(
                                             modifier = Modifier.size(20.dp),
                                             tint = effortTint,
                                         )
-                                        AnimatedVisibility(
-                                            visible = isEffortHighlighted,
-                                            enter = horizontalBadgeEnter(),
-                                            exit = horizontalBadgeExit(),
-                                        ) {
+                                        RhoHorizontalBadgeReveal(
+                                            value = if (isEffortHighlighted) badgeLabel else null,
+                                            label = "effort_badge_label",
+                                        ) { label ->
                                             Text(
-                                                text = badgeLabel ?: exitSnapshots.effortBadgeLabel,
+                                                text = label,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.padding(start = 4.dp),
@@ -519,16 +505,13 @@ internal fun ChatInputOverlay(
 
                         if (!capabilities.isRhoAgent) {
                             val isToolsActive = supportsTools && activeToolCount > 0
-                            if (activeToolCount > 0) {
-                                exitSnapshots.activeToolCountLabel = activeToolCount.toString()
-                            }
                             val toolsBg by animateColorAsState(
                                 targetValue = if (isToolsActive) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
                                     Color.Transparent
                                 },
-                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                animationSpec = RhoMotion.ColorSpec,
                                 label = "tools_chip_bg",
                             )
                             val toolsTint by animateColorAsState(
@@ -537,7 +520,7 @@ internal fun ChatInputOverlay(
                                     !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                animationSpec = PREVIEW_COLOR_ANIM_SPEC,
+                                animationSpec = RhoMotion.ColorSpec,
                                 label = "tools_chip_tint",
                             )
                             Surface(
@@ -555,13 +538,12 @@ internal fun ChatInputOverlay(
                                         modifier = Modifier.size(19.dp),
                                         tint = toolsTint,
                                     )
-                                    AnimatedVisibility(
-                                        visible = isToolsActive,
-                                        enter = horizontalBadgeEnter(),
-                                        exit = horizontalBadgeExit(),
-                                    ) {
+                                    RhoHorizontalBadgeReveal(
+                                        value = if (isToolsActive) activeToolCount.toString() else null,
+                                        label = "tools_count_badge",
+                                    ) { countLabel ->
                                         Text(
-                                            text = if (activeToolCount > 0) activeToolCount.toString() else exitSnapshots.activeToolCountLabel,
+                                            text = countLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(start = 4.dp),
@@ -580,10 +562,10 @@ internal fun ChatInputOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        AnimatedVisibility(
+                        RhoHorizontalBadgeReveal(
                             visible = showDualStopAndSend,
-                            enter = horizontalBadgeEnter(expandFrom = Alignment.End),
-                            exit = horizontalBadgeExit(shrinkTowards = Alignment.End),
+                            expandFrom = Alignment.End,
+                            label = "composer_dual_stop",
                         ) {
                             FilledTonalIconButton(
                                 onClick = actions.onStopStreaming,
@@ -609,21 +591,15 @@ internal fun ChatInputOverlay(
                             ),
                             modifier = Modifier.size(38.dp),
                         ) {
-                            AnimatedContent(
-                                targetState = showOnlyStop,
-                                transitionSpec = { previewIconFadeThroughTransform() },
+                            RhoToggleIcon(
+                                active = showOnlyStop,
+                                activeIcon = Icons.Outlined.Stop,
+                                inactiveIcon = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = if (showDualStopAndSend) "加入待发送队列" else "发送",
+                                activeContentDescription = "停止",
+                                modifier = Modifier.size(18.dp),
                                 label = "composer_primary_action_icon",
-                            ) { stopMode ->
-                                Icon(
-                                    imageVector = if (stopMode) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = when {
-                                        stopMode -> "停止"
-                                        showDualStopAndSend -> "加入待发送队列"
-                                        else -> "发送"
-                                    },
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -645,8 +621,8 @@ internal fun ChatInputOverlay(
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = showAttachmentPanel,
-                enter = verticalRevealEnter(expandFrom = Alignment.Bottom),
-                exit = verticalRevealExit(shrinkTowards = Alignment.Bottom),
+                enter = RhoMotion.verticalEnter(expandFrom = Alignment.Bottom),
+                exit = RhoMotion.verticalExit(shrinkTowards = Alignment.Bottom),
             ) {
                 AttachmentPanel(
                     supportsVision = supportsVision,

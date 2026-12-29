@@ -1,6 +1,5 @@
 package app.rho.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -54,8 +53,7 @@ import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.scrollableForm
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoReveal
 import app.rho.ui.screens.provider.EditModelCapabilitiesDialog
 import app.rho.ui.screens.provider.ModelCapabilityListItem
 import app.rho.ui.screens.provider.ModelPickerSheet
@@ -241,15 +239,13 @@ fun OnboardingScreen(
                 Text("拉取 /models 并勾选添加")
             }
 
-            val lastFetchErrorHolder = remember { arrayOfNulls<String>(1) }
-            if (fetchError != null) lastFetchErrorHolder[0] = fetchError
-            AnimatedVisibility(
-                visible = fetchError != null,
-                enter = verticalRevealEnter(durationMs = 180),
-                exit = verticalRevealExit(durationMs = 160),
-            ) {
+            RhoReveal(
+                value = fetchError,
+                enterDurationMs = 180,
+                exitDurationMs = 160,
+            ) { err ->
                 Text(
-                    fetchError ?: lastFetchErrorHolder[0].orEmpty(),
+                    err,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

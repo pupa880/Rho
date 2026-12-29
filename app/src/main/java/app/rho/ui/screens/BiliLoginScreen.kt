@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -72,7 +71,7 @@ import app.rho.core.protocol.BiliRiskVerifySession
 import app.rho.core.protocol.BiliSendSmsOutcome
 import app.rho.core.protocol.BiliSmsLoginOutcome
 import app.rho.ui.components.imeAwareContent
-import app.rho.ui.components.tabHorizontalSlideTransform
+import app.rho.ui.motion.RhoTabContent
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -157,11 +156,8 @@ fun BiliLoginScreen(
                 }
             }
 
-            AnimatedContent(
+            RhoTabContent(
                 targetState = selectedTab,
-                transitionSpec = {
-                    tabHorizontalSlideTransform(forward = targetState.ordinal >= initialState.ordinal)
-                },
                 label = "bili_login_tab",
                 modifier = Modifier
                     .weight(1f)

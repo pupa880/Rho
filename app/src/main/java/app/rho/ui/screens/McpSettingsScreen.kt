@@ -1,6 +1,5 @@
 package app.rho.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,11 +59,9 @@ import app.rho.core.model.McpServerSecret
 import app.rho.core.model.McpToolInfo
 import app.rho.core.model.McpTransport
 import app.rho.ui.components.FormDialog
-import app.rho.ui.components.RotatingExpandChevron
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoExpandChevron
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoToolbarActionReveal
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,16 +197,12 @@ fun McpSettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                AnimatedVisibility(
-                                    visible = tools.isNotEmpty(),
-                                    enter = previewToolbarActionEnter(),
-                                    exit = previewToolbarActionExit(),
-                                ) {
+                                RhoToolbarActionReveal(visible = tools.isNotEmpty()) {
                                     IconButton(
                                         onClick = { expandedServerId = if (isExpanded) null else server.id },
                                         modifier = Modifier.size(32.dp),
                                     ) {
-                                        RotatingExpandChevron(
+                                        RhoExpandChevron(
                                             expanded = isExpanded,
                                             contentDescription = if (isExpanded) "收起工具列表" else "展开工具列表",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -275,14 +268,12 @@ fun McpSettingsScreen(
                                 }
                             }
 
-                            val lastStatusHolder = remember(server.id) { arrayOfNulls<Pair<Boolean, String>>(1) }
-                            if (status != null) lastStatusHolder[0] = status
-                            AnimatedVisibility(
-                                visible = status != null,
-                                enter = verticalRevealEnter(durationMs = 180),
-                                exit = verticalRevealExit(durationMs = 150),
-                            ) {
-                                val shownStatus = status ?: lastStatusHolder[0] ?: return@AnimatedVisibility
+                            RhoReveal(
+                                value = status,
+                                resetKey = server.id,
+                                enterDurationMs = 180,
+                                exitDurationMs = 150,
+                            ) { shownStatus ->
                                 Text(
                                     text = shownStatus.second,
                                     style = MaterialTheme.typography.bodySmall,
@@ -295,11 +286,7 @@ fun McpSettingsScreen(
                                 )
                             }
 
-                            AnimatedVisibility(
-                                visible = isExpanded && tools.isNotEmpty(),
-                                enter = verticalRevealEnter(),
-                                exit = verticalRevealExit(),
-                            ) {
+                            RhoReveal(visible = isExpanded && tools.isNotEmpty()) {
                                 Column(modifier = Modifier.padding(top = 8.dp)) {
                                     HorizontalDivider()
                                     Spacer(modifier = Modifier.height(6.dp))

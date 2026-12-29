@@ -76,6 +76,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import coil3.request.ImageRequest
+import app.rho.ui.motion.RhoHorizontalBadgeReveal
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -131,7 +132,6 @@ fun ImageViewerDialog(
     var copySignal by remember { mutableIntStateOf(0) }
     val dragDismissProgress = remember { mutableFloatStateOf(0f) }
     val isDragBelowChromeThreshold by remember { derivedStateOf { dragDismissProgress.floatValue < 0.15f } }
-    val lastZoomLabelHolder = remember { arrayOf("2.5×") }
 
     val saveAction = rememberViewerSaveAction()
     val pages = remember(request.items) { request.items.map(::ViewerPageState) }
@@ -173,9 +173,7 @@ fun ImageViewerDialog(
         val currentItem = request.items.getOrNull(pagerState.currentPage) ?: request.items.first()
         val hasCaption = currentItem.title.isNotBlank() || !currentItem.subtitle.isNullOrBlank()
         val isZoomed = activeScale > ZOOMED_THRESHOLD
-        if (isZoomed) {
-            lastZoomLabelHolder[0] = "${String.format(Locale.US, "%.1f", activeScale)}×"
-        }
+        val zoomLabel = if (isZoomed) "${String.format(Locale.US, "%.1f", activeScale)}×" else null
 
         Box(
             modifier = Modifier
@@ -267,11 +265,11 @@ fun ImageViewerDialog(
                     ) {
                         ViewerSaveButton(saveAction, currentItem)
                     }
-                    AnimatedVisibility(
-                        visible = isZoomed,
-                        enter = horizontalBadgeEnter(expandFrom = Alignment.End),
-                        exit = horizontalBadgeExit(shrinkTowards = Alignment.End),
-                    ) {
+                    RhoHorizontalBadgeReveal(
+                        value = zoomLabel,
+                        expandFrom = Alignment.End,
+                        label = "image_viewer_zoom_pill",
+                    ) { label ->
                         Surface(
                             color = Color.White.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(16.dp),
@@ -285,11 +283,7 @@ fun ImageViewerDialog(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
                                 Text(
-                                    text = if (isZoomed) {
-                                        "${String.format(Locale.US, "%.1f", activeScale)}×"
-                                    } else {
-                                        lastZoomLabelHolder[0]
-                                    },
+                                    text = label,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                 )

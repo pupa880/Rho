@@ -1,7 +1,6 @@
 package app.rho.ui.screens.chat
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,11 +33,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import app.rho.ui.components.RotatingExpandChevron
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoExpandChevron
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoToolbarActionReveal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -129,11 +126,7 @@ internal fun ChatTopBar(
             }
         },
         actions = {
-            AnimatedVisibility(
-                visible = isRhoAgent,
-                enter = previewToolbarActionEnter(),
-                exit = previewToolbarActionExit(),
-            ) {
+            RhoToolbarActionReveal(visible = isRhoAgent) {
                 IconButton(onClick = onOpenRhoAgentHub) {
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
@@ -145,11 +138,7 @@ internal fun ChatTopBar(
             IconButton(onClick = onOpenWorkspaceSheet) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "工作区文件")
             }
-            AnimatedVisibility(
-                visible = !isRhoAgent,
-                enter = previewToolbarActionEnter(),
-                exit = previewToolbarActionExit(),
-            ) {
+            RhoToolbarActionReveal(visible = !isRhoAgent) {
                 IconButton(onClick = onNewConversation) {
                     Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
                 }
@@ -309,10 +298,10 @@ internal fun ChatListItemContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
-                AnimatedVisibility(
+                RhoReveal(
                     visible = !isStreaming,
-                    enter = verticalRevealEnter(durationMs = 180),
-                    exit = verticalRevealExit(durationMs = 150),
+                    enterDurationMs = 180,
+                    exitDurationMs = 150,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -353,10 +342,10 @@ internal fun ChatListItemContent(
             }
         }
 
-        is ChatListItem.AssistantResumeHint -> AnimatedVisibility(
+        is ChatListItem.AssistantResumeHint -> RhoReveal(
             visible = !isStreaming,
-            enter = verticalRevealEnter(durationMs = 180),
-            exit = verticalRevealExit(durationMs = 150),
+            enterDurationMs = 180,
+            exitDurationMs = 150,
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -442,7 +431,7 @@ private fun CompactionDividerCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    RotatingExpandChevron(
+                    RhoExpandChevron(
                         expanded = expanded,
                         contentDescription = if (expanded) "收起摘要" else "展开摘要",
                         modifier = Modifier.size(14.dp),
@@ -455,11 +444,7 @@ private fun CompactionDividerCard(
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
         }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = verticalRevealEnter(),
-            exit = verticalRevealExit(),
-        ) {
+        RhoReveal(visible = expanded) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,

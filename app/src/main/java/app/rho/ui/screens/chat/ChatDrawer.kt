@@ -1,9 +1,6 @@
 package app.rho.ui.screens.chat
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,13 +69,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import app.rho.core.model.Conversation
 import app.rho.ui.RhoMark
-import app.rho.ui.components.horizontalBadgeEnter
-import app.rho.ui.components.horizontalBadgeExit
-import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoHorizontalBadgeReveal
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoToolbarActionReveal
+import app.rho.ui.motion.rhoListItemModifier
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -357,10 +353,10 @@ internal fun ChatDrawerSheetContent(
 
             val showPinnedAgent = searchQuery.isBlank() ||
                 Conversation.RHO_AGENT_TITLE.contains(searchQuery.trim(), ignoreCase = true)
-            AnimatedVisibility(
+            RhoReveal(
                 visible = showPinnedAgent,
-                enter = verticalRevealEnter(durationMs = 180),
-                exit = verticalRevealExit(durationMs = 160),
+                enterDurationMs = 180,
+                exitDurationMs = 160,
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     PinnedRhoAgentDrawerCard(
@@ -388,7 +384,7 @@ internal fun ChatDrawerSheetContent(
 
             Crossfade(
                 targetState = entries.isEmpty() && searchQuery.isNotBlank(),
-                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = RhoMotion.SHORT_MS, easing = RhoMotion.StandardEasing),
                 label = "drawer_search_results",
                 modifier = Modifier
                     .weight(1f)
@@ -422,18 +418,14 @@ internal fun ChatDrawerSheetContent(
                                         text = entry.bucket.label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .animateItem(
-                                                fadeInSpec = tween(150, easing = FastOutSlowInEasing),
-                                                placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                                fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                            )
-                                            .padding(
+                                        modifier = rhoListItemModifier(
+                                            Modifier.padding(
                                                 start = 12.dp,
                                                 end = 12.dp,
                                                 top = if (index == 0) 2.dp else 10.dp,
                                                 bottom = 4.dp,
                                             ),
+                                        ),
                                     )
                                 }
                                 is ChatDrawerListEntry.Item -> {
@@ -451,11 +443,7 @@ internal fun ChatDrawerSheetContent(
                                         },
                                         onRenameRequest = { actions.onRenameRequest(conv) },
                                         onDeleteConversation = { actions.onDeleteConversation(conv.id) },
-                                        modifier = Modifier.animateItem(
-                                            fadeInSpec = tween(150, easing = FastOutSlowInEasing),
-                                            placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                        ),
+                                        modifier = rhoListItemModifier(),
                                     )
                                 }
                             }
@@ -525,9 +513,8 @@ private fun PinnedRhoAgentDrawerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AnimatedContent(
+            RhoIconCrossfade(
                 targetState = state.isStreaming,
-                transitionSpec = { previewIconFadeThroughTransform() },
                 label = "pinned_agent_status_icon",
             ) { streaming ->
                 if (streaming) {
@@ -557,26 +544,17 @@ private fun PinnedRhoAgentDrawerCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val lastUnreadHolder = remember { arrayOf("1") }
-                    if (state.unreadProactiveCount > 0) {
-                        lastUnreadHolder[0] = state.unreadProactiveCount.coerceAtMost(99).toString()
-                    }
-                    AnimatedVisibility(
-                        visible = state.unreadProactiveCount > 0,
-                        enter = horizontalBadgeEnter(),
-                        exit = horizontalBadgeExit(),
-                    ) {
+                    RhoHorizontalBadgeReveal(
+                        value = state.unreadProactiveCount.takeIf { it > 0 }?.coerceAtMost(99)?.toString(),
+                        label = "pinned_agent_unread",
+                    ) { countText ->
                         Box(
                             modifier = Modifier
                                 .background(MaterialTheme.colorScheme.primary, CircleShape)
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                         ) {
                             Text(
-                                text = if (state.unreadProactiveCount > 0) {
-                                    state.unreadProactiveCount.coerceAtMost(99).toString()
-                                } else {
-                                    lastUnreadHolder[0]
-                                },
+                                text = countText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
@@ -633,11 +611,7 @@ private fun DrawerSearchField(
                 )
             },
             trailingIcon = {
-                AnimatedVisibility(
-                    visible = query.isNotEmpty(),
-                    enter = previewToolbarActionEnter(),
-                    exit = previewToolbarActionExit(),
-                ) {
+                RhoToolbarActionReveal(visible = query.isNotEmpty()) {
                     IconButton(
                         onClick = onClear,
                         modifier = Modifier.size(32.dp),
@@ -701,10 +675,9 @@ private fun DrawerConversationRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AnimatedVisibility(
+            RhoHorizontalBadgeReveal(
                 visible = conv.isStreaming,
-                enter = horizontalBadgeEnter(),
-                exit = horizontalBadgeExit(),
+                label = "drawer_conv_streaming",
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(13.dp),

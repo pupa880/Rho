@@ -2,10 +2,7 @@ package app.rho.ui.components
 
 import android.content.Intent
 import android.view.View
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,11 +23,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,15 +36,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.rho.core.protocol.WorkspaceFs
+import app.rho.ui.motion.RhoFullscreenModal
+import app.rho.ui.motion.RhoMotion
 import java.io.File
-import kotlinx.coroutines.launch
 
 /**
  * Fullscreen modal video player backed by Media3 ExoPlayer for local workspace video files.
@@ -61,9 +55,6 @@ fun VideoPlayerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val openProgress = remember { Animatable(0f) }
-    var isClosing by remember { mutableStateOf(false) }
     var showTopBar by remember { mutableStateOf(true) }
 
     val player = remember(context, file.absolutePath) {
@@ -79,36 +70,13 @@ fun VideoPlayerDialog(
         }
     }
 
-    LaunchedEffect(Unit) {
-        openProgress.animateTo(1f, tween(durationMillis = 200, easing = FastOutSlowInEasing))
-    }
-
-    val requestClose: () -> Unit = {
-        if (!isClosing) {
-            isClosing = true
-            player.pause()
-            scope.launch {
-                openProgress.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
-                onDismiss()
-            }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = requestClose,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnClickOutside = false,
-            dismissOnBackPress = true,
-        ),
-    ) {
-        BackHandler(enabled = !isClosing) { requestClose() }
-
+    RhoFullscreenModal(
+        onDismiss = onDismiss,
+        onBeforeClose = { player.pause() },
+    ) { requestClose, openProgress ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = openProgress.value }
                 .background(Color.Black),
         ) {
             AndroidView(
@@ -138,8 +106,8 @@ fun VideoPlayerDialog(
 
             AnimatedVisibility(
                 visible = showTopBar,
-                enter = fadeIn(tween(150, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                enter = fadeIn(tween(RhoMotion.SHORT_MS, easing = RhoMotion.StandardEasing)),
+                exit = fadeOut(tween(RhoMotion.SHORT_MS, easing = RhoMotion.StandardEasing)),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
                 Row(

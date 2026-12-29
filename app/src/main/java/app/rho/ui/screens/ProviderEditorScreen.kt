@@ -1,7 +1,6 @@
 package app.rho.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,12 +79,11 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.protocol.DiscoveredModel
 import app.rho.ui.BrandIcon
-import app.rho.ui.components.RotatingExpandChevron
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.scrollableForm
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoCollapsibleSection
+import app.rho.ui.motion.RhoReveal
 import app.rho.ui.screens.provider.EditModelCapabilitiesDialog
 import app.rho.ui.screens.provider.ManualAddModelDialog
 import app.rho.ui.screens.provider.ModelCapabilityListItem
@@ -340,15 +338,13 @@ fun ProviderEditorScreen(
                 }
             }
 
-            val lastFetchErrorHolder = remember { arrayOfNulls<String>(1) }
-            if (fetchError != null) lastFetchErrorHolder[0] = fetchError
-            AnimatedVisibility(
-                visible = fetchError != null,
-                enter = verticalRevealEnter(durationMs = 180),
-                exit = verticalRevealExit(durationMs = 160),
-            ) {
+            RhoReveal(
+                value = fetchError,
+                enterDurationMs = 180,
+                exitDurationMs = 160,
+            ) { err ->
                 Text(
-                    text = fetchError ?: lastFetchErrorHolder[0].orEmpty(),
+                    text = err,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -389,30 +385,11 @@ fun ProviderEditorScreen(
             )
 
             // Advanced section
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showAdvanced = !showAdvanced }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "高级选项（UA、有状态、自定义请求头）",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RotatingExpandChevron(
-                    expanded = showAdvanced,
-                    contentDescription = if (showAdvanced) "收起高级选项" else "展开高级选项",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            AnimatedVisibility(
-                visible = showAdvanced,
-                enter = verticalRevealEnter(),
-                exit = verticalRevealExit(),
+            RhoCollapsibleSection(
+                title = "高级选项（UA、有状态、自定义请求头）",
+                expanded = showAdvanced,
+                onToggle = { showAdvanced = !showAdvanced },
+                titleColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SwitchRow(
@@ -421,10 +398,10 @@ fun ProviderEditorScreen(
                         checked = useDefaultUa,
                         onCheckedChange = { useDefaultUa = it },
                     )
-                    AnimatedVisibility(
+                    RhoReveal(
                         visible = protocol == LlmProtocolType.OPENAI_RESPONSES,
-                        enter = verticalRevealEnter(durationMs = 180),
-                        exit = verticalRevealExit(durationMs = 160),
+                        enterDurationMs = 180,
+                        exitDurationMs = 160,
                     ) {
                         SwitchRow(
                             title = "默认有状态对话",

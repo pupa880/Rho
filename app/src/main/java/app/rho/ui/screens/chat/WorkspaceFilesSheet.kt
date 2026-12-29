@@ -4,13 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +67,8 @@ import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.VideoPlayerDialog
 import app.rho.ui.data.AttachmentImportResult
+import app.rho.ui.motion.RhoStateContent
+import app.rho.ui.motion.rhoListItemModifier
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -228,13 +223,8 @@ internal fun WorkspaceFilesSheet(
                 files.isEmpty() -> 1
                 else -> 2
             }
-            AnimatedContent(
+            RhoStateContent(
                 targetState = sheetBodyState,
-                transitionSpec = {
-                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(140, easing = FastOutSlowInEasing)))
-                        .using(SizeTransform(clip = true) { _, _ -> tween(220, easing = FastOutSlowInEasing) })
-                },
                 label = "workspace_files_body",
             ) { bodyState ->
                 when (bodyState) {
@@ -292,11 +282,7 @@ internal fun WorkspaceFilesSheet(
                                     resolveLocalFile(info)?.let { shareFile(it, info.mimeType) }
                                 },
                                 onDelete = { deleteTarget = info },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                    placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                    fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
-                                ),
+                                modifier = rhoListItemModifier(),
                             )
                         }
                     }

@@ -1,7 +1,6 @@
 package app.rho.ui.screens.agent
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -29,7 +28,7 @@ import androidx.compose.ui.Modifier
 import app.rho.core.data.AgentMemorySnapshot
 import app.rho.core.data.DailyMemoryLogEntry
 import app.rho.ui.components.UnsavedChangesDialog
-import app.rho.ui.components.tabHorizontalSlideTransform
+import app.rho.ui.motion.RhoTabContent
 import kotlinx.coroutines.launch
 
 private enum class AgentHubTab(val title: String) {
@@ -149,11 +148,8 @@ fun RhoAgentHubScreen(
                 }
             }
 
-            AnimatedContent(
+            RhoTabContent(
                 targetState = AgentHubTab.entries[selectedTab],
-                transitionSpec = {
-                    tabHorizontalSlideTransform(forward = targetState.ordinal >= initialState.ordinal)
-                },
                 label = "rho_agent_hub_tab",
                 modifier = Modifier.weight(1f),
             ) { tab ->

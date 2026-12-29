@@ -1,6 +1,5 @@
 package app.rho.ui.screens.usage
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +72,7 @@ import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.WebProviderIcon
+import app.rho.ui.motion.rhoListItemModifier
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -275,14 +275,7 @@ fun UsageStatsScreen(
                     0 -> {
                         if (overview.byConversation.isEmpty()) {
                             item(key = "empty_conv") {
-                                EmptyUsageHint(
-                                    "该时间段暂无会话消耗记录",
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                    ),
-                                )
+                                EmptyUsageHint("该时间段暂无会话消耗记录", modifier = rhoListItemModifier())
                             }
                         } else {
                             items(overview.byConversation, key = { "c_${it.conversationId}" }) { item ->
@@ -295,11 +288,7 @@ fun UsageStatsScreen(
                                     } else {
                                         null
                                     },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                    ),
+                                    modifier = rhoListItemModifier(),
                                 )
                             }
                         }
@@ -308,14 +297,7 @@ fun UsageStatsScreen(
                     1 -> {
                         if (overview.byModel.isEmpty()) {
                             item(key = "empty_model") {
-                                EmptyUsageHint(
-                                    "该时间段暂无模型调用记录",
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                    ),
-                                )
+                                EmptyUsageHint("该时间段暂无模型调用记录", modifier = rhoListItemModifier())
                             }
                         } else {
                             items(overview.byModel, key = { "m_${it.key}" }) { item ->
@@ -323,11 +305,7 @@ fun UsageStatsScreen(
                                     summary = item,
                                     convertToCny = state.convertToCny,
                                     usdToCnyRate = state.usdToCnyRate,
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                    ),
+                                    modifier = rhoListItemModifier(),
                                 )
                             }
                         }
@@ -336,14 +314,7 @@ fun UsageStatsScreen(
                     else -> {
                         if (overview.byWebProvider.isEmpty()) {
                             item(key = "empty_web") {
-                                EmptyUsageHint(
-                                    "该时间段暂无搜索或网页抓取记录",
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                    ),
-                                )
+                                EmptyUsageHint("该时间段暂无搜索或网页抓取记录", modifier = rhoListItemModifier())
                             }
                         } else {
                             items(overview.byWebProvider, key = { "w_${it.key}" }) { item ->
@@ -352,11 +323,7 @@ fun UsageStatsScreen(
                                     kind = item.providerId?.let { webKindById[it] },
                                     convertToCny = state.convertToCny,
                                     usdToCnyRate = state.usdToCnyRate,
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                        placementSpec = tween(200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(120, easing = FastOutSlowInEasing),
-                                    ),
+                                    modifier = rhoListItemModifier(),
                                 )
                             }
                         }

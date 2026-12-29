@@ -1,12 +1,5 @@
 package app.rho.ui.components.markdown
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -56,6 +49,7 @@ import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.ResolvedMarkdownMedia
 import app.rho.ui.components.imageReferer
 import app.rho.ui.components.resolveSafeMarkdownMedia
+import app.rho.ui.motion.RhoStateContent
 import coil3.compose.AsyncImagePainter
 import java.io.File
 import coil3.compose.SubcomposeAsyncImage
@@ -259,13 +253,8 @@ private fun MarkdownAsyncImage(
             is AsyncImagePainter.State.Error -> 1
             else -> 0
         }
-        AnimatedContent(
+        RhoStateContent(
             targetState = visualStage,
-            transitionSpec = {
-                (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                    fadeOut(tween(140, easing = FastOutSlowInEasing)))
-                    .using(SizeTransform(clip = true) { _, _ -> tween(220, easing = FastOutSlowInEasing) })
-            },
             label = "markdown_image_state",
         ) { stage ->
             when (stage) {

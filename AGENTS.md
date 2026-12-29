@@ -33,7 +33,16 @@
 
 ## 二、UI 与交互设计规范
 
-- **风格与组件**：采用 Material Design 3，优先使用现成组件；**页面跳转与页内视图/状态切换（如预览 ↔ 源码、底色、图标与面板显隐）均须有克制的过渡动画**（含 `AndroidView`/`WebView` 时用叠层淡入轻缩放替代 `Crossfade` 避免节点 detach 崩溃，非流式态容器复用 `PreviewTransition.kt` 的 `previewHeightTransition` 平滑过渡高度；条件显隐的折叠区、过程预览、提示栏与输入栏横幅禁止裸 `if` 硬切，统一使用 `AnimatedVisibility` 搭配 `verticalRevealEnter`/`verticalRevealExit` 并在退出动画期间缓存最后内容快照防闪空；列表内文本仍不滥用 `animateContentSize()`）；支持**跟随系统 / 浅色 / 深色**主题切换，自定义绘制与语法高亮均跟随应用内主题即时切换。
+- **风格与组件**：采用 Material Design 3，优先使用现成组件；支持**跟随系统 / 浅色 / 深色**主题切换，自定义绘制与语法高亮均跟随应用内主题即时切换。
+- **动效与过渡抽象层（SSOT，`app/src/main/java/app/rho/ui/motion/`）**：
+  - 页面跳转与页内视图/状态切换（预览 ↔ 源码、折叠区、横幅、图标、Tab、弹层等）均须有克制的过渡动画；**凡是新增或修改 UI 动效，必须优先复用 `app.rho.ui.motion`（[RhoMotion.kt](app/src/main/java/app/rho/ui/motion/RhoMotion.kt) / [RhoMotionComponents.kt](app/src/main/java/app/rho/ui/motion/RhoMotionComponents.kt)），若现有抽象覆盖不到新动效形态，先在 `ui/motion/` 中沉淀通用能力再供业务页调用，禁止在业务页面散落手写 `tween`/缓动/快照缓存样板**。
+  - 核心组件选用约定（由 `MotionContractTest` 在单元测试期自动守护）：
+    - **条件显隐（报错、提示栏、横幅、测试结果、折叠正文）**：使用 `RhoReveal(value: T?)`（内置退出期快照缓存防闪空）或 `RhoReveal(visible: Boolean)`，禁止裸 `if` 硬切或无参裸 `AnimatedVisibility`；
+    - **标准可折叠区块与展开箭头**：使用 `RhoCollapsibleSection` 或 `RhoExpandChevron`（GPU `graphicsLayer` 旋转），禁止使用 `ExpandLess`/`ExpandMore` 双图标硬切；
+    - **横向角标 / 工具栏按钮 / 双态图标**：分别使用 `RhoHorizontalBadgeReveal`、`RhoToolbarActionReveal`、`RhoToggleIcon` / `RhoIconCrossfade`；
+    - **多 Tab / 多态内容（加载/空态/失败/内容） / 列表项**：分别使用 `RhoTabContent`（自动按方向滑入）、`RhoStateContent`、`LazyItemScope.rhoListItemModifier()`；
+    - **全屏弹层与重页面延迟挂载**：全屏弹层（含 `AndroidView`/播放器）复用 `RhoFullscreenModal`；重页面（WebView / 大代码高亮 / 磁盘扫描）订阅 `rememberOverlayTransitionSettled()`（由 `OverlayNavigationHost` 透出），禁止硬编码 `delay(310L)` 猜测转场时长；
+    - **含 `AndroidView`/`WebView` 的卡片**：继续用叠层淡入轻缩放替代 `Crossfade` 避免节点 detach 崩溃，非流式态容器复用 `PreviewTransition.kt` 的 `previewHeightTransition` 平滑过渡高度；列表内文本严禁滥用 `animateContentSize()`。
 - **按钮形态**：
   - **小按钮 / 高频操作**（发送、停止、复制、重新生成、思考深度、`+` 等）：**纯图标，不显示文字**；
   - **较长或需说明的按钮**：默认使用 **图标 + 文字**。

@@ -1,7 +1,5 @@
 package app.rho.ui.components.markdown
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,9 +34,8 @@ import androidx.compose.ui.unit.dp
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
-import app.rho.ui.components.previewIconFadeThroughTransform
-import app.rho.ui.components.previewToolbarActionEnter
-import app.rho.ui.components.previewToolbarActionExit
+import app.rho.ui.motion.RhoToggleIcon
+import app.rho.ui.motion.RhoToolbarActionReveal
 import kotlinx.coroutines.delay
 
 @Composable
@@ -119,11 +116,7 @@ internal fun CodeBlockCard(
                             }
                         } else {
                             val openViewer = onOpenCodeViewer
-                            AnimatedVisibility(
-                                visible = openViewer != null && showOpenInNew,
-                                enter = previewToolbarActionEnter(),
-                                exit = previewToolbarActionExit(),
-                            ) {
+                            RhoToolbarActionReveal(visible = openViewer != null && showOpenInNew) {
                                 IconButton(
                                     onClick = { openViewer?.invoke(code, language) },
                                     modifier = Modifier.size(28.dp),
@@ -144,18 +137,15 @@ internal fun CodeBlockCard(
                             },
                             modifier = Modifier.size(28.dp),
                         ) {
-                            AnimatedContent(
-                                targetState = copied,
-                                transitionSpec = { previewIconFadeThroughTransform() },
+                            RhoToggleIcon(
+                                active = copied,
+                                activeIcon = Icons.Outlined.Check,
+                                inactiveIcon = Icons.Outlined.ContentCopy,
+                                contentDescription = "复制代码",
+                                tint = CODE_BLOCK_DARK_MUTED,
+                                modifier = Modifier.size(15.dp),
                                 label = "code_block_copy_icon",
-                            ) { isCopied ->
-                                Icon(
-                                    imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                    contentDescription = "复制代码",
-                                    modifier = Modifier.size(15.dp),
-                                    tint = CODE_BLOCK_DARK_MUTED,
-                                )
-                            }
+                            )
                         }
                     }
                 }

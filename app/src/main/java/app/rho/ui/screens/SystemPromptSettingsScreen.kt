@@ -1,7 +1,6 @@
 package app.rho.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,12 +42,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.core.data.InjectedSystemPromptSection
-import app.rho.ui.components.RotatingExpandChevron
 import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoExpandChevron
+import app.rho.ui.motion.RhoReveal
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -267,7 +265,7 @@ private fun InjectedPromptSectionCard(
                     )
                 }
                 if (canExpand) {
-                    RotatingExpandChevron(
+                    RhoExpandChevron(
                         expanded = expanded,
                         contentDescription = if (expanded) "收起" else "展开",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -275,11 +273,7 @@ private fun InjectedPromptSectionCard(
                 }
             }
 
-            AnimatedVisibility(
-                visible = expanded && canExpand,
-                enter = verticalRevealEnter(),
-                exit = verticalRevealExit(),
-            ) {
+            RhoReveal(visible = expanded && canExpand) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,

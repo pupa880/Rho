@@ -1,6 +1,5 @@
 package app.rho.ui.screens.provider
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +41,7 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.UsageFormatter
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoReveal
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -167,13 +165,10 @@ fun ProviderTestSection(
                 }
             }
 
-            val lastResultHolder = remember { arrayOfNulls<Result<ModelTestResult>>(1) }
-            if (testResult != null) lastResultHolder[0] = testResult
-
-            AnimatedVisibility(
+            RhoReveal(
                 visible = testing,
-                enter = verticalRevealEnter(durationMs = 180),
-                exit = verticalRevealExit(durationMs = 150),
+                enterDurationMs = 180,
+                exitDurationMs = 150,
             ) {
                 Text(
                     text = "正在向 ${testModelId.trim()} 发送测试消息…",
@@ -182,12 +177,7 @@ fun ProviderTestSection(
                 )
             }
 
-            AnimatedVisibility(
-                visible = testResult != null,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 160),
-            ) {
-                val result = testResult ?: lastResultHolder[0] ?: return@AnimatedVisibility
+            RhoReveal(value = testResult) { result ->
                 result.fold(
                     onSuccess = { info ->
                         Surface(

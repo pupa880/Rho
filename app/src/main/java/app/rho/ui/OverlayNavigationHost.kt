@@ -1,8 +1,8 @@
 package app.rho.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import app.rho.ui.motion.RhoMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -36,9 +36,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-internal val NAV_SLIDE_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-internal const val NAV_PUSH_MS = 300
-internal const val NAV_POP_MS = 280
+internal val NAV_SLIDE_EASING = RhoMotion.NavEasing
+internal const val NAV_PUSH_MS = RhoMotion.NAV_PUSH_MS
+internal const val NAV_POP_MS = RhoMotion.NAV_POP_MS
 internal const val NAV_PARALLAX_FRACTION = -0.25f
 internal const val NAV_SCRIM_ALPHA = 0.14f
 internal const val NAV_PREDICTIVE_BACK_MAX_DRAG = 0.55f

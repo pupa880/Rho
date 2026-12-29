@@ -1,6 +1,5 @@
 package app.rho.ui.screens.chat
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,8 +36,7 @@ import app.rho.ui.audio.LocalAudioSourceContext
 import app.rho.ui.components.ActivityGroupCard
 import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.MessageSegment
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoReveal
 import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.LatexBlockCard
 import app.rho.ui.components.markdown.MarkdownRenderChunk
@@ -304,20 +302,23 @@ internal fun AgentImBubbleItem(
                 (model.isMsgStreaming && msg.blocks.isEmpty()) ||
                     (!model.isMsgStreaming && msg.isInterrupted && msg.blocks.isEmpty())
                 )
-            val placeholderText = if (model.isMsgStreaming) "正在输入…" else "已停止生成"
-            val lastPlaceholderHolder = remember(msg.id) { arrayOf(placeholderText) }
-            if (showPlaceholderBubble) lastPlaceholderHolder[0] = placeholderText
-            AnimatedVisibility(
-                visible = showPlaceholderBubble,
-                enter = verticalRevealEnter(durationMs = 180),
-                exit = verticalRevealExit(durationMs = 160),
-            ) {
+            val placeholderText = if (showPlaceholderBubble) {
+                if (model.isMsgStreaming) "正在输入…" else "已停止生成"
+            } else {
+                null
+            }
+            RhoReveal(
+                value = placeholderText,
+                resetKey = msg.id,
+                enterDurationMs = 180,
+                exitDurationMs = 160,
+            ) { label ->
                 Surface(
                     shape = bubbleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Text(
-                        text = if (showPlaceholderBubble) placeholderText else lastPlaceholderHolder[0],
+                        text = label,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
@@ -327,13 +328,12 @@ internal fun AgentImBubbleItem(
 
             // Error / resume hint
             val errMsg = msg.errorMessage
-            val lastErrorHolder = remember(msg.id) { arrayOfNulls<String>(1) }
-            if (errMsg != null) lastErrorHolder[0] = errMsg
-            AnimatedVisibility(
-                visible = errMsg != null,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 160),
-            ) {
+            RhoReveal(
+                value = errMsg,
+                resetKey = msg.id,
+                enterDurationMs = 200,
+                exitDurationMs = 160,
+            ) { shownErr ->
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(12.dp),
@@ -343,14 +343,14 @@ internal fun AgentImBubbleItem(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = errMsg ?: lastErrorHolder[0].orEmpty(),
+                            text = shownErr,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
-                        AnimatedVisibility(
+                        RhoReveal(
                             visible = !isConversationStreaming,
-                            enter = verticalRevealEnter(durationMs = 180),
-                            exit = verticalRevealExit(durationMs = 150),
+                            enterDurationMs = 180,
+                            exitDurationMs = 150,
                         ) {
                             Surface(
                                 onClick = { callbacks.onRetryCurrentRound(msg.id) },
@@ -377,10 +377,10 @@ internal fun AgentImBubbleItem(
                     }
                 }
             }
-            AnimatedVisibility(
+            RhoReveal(
                 visible = errMsg == null && !model.isMsgStreaming && msg.isInterrupted && model.hasCompletedToolRounds && !isConversationStreaming,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 160),
+                enterDurationMs = 200,
+                exitDurationMs = 160,
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -409,10 +409,10 @@ internal fun AgentImBubbleItem(
             }
 
             // Compact footer
-            AnimatedVisibility(
+            RhoReveal(
                 visible = !model.isMsgStreaming,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 150),
+                enterDurationMs = 200,
+                exitDurationMs = 150,
             ) {
                 AssistantFooterRow(
                     message = msg,

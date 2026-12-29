@@ -1,7 +1,6 @@
 package app.rho.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -87,13 +86,12 @@ import app.rho.core.model.WebProviderPreset
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.findMatchingLlmProviderForWebPreset
-import app.rho.ui.components.RotatingExpandChevron
 import app.rho.ui.components.SettingsSectionHeader
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.WebProviderIcon
 import app.rho.ui.components.scrollableForm
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoCollapsibleSection
+import app.rho.ui.motion.RhoReveal
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -647,20 +645,9 @@ fun WebProviderEditorScreen(
                 }
             }
 
-            val lastTestResultHolder = remember { arrayOfNulls<Pair<Boolean, String>>(1) }
-            if (testResultText != null) {
-                lastTestResultHolder[0] = testIsError to testResultText.orEmpty()
-            }
-            AnimatedVisibility(
-                visible = testResultText != null,
-                enter = verticalRevealEnter(durationMs = 200),
-                exit = verticalRevealExit(durationMs = 160),
-            ) {
-                val (shownError, shownText) = if (testResultText != null) {
-                    testIsError to testResultText.orEmpty()
-                } else {
-                    lastTestResultHolder[0] ?: (false to "")
-                }
+            RhoReveal(
+                value = testResultText?.let { testIsError to it },
+            ) { (shownError, shownText) ->
                 Surface(
                     color = if (shownError) {
                         MaterialTheme.colorScheme.errorContainer
@@ -700,25 +687,10 @@ fun WebProviderEditorScreen(
 
             HorizontalDivider()
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showAdvanced = !showAdvanced }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("高级选项", style = MaterialTheme.typography.titleSmall)
-                RotatingExpandChevron(
-                    expanded = showAdvanced,
-                    contentDescription = if (showAdvanced) "收起高级选项" else "展开高级选项",
-                )
-            }
-
-            AnimatedVisibility(
-                visible = showAdvanced,
-                enter = verticalRevealEnter(),
-                exit = verticalRevealExit(),
+            RhoCollapsibleSection(
+                title = "高级选项",
+                expanded = showAdvanced,
+                onToggle = { showAdvanced = !showAdvanced },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(

@@ -1,13 +1,5 @@
 package app.rho.ui.screens.agent
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,9 +51,9 @@ import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AgentTaskRunStatus
 import app.rho.core.model.AgentTaskSchedule
 import app.rho.ui.components.FormDialog
-import app.rho.ui.components.RotatingExpandChevron
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoExpandChevron
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoStateContent
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -177,18 +169,14 @@ internal fun AgentTasksTab(
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
-                RotatingExpandChevron(
+                RhoExpandChevron(
                     expanded = showLogs,
                     contentDescription = if (showLogs) "收起运行记录" else "展开运行记录",
                 )
             }
         }
 
-        AnimatedVisibility(
-            visible = showLogs,
-            enter = verticalRevealEnter(),
-            exit = verticalRevealExit(),
-        ) {
+        RhoReveal(visible = showLogs) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (runLogs.isEmpty()) {
                     Text(
@@ -464,13 +452,9 @@ private fun AgentTaskEditorDialog(
                         label = { Text("每天定点") },
                     )
                 }
-                AnimatedContent(
+                RhoStateContent(
                     targetState = useDaily,
-                    transitionSpec = {
-                        (fadeIn(tween(160, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(120, easing = FastOutSlowInEasing)))
-                            .using(SizeTransform(clip = false) { _, _ -> tween(180, easing = FastOutSlowInEasing) })
-                    },
+                    clip = false,
                     label = "task_schedule_mode",
                 ) { daily ->
                     if (daily) {
@@ -499,10 +483,10 @@ private fun AgentTaskEditorDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                AnimatedVisibility(
+                RhoReveal(
                     visible = kind == AgentTaskKind.WATCHER,
-                    enter = verticalRevealEnter(durationMs = 200),
-                    exit = verticalRevealExit(durationMs = 170),
+                    enterDurationMs = 200,
+                    exitDurationMs = 170,
                 ) {
                     OutlinedTextField(
                         value = probeScript,
@@ -533,15 +517,13 @@ private fun AgentTaskEditorDialog(
                         }
                     }
                 }
-                val lastErrorHolder = remember { arrayOfNulls<String>(1) }
-                if (errorMsg != null) lastErrorHolder[0] = errorMsg
-                AnimatedVisibility(
-                    visible = errorMsg != null,
-                    enter = verticalRevealEnter(durationMs = 180),
-                    exit = verticalRevealExit(durationMs = 150),
-                ) {
+                RhoReveal(
+                    value = errorMsg,
+                    enterDurationMs = 180,
+                    exitDurationMs = 150,
+                ) { err ->
                     Text(
-                        text = errorMsg ?: lastErrorHolder[0].orEmpty(),
+                        text = err,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

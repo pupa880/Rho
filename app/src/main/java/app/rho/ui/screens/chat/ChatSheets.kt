@@ -83,8 +83,9 @@ import app.rho.core.model.formatToolCategorySummary
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.WebProviderIcon
-import app.rho.ui.components.verticalRevealEnter
-import app.rho.ui.components.verticalRevealExit
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.RhoStateContent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -627,11 +628,7 @@ private fun InternetToolsDetailContent(
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = imageSearchSupported,
-                    enter = verticalRevealEnter(),
-                    exit = verticalRevealExit(),
-                ) {
+                RhoReveal(visible = imageSearchSupported) {
                     Column {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                         Row(
@@ -667,13 +664,8 @@ private fun InternetToolsDetailContent(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-                AnimatedContent(
+                RhoStateContent(
                     targetState = fetchSupported,
-                    transitionSpec = {
-                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(140, easing = FastOutSlowInEasing)))
-                            .using(SizeTransform(clip = true) { _, _ -> tween(200, easing = FastOutSlowInEasing) })
-                    },
                     label = "internet_fetch_supported",
                 ) { supported ->
                     if (supported) {
