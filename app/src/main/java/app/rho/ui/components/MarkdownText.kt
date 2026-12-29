@@ -37,6 +37,9 @@ import app.rho.ui.components.markdown.RhoMarkdownParagraph
 import app.rho.ui.components.markdown.SafeMarkdownImageTransformer
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.markdown.TableColumnAlign as MarkdownTableColumnAlign
+import app.rho.ui.components.markdown.MarkdownBlockKind
+import app.rho.ui.components.markdown.classifyMarkdownAstNodeKind
+import app.rho.ui.components.markdown.computeProseBlockSpacing
 import app.rho.ui.components.markdown.extractMarkdownImageTarget
 import app.rho.ui.components.markdown.inlineKey
 import app.rho.ui.components.markdown.markdownReferenceLinks
@@ -663,7 +666,7 @@ private fun RhoMarkdownColumn(
 ) {
     val padding = LocalMarkdownPadding.current
     Column(modifier = modifier) {
-        var hasRenderedVisibleBlock = false
+        var prevKind: MarkdownBlockKind? = null
         for (child in state.node.children) {
             val type = child.type
             if (type == MarkdownTokenTypes.EOL ||
@@ -672,28 +675,20 @@ private fun RhoMarkdownColumn(
             ) {
                 continue
             }
-            val isList = type == MarkdownElementTypes.UNORDERED_LIST ||
-                type == MarkdownElementTypes.ORDERED_LIST
-            if (hasRenderedVisibleBlock && isList) {
-                val compensated = (padding.block - padding.listItemTop).coerceAtLeast(0.dp)
-                if (compensated > 0.dp) {
-                    Spacer(modifier = Modifier.height(compensated))
+            val currentKind = classifyMarkdownAstNodeKind(child)
+            if (prevKind != null) {
+                val gap = computeProseBlockSpacing(prevKind, currentKind, padding.listItemTop)
+                if (gap > 0.dp) {
+                    Spacer(modifier = Modifier.height(gap))
                 }
-                MarkdownElement(
-                    node = child,
-                    components = components,
-                    content = state.content,
-                    includeSpacer = false,
-                )
-            } else {
-                MarkdownElement(
-                    node = child,
-                    components = components,
-                    content = state.content,
-                    includeSpacer = hasRenderedVisibleBlock,
-                )
             }
-            hasRenderedVisibleBlock = true
+            MarkdownElement(
+                node = child,
+                components = components,
+                content = state.content,
+                includeSpacer = false,
+            )
+            prevKind = currentKind
         }
     }
 }

@@ -1,24 +1,22 @@
 package app.rho.ui.screens.chat
 
-import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.rho.ui.components.markdown.MD_BLOCK_VERTICAL_SPACING
+import app.rho.ui.components.markdown.MD_CARD_VERTICAL_SPACING
+import app.rho.ui.components.markdown.MD_DIVIDER_VERTICAL_SPACING
+import app.rho.ui.components.markdown.MD_HEADING_TOP_SPACING
+import app.rho.ui.components.markdown.MarkdownBlockKind
+import app.rho.ui.components.markdown.compensateForListTopPadding
+import app.rho.ui.components.markdown.computeProseBlockSpacing
+import app.rho.ui.components.markdown.isHeading
+import app.rho.ui.components.markdown.isVisualCard
 
 /**
  * Coarse block classification for the top and bottom edges of a [ChatListItem.AssistantProse] chunk,
  * precomputed off the main thread in [buildChatListItems] so scrolling performs zero string parsing.
  */
-@Immutable
-internal enum class ProseBlockKind {
-    HEADING_MAJOR, // #, ##
-    HEADING_MINOR, // ### .. ######
-    DIVIDER,       // ---, ***, ___
-    LIST,          // unordered / ordered list
-    QUOTE,         // > blockquote
-    TABLE,         // GFM pipe table
-    IMAGE,         // standalone ![alt](url)
-    PARAGRAPH,
-}
+internal typealias ProseBlockKind = MarkdownBlockKind
 
 private val PROSE_HR_RE = Regex("""^([-*_])(\s*\1){2,}$""")
 private val PROSE_HEADING_MAJOR_RE = Regex("""^#{1,2}\s+.+$""")
@@ -28,16 +26,6 @@ private val PROSE_TABLE_SEP_RE = Regex("""^\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)
 private val PROSE_IMAGE_LINE_RE = Regex("""^!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])$""")
 private val PROSE_REF_DEF_RE = Regex("""^\s{0,3}\[[^\]\r\n]+\]:\s+\S+.*$""")
 
-// GitHub Primer (`github-markdown-css`) vertical spacing rhythm mapped to 15.sp mobile base:
-// - `li + li` = 4.dp (0.25x, handled by MarkdownPadding.listItemTop and compensated here)
-// - Standard blocks (`p`, `ul`, `ol`, `blockquote`, heading-below) = 10.dp (1x, Primer 16px)
-// - Visual figures/cards (`code`, `latex`, `svg`, `widget`, `table`, `image`) = 12.dp (symmetric)
-// - All headings `h1–h6` top & horizontal rules `hr` = 15.dp (1.5x, Primer 24px)
-private val LIST_BUILT_IN_TOP_PADDING = 4.dp
-private val BLOCK_VERTICAL_SPACING = 10.dp
-private val CARD_VERTICAL_SPACING = 12.dp
-private val HEADING_TOP_SPACING = 15.dp
-private val DIVIDER_VERTICAL_SPACING = 15.dp
 private val HEADER_CHILD_SPACING = 8.dp
 // AssistantFooterRow already carries ~7dp transparent touch-target padding above its 16dp icons
 // and labelSmall text, and prose chunks carry ~4.5dp bottom lineHeight headroom under Trim.None.
@@ -144,35 +132,37 @@ internal fun computeChatItemTopSpacing(
     }
 
     if (currentLeading == ProseBlockKind.DIVIDER) {
-        return DIVIDER_VERTICAL_SPACING
+        return MD_DIVIDER_VERTICAL_SPACING
     }
     if (prevTrailing == ProseBlockKind.DIVIDER) {
-        return compensateForList(DIVIDER_VERTICAL_SPACING, currentIsList)
+        return compensateForListTopPadding(MD_DIVIDER_VERTICAL_SPACING, currentIsList)
     }
 
-    val prevEndedWithHeading = prevTrailing == ProseBlockKind.HEADING_MAJOR ||
-        prevTrailing == ProseBlockKind.HEADING_MINOR
-    val currentIsHeading = currentLeading == ProseBlockKind.HEADING_MAJOR ||
-        currentLeading == ProseBlockKind.HEADING_MINOR
+    if (prev is ChatListItem.AssistantProse && current is ChatListItem.AssistantProse) {
+        return computeProseBlockSpacing(prev.trailingKind, current.leadingKind)
+    }
+
+    val prevEndedWithHeading = prevTrailing?.isHeading() == true
+    val currentIsHeading = currentLeading?.isHeading() == true
 
     if (currentIsHeading) {
-        return if (prevEndedWithHeading) BLOCK_VERTICAL_SPACING else HEADING_TOP_SPACING
+        return if (prevEndedWithHeading) MD_BLOCK_VERTICAL_SPACING else MD_HEADING_TOP_SPACING
     }
 
     if (prevEndedWithHeading) {
-        val desired = if (current.isLeadingVisualCard()) CARD_VERTICAL_SPACING else BLOCK_VERTICAL_SPACING
-        return compensateForList(desired, currentIsList)
+        val desired = if (current.isLeadingVisualCard()) MD_CARD_VERTICAL_SPACING else MD_BLOCK_VERTICAL_SPACING
+        return compensateForListTopPadding(desired, currentIsList)
     }
 
     if (current.isLeadingVisualCard() || prev.isTrailingVisualCard()) {
-        return compensateForList(CARD_VERTICAL_SPACING, currentIsList)
+        return compensateForListTopPadding(MD_CARD_VERTICAL_SPACING, currentIsList)
     }
 
-    return compensateForList(BLOCK_VERTICAL_SPACING, currentIsList)
+    return compensateForListTopPadding(MD_BLOCK_VERTICAL_SPACING, currentIsList)
 }
 
 private fun compensateForList(desired: Dp, currentIsList: Boolean): Dp =
-    if (currentIsList) (desired - LIST_BUILT_IN_TOP_PADDING).coerceAtLeast(0.dp) else desired
+    compensateForListTopPadding(desired, currentIsList)
 
 private fun ChatListItem.isLeadingVisualCard(): Boolean = when (this) {
     is ChatListItem.AssistantCode,
@@ -181,8 +171,7 @@ private fun ChatListItem.isLeadingVisualCard(): Boolean = when (this) {
     is ChatListItem.AssistantWidget,
     -> true
 
-    is ChatListItem.AssistantProse ->
-        leadingKind == ProseBlockKind.TABLE || leadingKind == ProseBlockKind.IMAGE
+    is ChatListItem.AssistantProse -> leadingKind.isVisualCard()
 
     else -> false
 }
@@ -194,8 +183,7 @@ private fun ChatListItem.isTrailingVisualCard(): Boolean = when (this) {
     is ChatListItem.AssistantWidget,
     -> true
 
-    is ChatListItem.AssistantProse ->
-        trailingKind == ProseBlockKind.TABLE || trailingKind == ProseBlockKind.IMAGE
+    is ChatListItem.AssistantProse -> trailingKind.isVisualCard()
 
     else -> false
 }
