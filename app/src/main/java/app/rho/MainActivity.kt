@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -76,9 +78,13 @@ import app.rho.ui.screens.CurlSettingsScreen
 import app.rho.ui.screens.HtmlPreviewScreen
 import app.rho.ui.screens.McpSettingsScreen
 import app.rho.ui.screens.OnboardingScreen
+import app.rho.ui.screens.PermissionsSettingsActions
+import app.rho.ui.screens.PermissionsSettingsScreen
+import app.rho.ui.screens.PermissionsSettingsUiState
 import app.rho.ui.screens.ProviderEditorScreen
 import app.rho.ui.screens.ProvidersListScreen
 import app.rho.ui.screens.QuickJsSettingsScreen
+import app.rho.ui.screens.RemindersSettingsScreen
 import app.rho.ui.screens.SettingsActions
 import app.rho.ui.screens.SettingsScreen
 import app.rho.ui.screens.SettingsUiState
@@ -553,6 +559,12 @@ private fun OverlayScreenHost(
             val settings by viewModel.settings.collectAsState()
             val providers by viewModel.providers.collectAsState()
             val conversations by viewModel.conversations.collectAsState()
+            var pendingReminderCount by remember { mutableStateOf(0) }
+            var reminderRefreshTick by remember { mutableStateOf(0) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reminderRefreshTick++ }
+            LaunchedEffect(reminderRefreshTick) {
+                pendingReminderCount = viewModel.loadDeviceReminders().size
+            }
             SettingsScreen(
                 state = SettingsUiState(
                     providerCount = providers.size,
@@ -560,22 +572,48 @@ private fun OverlayScreenHost(
                     themeMode = settings.themeMode,
                     systemPrompt = settings.systemPrompt,
                     widgetVisualizationEnabled = settings.widgetVisualizationEnabled,
-                    webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
+                    autoApprovedDeviceScopeCount = settings.autoApprovedDeviceScopes.size,
+                    pendingReminderCount = pendingReminderCount,
                 ),
                 actions = SettingsActions(
                     onThemeModeChange = viewModel::setThemeMode,
                     onWidgetVisualizationChange = viewModel::setWidgetVisualizationEnabled,
-                    onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
                     onExportBackup = viewModel::exportBackupToUri,
                     onParseBackup = viewModel::parseBackupFromUri,
                     onApplyBackup = viewModel::applyImportedBackup,
                     onDiscardBackup = viewModel::discardPendingBackup,
                     onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
                     onOpenTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                    onOpenPermissions = { viewModel.navigateTo(RhoScreen.PermissionsSettings) },
+                    onOpenReminders = { viewModel.navigateTo(RhoScreen.RemindersSettings) },
                     onOpenSystemPrompt = { viewModel.navigateTo(RhoScreen.SystemPromptSettings) },
                     onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
                     onBack = { viewModel.navigateBack() },
                 ),
+            )
+        }
+
+        RhoScreen.PermissionsSettings -> {
+            val settings by viewModel.settings.collectAsState()
+            PermissionsSettingsScreen(
+                state = PermissionsSettingsUiState(
+                    webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
+                    autoApprovedDeviceScopes = settings.autoApprovedDeviceScopes,
+                ),
+                actions = PermissionsSettingsActions(
+                    onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
+                    onToggleDeviceScope = viewModel::setDeviceApprovalScopeAllowed,
+                    onResetAllDeviceScopes = viewModel::clearAutoApprovedDeviceScopes,
+                    onBack = { viewModel.navigateBack() },
+                ),
+            )
+        }
+
+        RhoScreen.RemindersSettings -> {
+            RemindersSettingsScreen(
+                onLoadReminders = viewModel::loadDeviceReminders,
+                onCancelReminder = viewModel::cancelDeviceReminder,
+                onBack = { viewModel.navigateBack() },
             )
         }
 
@@ -1001,7 +1039,6 @@ private fun OverlayScreenHost(
                     onOpenAppPermissionSettings = viewModel::openAppPermissionSettings,
                     onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
                     onOpenBatteryOptimizationSettings = viewModel::openBatteryOptimizationSettings,
-                    onResetAutoApprovedScopes = viewModel::clearAutoApprovedDeviceScopes,
                     onUpdateAgentConversation = viewModel::updateRhoAgentConversation,
                     onBack = { viewModel.navigateBack() },
                 )
@@ -1019,7 +1056,6 @@ private fun OverlayScreenHost(
                     notificationsGranted = notificationsGranted,
                     exactAlarmsGranted = exactAlarmsGranted,
                     batteryOptimizationIgnored = batteryIgnored,
-                    autoApprovedDeviceScopes = settings.autoApprovedDeviceScopes,
                     agentConversation = agentConv,
                 ),
                 actions = hubActions,

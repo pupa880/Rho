@@ -281,6 +281,7 @@ class DeviceConnector(
                     },
                     confirmLabel = "取消提醒",
                     isDestructive = true,
+                    approvalScope = DeviceApprovalScopes.REMIND_CANCEL,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to cancel the reminder.")
                 driver.cancelReminder(targetId).fold(
@@ -567,6 +568,7 @@ class DeviceConnector(
             details = listOf("日程 ID" to eventId.toString()),
             confirmLabel = "删除日程",
             isDestructive = true,
+            approvalScope = DeviceApprovalScopes.CALENDAR_DELETE,
         )
         if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to delete the calendar event.")
         if (!ensureOsPermission(DeviceOsPermission.CALENDAR_WRITE, "删除日程需要写入日历权限。")) {
@@ -705,6 +707,7 @@ class DeviceConnector(
                         if (appLabel != null) add("应用" to appLabel)
                         add("包名" to pkg)
                     },
+                    approvalScope = DeviceApprovalScopes.OPEN_APP,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the app.")
                 finishOpenResult(driver.openApp(pkg), parsed.wantsJson, appLabel?.let { "已打开 $it" } ?: "已打开应用")
@@ -739,6 +742,7 @@ class DeviceConnector(
                             add("目标应用" to if (appLabel != null) "$appLabel ($targetPkg)" else targetPkg)
                         }
                     },
+                    approvalScope = DeviceApprovalScopes.OPEN_URI,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the URI.")
                 finishOpenResult(driver.openUri(rawUri, targetPkg), parsed.wantsJson, "已打开链接")
@@ -768,6 +772,7 @@ class DeviceConnector(
                         if (lat != null && lon != null) add("坐标" to "$lat, $lon")
                         if (label != null) add("标注" to label)
                     },
+                    approvalScope = DeviceApprovalScopes.OPEN_MAP,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open maps.")
                 finishOpenResult(driver.openMap(query, lat, lon, label), parsed.wantsJson, "已打开地图")
@@ -784,6 +789,7 @@ class DeviceConnector(
                     title = "打开拨号盘",
                     summary = "将预填号码（不会直接拨出）",
                     details = listOf("号码" to phone),
+                    approvalScope = DeviceApprovalScopes.OPEN_DIAL,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the dialer.")
                 finishOpenResult(driver.openDialer(phone), parsed.wantsJson, "已打开拨号盘")
@@ -808,6 +814,7 @@ class DeviceConnector(
                         add("收件人" to phone)
                         if (!body.isNullOrEmpty()) add("内容" to body)
                     },
+                    approvalScope = DeviceApprovalScopes.OPEN_SMS,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open the SMS composer.")
                 finishOpenResult(driver.openSmsDraft(phone, body), parsed.wantsJson, "已打开短信草稿")
@@ -830,6 +837,7 @@ class DeviceConnector(
                     title = "打开系统分享",
                     summary = "请求分享文本到其他应用",
                     details = listOf("内容预览" to preview),
+                    approvalScope = DeviceApprovalScopes.OPEN_SHARE,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to share text.")
                 finishOpenResult(driver.shareText(text, title), parsed.wantsJson, "已打开分享面板")
@@ -844,6 +852,7 @@ class DeviceConnector(
                 val approved = interactionGate.requestActionApproval(
                     title = "打开系统设置",
                     summary = "请求跳转到系统设置页面：$target",
+                    approvalScope = DeviceApprovalScopes.OPEN_SETTINGS,
                 )
                 if (!approved) return CliResult.error(CliErrorCode.PERMISSION_DENIED, "User declined to open settings.")
                 finishOpenResult(driver.openSettings(target), parsed.wantsJson, "已打开设置页面")

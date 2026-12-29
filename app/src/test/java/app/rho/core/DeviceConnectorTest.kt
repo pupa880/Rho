@@ -12,6 +12,7 @@ import app.rho.core.protocol.ClipboardReadResult
 import app.rho.core.protocol.CoarseLocationInfo
 import app.rho.core.protocol.ConnectorExecutionContext
 import app.rho.core.protocol.DeviceBatteryInfo
+import app.rho.core.protocol.DeviceApprovalScopes
 import app.rho.core.protocol.DeviceConnector
 import app.rho.core.protocol.DeviceDriver
 import app.rho.core.protocol.DeviceInteractionGate
@@ -86,8 +87,10 @@ class DeviceConnectorTest {
 
         override fun listReminders(): List<ScheduledReminder> = reminders.toList()
 
+        private var nextReminderSeq = 1
+
         override fun scheduleReminder(title: String, body: String, triggerAtEpochMs: Long, repeat: ReminderRepeat): Result<ScheduledReminder> {
-            val saved = ScheduledReminder("r1", title, body, triggerAtEpochMs, repeat.cliName, nextReminderExact, 0L)
+            val saved = ScheduledReminder("r${nextReminderSeq++}", title, body, triggerAtEpochMs, repeat.cliName, nextReminderExact, 0L)
             reminders.add(saved)
             return Result.success(saved)
         }
@@ -355,6 +358,51 @@ class DeviceConnectorTest {
         val res = job.await()
         assertFalse(res.isError)
         assertEquals("bilibili://video/BV1Y32Ez6ETc" to "tv.danmaku.bili", driver.lastOpenedUri)
+    }
+
+    @Test
+    fun destructiveAndOpenScopesSupportDefaultAllowAndSaveAlwaysAllow() = runTest {
+        val approvedScopes = mutableSetOf<String>()
+        val driver = FakeDeviceDriver()
+        val gate = DeviceInteractionGate(
+            isScopeAutoApproved = { it in approvedScopes },
+            onScopeAutoApproved = { approvedScopes.add(it) },
+        )
+        val connector = DeviceConnector(driver, gate, nowMs = { fixedNowMs }, zoneId = { zone })
+        val perms = ctx(setOf(DevicePermissionIds.REMINDER_WRITE, DevicePermissionIds.OPEN_ACTION))
+
+        val r1 = driver.scheduleReminder("One", "", fixedNowMs + 60_000L, ReminderRepeat.NONE).getOrThrow()
+        val r2 = driver.scheduleReminder("Two", "", fixedNowMs + 120_000L, ReminderRepeat.DAILY).getOrThrow()
+
+        // First cancel shows prompt with approvalScope and high-risk flag.
+        val cancel1 = async { connector.execute(listOf("remind", "cancel", r1.id), perms) }
+        val prompt = gate.currentPrompt.filterNotNull().first() as DevicePendingPrompt.ActionApproval
+        assertTrue(prompt.isDestructive)
+        assertEquals(DeviceApprovalScopes.REMIND_CANCEL, prompt.approvalScope)
+        assertTrue(DeviceApprovalScopes.find(prompt.approvalScope)?.isHighRisk == true)
+        gate.resolve(prompt.id, accepted = true, alwaysAllow = true)
+        assertFalse(cancel1.await().isError)
+        assertTrue(DeviceApprovalScopes.REMIND_CANCEL in approvedScopes)
+
+        // Second cancel auto-approves without prompting.
+        val cancel2 = connector.execute(listOf("remind", "cancel", r2.id), perms)
+        assertFalse(cancel2.isError)
+        assertTrue(driver.listReminders().isEmpty())
+
+        // Pre-authorized open.app skips dialog too.
+        approvedScopes.add(DeviceApprovalScopes.OPEN_APP)
+        val opened = connector.execute(listOf("open", "app", "com.tencent.mm"), perms)
+        assertFalse(opened.isError)
+        assertEquals("com.tencent.mm", driver.lastOpenedApp)
+    }
+
+    @Test
+    fun deviceApprovalScopeCatalogHasUniqueIds() {
+        val ids = DeviceApprovalScopes.ALL.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(DeviceApprovalScopes.find(DeviceApprovalScopes.REMIND_CANCEL)?.isHighRisk == true)
+        assertTrue(DeviceApprovalScopes.find(DeviceApprovalScopes.CALENDAR_DELETE)?.isHighRisk == true)
+        assertTrue(DeviceApprovalScopes.find(DeviceApprovalScopes.OPEN_URI)?.isHighRisk == true)
     }
 
     @Test

@@ -93,7 +93,16 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun resolveDevicePrompt(promptId: String, accepted: Boolean, alwaysAllow: Boolean = false) =
         repository.resolveDevicePrompt(promptId, accepted, alwaysAllow)
 
+    fun setDeviceApprovalScopeAllowed(scope: String, allowed: Boolean) =
+        repository.setDeviceApprovalScopeAllowed(scope, allowed)
+
     fun clearAutoApprovedDeviceScopes() = repository.clearAutoApprovedDeviceScopes()
+
+    suspend fun loadDeviceReminders(): List<app.rho.core.protocol.ScheduledReminder> =
+        withContext(Dispatchers.IO) { repository.listDeviceReminders() }
+
+    suspend fun cancelDeviceReminder(id: String): Result<Boolean> =
+        withContext(Dispatchers.IO) { repository.cancelDeviceReminder(id) }
     fun devicePermissionStatuses() = repository.devicePermissionStatuses()
     fun isDevicePermissionGranted(permission: app.rho.core.protocol.DeviceOsPermission) = repository.isDevicePermissionGranted(permission)
     fun openExactAlarmSettings() = repository.openExactAlarmSettings()

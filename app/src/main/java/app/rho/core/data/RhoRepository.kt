@@ -72,6 +72,7 @@ import app.rho.core.protocol.DeviceDriver
 import app.rho.core.protocol.DeviceInteractionGate
 import app.rho.core.protocol.DeviceOsPermission
 import app.rho.core.protocol.DevicePermissionStatus
+import app.rho.core.protocol.ScheduledReminder
 import app.rho.core.protocol.UnavailableDeviceDriver
 import app.rho.core.protocol.WeiboApiClient
 import app.rho.core.protocol.WeiboConnector
@@ -243,9 +244,26 @@ class RhoRepository(
     fun resolveDevicePrompt(promptId: String, accepted: Boolean, alwaysAllow: Boolean = false) =
         deviceInteractionGate.resolve(promptId, accepted, alwaysAllow)
 
+    fun setDeviceApprovalScopeAllowed(scope: String, allowed: Boolean) {
+        updateSettings { current ->
+            val next = if (allowed) {
+                current.autoApprovedDeviceScopes + scope
+            } else {
+                current.autoApprovedDeviceScopes - scope
+            }
+            current.copy(autoApprovedDeviceScopes = next)
+        }
+    }
+
     fun clearAutoApprovedDeviceScopes() {
         updateSettings { it.copy(autoApprovedDeviceScopes = emptySet()) }
     }
+
+    fun listDeviceReminders(): List<ScheduledReminder> =
+        activeDeviceDriver.listReminders().sortedBy { it.triggerAtEpochMs }
+
+    fun cancelDeviceReminder(id: String): Result<Boolean> =
+        activeDeviceDriver.cancelReminder(id)
     fun devicePermissionStatuses(): List<DevicePermissionStatus> = activeDeviceDriver.permissionStatuses()
     fun isDevicePermissionGranted(permission: DeviceOsPermission): Boolean = activeDeviceDriver.isGranted(permission)
     fun openExactAlarmSettings() = activeDeviceDriver.openExactAlarmSettings()

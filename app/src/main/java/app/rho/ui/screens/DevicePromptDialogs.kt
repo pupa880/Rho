@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.rho.core.protocol.DeviceApprovalScopes
 import app.rho.core.protocol.DeviceOsPermission
 import app.rho.core.protocol.DevicePendingPrompt
 import app.rho.core.protocol.DevicePermissionGrantState
@@ -105,7 +106,9 @@ private fun DeviceActionApprovalDialog(
     onReject: () -> Unit,
 ) {
     var alwaysAllow by remember(prompt.id) { mutableStateOf(false) }
-    val canAlwaysAllow = !prompt.isDestructive && !prompt.approvalScope.isNullOrBlank()
+    val scopeDef = remember(prompt.approvalScope) { DeviceApprovalScopes.find(prompt.approvalScope) }
+    val canAlwaysAllow = !prompt.approvalScope.isNullOrBlank()
+    val isHighRisk = prompt.isDestructive || scopeDef?.isHighRisk == true
     AlertDialog(
         onDismissRequest = onReject,
         title = { Text(prompt.title) },
@@ -153,9 +156,17 @@ private fun DeviceActionApprovalDialog(
                             onCheckedChange = { alwaysAllow = it },
                         )
                         Text(
-                            text = "以后默认允许此类操作（可在 rho agent 设置中重置）",
+                            text = if (isHighRisk) {
+                                "以后默认允许此类高危操作（请谨慎开启，可在 设置 → 权限与弹窗 中管理）"
+                            } else {
+                                "以后默认允许此类操作（可在 设置 → 权限与弹窗 中管理）"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isHighRisk) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
                 }

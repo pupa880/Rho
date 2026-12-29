@@ -214,7 +214,6 @@ fun RhoAgentHubScreen(
                         onOpenAppPermissionSettings = actions.onOpenAppPermissionSettings,
                         onOpenExactAlarmSettings = actions.onOpenExactAlarmSettings,
                         onOpenBatteryOptimizationSettings = actions.onOpenBatteryOptimizationSettings,
-                        onResetAutoApprovedScopes = actions.onResetAutoApprovedScopes,
                         onUpdateAgentConversation = actions.onUpdateAgentConversation,
                     )
                 }
