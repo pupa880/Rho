@@ -27,9 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.WrapText
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
@@ -65,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.LocalOverlayTransitionSettled
+import app.rho.ui.components.CopyIconButton
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.copyPlainText
@@ -84,7 +83,6 @@ import app.rho.ui.theme.LocalRhoIsDark
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -116,7 +114,6 @@ fun HtmlPreviewScreen(
     var hasVisitedPreview by remember(html, startInCode) { mutableStateOf(!startInCode) }
     val currentShowCode by rememberUpdatedState(showCode)
     var softWrap by remember { mutableStateOf(true) }
-    var copied by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var pageReady by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
@@ -177,13 +174,6 @@ fun HtmlPreviewScreen(
         val wv = webViewRef ?: return@LaunchedEffect
         wv.setBackgroundColor(surfaceArgb)
         wv.evaluateJavascript(buildThemeUpdateScript(widgetThemeTokens), null)
-    }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
     }
 
     BackHandler(enabled = !showCode && canGoBackInWeb) {
@@ -293,22 +283,11 @@ fun HtmlPreviewScreen(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            realClipboard.copyPlainText(html)
-                            copied = true
-                        },
-                    ) {
-                        RhoIconCrossfade(
-                            targetState = copied,
-                            label = "html_preview_copy_icon",
-                        ) { isCopied ->
-                            Icon(
-                                imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = "复制源码",
-                            )
-                        }
-                    }
+                    CopyIconButton(
+                        onCopy = { realClipboard.copyPlainText(html) },
+                        contentDescription = "复制源码",
+                        label = "html_preview_copy_icon",
+                    )
                 },
             )
         },

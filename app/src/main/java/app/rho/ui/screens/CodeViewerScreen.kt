@@ -24,8 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.WrapText
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,7 +39,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -54,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
+import app.rho.ui.components.CopyIconButton
 import app.rho.ui.components.ProvideQuoteTextContextMenu
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.copyPlainText
@@ -74,11 +72,9 @@ import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.SyntaxHighlighter
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
-import app.rho.ui.motion.RhoToggleIcon
 import app.rho.ui.motion.rememberOverlayTransitionSettled
 import app.rho.ui.theme.LocalRhoIsDark
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -148,7 +144,6 @@ fun CodeViewerScreen(
     val isDark = LocalRhoIsDark.current
 
     var softWrap by remember { mutableStateOf(true) }
-    var copied by remember { mutableStateOf(false) }
     val isWidget = remember(language) { language.trim().equals(WIDGET_FENCE_LANGUAGE, ignoreCase = true) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
     val mountCode = rememberOverlayTransitionSettled()
@@ -178,13 +173,6 @@ fun CodeViewerScreen(
     }
     DisposableEffect(quoteToolbar) {
         onDispose { quoteToolbar.hide() }
-    }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
     }
 
     Scaffold(
@@ -245,20 +233,11 @@ fun CodeViewerScreen(
                             contentDescription = if (softWrap) "切换为横向滚动" else "切换为自动换行",
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            realClipboard.copyPlainText(code)
-                            copied = true
-                        },
-                    ) {
-                        RhoToggleIcon(
-                            active = copied,
-                            activeIcon = Icons.Outlined.Check,
-                            inactiveIcon = Icons.Outlined.ContentCopy,
-                            contentDescription = "复制代码",
-                            label = "code_viewer_copy_icon",
-                        )
-                    }
+                    CopyIconButton(
+                        onCopy = { realClipboard.copyPlainText(code) },
+                        contentDescription = "复制代码",
+                        label = "code_viewer_copy_icon",
+                    )
                 },
             )
         },

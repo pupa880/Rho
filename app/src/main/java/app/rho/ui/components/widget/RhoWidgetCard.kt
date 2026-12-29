@@ -63,6 +63,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.copyPlainText
+import app.rho.ui.components.rememberCopyFeedback
 import app.rho.ui.motion.RhoIconCrossfade
 import app.rho.ui.motion.RhoMotion
 import app.rho.ui.motion.RhoReveal
@@ -107,7 +108,7 @@ internal fun RhoWidgetCard(
     val displayTitle = remember(code, title) { extractWidgetTitle(code, fenceTitle = title) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countLines(code) else 0 }
 
-    var copied by remember { mutableStateOf(false) }
+    val copyFeedback = rememberCopyFeedback()
     var showSource by remember { mutableStateOf(false) }
     var wasStreaming by remember { mutableStateOf(isStreaming) }
     var reloadNonce by remember { mutableIntStateOf(0) }
@@ -166,13 +167,6 @@ internal fun RhoWidgetCard(
             diskSnapshot = cached
         }
         diskLookupDone = true
-    }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
     }
 
     val modeState = when {
@@ -237,7 +231,7 @@ internal fun RhoWidgetCard(
             isNativeFlow = isNativeFlow,
             isActive = isActive,
             showSource = showSource,
-            copied = copied,
+            copied = copyFeedback.copied,
             lineCount = lineCount,
             hasPreviewFullscreen = onPreviewFullscreen != null,
             toolbarBgColor = toolbarBgColor,
@@ -267,7 +261,7 @@ internal fun RhoWidgetCard(
             },
             onCopy = {
                 clipboard.copyPlainText(code)
-                copied = true
+                copyFeedback.markCopied()
             },
         )
 
@@ -550,7 +544,7 @@ private fun WidgetToolbarHeader(
                         ) { isCopied ->
                             WidgetTintedIcon(
                                 imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = "复制源码",
+                                contentDescription = if (isCopied) "已复制" else "复制源码",
                                 size = iconSize,
                                 tintState = toolbarIconTint,
                             )

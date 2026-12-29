@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,12 +28,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.rho.ui.components.CopyIconButton
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
-import app.rho.ui.motion.RhoToggleIcon
 import app.rho.ui.motion.RhoToolbarActionReveal
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun CodeBlockCard(
@@ -50,18 +46,10 @@ internal fun CodeBlockCard(
     onOpenCodeViewer: ((code: String, language: String) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboard.current
-    var copied by remember { mutableStateOf(false) }
     var isBodyOverflowing by remember { mutableStateOf(false) }
     val isHtml = remember(language, code) { isHtmlCodeBlock(language, code) }
     val lineCount = remember(code) { countCodeLines(code) }
     val showOpenInNew = lineCount > CODE_MAX_VISIBLE_LINES || isBodyOverflowing
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
-    }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -130,23 +118,14 @@ internal fun CodeBlockCard(
                                 }
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                clipboard.copyPlainText(code)
-                                copied = true
-                            },
+                        CopyIconButton(
+                            onCopy = { clipboard.copyPlainText(code) },
+                            contentDescription = "复制代码",
                             modifier = Modifier.size(28.dp),
-                        ) {
-                            RhoToggleIcon(
-                                active = copied,
-                                activeIcon = Icons.Outlined.Check,
-                                inactiveIcon = Icons.Outlined.ContentCopy,
-                                contentDescription = "复制代码",
-                                tint = CODE_BLOCK_DARK_MUTED,
-                                modifier = Modifier.size(15.dp),
-                                label = "code_block_copy_icon",
-                            )
-                        }
+                            iconSize = 15.dp,
+                            tint = CODE_BLOCK_DARK_MUTED,
+                            label = "code_block_copy_icon",
+                        )
                     }
                 }
             }

@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.copyPlainText
+import app.rho.ui.components.rememberCopyFeedback
 import app.rho.ui.motion.RhoIconCrossfade
 import app.rho.ui.motion.RhoMotion
 import app.rho.ui.motion.RhoToolbarActionReveal
@@ -84,7 +85,7 @@ internal fun SvgCodeBlockCard(
 ) {
     val clipboard = LocalClipboard.current
     val pool = LocalWidgetWebViewPool.current
-    var copied by remember { mutableStateOf(false) }
+    val copyFeedback = rememberCopyFeedback()
     var showSource by remember { mutableStateOf(false) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
 
@@ -98,13 +99,6 @@ internal fun SvgCodeBlockCard(
     }
     if (renderFailed) {
         exitSnapshots.lastEmptyFailure = renderResult == SvgRenderState.Empty
-    }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
     }
 
     val modeState = when {
@@ -183,7 +177,7 @@ internal fun SvgCodeBlockCard(
             isNativePreview = isNativePreview,
             isDarkSource = isDarkSource,
             showSource = showSource,
-            copied = copied,
+            copied = copyFeedback.copied,
             lineCount = lineCount,
             canToggleSource = code.isNotBlank(),
             hasOpenCodeViewer = onOpenCodeViewer != null,
@@ -202,7 +196,7 @@ internal fun SvgCodeBlockCard(
             onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "svg") },
             onCopy = {
                 clipboard.copyPlainText(code)
-                copied = true
+                copyFeedback.markCopied()
             },
         )
 
@@ -426,7 +420,7 @@ private fun SvgToolbarHeader(
                         ) { isCopied ->
                             SvgTintedIcon(
                                 imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = "复制 SVG",
+                                contentDescription = if (isCopied) "已复制" else "复制 SVG",
                                 size = 15.dp,
                                 tintState = iconTint,
                             )

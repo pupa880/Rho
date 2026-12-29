@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +55,7 @@ import app.rho.core.model.UsageCurrency
 import app.rho.core.protocol.extractToolLoopResumeState
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
+import app.rho.ui.components.CopyIconButton
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.copyPlainText
@@ -790,17 +790,15 @@ internal fun AssistantFooterRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            IconButton(
-                onClick = { realClipboard.copyPlainText(message.finalReplyText) },
+            CopyIconButton(
+                onCopy = { realClipboard.copyPlainText(message.finalReplyText) },
+                contentDescription = "复制",
+                key = message.id,
                 modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ContentCopy,
-                    contentDescription = "复制",
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                iconSize = 16.dp,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                label = "assistant_copy_icon",
+            )
             IconButton(
                 onClick = onRegenerate,
                 modifier = Modifier.size(30.dp),

@@ -17,11 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
@@ -29,7 +24,6 @@ import androidx.compose.ui.platform.nativeClipboardManager
 import androidx.compose.ui.text.input.KeyboardType
 import app.rho.ui.motion.RhoToggleIcon
 import app.rho.ui.motion.RhoToolbarActionReveal
-import kotlinx.coroutines.delay
 
 /**
  * Secret input field that enforces OS-level secure masking while hidden, and switches to a
@@ -46,18 +40,7 @@ fun SecretOutlinedTextField(
     showCopyWhenVisible: Boolean = true,
 ) {
     val clipboard = LocalClipboard.current
-    var copied by remember { mutableStateOf(false) }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
-    }
-
-    LaunchedEffect(visible) {
-        if (!visible) copied = false
-    }
+    val copyFeedback = rememberCopyFeedback(visible)
 
     val trailingIcons: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -70,12 +53,12 @@ fun SecretOutlinedTextField(
                                 clipboard.nativeClipboardManager.setPrimaryClip(
                                     ClipData.newPlainText(null, text),
                                 )
-                                copied = true
+                                copyFeedback.markCopied()
                             }
                         },
                     ) {
                         RhoToggleIcon(
-                            active = copied,
+                            active = copyFeedback.copied,
                             activeIcon = Icons.Outlined.Check,
                             inactiveIcon = Icons.Outlined.ContentCopy,
                             contentDescription = "复制密钥",

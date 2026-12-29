@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.ImageSearch
@@ -54,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
 import app.rho.ui.components.AttachmentThumbnailImage
+import app.rho.ui.components.CopyIconButton
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
@@ -124,16 +124,14 @@ internal fun ThinkingDetailBottomSheet(
                         )
                     }
                 }
-                IconButton(
-                    onClick = { clipboard.copyPlainText(fullText) },
+                CopyIconButton(
+                    onCopy = { clipboard.copyPlainText(fullText) },
+                    contentDescription = "复制思考内容",
+                    key = block.id,
                     enabled = fullText.isNotEmpty(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "复制思考内容",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                    iconSize = 20.dp,
+                    label = "thinking_copy_icon",
+                )
             }
 
             HorizontalDivider()
@@ -204,16 +202,14 @@ internal fun ProcessNoteDetailBottomSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(
-                    onClick = { clipboard.copyPlainText(fullText) },
+                CopyIconButton(
+                    onCopy = { clipboard.copyPlainText(fullText) },
+                    contentDescription = "复制内容",
+                    key = fullText,
                     enabled = fullText.isNotEmpty(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "复制内容",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                    iconSize = 20.dp,
+                    label = "process_note_copy_icon",
+                )
             }
 
             HorizontalDivider()
@@ -367,15 +363,13 @@ internal fun ToolCallDetailBottomSheet(
                         )
                     }
                 }
-                IconButton(
-                    onClick = { clipboard.copyPlainText(copyPayload) },
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "复制详情",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CopyIconButton(
+                    onCopy = { clipboard.copyPlainText(copyPayload) },
+                    contentDescription = "复制详情",
+                    key = tool.id,
+                    iconSize = 20.dp,
+                    label = "tool_detail_copy_icon",
+                )
             }
 
             HorizontalDivider()

@@ -58,13 +58,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.copyPlainText
+import app.rho.ui.components.rememberCopyFeedback
 import app.rho.ui.motion.RhoIconCrossfade
 import app.rho.ui.motion.RhoMotion
 import app.rho.ui.motion.RhoToolbarActionReveal
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
@@ -151,7 +151,7 @@ internal fun LatexBlockCard(
     val textSizePx = with(density) { 17.sp.toPx() }
     val paddingPx = with(density) { 4.dp.toPx().roundToInt() }
 
-    var copied by remember { mutableStateOf(false) }
+    val copyFeedback = rememberCopyFeedback()
     var showSource by remember { mutableStateOf(false) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countLatexLines(code) else 0 }
 
@@ -198,13 +198,6 @@ internal fun LatexBlockCard(
 
     val renderedImage = (renderResult as? LatexRenderState.Ready)?.image
     val renderFailed = renderResult is LatexRenderState.Failed
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
-    }
 
     val modeState = when {
         showSource -> "source"
@@ -254,7 +247,7 @@ internal fun LatexBlockCard(
             isStreaming = isStreaming,
             isNativePreview = isNativePreview,
             showSource = showSource,
-            copied = copied,
+            copied = copyFeedback.copied,
             lineCount = lineCount,
             toolbarBgColor = toolbarBgColor,
             toolbarTint = toolbarTint,
@@ -263,7 +256,7 @@ internal fun LatexBlockCard(
             onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "latex") },
             onCopy = {
                 clipboard.copyPlainText(code)
-                copied = true
+                copyFeedback.markCopied()
             },
         )
 
@@ -443,7 +436,7 @@ private fun LatexToolbarHeader(
                     ) { isCopied ->
                         LatexTintedIcon(
                             imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = "复制公式源码",
+                            contentDescription = if (isCopied) "已复制" else "复制公式源码",
                             size = iconSize,
                             tintState = toolbarTint,
                         )
