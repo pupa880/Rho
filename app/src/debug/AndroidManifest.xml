@@ -15,5 +15,9 @@
             android:name=".debug.AudioAndNetworkHarnessActivity"
             android:exported="true"
             android:label="音频与权限测试" />
+        <activity
+            android:name=".debug.LongImageHarnessActivity"
+            android:exported="true"
+            android:label="长图切片测试" />
     </application>
 </manifest>

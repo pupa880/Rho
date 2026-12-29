@@ -164,33 +164,46 @@ internal class BuiltInToolExecutor(
         val url = argsObj.str("url")?.trim().orEmpty()
         val referer = argsObj.str("referer")?.trim()
         val detail = argsObj.str("detail")?.trim().orEmpty().ifBlank { "auto" }
+        val slices = argsObj.str("slices")?.trim()
         val result = reader.read(
             rawSource = url,
             defaultUserAgent = defaultUserAgent,
             referer = referer,
             detail = detail,
             workspaceFs = workspaceFs,
+            slices = slices,
         )
         return result.fold(
             onSuccess = { loaded ->
-                val savedRef = toolImageStorage?.save(
-                    conversationId = conversationId,
-                    attachment = loaded.image,
-                    width = loaded.width,
-                    height = loaded.height,
-                    byteSize = loaded.byteSize,
-                )
-                val protocolText = "${loaded.summary} (${loaded.image.sourceLabel}). Image attached in the next message."
+                val savedRefs = loaded.items.mapNotNull { item ->
+                    toolImageStorage?.save(
+                        conversationId = conversationId,
+                        attachment = item.image,
+                        width = item.width,
+                        height = item.height,
+                        byteSize = item.byteSize,
+                    )
+                }
+                val protocolText = if (loaded.items.size == 1) {
+                    "${loaded.summary} (${loaded.image.sourceLabel}). Image attached in the next message."
+                } else {
+                    "${loaded.summary}\nSource: ${loaded.sourceLabel}\nImages attached in the next message."
+                }
+                val displayText = if (loaded.items.size == 1) {
+                    "${loaded.summary}\n${loaded.image.sourceLabel}"
+                } else {
+                    "${loaded.summary}\n${loaded.sourceLabel}"
+                }
                 ExecutedToolResult(
                     protocolResult = ToolCallExecutionResult(
                         callId = invocation.id,
                         name = invocation.name,
                         output = protocolText,
-                        images = listOf(loaded.image),
+                        images = loaded.items.map { it.image },
                     ),
                     isError = false,
-                    displayResult = "${loaded.summary}\n${loaded.image.sourceLabel}",
-                    persistedImages = listOfNotNull(savedRef),
+                    displayResult = displayText,
+                    persistedImages = savedRefs,
                 )
             },
             onFailure = { err ->

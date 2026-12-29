@@ -506,15 +506,16 @@ object BuiltInToolDefinitions {
     val READ_IMAGE = readImage(workspaceEnabled = false)
 
     fun readImage(workspaceEnabled: Boolean = false): ToolDefinition {
-        val desc = if (workspaceEnabled) {
-            "Inspect an image from an HTTP(S) URL, small data:image URI, or workspace file path."
+        val src = if (workspaceEnabled) {
+            "an HTTP(S) URL, small data:image URI, or workspace file path"
         } else {
-            "Fetch and inspect an image via HTTP(S) URL or small data:image URI."
+            "an HTTP(S) URL or small data:image URI"
         }
+        val desc = "Inspect an image from $src. Long/wide images are automatically sliced with overlap (default first 4 slices; pass `slices` like \"5-8\" for up to 8 slices per call, or `detail:\"low\"` for a single overview)."
         return ToolDefinition(
             name = BuiltInToolId.READ_IMAGE.apiName,
             description = desc,
-            parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string"},"detail":{"type":"string","enum":["auto","low","high"]}},"required":["url"]}""",
+            parametersJson = """{"type":"object","properties":{"url":{"type":"string"},"referer":{"type":"string"},"detail":{"type":"string","enum":["auto","low","high"]},"slices":{"type":"string","description":"1-based slice range for long images (e.g. \"5-8\", \"2,4\"); max 8 per call"}},"required":["url"]}""",
         )
     }
 

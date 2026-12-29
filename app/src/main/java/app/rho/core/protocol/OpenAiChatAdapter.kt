@@ -310,21 +310,20 @@ class OpenAiChatAdapter(
                         put(
                             "content",
                             buildJsonArray {
-                                add(
-                                    buildJsonObject {
-                                        put("type", "text")
-                                        val labels = attachedImages.mapNotNull { (_, img) ->
-                                            img.sourceLabel.takeIf { it.isNotBlank() }
-                                        }.distinct().joinToString(", ")
-                                        val note = if (labels.isNotEmpty()) {
-                                            "Attached image(s) from tool call(s) ($labels):"
-                                        } else {
-                                            "Attached image(s) from tool call(s):"
+                                if (attachedImages.size == 1) {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "text")
+                                            val label = attachedImages.first().second.sourceLabel.trim()
+                                            val note = if (label.isNotEmpty()) {
+                                                "Attached image(s) from tool call(s) ($label):"
+                                            } else {
+                                                "Attached image(s) from tool call(s):"
+                                            }
+                                            put("text", note)
                                         }
-                                        put("text", note)
-                                    }
-                                )
-                                for ((_, img) in attachedImages) {
+                                    )
+                                    val img = attachedImages.first().second
                                     add(
                                         buildJsonObject {
                                             put("type", "image_url")
@@ -339,6 +338,38 @@ class OpenAiChatAdapter(
                                             )
                                         }
                                     )
+                                } else {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "text")
+                                            put("text", "Attached ${attachedImages.size} images from tool call(s):")
+                                        }
+                                    )
+                                    attachedImages.forEachIndexed { idx, (_, img) ->
+                                        val label = img.sourceLabel.trim()
+                                        if (label.isNotEmpty()) {
+                                            add(
+                                                buildJsonObject {
+                                                    put("type", "text")
+                                                    put("text", "[${idx + 1}/${attachedImages.size}] $label")
+                                                }
+                                            )
+                                        }
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject {
+                                                        put("url", img.dataUrl)
+                                                        if (img.detail in setOf("low", "high")) {
+                                                            put("detail", img.detail)
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         )

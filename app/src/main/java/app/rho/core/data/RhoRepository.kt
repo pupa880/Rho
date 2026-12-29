@@ -80,6 +80,7 @@ import app.rho.core.protocol.ThsApiClient
 import app.rho.core.protocol.ThsConnector
 import app.rho.core.protocol.ImageCompressor
 import app.rho.core.protocol.ImageReader
+import app.rho.core.protocol.ImageToolDriver
 import app.rho.core.protocol.McpClient
 import app.rho.core.protocol.McpConnector
 import app.rho.core.protocol.LlmChatRequest
@@ -175,6 +176,7 @@ class RhoRepository(
     private val credentialStore: ConnectorCredentialStore = InMemoryConnectorCredentialStore(),
     persistDispatcher: CoroutineDispatcher? = null,
     imageCompressor: ImageCompressor? = null,
+    private val imageDriver: ImageToolDriver? = null,
     private val pdfDriver: PdfToolDriver? = null,
     private val deviceDriver: DeviceDriver? = null,
     cacheDir: File = File(dataDir, "connector_cache"),
@@ -269,7 +271,11 @@ class RhoRepository(
     fun openExactAlarmSettings() = activeDeviceDriver.openExactAlarmSettings()
     fun openAppPermissionSettings() = activeDeviceDriver.openAppPermissionSettings()
     private val biliRefreshMutex = Mutex()
-    private val imageReader = ImageReader(standardHttpClient, compressor = imageCompressor)
+    private val imageReader = ImageReader(
+        standardHttpClient,
+        compressor = imageCompressor,
+        imageDriver = imageDriver,
+    )
     private val toolImagesDir = File(dataDir, "tool_images")
     private val userAttachmentsDir = File(dataDir, "attachments")
     private val workspacesDir = File(dataDir, "workspaces")
@@ -333,6 +339,7 @@ class RhoRepository(
         commandCache = connectorCommandCache,
         cacheEnabledProvider = { _settings.value.connectorCacheEnabled },
         pdfDriver = pdfDriver,
+        imageDriver = imageDriver,
         httpTransport = OkHttpTransport(standardHttpClient),
     )
     private val toolExecutor = BuiltInToolExecutor(

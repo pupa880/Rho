@@ -11,13 +11,24 @@ import app.rho.core.data.TextAttachmentValidator
 import app.rho.core.data.TextFileCheckResult
 import app.rho.core.model.Attachment
 import app.rho.core.model.Modality
+import app.rho.core.protocol.ImageOutputFormat
+import app.rho.core.protocol.ImageReader
+import app.rho.core.protocol.ImageTransformRequest
 import app.rho.core.protocol.WorkspaceFs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private const val MAX_USER_IMAGE_LONG_EDGE_PX = 2048
+private const val MAX_LONG_UPLOAD_SHORT_EDGE_PX = 2048
+private const val MAX_LONG_UPLOAD_PIXELS = 24_000_000L
+private const val MAX_PRESERVE_LONG_IMAGE_BYTES = 12 * 1024 * 1024
+private const val MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
 private const val USER_IMAGE_JPEG_QUALITY = 88
 private const val MAX_RAW_GIF_BYTES = 5 * 1024 * 1024
 private const val MAX_RAW_IMAGE_READ_BYTES = 25 * 1024 * 1024
@@ -64,11 +75,25 @@ internal class AndroidAttachmentHelper(
     fun encodeImageToDataUrl(attachment: Attachment): String? {
         if (attachment.modality != Modality.IMAGE) return null
         return runCatching {
-            val bytes = readAttachmentBytes(attachment.uri) ?: return null
-            if (bytes.isEmpty()) return null
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val rawBytes = readAttachmentBytes(attachment.uri) ?: return null
+            if (rawBytes.isEmpty()) return null
             val mime = attachment.mimeType.ifBlank { "image/jpeg" }
-            "data:$mime;base64,$b64"
+            val sendBytes: ByteArray
+            val sendMime: String
+            if (mime != "image/gif" && rawBytes.size > MAX_INLINE_IMAGE_BYTES) {
+                val compressed = AndroidImageCompressor.compressToBytes(
+                    bytes = rawBytes,
+                    maxLongEdgePx = MAX_USER_IMAGE_LONG_EDGE_PX,
+                    jpegQuality = USER_IMAGE_JPEG_QUALITY,
+                )
+                sendBytes = compressed?.bytes ?: rawBytes
+                sendMime = compressed?.mimeType ?: mime
+            } else {
+                sendBytes = rawBytes
+                sendMime = mime
+            }
+            val b64 = Base64.encodeToString(sendBytes, Base64.NO_WRAP)
+            "data:$sendMime;base64,$b64"
         }.getOrNull()
     }
 
@@ -132,23 +157,77 @@ internal class AndroidAttachmentHelper(
             )
         }
 
-        val cleanMime = rawMime.lowercase().substringBefore(';').trim().ifBlank { "image/jpeg" }
+        val cleanMime = ImageReader.sniffImageMime(rawBytes)
+            ?: rawMime.lowercase().substringBefore(';').trim().ifBlank { "image/jpeg" }
         val keepRawGif = cleanMime == "image/gif" && rawBytes.size <= MAX_RAW_GIF_BYTES
-        val compressed = if (keepRawGif) {
-            null
-        } else {
-            AndroidImageCompressor.compressToBytes(
-                bytes = rawBytes,
-                maxLongEdgePx = MAX_USER_IMAGE_LONG_EDGE_PX,
-                jpegQuality = USER_IMAGE_JPEG_QUALITY,
-            )
+        val rawBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, rawBounds) }
+        val rawW = rawBounds.outWidth
+        val rawH = rawBounds.outHeight
+        val isLongImage = rawW > 0 && rawH > 0 &&
+            (max(rawW, rawH).toDouble() / min(rawW, rawH).toDouble()) > ImageReader.LONG_IMAGE_ASPECT_THRESHOLD
+
+        val finalBytes: ByteArray
+        val finalMime: String
+        var width: Int? = rawW.takeIf { it > 0 }
+        var height: Int? = rawH.takeIf { it > 0 }
+
+        when {
+            keepRawGif -> {
+                finalBytes = rawBytes
+                finalMime = cleanMime
+            }
+            isLongImage -> {
+                val shortEdge = min(rawW, rawH)
+                val totalPixels = rawW.toLong() * rawH.toLong()
+                val standardFormat = cleanMime in setOf("image/jpeg", "image/png", "image/webp")
+                if (standardFormat &&
+                    shortEdge <= MAX_LONG_UPLOAD_SHORT_EDGE_PX &&
+                    totalPixels <= MAX_LONG_UPLOAD_PIXELS &&
+                    rawBytes.size <= MAX_PRESERVE_LONG_IMAGE_BYTES
+                ) {
+                    // Preserve native pixels so on-demand `read_image` slicing and `magick` stay sharp.
+                    finalBytes = rawBytes
+                    finalMime = cleanMime
+                } else {
+                    var scale = 1.0
+                    if (shortEdge > MAX_LONG_UPLOAD_SHORT_EDGE_PX) {
+                        scale = min(scale, MAX_LONG_UPLOAD_SHORT_EDGE_PX.toDouble() / shortEdge.toDouble())
+                    }
+                    if (totalPixels * scale * scale > MAX_LONG_UPLOAD_PIXELS) {
+                        scale = min(scale, sqrt(MAX_LONG_UPLOAD_PIXELS.toDouble() / totalPixels.toDouble()))
+                    }
+                    val targetW = (rawW * scale).roundToInt().coerceAtLeast(1)
+                    val targetH = (rawH * scale).roundToInt().coerceAtLeast(1)
+                    val encoded = AndroidImageToolDriver.transform(
+                        bytes = rawBytes,
+                        request = ImageTransformRequest(
+                            targetWidth = targetW,
+                            targetHeight = targetH,
+                            outputFormat = ImageOutputFormat.JPEG,
+                            quality = USER_IMAGE_JPEG_QUALITY,
+                        ),
+                    )
+                    finalBytes = encoded?.bytes ?: rawBytes
+                    finalMime = encoded?.mimeType ?: cleanMime
+                    width = encoded?.width?.takeIf { it > 0 } ?: width
+                    height = encoded?.height?.takeIf { it > 0 } ?: height
+                }
+            }
+            else -> {
+                val compressed = AndroidImageCompressor.compressToBytes(
+                    bytes = rawBytes,
+                    maxLongEdgePx = MAX_USER_IMAGE_LONG_EDGE_PX,
+                    jpegQuality = USER_IMAGE_JPEG_QUALITY,
+                )
+                finalBytes = compressed?.bytes ?: rawBytes
+                finalMime = compressed?.mimeType ?: cleanMime
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                runCatching { BitmapFactory.decodeByteArray(finalBytes, 0, finalBytes.size, bounds) }
+                width = compressed?.width?.takeIf { it > 0 } ?: bounds.outWidth.takeIf { it > 0 }
+                height = compressed?.height?.takeIf { it > 0 } ?: bounds.outHeight.takeIf { it > 0 }
+            }
         }
-        val finalBytes = compressed?.bytes ?: rawBytes
-        val finalMime = compressed?.mimeType ?: cleanMime
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching { BitmapFactory.decodeByteArray(finalBytes, 0, finalBytes.size, bounds) }
-        val width = compressed?.width?.takeIf { it > 0 } ?: bounds.outWidth.takeIf { it > 0 }
-        val height = compressed?.height?.takeIf { it > 0 } ?: bounds.outHeight.takeIf { it > 0 }
 
         val saved = repository.saveWorkspaceUploadBytes(
             scopeId = conversationId,

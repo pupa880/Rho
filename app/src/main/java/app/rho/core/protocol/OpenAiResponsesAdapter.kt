@@ -369,21 +369,20 @@ class OpenAiResponsesAdapter(
                         put(
                             "content",
                             buildJsonArray {
-                                add(
-                                    buildJsonObject {
-                                        put("type", "input_text")
-                                        val labels = attachedImages.mapNotNull { (_, img) ->
-                                            img.sourceLabel.takeIf { it.isNotBlank() }
-                                        }.distinct().joinToString(", ")
-                                        val note = if (labels.isNotEmpty()) {
-                                            "Attached image(s) from tool call(s) ($labels):"
-                                        } else {
-                                            "Attached image(s) from tool call(s):"
+                                if (attachedImages.size == 1) {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "input_text")
+                                            val label = attachedImages.first().second.sourceLabel.trim()
+                                            val note = if (label.isNotEmpty()) {
+                                                "Attached image(s) from tool call(s) ($label):"
+                                            } else {
+                                                "Attached image(s) from tool call(s):"
+                                            }
+                                            put("text", note)
                                         }
-                                        put("text", note)
-                                    }
-                                )
-                                for ((_, img) in attachedImages) {
+                                    )
+                                    val img = attachedImages.first().second
                                     add(
                                         buildJsonObject {
                                             put("type", "input_image")
@@ -393,6 +392,33 @@ class OpenAiResponsesAdapter(
                                             }
                                         }
                                     )
+                                } else {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "input_text")
+                                            put("text", "Attached ${attachedImages.size} images from tool call(s):")
+                                        }
+                                    )
+                                    attachedImages.forEachIndexed { idx, (_, img) ->
+                                        val label = img.sourceLabel.trim()
+                                        if (label.isNotEmpty()) {
+                                            add(
+                                                buildJsonObject {
+                                                    put("type", "input_text")
+                                                    put("text", "[${idx + 1}/${attachedImages.size}] $label")
+                                                }
+                                            )
+                                        }
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "input_image")
+                                                put("image_url", img.dataUrl)
+                                                if (img.detail in setOf("low", "high")) {
+                                                    put("detail", img.detail)
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         )
