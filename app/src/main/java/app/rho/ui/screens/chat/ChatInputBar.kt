@@ -15,14 +15,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyRow
@@ -211,15 +210,18 @@ internal fun ChatInputOverlay(
     val renderedQueuedMessages = if (queuedMessages.isNotEmpty()) queuedMessages else exitSnapshots.queuedMessages
     val renderedAttachments = if (selectedAttachments.isNotEmpty()) selectedAttachments else exitSnapshots.attachments
 
-    val imeAboveNavBars = WindowInsets.ime.exclude(WindowInsets.navigationBars)
     val shouldReserveIme = capabilities.applyImePadding && (inputFocused || keepImePaddingUntilClosed)
+    val bottomWindowInsets = if (shouldReserveIme) {
+        WindowInsets.ime.union(WindowInsets.navigationBars)
+    } else {
+        WindowInsets.navigationBars
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { actions.onOverlayHeightChanged(it.height) }
-            .background(Color.Transparent)
-            .navigationBarsPadding(),
+            .background(Color.Transparent),
     ) {
         RhoReveal(
             visible = queuedMessages.isNotEmpty(),
@@ -606,33 +608,38 @@ internal fun ChatInputOverlay(
             }
         }
 
-        // Coordinate IME inset and AttachmentPanel inside one shared bottom slot so height is
-        // max(ime, panel) rather than ime + panel, eliminating bounce when toggling between them.
+        // Coordinate IME inset, navigation bars, and AttachmentPanel inside one shared bottom slot
+        // so height is max(ime, panel + navBars), eliminating both keyboard overlap and bounce.
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            if (shouldReserveIme) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsBottomHeight(imeAboveNavBars),
-                )
-            }
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsBottomHeight(bottomWindowInsets),
+            )
             androidx.compose.animation.AnimatedVisibility(
                 visible = showAttachmentPanel,
                 enter = RhoMotion.verticalEnter(expandFrom = Alignment.Bottom),
                 exit = RhoMotion.verticalExit(shrinkTowards = Alignment.Bottom),
             ) {
-                AttachmentPanel(
-                    supportsVision = supportsVision,
-                    selectedAttachments = selectedAttachments,
-                    onToggleRecentPhoto = actions.onToggleRecentPhoto,
-                    onTakePhoto = actions.onTakePhoto,
-                    onPickFromGallery = actions.onPickFromGallery,
-                    onPickFile = actions.onPickFile,
-                    isRecentPhotoSelected = composerState::isRecentPhotoSelected,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AttachmentPanel(
+                        supportsVision = supportsVision,
+                        selectedAttachments = selectedAttachments,
+                        onToggleRecentPhoto = actions.onToggleRecentPhoto,
+                        onTakePhoto = actions.onTakePhoto,
+                        onPickFromGallery = actions.onPickFromGallery,
+                        onPickFile = actions.onPickFile,
+                        isRecentPhotoSelected = composerState::isRecentPhotoSelected,
+                    )
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsBottomHeight(WindowInsets.navigationBars),
+                    )
+                }
             }
         }
     }
