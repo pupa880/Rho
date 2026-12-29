@@ -1,7 +1,16 @@
 package app.rho.shell.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -11,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.internal.http.HttpMethod
 import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
@@ -200,7 +210,7 @@ class OkHttpTransport(
                     .method(currentMethod, currentBody)
                     .build()
 
-                client.newCall(okReq).execute().use { resp ->
+                executeCancellable(client.newCall(okReq)) { resp ->
                     val location = resp.header("Location")
                     val isRedirect = resp.code in setOf(301, 302, 303, 307, 308) && !location.isNullOrBlank()
                     if (isRedirect && request.followRedirects) {
@@ -240,7 +250,7 @@ class OkHttpTransport(
                         currentMethod = nextMethod
                         currentHeaders = nextHeadersBuilder.build()
                         redirects++
-                        return@use
+                        return@executeCancellable
                     }
 
                     val bodyStream = resp.body.byteStream()
@@ -255,6 +265,7 @@ class OkHttpTransport(
                         try {
                             streamTarget.outputStream().use { fos ->
                                 while (true) {
+                                    currentCoroutineContext().ensureActive()
                                     val read = bodyStream.read(buf)
                                     if (read == -1) break
                                     if (written + read > cap) {
@@ -276,6 +287,7 @@ class OkHttpTransport(
                         val out = ByteArrayOutputStream()
                         if (currentMethod != "HEAD") {
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = bodyStream.read(buf)
                                 if (read == -1) break
                                 val remaining = cap - out.size().toLong()
@@ -309,14 +321,45 @@ class OkHttpTransport(
                     )
                 }
             }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SecurityException) {
                 throw SecurityException(redactSecrets(e.message ?: "HTTP security error"))
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 if (resolvedSecrets.isEmpty()) throw e
                 throw RuntimeException(redactSecrets(e.message ?: e.javaClass.simpleName))
             }
             error("Unreachable")
         }
+
+    private suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val finished = AtomicBoolean(false)
+        val cancelWatcher = CoroutineScope(ctx).launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!finished.get()) {
+                    try {
+                        call.cancel()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+        return try {
+            call.execute().use(block)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            ctx.ensureActive()
+            throw t
+        } finally {
+            finished.set(true)
+            cancelWatcher.cancel()
+        }
+    }
 
     companion object {
         private val SECRET_PLACEHOLDER_RE = Regex("""\$\{secret:([A-Z][A-Z0-9_]{0,47})\}""")

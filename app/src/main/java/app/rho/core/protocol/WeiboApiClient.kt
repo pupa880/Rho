@@ -1,6 +1,7 @@
 package app.rho.core.protocol
 
 import app.rho.core.model.CoreJson
+import app.rho.core.protocol.ProtocolJson.cancellableRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -28,15 +29,15 @@ class WeiboApiClient(
 ) {
 
     suspend fun fetchHot(limit: Int = 20): Result<List<WeiboHotItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val clamped = limit.coerceIn(1, 50)
-            val primary = runCatching {
+            val primary = cancellableRunCatching {
                 val root = getJson("$pcBaseUrl/ajax/statuses/hot_band", cookie = null, mobile = false)
                 val list = root.obj("data")?.arr("band_list") ?: JsonArray(emptyList())
                 parseHotItems(list, clamped)
             }.getOrNull().orEmpty()
 
-            if (primary.isNotEmpty()) return@runCatching primary
+            if (primary.isNotEmpty()) return@cancellableRunCatching primary
 
             val fallbackRoot = getJson("$pcBaseUrl/ajax/side/hotSearch", cookie = null, mobile = false)
             val fallbackList = fallbackRoot.obj("data")?.arr("realtime") ?: JsonArray(emptyList())
@@ -45,7 +46,7 @@ class WeiboApiClient(
     }
 
     suspend fun fetchMe(cookie: String): Result<WeiboUser> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val cleaned = cookie.trim()
             if (cleaned.isEmpty() || !cleaned.contains("SUB=")) {
                 throw WeiboApiException("auth_required", message = "未检测到微博登录态（SUB），请先登录。")
@@ -69,7 +70,7 @@ class WeiboApiClient(
         limit: Int = 15,
         cookie: String? = null,
     ): Result<WeiboStatusPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val p = page.coerceAtLeast(1)
             val url = "$mobileBaseUrl/api/container/getIndex?containerid=102803&openApp=0&since_id=$p"
             val root = getJson(url, cookie = cookie, mobile = true)
@@ -92,7 +93,7 @@ class WeiboApiClient(
         limit: Int = 15,
         cookie: String,
     ): Result<WeiboStatusPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val maxParam = cursor?.trim()?.takeIf { it.isNotEmpty() && it != "0" }?.let { "?max_id=${urlEncode(it)}" }.orEmpty()
             val root = getJson("$mobileBaseUrl/feed/friends$maxParam", cookie = cookie, mobile = true)
             checkMobileOk(root)
@@ -117,7 +118,7 @@ class WeiboApiClient(
         limit: Int = 15,
         cookie: String? = null,
     ): Result<WeiboStatusPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val q = query.trim()
             if (q.isEmpty()) throw WeiboApiException("invalid_args", message = "搜索关键词不能为空")
             val searchTypeCode = when (type.lowercase()) {
@@ -152,7 +153,7 @@ class WeiboApiClient(
         limit: Int = 15,
         cookie: String? = null,
     ): Result<WeiboUserSearchPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val q = query.trim()
             if (q.isEmpty()) throw WeiboApiException("invalid_args", message = "搜索关键词不能为空")
             val p = page.coerceAtLeast(1)
@@ -175,7 +176,7 @@ class WeiboApiClient(
         ref: String,
         cookie: String? = null,
     ): Result<WeiboStatus> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val cleanRef = WeiboIdParser.parseStatusRef(ref)
                 ?: throw WeiboApiException("invalid_args", message = "无法识别的微博 ID 或链接：$ref")
             val root = getJson("$mobileBaseUrl/statuses/show?id=${urlEncode(cleanRef)}", cookie = cookie, mobile = true)
@@ -184,7 +185,7 @@ class WeiboApiClient(
                 ?: throw WeiboApiException("not_found", message = "未找到该微博（$cleanRef）")
             var status = parseStatus(data)
             if (status.isLongText && status.id.isNotBlank()) {
-                val fullText = runCatching {
+                val fullText = cancellableRunCatching {
                     val extRoot = getJson(
                         "$mobileBaseUrl/statuses/extend?id=${urlEncode(status.id)}",
                         cookie = cookie,
@@ -212,7 +213,7 @@ class WeiboApiClient(
         cookie: String? = null,
         full: Boolean = false,
     ): Result<WeiboCommentPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val cleanRef = WeiboIdParser.parseStatusRef(ref)
                 ?: throw WeiboApiException("invalid_args", message = "无法识别的微博 ID 或链接：$ref")
             val numericId = if (WeiboIdParser.isNumericId(cleanRef)) {
@@ -226,7 +227,7 @@ class WeiboApiClient(
             }
             val root = getJson(url, cookie = cookie, mobile = true)
             if (root.int("ok") == 0 && root.obj("data") == null) {
-                return@runCatching WeiboCommentPage(targetId = numericId, comments = emptyList())
+                return@cancellableRunCatching WeiboCommentPage(targetId = numericId, comments = emptyList())
             }
             checkMobileOk(root)
             val data = root.obj("data") ?: JsonObject(emptyMap())
@@ -249,7 +250,7 @@ class WeiboApiClient(
         cookie: String? = null,
         full: Boolean = false,
     ): Result<WeiboCommentPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val cleanCid = cid.trim().removePrefix("cid:")
             if (!WeiboIdParser.isNumericId(cleanCid)) {
                 throw WeiboApiException("invalid_args", message = "无效的评论 ID：$cid")
@@ -259,7 +260,7 @@ class WeiboApiClient(
             }
             val root = getJson(url, cookie = cookie, mobile = true)
             if (root.int("ok") == 0 && root.arr("data").isEmpty()) {
-                return@runCatching WeiboCommentPage(targetId = cleanCid, comments = emptyList())
+                return@cancellableRunCatching WeiboCommentPage(targetId = cleanCid, comments = emptyList())
             }
             checkMobileOk(root)
             val list = root.arr("data").mapNotNull { (it as? JsonObject)?.let { o -> parseComment(o, full = full) } }.take(limit.coerceIn(1, 50))
@@ -277,7 +278,7 @@ class WeiboApiClient(
         uidOrUrl: String,
         cookie: String? = null,
     ): Result<WeiboUser> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val uid = WeiboIdParser.parseUid(uidOrUrl)
                 ?: throw WeiboApiException("invalid_args", message = "无法识别的用户 UID 或主页链接：$uidOrUrl")
             val url = "$mobileBaseUrl/api/container/getIndex?type=uid&value=$uid"
@@ -303,7 +304,7 @@ class WeiboApiClient(
         limit: Int = 15,
         cookie: String? = null,
     ): Result<WeiboStatusPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val uid = WeiboIdParser.parseUid(uidOrUrl)
                 ?: throw WeiboApiException("invalid_args", message = "无法识别的用户 UID 或主页链接：$uidOrUrl")
             val p = page.coerceAtLeast(1)
@@ -325,7 +326,7 @@ class WeiboApiClient(
         }
     }
 
-    private fun getJson(url: String, cookie: String?, mobile: Boolean): JsonObject {
+    private suspend fun getJson(url: String, cookie: String?, mobile: Boolean): JsonObject {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", if (mobile) MOBILE_USER_AGENT else PC_USER_AGENT)
@@ -338,7 +339,7 @@ class WeiboApiClient(
         if (!cookie.isNullOrBlank()) {
             builder.header("Cookie", cookie)
         }
-        httpClient.newCall(builder.build()).execute().use { resp ->
+        ProtocolJson.executeCancellable(httpClient.newCall(builder.build())) { resp ->
             val body = resp.body.string()
             if (resp.code == 401 || resp.code == 403 || resp.code == 432) {
                 throw WeiboApiException(

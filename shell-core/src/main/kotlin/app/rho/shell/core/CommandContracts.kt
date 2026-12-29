@@ -166,6 +166,9 @@ class CommandContext(
     val config: ShellConfig,
     val nowProvider: () -> Long = { System.currentTimeMillis() },
     val subExecutor: suspend (argv: List<String>, stdin: String) -> CommandResult,
+    val subExecutorWithBytes: suspend (argv: List<String>, stdin: String, stdinBytes: ByteArray?) -> CommandResult = { argv, s, _ ->
+        subExecutor(argv, s)
+    },
     val countHttpCall: () -> Unit = {},
     /** Optional raw binary stdin payload forwarded from an upstream pipe stage. */
     val stdinBytes: ByteArray? = null,

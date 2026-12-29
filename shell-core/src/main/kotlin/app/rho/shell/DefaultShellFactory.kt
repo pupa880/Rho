@@ -12,6 +12,7 @@ import app.rho.shell.commands.jqCommand
 import app.rho.shell.commands.navCommands
 import app.rho.shell.commands.searchCommands
 import app.rho.shell.commands.textFilterCommands
+import app.rho.shell.commands.timeoutCommand
 import app.rho.shell.commands.xargsCommand
 import app.rho.shell.commands.xhCommand
 import app.rho.shell.commands.yqCommand
@@ -45,6 +46,7 @@ object DefaultShellFactory {
         add(yqCommand())
         add(htmlqCommand())
         addAll(encodingCommands())
+        add(timeoutCommand())
         addAll(glueCommands().filter { it.name !in setOf("clear", "history") })
     }
 
@@ -63,6 +65,7 @@ object DefaultShellFactory {
         add(htmlqCommand())
         addAll(encodingCommands())
         addAll(archiveCommands())
+        add(timeoutCommand())
         addAll(glueCommands().filter { it.name !in setOf("clear", "history") })
     }
 

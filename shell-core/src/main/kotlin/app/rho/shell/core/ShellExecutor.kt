@@ -1,5 +1,7 @@
 package app.rho.shell.core
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * High-level shell engine wiring [ShellParser], [CommandRegistry], [ShellSession], and [HttpTransport].
  */
@@ -42,6 +44,8 @@ class ShellExecutor(
         val sourceFileRelPath = detectSingleFileReadSource(script)
         val res = try {
             executeScript(script, state, substDepth = 0)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: BudgetException) {
             CommandResult.err(e.message, code = e.code, exitCode = 1)
         } catch (e: SecurityException) {
@@ -392,6 +396,12 @@ class ShellExecutor(
                 }
                 invokeArgv(subArgv, subStdin, null, state, substDepth)
             },
+            subExecutorWithBytes = { subArgv, subStdin, subStdinBytes ->
+                if (++state.steps > config.maxSteps) {
+                    throw BudgetException(CliErrorCode.LIMIT_EXCEEDED, "Exceeded maximum execution steps (${config.maxSteps})")
+                }
+                invokeArgv(subArgv, subStdin, subStdinBytes, state, substDepth)
+            },
             countHttpCall = {
                 if (++state.httpCalls > config.maxHttpCalls) {
                     throw BudgetException(CliErrorCode.LIMIT_EXCEEDED, "Exceeded maximum HTTP calls per command (${config.maxHttpCalls})")
@@ -401,6 +411,8 @@ class ShellExecutor(
         )
         return try {
             spec.execute(ctx)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: SecurityException) {
             CommandResult.err("${spec.name}: ${e.message ?: "permission denied"}", CliErrorCode.PERMISSION_DENIED, exitCode = 1)
         } catch (e: NoSuchFileException) {

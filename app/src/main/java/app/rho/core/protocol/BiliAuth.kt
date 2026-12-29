@@ -6,6 +6,8 @@ import app.rho.core.model.bool
 import app.rho.core.model.int
 import app.rho.core.model.long
 import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.cancellableRunCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -235,7 +237,7 @@ class BiliAuthClient(
     private val apiBaseUrl: String = "https://api.bilibili.com",
 ) {
     suspend fun generateWebQrCode(userAgent: String): Result<BiliQrLoginSession> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val req = Request.Builder()
                 .url("$passportBaseUrl/x/passport-login/web/qrcode/generate")
                 .header("User-Agent", userAgent)
@@ -260,7 +262,7 @@ class BiliAuthClient(
     }
 
     suspend fun pollWebQrCode(qrcodeKey: String, userAgent: String): BiliQrPollResult = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val encodedKey = BiliWbiSigner.urlEncode(qrcodeKey)
             val req = Request.Builder()
                 .url("$passportBaseUrl/x/passport-login/web/qrcode/poll?qrcode_key=$encodedKey")
@@ -273,10 +275,10 @@ class BiliAuthClient(
             val (root, setCookieHeaders) = executeJsonWithCookies(req)
             val topCode = root.int("code") ?: -1
             if (topCode != 0) {
-                return@runCatching BiliQrPollResult.Error(root.str("message") ?: "轮询二维码状态失败 (code=$topCode)")
+                return@cancellableRunCatching BiliQrPollResult.Error(root.str("message") ?: "轮询二维码状态失败 (code=$topCode)")
             }
             val data = root.asObjectOrNull("data")
-                ?: return@runCatching BiliQrPollResult.Error("轮询响应缺少 data 字段")
+                ?: return@cancellableRunCatching BiliQrPollResult.Error("轮询响应缺少 data 字段")
             when (val status = data.int("code") ?: -1) {
                 86101 -> BiliQrPollResult.Waiting
                 86090 -> BiliQrPollResult.ScannedPendingConfirm
@@ -288,7 +290,7 @@ class BiliAuthClient(
                     cookieMap.putAll(BiliCookieUtils.extractSetCookies(setCookieHeaders))
                     val mergedCookie = BiliCookieUtils.formatMap(cookieMap)
                     if (!mergedCookie.contains("SESSDATA=")) {
-                        return@runCatching BiliQrPollResult.Error("扫码成功但未获取到 SESSDATA，请重试")
+                        return@cancellableRunCatching BiliQrPollResult.Error("扫码成功但未获取到 SESSDATA，请重试")
                     }
                     val refreshToken = data.str("refresh_token")?.takeIf { it.isNotBlank() }
                     val now = System.currentTimeMillis()
@@ -309,7 +311,7 @@ class BiliAuthClient(
     }
 
     suspend fun fetchBuvidCookies(userAgent: String): Result<BiliBuvidCookies> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val req = Request.Builder()
                 .url("$apiBaseUrl/x/frontend/finger/spi")
                 .header("User-Agent", userAgent)
@@ -331,7 +333,7 @@ class BiliAuthClient(
     }
 
     suspend fun checkCookieInfo(cookie: String, userAgent: String): Result<BiliCookieInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val csrf = BiliCookieUtils.getCookieValue(cookie, "bili_jct").orEmpty()
             val query = if (csrf.isNotBlank()) "?csrf=${BiliWbiSigner.urlEncode(csrf)}" else ""
             val req = Request.Builder()
@@ -378,7 +380,7 @@ class BiliAuthClient(
         val oldCsrf = BiliCookieUtils.getCookieValue(credential.cookie, "bili_jct")
             ?: return@withContext BiliCookieRefreshOutcome.Failed("Cookie 缺少 bili_jct，无法刷新")
 
-        val refreshCsrf = runCatching {
+        val refreshCsrf = cancellableRunCatching {
             val correspondPath = BiliCorrespondPath.encrypt(info.timestamp)
             val req = Request.Builder()
                 .url("$webBaseUrl/correspond/1/$correspondPath")
@@ -388,7 +390,7 @@ class BiliAuthClient(
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .get()
                 .build()
-            val html = httpClient.newCall(req).execute().use { resp ->
+            val html = ProtocolJson.executeCancellable(httpClient.newCall(req)) { resp ->
                 if (!resp.isSuccessful) throw BiliApiException(resp.code, message = "获取 refresh_csrf HTTP ${resp.code}")
                 resp.body.string()
             }
@@ -398,7 +400,7 @@ class BiliAuthClient(
             return@withContext BiliCookieRefreshOutcome.Failed(err.message ?: "获取 refresh_csrf 失败")
         }
 
-        val (newCookie, newRefreshToken) = runCatching {
+        val (newCookie, newRefreshToken) = cancellableRunCatching {
             val form = FormBody.Builder()
                 .add("csrf", oldCsrf)
                 .add("refresh_csrf", refreshCsrf)
@@ -451,6 +453,8 @@ class BiliAuthClient(
                 .post(confirmForm)
                 .build()
             executeJson(confirmReq)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // New cookie/refresh_token are already obtained; keep them even if confirm transiently fails.
         }
@@ -466,10 +470,10 @@ class BiliAuthClient(
         )
     }
 
-    private fun executeJson(request: Request): JsonObject = executeJsonWithCookies(request).first
+    private suspend fun executeJson(request: Request): JsonObject = executeJsonWithCookies(request).first
 
-    private fun executeJsonWithCookies(request: Request): Pair<JsonObject, List<String>> =
-        httpClient.newCall(request).execute().use { resp ->
+    private suspend fun executeJsonWithCookies(request: Request): Pair<JsonObject, List<String>> =
+        ProtocolJson.executeCancellable(httpClient.newCall(request)) { resp ->
             val body = resp.body.string()
             if (!resp.isSuccessful) {
                 throw BiliApiException(resp.code, message = "B 站接口 HTTP ${resp.code}")

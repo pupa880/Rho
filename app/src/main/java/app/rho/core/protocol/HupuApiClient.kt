@@ -7,6 +7,7 @@ import app.rho.core.model.bool
 import app.rho.core.model.int
 import app.rho.core.model.long
 import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.cancellableRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -31,7 +32,7 @@ class HupuApiClient(
     private val battleReportBaseUrl: String = "https://games.mobileapi.hupu.com",
 ) {
     suspend fun fetchHot(limit: Int = 30): Result<List<HupuHotItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val html = getText("$mobileBaseUrl/hot", MOBILE_UA)
             val pp = parsePageProps(html)
             val arr = pp.asArrayOrNull("res").orEmpty()
@@ -51,7 +52,7 @@ class HupuApiClient(
     }
 
     suspend fun fetchHome(limit: Int = 20): Result<List<HupuPostSummary>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val html = getText("$mobileBaseUrl/", MOBILE_UA)
             val pp = parsePageProps(html)
             val arr = pp.asArrayOrNull("res").orEmpty()
@@ -71,7 +72,7 @@ class HupuApiClient(
     }
 
     suspend fun fetchZones(): Result<List<HupuZone>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val html = getText("$mobileBaseUrl/zone", MOBILE_UA)
             val pp = parsePageProps(html)
             val cats = pp.asArrayOrNull("data").orEmpty()
@@ -108,7 +109,7 @@ class HupuApiClient(
         cursor: String? = null,
         limit: Int = 20,
     ): Result<HupuZonePage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val normalizedSort = sort.lowercase()
             if (normalizedSort == "post" || normalizedSort == "hot") {
                 val mode = if (normalizedSort == "hot") "hot" else "postdate"
@@ -117,7 +118,7 @@ class HupuApiClient(
                 val html = getText("$desktopBaseUrl/$topicId-$mode$suffix", DESKTOP_UA)
                 val dataObj = parseDesktopData(html)
                 val threads = dataObj.asObjectOrNull("topic")?.asObjectOrNull("threads")
-                    ?: return@runCatching HupuZonePage(topicId = topicId, sort = normalizedSort, page = safePage, posts = emptyList())
+                    ?: return@cancellableRunCatching HupuZonePage(topicId = topicId, sort = normalizedSort, page = safePage, posts = emptyList())
                 val posts = threads.asArrayOrNull("list").orEmpty().mapNotNull { elem ->
                     val o = elem as? JsonObject ?: return@mapNotNull null
                     val tid = o.str("tid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -134,7 +135,7 @@ class HupuApiClient(
                 val current = threads.int("current") ?: safePage
                 val total = threads.int("total") ?: current
                 val next = if (current < total && posts.isNotEmpty()) (current + 1).toString() else null
-                return@runCatching HupuZonePage(
+                return@cancellableRunCatching HupuZonePage(
                     topicId = topicId,
                     sort = normalizedSort,
                     page = current,
@@ -156,7 +157,7 @@ class HupuApiClient(
                 val data = getJson(url.toString(), MOBILE_UA).asObjectOrNull("data")
                 val threads = data?.asArrayOrNull("topicThreads").orEmpty()
                 val nextRaw = data?.str("nextCursor")?.takeIf { it.isNotBlank() }
-                return@runCatching HupuZonePage(
+                return@cancellableRunCatching HupuZonePage(
                     topicId = topicId,
                     sort = "reply",
                     page = reqPage,
@@ -189,14 +190,14 @@ class HupuApiClient(
         page: Int = 1,
         limit: Int = 20,
     ): Result<HupuTopicPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safePage = page.coerceAtLeast(1)
             if (safePage <= 1) {
                 val html = getText("$mobileBaseUrl/tag/$tagId", MOBILE_UA)
                 val pp = parsePageProps(html)
                 val top = pp.asObjectOrNull("topicTopInfo")
                 val ttl = pp.asObjectOrNull("topicThreadList")
-                return@runCatching HupuTopicPage(
+                return@cancellableRunCatching HupuTopicPage(
                     tagId = top?.long("tagId") ?: tagId,
                     name = top?.str("name").orEmpty(),
                     threadNum = top?.int("tNum") ?: 0,
@@ -226,7 +227,7 @@ class HupuApiClient(
         page: Int = 1,
         limit: Int = 15,
     ): Result<HupuSearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safePage = page.coerceAtLeast(1)
             val url = "$mobileBaseUrl/api/v2/search2".toHttpUrlOrNull()!!
                 .newBuilder()
@@ -267,7 +268,7 @@ class HupuApiClient(
     }
 
     suspend fun fetchPostDetail(tid: String): Result<HupuPostDetail> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             validateTid(tid)
             val html = getText("$mobileBaseUrl/bbs/$tid.html", MOBILE_UA)
             val pp = parsePageProps(html)
@@ -299,7 +300,7 @@ class HupuApiClient(
     }
 
     suspend fun fetchReplies(tid: String, page: Int = 1, limit: Int = 20): Result<HupuReplyPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             validateTid(tid)
             val safePage = page.coerceAtLeast(1)
             val data = getJson("$mobileBaseUrl/api/v2/reply/list/$tid?page=$safePage", MOBILE_UA).asObjectOrNull("data")
@@ -317,17 +318,17 @@ class HupuApiClient(
     }
 
     suspend fun fetchSubReplies(tid: String, pid: String, limit: Int = 20): Result<List<HupuComment>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             validateTid(tid)
             validateTid(pid)
             val detailUrl = "$mobileBaseUrl/api/v2/bbs-reply-detail/$tid-$pid"
-            val root = runCatching { getJson(detailUrl, MOBILE_UA) }.getOrNull()
+            val root = cancellableRunCatching { getJson(detailUrl, MOBILE_UA) }.getOrNull()
             val detailData = root?.asObjectOrNull("data")
             val list = detailData?.asArrayOrNull("replies")
                 ?: detailData?.asArrayOrNull("list")
                 ?: detailData?.asObjectOrNull("replyList")?.asArrayOrNull("list")
             if (list != null) {
-                return@runCatching list.mapNotNull { parseSubComment(it as? JsonObject) }.take(limit.coerceIn(1, 50))
+                return@cancellableRunCatching list.mapNotNull { parseSubComment(it as? JsonObject) }.take(limit.coerceIn(1, 50))
             }
             val fallbackUrl = "$mobileBaseUrl/api/v2/reply/sub_list/$tid?pid=$pid&page=1&size=$limit"
             val fbRoot = getJson(fallbackUrl, MOBILE_UA)
@@ -338,7 +339,7 @@ class HupuApiClient(
     }
 
     suspend fun fetchMyInfo(cookie: String): Result<HupuUserInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val cleanedCookie = cookie.trim()
             if (cleanedCookie.isEmpty()) throw HupuApiException("auth_required", message = "Cookie 不能为空")
             val euid = extractEuidFromCookie(cleanedCookie)
@@ -447,10 +448,10 @@ class HupuApiClient(
         )
     }
 
-    private fun expandEmbedIfMatch(raw: String): String? {
+    private suspend fun expandEmbedIfMatch(raw: String): String? {
         val t = raw.trim()
         if (!t.startsWith("{") || !t.contains("\"iframe-match\"")) return null
-        return runCatching {
+        return cancellableRunCatching {
             val embed = json.parseToJsonElement(t) as? JsonObject ?: return null
             val matchId = embed.str("matchId") ?: return null
             val relationId = matchId.substringBefore('-')
@@ -498,14 +499,14 @@ class HupuApiClient(
             ?: throw HupuApiException("parse_error", message = "虎扑桌面端 JSON 格式异常")
     }
 
-    private fun getText(url: String, userAgent: String, cookie: String? = null, referer: String? = null): String {
+    private suspend fun getText(url: String, userAgent: String, cookie: String? = null, referer: String? = null): String {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
             .header("Accept-Language", "zh-CN,zh;q=0.9")
         if (!cookie.isNullOrBlank()) builder.header("Cookie", cookie)
         if (!referer.isNullOrBlank()) builder.header("Referer", referer)
-        httpClient.newCall(builder.build()).execute().use { resp ->
+        ProtocolJson.executeCancellable(httpClient.newCall(builder.build())) { resp ->
             if (!resp.isSuccessful) {
                 throw HupuApiException(
                     code = "http_${resp.code}",
@@ -517,7 +518,7 @@ class HupuApiClient(
         }
     }
 
-    private fun getJson(url: String, userAgent: String, cookie: String? = null, referer: String? = null): JsonObject {
+    private suspend fun getJson(url: String, userAgent: String, cookie: String? = null, referer: String? = null): JsonObject {
         val body = getText(url, userAgent, cookie = cookie, referer = referer)
         val parsed = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
             ?: throw HupuApiException("parse_error", message = "虎扑接口返回了非 JSON 对象")

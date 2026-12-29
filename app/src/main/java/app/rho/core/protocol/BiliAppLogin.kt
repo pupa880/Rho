@@ -6,6 +6,7 @@ import app.rho.core.model.asObjectOrNull
 import app.rho.core.model.bool
 import app.rho.core.model.int
 import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.cancellableRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -219,7 +220,7 @@ class BiliAppLoginClient(
     private val deviceId: String = BiliAppDeviceIds.generateDeviceId(),
 ) {
     suspend fun getWebKey(): Result<BiliWebKey> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val req = Request.Builder()
                 .url("$passportBaseUrl/x/passport-login/web/key")
                 .header("User-Agent", BiliAppSigner.APP_USER_AGENT)
@@ -253,12 +254,12 @@ class BiliAppLoginClient(
         val webKey = getWebKey().getOrElse { err ->
             return@withContext BiliPasswordLoginOutcome.Error(err.message ?: "获取加密密钥失败")
         }
-        val encryptedPwd = runCatching {
+        val encryptedPwd = cancellableRunCatching {
             BiliRsaCrypto.encryptPkcs1Base64(webKey.key, webKey.hash + password)
         }.getOrElse { err ->
             return@withContext BiliPasswordLoginOutcome.Error("密码加密失败：${err.message}")
         }
-        val dt = runCatching {
+        val dt = cancellableRunCatching {
             BiliAppSigner.encodeUriComponent(
                 BiliRsaCrypto.encryptPkcs1Base64(webKey.key, BiliAppDeviceIds.randomAlnum(16)),
             )
@@ -297,7 +298,7 @@ class BiliAppLoginClient(
         }
         BiliAppSigner.sign(data, timestampSeconds = clockEpochMs() / 1000L)
 
-        val root = runCatching {
+        val root = cancellableRunCatching {
             postAppForm("$passportBaseUrl/x/passport-login/oauth2/login", data)
         }.getOrElse { err ->
             return@withContext BiliPasswordLoginOutcome.Error(err.message ?: "登录请求失败")
@@ -394,7 +395,7 @@ class BiliAppLoginClient(
         }
         BiliAppSigner.sign(data, timestampSeconds = nowMs / 1000L)
 
-        val root = runCatching {
+        val root = cancellableRunCatching {
             postAppForm("$passportBaseUrl/x/passport-login/sms/send", data)
         }.getOrElse { err ->
             return@withContext BiliSendSmsOutcome.Error(err.message ?: "发送验证码失败")
@@ -438,7 +439,7 @@ class BiliAppLoginClient(
         val webKey = getWebKey().getOrElse { err ->
             return@withContext BiliSmsLoginOutcome.Error(err.message ?: "获取加密密钥失败")
         }
-        val dt = runCatching {
+        val dt = cancellableRunCatching {
             BiliAppSigner.encodeUriComponent(
                 BiliRsaCrypto.encryptPkcs1Base64(webKey.key, BiliAppDeviceIds.randomAlnum(16)),
             )
@@ -472,7 +473,7 @@ class BiliAppLoginClient(
         }
         BiliAppSigner.sign(data, timestampSeconds = clockEpochMs() / 1000L)
 
-        val root = runCatching {
+        val root = cancellableRunCatching {
             postAppForm("$passportBaseUrl/x/passport-login/login/sms", data)
         }.getOrElse { err ->
             return@withContext BiliSmsLoginOutcome.Error(err.message ?: "短信登录请求失败")
@@ -490,7 +491,7 @@ class BiliAppLoginClient(
     }
 
     suspend fun preCapture(): Result<BiliGeetestChallenge> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val req = Request.Builder()
                 .url("$passportBaseUrl/x/safecenter/captcha/pre")
                 .header("User-Agent", BiliAppSigner.APP_USER_AGENT)
@@ -518,7 +519,7 @@ class BiliAppLoginClient(
         session: BiliRiskVerifySession,
         captcha: BiliGeetestResult,
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val data = LinkedHashMap<String, String>().apply {
                 put("disable_rcmd", "0")
                 put("sms_type", "loginTelCheck")
@@ -548,7 +549,7 @@ class BiliAppLoginClient(
         smsCode: String,
         captchaKey: String,
     ): Result<BiliCredential> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             require(smsCode.isNotBlank()) { "请输入短信验证码" }
             require(captchaKey.isNotBlank()) { "请先发送短信验证码" }
 
@@ -608,7 +609,7 @@ class BiliAppLoginClient(
         val telVerifySupported: Boolean,
     )
 
-    private fun fetchSafeCenterInfo(tmpToken: String): Result<SafeCenterInfo> = runCatching {
+    private suspend fun fetchSafeCenterInfo(tmpToken: String): Result<SafeCenterInfo> = cancellableRunCatching {
         val url = "$passportBaseUrl/x/safecenter/user/info?tmp_code=${BiliAppSigner.encodeUriComponent(tmpToken)}"
         val req = Request.Builder()
             .url(url)
@@ -663,7 +664,7 @@ class BiliAppLoginClient(
         return BiliGeetestChallenge(gt = gt, challenge = challenge, recaptchaToken = token)
     }
 
-    private fun postAppForm(url: String, params: Map<String, String>): JsonObject =
+    private suspend fun postAppForm(url: String, params: Map<String, String>): JsonObject =
         postForm(
             url = url,
             params = params,
@@ -679,7 +680,7 @@ class BiliAppLoginClient(
             ),
         )
 
-    private fun postForm(
+    private suspend fun postForm(
         url: String,
         params: Map<String, String>,
         extraHeaders: Map<String, String> = emptyMap(),
@@ -694,8 +695,8 @@ class BiliAppLoginClient(
         return executeJson(builder.build())
     }
 
-    private fun executeJson(request: Request): JsonObject =
-        httpClient.newCall(request).execute().use { resp ->
+    private suspend fun executeJson(request: Request): JsonObject =
+        ProtocolJson.executeCancellable(httpClient.newCall(request)) { resp ->
             val body = resp.body.string()
             if (!resp.isSuccessful) {
                 throw BiliApiException(resp.code, message = "B 站登录接口 HTTP ${resp.code}")

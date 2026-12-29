@@ -9,8 +9,15 @@ import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.asObjectOrNull
 import app.rho.core.model.asPrimitiveOrNull
 import app.rho.core.model.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -67,19 +74,40 @@ internal object ProtocolJson {
      * Prevents blocked streaming/non-streaming reads from leaking IO threads after coroutine cancellation.
      */
     suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
-        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-            if (cause != null) {
-                try {
-                    call.cancel()
-                } catch (_: Throwable) {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val finished = AtomicBoolean(false)
+        val cancelWatcher = CoroutineScope(ctx).launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!finished.get()) {
+                    try {
+                        call.cancel()
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }
         return try {
             call.execute().use(block)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            ctx.ensureActive()
+            throw t
         } finally {
-            handle.dispose()
+            finished.set(true)
+            cancelWatcher.cancel()
         }
+    }
+
+    /** Like [runCatching], but rethrows [CancellationException] so structured concurrency is preserved. */
+    inline fun <T> cancellableRunCatching(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     fun JsonElement?.safeObject(): JsonObject? = this.asObjectOrNull()

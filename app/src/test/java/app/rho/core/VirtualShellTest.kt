@@ -339,4 +339,74 @@ class VirtualShellTest {
         assertTrue(second.fromCache)
         assertEquals(1, fake.invocations)
     }
+
+    @Test
+    fun timeoutCommandWorksAndIsAdvertisedInSystemPrompt() = runTest {
+        val fake = FakeConnector { args -> CliResult.ok("fast:${args.joinToString("-")}") }
+        val router = routerWith(fake)
+        val enabled = setOf(ConnectorId.BILIBILI)
+
+        val promptWithWs = router.buildSystemPromptSection(
+            enabledConnectors = enabled,
+            workspaceEnabled = true,
+            contextFor = { testContext() },
+        )
+        assertTrue(promptWithWs.contains("`timeout`"))
+
+        val promptNoWs = router.buildSystemPromptSection(
+            enabledConnectors = enabled,
+            workspaceEnabled = false,
+            contextFor = { testContext() },
+        )
+        assertTrue(promptNoWs.contains("`timeout`"))
+
+        val res = router.execute("timeout 5 bili ok", enabled) { testContext() }
+        assertFalse(res.output, res.isError)
+        assertEquals("fast:ok", res.output)
+    }
+
+    @Test
+    fun timeoutCancelsBlockedConnectorHttpRequestPromptly() = kotlinx.coroutines.runBlocking {
+        val releaseServer = java.util.concurrent.CountDownLatch(1)
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            releaseServer.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            try {
+                val body = """{"code":0,"data":{}}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            } catch (_: Exception) {
+            }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val biliClient = app.rho.core.protocol.BiliApiClient(
+                httpClient = okhttp3.OkHttpClient(),
+                apiBaseUrl = base,
+            )
+            val connector = object : VirtualCliConnector {
+                override val id: ConnectorId = ConnectorId.BILIBILI
+                override val permissions: List<ConnectorPermission> = emptyList()
+                override fun quickPrompt(context: ConnectorExecutionContext): String = "Test Bili connector."
+                override suspend fun execute(args: List<String>, context: ConnectorExecutionContext): CliResult {
+                    val res = biliClient.getPopularVideos(page = 1, limit = 5, cookie = null, userAgent = context.defaultUserAgent)
+                    return res.fold(
+                        onSuccess = { CliResult.ok("count=${it.size}") },
+                        onFailure = { CliResult.error(CliErrorCode.UPSTREAM_ERROR, it.message ?: "failed") },
+                    )
+                }
+            }
+            val router = VirtualCliRouter(listOf(connector))
+            val start = System.nanoTime()
+            val out = router.execute("timeout 150ms bili popular", setOf(ConnectorId.BILIBILI)) { testContext() }
+            val elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            assertTrue("Expected timeout error, got: ${out.output}", out.isError)
+            assertTrue("Expected timeout message, got: ${out.output}", out.output.contains("timed out"))
+            assertTrue("Expected prompt cancellation (<2000ms), took ${elapsedMs}ms", elapsedMs < 2_000L)
+        } finally {
+            releaseServer.countDown()
+            server.stop(0)
+        }
+    }
 }

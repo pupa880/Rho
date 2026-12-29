@@ -5,6 +5,7 @@ import app.rho.core.model.asArrayOrNull
 import app.rho.core.model.asObjectOrNull
 import app.rho.core.model.int
 import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.cancellableRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -105,7 +106,7 @@ class DoubanApiClient(
         count: Int = 20,
         accessToken: String? = null,
     ): Result<DoubanSearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val normalizedCat = when (category.lowercase()) {
                 "book", "books" -> "book"
                 "all" -> "all"
@@ -161,7 +162,7 @@ class DoubanApiClient(
         query: String,
         accessToken: String? = null,
     ): Result<List<DoubanSuggestion>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val root = getJsonElement(
                 path = "/api/v2/search/suggestion",
                 params = mapOf("q" to query),
@@ -197,7 +198,7 @@ class DoubanApiClient(
         count: Int = 20,
         accessToken: String? = null,
     ): Result<DoubanCollectionResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safeId = resolveCollectionId(collectionId)
             validateSegment(safeId)
             val root = getJson(
@@ -232,7 +233,7 @@ class DoubanApiClient(
         subjectId: String,
         accessToken: String? = null,
     ): Result<DoubanSubjectDetail> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safeType = normalizeSubjectType(type)
             validateSegment(subjectId)
             val auth = resolveAuth(accessToken)
@@ -285,7 +286,7 @@ class DoubanApiClient(
         subjectId: String,
         accessToken: String? = null,
     ): Result<DoubanRatingDistribution> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safeType = normalizeSubjectType(type)
             validateSegment(subjectId)
             val root = getJson(
@@ -317,7 +318,7 @@ class DoubanApiClient(
         orderBy: String = "hot",
         accessToken: String? = null,
     ): Result<DoubanCommentList> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safeType = normalizeSubjectType(type)
             validateSegment(subjectId)
             val order = if (orderBy.equals("latest", ignoreCase = true) || orderBy.equals("new", ignoreCase = true)) {
@@ -368,7 +369,7 @@ class DoubanApiClient(
         count: Int = 15,
         accessToken: String? = null,
     ): Result<DoubanReviewList> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val safeType = normalizeSubjectType(type)
             validateSegment(subjectId)
             val root = getJson(
@@ -387,7 +388,7 @@ class DoubanApiClient(
         userId: String,
         accessToken: String? = null,
     ): Result<DoubanUser> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             validateSegment(userId)
             val auth = resolveAuth(accessToken)
             val root = if (auth is DoubanAuth.WebCookie) {
@@ -400,7 +401,7 @@ class DoubanApiClient(
     }
 
     suspend fun fetchMe(authCredential: String): Result<DoubanUser> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             when (val auth = resolveAuth(authCredential)) {
                 is DoubanAuth.WebCookie -> {
                     fetchWebSessionUser(auth.cookie)
@@ -414,13 +415,13 @@ class DoubanApiClient(
         }
     }
 
-    private fun fetchWebSessionUser(cookie: String): DoubanUser {
+    private suspend fun fetchWebSessionUser(cookie: String): DoubanUser {
         // ~me is an app-token endpoint: a valid browser dbcl2 can still get code=103 there.
         // /mine/ verifies the signed browser session server-side and redirects to its own profile.
         val mine = (webBaseUrl.trimEnd('/') + "/mine/").toHttpUrl()
         val request = Request.Builder().url(mine).header("Cookie", cookie).header("User-Agent", webUserAgent)
             .header("Referer", "$webBaseUrl/").build()
-        val userId = sessionClient.newCall(request).execute().use { response ->
+        val userId = ProtocolJson.executeCancellable(sessionClient.newCall(request)) { response ->
             val location = response.header("Location")?.let(mine::resolve)
             val allowedHost = location?.host == mine.host || (mine.host == "m.douban.com" && location?.host == "www.douban.com")
             val profile = location?.encodedPath?.let(WEB_PROFILE_PATH::matchEntire)?.groupValues?.get(1)
@@ -433,7 +434,7 @@ class DoubanApiClient(
             }
         }
         // Once /mine/ confirms the session, a public profile failure must not be reported as an expired login.
-        return runCatching {
+        return cancellableRunCatching {
             parseUser(getRexxarJson("/api/v2/user/$userId", cookie = cookie, referer = "$webBaseUrl/people/$userId/"))
                 .let { it.copy(id = it.id.ifBlank { userId }, name = it.name.ifBlank { "豆瓣用户 $userId" }) }
         }.getOrElse { DoubanUser(id = userId, name = "豆瓣用户 $userId") }
@@ -447,7 +448,7 @@ class DoubanApiClient(
         count: Int = 20,
         accessToken: String? = null,
     ): Result<DoubanUserInterestList> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             validateSegment(userId)
             val safeType = normalizeSubjectType(type)
             val normalizedStatus = status?.lowercase()?.takeIf { it in setOf("mark", "doing", "done") }
@@ -502,7 +503,7 @@ class DoubanApiClient(
         count: Int = 15,
         accessToken: String? = null,
     ): Result<DoubanReviewList> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             validateSegment(userId)
             val safeType = normalizeSubjectType(type)
             val params = mapOf(
@@ -594,7 +595,7 @@ class DoubanApiClient(
             )
         }
 
-    private fun getRexxarJson(
+    private suspend fun getRexxarJson(
         path: String,
         params: Map<String, String> = emptyMap(),
         cookie: String,
@@ -617,7 +618,7 @@ class DoubanApiClient(
             ?: throw DoubanApiException("invalid_response", message = "豆瓣网页接口返回了非对象 JSON 响应")
     }
 
-    private fun getJson(
+    private suspend fun getJson(
         path: String,
         params: Map<String, String> = emptyMap(),
         accessToken: String? = null,
@@ -627,7 +628,7 @@ class DoubanApiClient(
             ?: throw DoubanApiException("invalid_response", message = "豆瓣返回了非对象 JSON 响应")
     }
 
-    private fun getJsonElement(
+    private suspend fun getJsonElement(
         path: String,
         params: Map<String, String> = emptyMap(),
         accessToken: String? = null,
@@ -664,12 +665,12 @@ class DoubanApiClient(
         return executeDoubanJson(requestBuilder.build(), tokenToRedact = token, sigToRedact = sig)
     }
 
-    private fun executeDoubanJson(
+    private suspend fun executeDoubanJson(
         request: Request,
         tokenToRedact: String,
         sigToRedact: String,
     ): JsonElement {
-        httpClient.newCall(request).execute().use { resp ->
+        ProtocolJson.executeCancellable(httpClient.newCall(request)) { resp ->
             val body = resp.body.string()
             val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
             if (parsed == null) {

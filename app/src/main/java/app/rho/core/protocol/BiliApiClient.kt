@@ -7,6 +7,8 @@ import app.rho.core.model.bool
 import app.rho.core.model.int
 import app.rho.core.model.long
 import app.rho.core.model.str
+import app.rho.core.protocol.ProtocolJson.cancellableRunCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -44,7 +46,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliNavInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val root = getJson(
                 url = "$apiBaseUrl/x/web-interface/nav",
                 cookie = cookie,
@@ -85,7 +87,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliSearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val order = when (sort.lowercase()) {
                 "pubdate", "new", "newest" -> "pubdate"
                 "click", "play", "views" -> "click"
@@ -142,7 +144,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliSearchUserResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
             val params = mapOf(
                 "search_type" to "bili_user",
@@ -187,7 +189,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<List<BiliSearchVideoItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val root = getJson(
                 url = "$apiBaseUrl/x/web-interface/popular?pn=${page.coerceAtLeast(1)}&ps=${limit.coerceIn(1, 50)}",
                 cookie = cookie,
@@ -206,7 +208,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<List<BiliSearchVideoItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
             val safePage = page.coerceAtLeast(1)
             val params = mapOf(
@@ -259,7 +261,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<Pair<BiliVideoRef, List<BiliSearchVideoItem>>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val resolved = resolveVideoRef(target, userAgent)
             val query = when (resolved) {
                 is BiliVideoRef.Bvid -> "bvid=${BiliWbiSigner.urlEncode(resolved.bvid)}"
@@ -287,7 +289,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliVideoInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val resolved = resolveVideoRef(target, userAgent)
             val query = when (resolved) {
                 is BiliVideoRef.Bvid -> "bvid=${BiliWbiSigner.urlEncode(resolved.bvid)}"
@@ -354,7 +356,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliSubtitleResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val info = getVideoInfo(target, cookie, userAgent).getOrThrow()
             val selectedPage = pickPage(info, part)
             val root = getWbiOrFallback(
@@ -445,7 +447,7 @@ class BiliApiClient(
         userAgent: String,
         full: Boolean = false,
     ): Result<BiliCommentResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val info = getVideoInfo(target, cookie, userAgent).getOrThrow()
             val sortCode = when (sort.lowercase()) {
                 "new", "time", "latest" -> 0
@@ -479,7 +481,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliDanmakuResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val info = getVideoInfo(target, cookie, userAgent).getOrThrow()
             val selectedPage = pickPage(info, part)
             val xml = getRawText(
@@ -513,11 +515,11 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliUserInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val mid = BiliUserIdParser.parse(rawUser)
                 ?: throw BiliApiException(null, message = "Unrecognized creator identifier \"$rawUser\". Expected a numeric UID or space.bilibili.com URL.")
             // Prefer public card endpoint (reliable even without login); fall back to WBI space info.
-            val cardRoot = runCatching {
+            val cardRoot = cancellableRunCatching {
                 getJson(
                     url = "https://api.bilibili.com/x/web-interface/card?mid=$mid",
                     cookie = cookie,
@@ -530,7 +532,7 @@ class BiliApiClient(
                 val data = cardRoot.asObjectOrNull("data")
                 val card = data?.asObjectOrNull("card")
                 if (card != null) {
-                    return@runCatching BiliUserInfo(
+                    return@cancellableRunCatching BiliUserInfo(
                         mid = mid,
                         name = card.str("name").orEmpty(),
                         sign = card.str("sign").orEmpty().trim(),
@@ -554,7 +556,7 @@ class BiliApiClient(
             ensureOkCode(root, "Failed to fetch creator info")
             val d = root.asObjectOrNull("data")
                 ?: throw BiliApiException(null, message = "Creator info not found")
-            val stat = runCatching {
+            val stat = cancellableRunCatching {
                 getJson(
                     url = "https://api.bilibili.com/x/relation/stat?vmid=$mid",
                     cookie = cookie,
@@ -583,7 +585,7 @@ class BiliApiClient(
         userAgent: String,
         keyword: String? = null,
     ): Result<BiliUserVideosResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val mid = BiliUserIdParser.parse(rawUser)
                 ?: throw BiliApiException(null, message = "Unrecognized creator identifier \"$rawUser\". Expected a numeric UID or space.bilibili.com URL.")
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
@@ -649,7 +651,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<List<BiliHistoryItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             if (cookie.isNullOrBlank()) {
                 throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view watch history.")
             }
@@ -680,7 +682,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<List<BiliFavoriteFolder>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             if (cookie.isNullOrBlank()) {
                 throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view favorites.")
             }
@@ -713,7 +715,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliFavoriteItemsResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             if (cookie.isNullOrBlank()) {
                 throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view favorite folder items.")
             }
@@ -755,7 +757,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliDynamicFeedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val mid = BiliUserIdParser.parse(rawUser)
                 ?: throw BiliApiException(null, message = "Unrecognized creator identifier \"$rawUser\". Expected a numeric UID or space.bilibili.com URL.")
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
@@ -796,7 +798,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliFollowingTimelineResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             if (cookie.isNullOrBlank()) {
                 throw BiliApiException(-101, requiresLoginHint = true, message = "Signing in to Bilibili is required to view the following timeline.")
             }
@@ -841,7 +843,7 @@ class BiliApiClient(
         cookie: String?,
         userAgent: String,
     ): Result<BiliDynamicItem> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val dynId = BiliDynamicIdParser.parse(rawDynamicId)
                 ?: throw BiliApiException(null, message = "Unrecognized dynamic identifier \"$rawDynamicId\". Expected a numeric dynamic ID, t.bilibili.com/<id>, or bilibili.com/opus/<id>.")
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
@@ -876,7 +878,7 @@ class BiliApiClient(
         userAgent: String,
         full: Boolean = false,
     ): Result<BiliDynamicCommentResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableRunCatching {
             val dynId = BiliDynamicIdParser.parse(rawDynamicId)
                 ?: throw BiliApiException(null, message = "Unrecognized dynamic identifier \"$rawDynamicId\". Expected a numeric dynamic ID, t.bilibili.com/<id>, or bilibili.com/opus/<id>.")
             val effectiveCookie = ensureBuvidCookie(cookie, userAgent)
@@ -1026,6 +1028,8 @@ class BiliApiClient(
         val keys = getWbiKeys(cookie, userAgent)
         val signedQuery = BiliWbiSigner.sign(params, keys.imgKey, keys.subKey)
         getJson("$apiBaseUrl$wbiPath?$signedQuery", cookie, userAgent, referer, origin)
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         cachedWbiKeys = null
         getJson("$apiBaseUrl$fallbackPath?${BiliWbiSigner.buildQueryString(params)}", cookie, userAgent, referer, origin)
@@ -1050,7 +1054,7 @@ class BiliApiClient(
             .followSslRedirects(false)
             .build()
         val req = Request.Builder().url(parsed.url).header("User-Agent", userAgent).get().build()
-        val location = noRedirectClient.newCall(req).execute().use { resp -> resp.header("Location").orEmpty() }
+        val location = ProtocolJson.executeCancellable(noRedirectClient.newCall(req)) { resp -> resp.header("Location").orEmpty() }
         val next = BiliVideoIdParser.parse(location)
         if (next == null || next is BiliVideoRef.ShortUrl) {
             throw BiliApiException(null, message = "Failed to resolve video ID from short URL: ${parsed.url}")
@@ -1073,7 +1077,7 @@ class BiliApiClient(
         return WbiKeys(img, sub, now).also { cachedWbiKeys = it }
     }
 
-    private fun getJson(
+    private suspend fun getJson(
         url: String,
         cookie: String?,
         userAgent: String,
@@ -1085,7 +1089,7 @@ class BiliApiClient(
             ?: throw BiliApiException(null, message = "Bilibili endpoint returned non-JSON content")
     }
 
-    private fun getRawText(
+    private suspend fun getRawText(
         url: String,
         cookie: String?,
         userAgent: String,
@@ -1105,7 +1109,7 @@ class BiliApiClient(
         if (!cookie.isNullOrBlank()) {
             builder.header("Cookie", cookie)
         }
-        return httpClient.newCall(builder.build()).execute().use { resp ->
+        return ProtocolJson.executeCancellable(httpClient.newCall(builder.build())) { resp ->
             val body = resp.body.string()
             if (!resp.isSuccessful) {
                 throw BiliApiException(resp.code, message = "Bilibili API HTTP ${resp.code}")

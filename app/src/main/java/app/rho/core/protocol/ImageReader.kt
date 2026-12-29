@@ -2,6 +2,8 @@ package app.rho.core.protocol
 
 import app.rho.shell.core.ImageHeaderSniffer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -110,7 +112,7 @@ class ImageReader(
         workspaceFs: WorkspaceFs? = null,
         slices: String? = null,
     ): Result<ReadImageResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        ProtocolJson.cancellableRunCatching {
             val source = rawSource.trim()
             require(source.isNotEmpty()) { "Missing required `url` argument." }
 
@@ -440,7 +442,7 @@ class ImageReader(
         return Triple(bytes, mime, "data-url ($mime)")
     }
 
-    private fun downloadHttpImageCached(
+    private suspend fun downloadHttpImageCached(
         url: String,
         defaultUserAgent: String,
         referer: String?,
@@ -480,7 +482,7 @@ class ImageReader(
         return downloaded
     }
 
-    private fun downloadHttpImage(
+    private suspend fun downloadHttpImage(
         url: String,
         defaultUserAgent: String,
         referer: String?,
@@ -498,7 +500,7 @@ class ImageReader(
             ?: "${parsed.scheme}://${parsed.host}/"
         reqBuilder.header("Referer", ref)
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
+        ProtocolJson.executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Image download failed (HTTP ${resp.code}).")
             }
@@ -513,6 +515,7 @@ class ImageReader(
             body.byteStream().use { input ->
                 var total = 0
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val read = input.read(buffer)
                     if (read <= 0) break
                     total += read

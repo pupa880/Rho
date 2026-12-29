@@ -747,9 +747,9 @@ class VirtualCliRouter(
             appendLine("## Virtual CLI (`run_command`)")
             if (workspaceEnabled) {
                 appendLine("Sandboxed workspace at `/` (uploads in `uploads/`); POSIX-like shell (pipes, `;`/`&&`/`||`, `\$VAR`, `\$(...)`, redirections/heredocs).")
-                appendLine("Built-ins: standard file/text/archive utils plus `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`, `magick`/`identify`.")
+                appendLine("Built-ins: standard file/text/archive utils plus `timeout`, `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`, `magick`/`identify`.")
             } else {
-                appendLine("Sandboxed CLI (file I/O disabled); POSIX-like pipelines with standard Unix filters plus `rg`/`sd`/`jq`/`yq`/`htmlq`/`awk`.")
+                appendLine("Sandboxed CLI (file I/O disabled); POSIX-like pipelines with standard Unix filters plus `timeout`, `rg`/`sd`/`jq`/`yq`/`htmlq`/`awk`.")
             }
             if (webSubcommands.isNotEmpty()) {
                 appendLine("- `web`: ${webSubcommands.joinToString("/")}")
@@ -784,7 +784,7 @@ class VirtualCliRouter(
         }
         return buildString {
             if (env.workspaceFs != null) {
-                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, pdfinfo, pdftotext, pdf2img, magick, identify")
+                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, timeout, pdfinfo, pdftotext, pdf2img, magick, identify")
             }
             if (webSubs.isNotEmpty()) {
                 appendLine("Web: web (${webSubs.joinToString("/")})")

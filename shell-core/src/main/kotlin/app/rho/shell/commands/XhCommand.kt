@@ -8,6 +8,7 @@ import app.rho.shell.core.ShellHttpRequest
 import app.rho.shell.core.ShellMultipartPart
 import app.rho.shell.core.VirtualFs
 import app.rho.shell.core.commandSpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -280,6 +281,9 @@ Flags:
             ),
             ctx.httpPolicy,
         )
+    } catch (e: CancellationException) {
+        tempDownloadFile?.delete()
+        throw e
     } catch (e: Exception) {
         tempDownloadFile?.delete()
         return@commandSpec CommandResult.err("xh: ${e.message ?: e.javaClass.simpleName}", CliErrorCode.NETWORK_ERROR, 1)

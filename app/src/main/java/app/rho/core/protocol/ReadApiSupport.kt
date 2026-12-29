@@ -26,7 +26,7 @@ internal class ReadApiHttp(client: OkHttpClient) {
 
     suspend fun json(request: Request, onCookies: ((List<String>) -> Unit)? = null): JsonObject = withContext(Dispatchers.IO) {
         try {
-            http.newCall(request).execute().use { response ->
+            ProtocolJson.executeCancellable(http.newCall(request)) { response ->
                 val code = when (response.code) {
                     401 -> CliErrorCode.AUTH_REQUIRED
                     403, 429 -> CliErrorCode.UPSTREAM_ERROR
