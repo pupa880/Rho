@@ -111,6 +111,14 @@ data class AppReleaseInfo(
         !isPrerelease && AppVersion.isNewer(versionName, currentVersion)
 }
 
+fun AppSettings.pendingUpdatePrompt(currentVersion: String): AppReleaseInfo? {
+    if (!autoCheckUpdatesEnabled) return null
+    return cachedLatestRelease?.takeIf { release ->
+        release.isNewerThan(currentVersion) &&
+            (lastPromptedUpdateVersion == null || release.isNewerThan(lastPromptedUpdateVersion))
+    }
+}
+
 data class AppUpdateCheckResult(
     val currentVersion: String,
     val latestRelease: AppReleaseInfo,

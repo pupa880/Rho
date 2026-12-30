@@ -1543,6 +1543,20 @@ class RhoRepository(
         return res
     }
 
+    fun markUpdatePromptShown(version: String) {
+        val current = _settings.value
+        if (current.cachedLatestRelease?.versionName != version || current.lastPromptedUpdateVersion == version) return
+        updateSettings { settings ->
+            val release = settings.cachedLatestRelease
+            val previous = settings.lastPromptedUpdateVersion
+            if (release?.versionName == version && (previous == null || release.isNewerThan(previous))) {
+                settings.copy(lastPromptedUpdateVersion = version)
+            } else {
+                settings
+            }
+        }
+    }
+
     fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
         updateSettings { it.copy(autoCheckUpdatesEnabled = enabled) }
     }
@@ -1585,6 +1599,7 @@ class RhoRepository(
             settings = _settings.value.copy(
                 lastUpdateCheckAt = 0L,
                 cachedLatestRelease = null,
+                lastPromptedUpdateVersion = null,
             ),
             agentSettings = _agentSettings.value,
             agentTasks = _agentTasks.value,

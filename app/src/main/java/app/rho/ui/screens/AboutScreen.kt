@@ -392,13 +392,6 @@ private fun ReleaseUpdateDetailPanel(
     onOpenUrl: (String) -> Unit,
 ) {
     var notesExpanded by remember(release.tagName) { mutableStateOf(true) }
-    val metaLine = remember(release.publishedAt, release.apkSizeBytes) {
-        buildList {
-            formatPublishedDate(release.publishedAt)?.let { add("发布于 $it") }
-            release.apkSizeBytes?.let { add("APK ${formatByteSize(it)}") }
-        }.joinToString(" · ")
-    }
-
     Surface(
         shape = RoundedCornerShape(RhoRadius.md),
         color = RhoThemeTokens.colors.elevatedContainer,
@@ -408,20 +401,7 @@ private fun ReleaseUpdateDetailPanel(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = release.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (metaLine.isNotEmpty()) {
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            ReleaseHeader(release)
 
             if (release.body.isNotBlank()) {
                 RhoCollapsibleSection(
@@ -438,16 +418,8 @@ private fun ReleaseUpdateDetailPanel(
                 }
             }
 
-            val apkUrl = release.apkDownloadUrl
-            if (apkUrl != null) {
-                Button(
-                    onClick = { onOpenUrl(apkUrl) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(RhoIcons.Download, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text("浏览器下载 APK")
-                }
+            ReleaseDownloadButton(release, onOpenUrl)
+            if (release.apkDownloadUrl != null) {
                 OutlinedButton(
                     onClick = { onOpenUrl(release.htmlUrl) },
                     modifier = Modifier.fillMaxWidth(),
@@ -456,17 +428,50 @@ private fun ReleaseUpdateDetailPanel(
                     Spacer(modifier = Modifier.size(8.dp))
                     Text("前往 GitHub Release 页面")
                 }
-            } else {
-                Button(
-                    onClick = { onOpenUrl(release.htmlUrl) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(RhoIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text("前往 GitHub 下载更新")
-                }
             }
         }
+    }
+}
+
+@Composable
+internal fun ReleaseHeader(release: AppReleaseInfo) {
+    val metaLine = remember(release.publishedAt, release.apkSizeBytes) {
+        buildList {
+            formatPublishedDate(release.publishedAt)?.let { add("发布于 $it") }
+            release.apkSizeBytes?.let { add("APK ${formatByteSize(it)}") }
+        }.joinToString(" · ")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = release.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (metaLine.isNotEmpty()) {
+            Text(
+                text = metaLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ReleaseDownloadButton(release: AppReleaseInfo, onOpenUrl: (String) -> Unit) {
+    val apkUrl = release.apkDownloadUrl
+    Button(
+        onClick = { onOpenUrl(apkUrl ?: release.htmlUrl) },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(
+            if (apkUrl != null) RhoIcons.Download else RhoIcons.OpenInNew,
+            contentDescription = null,
+            modifier = Modifier.size(RhoIconSize.md),
+        )
+        Spacer(modifier = Modifier.size(8.dp))
+        Text(if (apkUrl != null) "浏览器下载 APK" else "前往 GitHub 下载更新")
     }
 }
 
@@ -490,7 +495,7 @@ internal fun formatByteSize(bytes: Long): String {
     return String.format(Locale.US, "%.2f GB", gb)
 }
 
-private fun openExternalUrl(
+internal fun openExternalUrl(
     context: Context,
     url: String,
     onError: (String) -> Unit,

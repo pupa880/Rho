@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -245,7 +247,6 @@ fun ChatScreen(
                 conversations = state.drawerConversations,
                 pinnedAgentState = state.pinnedAgentState,
                 activeConversationId = activeConvId,
-                hasAvailableUpdate = state.availableUpdateVersion != null,
                 isDrawerOpenState = isDrawerOpenState,
                 actions = drawerActions,
             )
@@ -394,6 +395,18 @@ fun ChatScreen(
                     onUnsupportedAttachment = { unsupportedAttachmentDialog = it },
                     onOverlayHeightChanged = { bottomOverlayMetrics.heightPx = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
+                )
+                ChatUpdatePrompt(
+                    pending = state.pendingUpdate,
+                    idle = state.isForeground && !isDrawerOpenState.value && !composerFocused &&
+                        drawerGesturesEnabled && !composerState.showAttachmentPanel &&
+                        state.streamingMessageId == null && !state.isCompactingAgent &&
+                        state.statusBanner.isNullOrBlank() && !showModelSheet && !showToolsSheet &&
+                        !showWorkspaceSheet && renameTarget == null && imageViewerRequest == null &&
+                        unsupportedAttachmentDialog == null,
+                    onShown = actions.onUpdatePromptShown,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .offset { IntOffset(0, -bottomOverlayMetrics.heightPx) },
                 )
             }
         }

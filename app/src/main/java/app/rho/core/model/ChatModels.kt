@@ -595,6 +595,8 @@ data class AppSettings(
     val lastUpdateCheckAt: Long = 0L,
     /** Cached latest stable release snapshot from GitHub Releases. */
     val cachedLatestRelease: AppReleaseInfo? = null,
+    /** Highest release already shown on this device, independent of the update cache. */
+    val lastPromptedUpdateVersion: String? = null,
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

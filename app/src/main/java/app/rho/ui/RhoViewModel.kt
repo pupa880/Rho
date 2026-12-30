@@ -1081,6 +1081,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         }
     }
 
+    fun markUpdatePromptShown(version: String) = repository.markUpdatePromptShown(version)
+
     fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
         repository.setAutoCheckUpdatesEnabled(enabled)
     }

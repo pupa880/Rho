@@ -27,14 +27,12 @@ import app.rho.ui.components.RhoSettingsGroup
 import app.rho.ui.components.RhoSettingsRow
 import app.rho.ui.components.RhoStatusPill
 import app.rho.ui.icons.RhoIcons
-import app.rho.ui.motion.RhoHorizontalBadgeReveal
 import app.rho.ui.theme.RhoIconSize
 import app.rho.ui.theme.RhoRadius
 import app.rho.ui.theme.RhoSpacing
 import app.rho.ui.theme.RhoThemeTokens
 import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -334,14 +332,6 @@ fun SettingsScreen(
                     title = "关于",
                     subtitle = aboutSubtitle,
                     leadingIcon = RhoIcons.Info,
-                    badge = {
-                        RhoHorizontalBadgeReveal(
-                            value = state.availableUpdateVersion,
-                            label = "settings_about_update_badge",
-                        ) { version ->
-                            RhoStatusPill("v$version", tone = RhoTone.ACCENT)
-                        }
-                    },
                     showChevron = true,
                     onClick = onOpenAbout,
                 )

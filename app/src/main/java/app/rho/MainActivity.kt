@@ -53,6 +53,7 @@ import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.model.BuiltInWebProviderPresets
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
+import app.rho.core.model.pendingUpdatePrompt
 import app.rho.core.model.ToolCategory
 import app.rho.ui.NAV_PARALLAX_FRACTION
 import app.rho.ui.NAV_POP_MS
@@ -491,6 +492,7 @@ private fun ChatRootHost(
     val chatActions = remember(viewModel) {
         ChatActions(
             onDismissEmptyState = viewModel::dismissEmptyState,
+            onUpdatePromptShown = viewModel::markUpdatePromptShown,
             onSaveScrollPosition = viewModel::saveScrollPosition,
             onAcknowledgeJumpToLastUserTurn = viewModel::acknowledgeJumpToLastUserTurn,
             onAcknowledgePendingQuotedText = viewModel::acknowledgePendingQuotedText,
@@ -574,15 +576,13 @@ private fun ChatRootHost(
         viewModel.shouldSuggestAgentCompaction(activeConversation, selectedPair?.second)
     }
     val registryReady by viewModel.modelCacheReady.collectAsState()
-    val availableUpdateVersion = remember(settings.cachedLatestRelease) {
-        settings.cachedLatestRelease
-            ?.takeIf { it.isNewerThan(BuildConfig.VERSION_NAME) }
-            ?.versionName
+    val pendingUpdate = remember(settings.cachedLatestRelease, settings.lastPromptedUpdateVersion, settings.autoCheckUpdatesEnabled) {
+        settings.pendingUpdatePrompt(BuildConfig.VERSION_NAME)
     }
     val chatState = ChatUiState(
         registryReady = registryReady,
         registryUpdatedAt = settings.registryUpdatedAt,
-        availableUpdateVersion = availableUpdateVersion,
+        pendingUpdate = pendingUpdate,
         providers = providers,
         drawerConversations = drawerConversations,
         pinnedAgentState = pinnedAgentState,
@@ -1284,6 +1284,10 @@ private fun OverlayScreenHost(
             val updateChecking by viewModel.updateChecking.collectAsState()
             val updateCheckError by viewModel.updateCheckError.collectAsState()
             val statusBanner by viewModel.statusBanner.collectAsState()
+            LaunchedEffect(settings.cachedLatestRelease?.versionName) {
+                settings.cachedLatestRelease?.takeIf { it.isNewerThan(BuildConfig.VERSION_NAME) }
+                    ?.let { viewModel.markUpdatePromptShown(it.versionName) }
+            }
             val aboutActions = remember(viewModel) {
                 AboutActions(
                     onCheckUpdate = { viewModel.checkAppUpdate(silent = false) },

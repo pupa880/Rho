@@ -2,6 +2,7 @@ package app.rho.ui.screens.chat
 
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import app.rho.core.model.AppReleaseInfo
 import app.rho.core.model.Attachment
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ConnectorConfig
@@ -60,12 +61,13 @@ data class ChatUiState(
     val registryUpdatedAt: Long = 0L,
     val activeWorkspaceDir: File? = null,
     val webPreviewNetworkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK,
-    val availableUpdateVersion: String? = null,
+    val pendingUpdate: AppReleaseInfo? = null,
 )
 
 @Immutable
 data class ChatActions(
     val onDismissEmptyState: () -> Unit = {},
+    val onUpdatePromptShown: (String) -> Unit = {},
     val onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit = { _, _, _ -> },
     val onAcknowledgeJumpToLastUserTurn: () -> Unit = {},
     val onAcknowledgePendingQuotedText: () -> Unit = {},

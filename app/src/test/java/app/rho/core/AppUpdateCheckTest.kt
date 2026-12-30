@@ -1,7 +1,10 @@
 package app.rho.core
 
 import app.rho.core.data.RhoRepository
+import app.rho.core.model.AppReleaseInfo
+import app.rho.core.model.AppSettings
 import app.rho.core.model.AppVersion
+import app.rho.core.model.pendingUpdatePrompt
 import app.rho.core.protocol.GitHubReleaseClient
 import app.rho.ui.screens.formatByteSize
 import app.rho.ui.screens.formatPublishedDate
@@ -41,6 +44,19 @@ class AppUpdateCheckTest {
         // Numeric pre-release identifiers compare numerically.
         assertTrue(AppVersion.isNewer("0.4.0-beta.10", "0.4.0-beta.2"))
         assertTrue(AppVersion.isNewer("0.4.0-rc.1", "0.4.0-beta.9"))
+    }
+
+    @Test
+    fun promptOnlyOffersUnseenStableVersionsWithAutomaticChecksEnabled() {
+        val release = AppReleaseInfo("v0.5.0", "0.5.0", "Rho v0.5.0", htmlUrl = "")
+        val settings = AppSettings(cachedLatestRelease = release)
+        assertEquals(release, settings.pendingUpdatePrompt("0.4.0"))
+        assertNull(settings.pendingUpdatePrompt("0.5.0"))
+        assertNull(settings.copy(autoCheckUpdatesEnabled = false).pendingUpdatePrompt("0.4.0"))
+        assertNull(settings.copy(cachedLatestRelease = release.copy(isPrerelease = true)).pendingUpdatePrompt("0.4.0"))
+        assertNull(settings.copy(lastPromptedUpdateVersion = "0.5.0").pendingUpdatePrompt("0.4.0"))
+        assertNull(settings.copy(lastPromptedUpdateVersion = "0.6.0").pendingUpdatePrompt("0.4.0"))
+        assertEquals(release, settings.copy(lastPromptedUpdateVersion = "0.4.1").pendingUpdatePrompt("0.4.0"))
     }
 
     @Test
@@ -199,6 +215,14 @@ class AppUpdateCheckTest {
                 // Once installed app reaches 0.4.0, cached release is no longer reported as an update.
                 assertNull(repo.availableAppUpdate("0.4.0"))
 
+                repo.markUpdatePromptShown("0.3.1")
+                assertNotNull(repo.settings.value.pendingUpdatePrompt("0.3.0"))
+                repo.markUpdatePromptShown("0.4.0")
+                assertNull(repo.settings.value.pendingUpdatePrompt("0.3.0"))
+                assertNotNull(repo.availableAppUpdate("0.3.0"))
+                assertTrue(repo.checkAppUpdate(currentVersion = "0.3.0", nowMs = t0).getOrThrow().hasUpdate)
+                assertNull(repo.settings.value.pendingUpdatePrompt("0.3.0"))
+
                 // Within 24h -> throttled.
                 assertFalse(repo.shouldAutoCheckAppUpdate(nowMs = t0 + 12L * 60 * 60 * 1000))
                 // After 24h -> eligible again.
@@ -212,6 +236,7 @@ class AppUpdateCheckTest {
                 val reloaded = RhoRepository(dataDir = tempDir, releaseClient = client)
                 assertFalse(reloaded.settings.value.autoCheckUpdatesEnabled)
                 assertEquals(t0, reloaded.settings.value.lastUpdateCheckAt)
+                assertEquals("0.4.0", reloaded.settings.value.lastPromptedUpdateVersion)
                 assertEquals("0.4.0", reloaded.availableAppUpdate("0.3.0")?.versionName)
 
                 // Backup preserves preference but strips transient release cache.
@@ -219,6 +244,7 @@ class AppUpdateCheckTest {
                 assertFalse(backup.settings.autoCheckUpdatesEnabled)
                 assertEquals(0L, backup.settings.lastUpdateCheckAt)
                 assertNull(backup.settings.cachedLatestRelease)
+                assertNull(backup.settings.lastPromptedUpdateVersion)
             }
         } finally {
             tempDir.deleteRecursively()
