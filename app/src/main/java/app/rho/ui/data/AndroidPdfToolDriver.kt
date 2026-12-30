@@ -7,7 +7,9 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import app.rho.core.protocol.PdfInfoResult
+import app.rho.core.protocol.PdfRenderBatchResult
 import app.rho.core.protocol.PdfRenderedPage
+import app.rho.core.protocol.PdfTextExtractionResult
 import app.rho.core.protocol.PdfToolDriver
 import app.rho.core.protocol.WorkspaceFs
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -15,7 +17,6 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Android [PdfToolDriver] backed by `pdfbox-android` (text & metadata) and Android's native
@@ -25,11 +26,17 @@ internal class AndroidPdfToolDriver(
     private val appContext: Context,
 ) : PdfToolDriver {
 
-    private val initialized = AtomicBoolean(false)
+    private val pdfBoxInitLock = Any()
+    @Volatile
+    private var initialized = false
 
     private fun ensurePdfBoxReady() {
-        if (initialized.compareAndSet(false, true)) {
-            PDFBoxResourceLoader.init(appContext)
+        if (initialized) return
+        synchronized(pdfBoxInitLock) {
+            if (!initialized) {
+                PDFBoxResourceLoader.init(appContext)
+                initialized = true
+            }
         }
     }
 
@@ -51,22 +58,58 @@ internal class AndroidPdfToolDriver(
     override fun extractText(pdfFile: File, startPage: Int, endPage: Int): List<Pair<Int, String>> {
         ensurePdfBoxReady()
         PDDocument.load(pdfFile).use { doc ->
-            val total = doc.numberOfPages
-            if (total <= 0) return emptyList()
-            val clampedStart = startPage.coerceIn(1, total)
-            val clampedEnd = endPage.coerceIn(clampedStart, total)
-            val stripper = PDFTextStripper().apply {
-                sortByPosition = true
-            }
-            val result = ArrayList<Pair<Int, String>>(clampedEnd - clampedStart + 1)
-            for (page in clampedStart..clampedEnd) {
-                stripper.startPage = page
-                stripper.endPage = page
-                val text = stripper.getText(doc).orEmpty().trim()
-                result.add(page to text)
-            }
-            return result
+            return extractPageRangeFromDocument(doc, startPage, endPage, checkCancelled = {})
         }
+    }
+
+    override fun extractTextWithRange(
+        pdfFile: File,
+        resolvePageRange: (totalPages: Int) -> Result<Pair<Int, Int>>,
+        checkCancelled: () -> Unit,
+    ): Result<PdfTextExtractionResult> {
+        checkCancelled()
+        ensurePdfBoxReady()
+        checkCancelled()
+        PDDocument.load(pdfFile).use { doc ->
+            val total = doc.numberOfPages
+            if (total <= 0) {
+                return Result.success(PdfTextExtractionResult(0, 0, 0, emptyList()))
+            }
+            val (startPage, endPage) = resolvePageRange(total).getOrElse { return Result.failure(it) }
+            val pages = extractPageRangeFromDocument(doc, startPage, endPage, checkCancelled)
+            return Result.success(
+                PdfTextExtractionResult(
+                    pageCount = total,
+                    startPage = startPage,
+                    endPage = endPage,
+                    pages = pages,
+                )
+            )
+        }
+    }
+
+    private fun extractPageRangeFromDocument(
+        doc: PDDocument,
+        startPage: Int,
+        endPage: Int,
+        checkCancelled: () -> Unit,
+    ): List<Pair<Int, String>> {
+        val total = doc.numberOfPages
+        if (total <= 0) return emptyList()
+        val clampedStart = startPage.coerceIn(1, total)
+        val clampedEnd = endPage.coerceIn(clampedStart, total)
+        val stripper = PDFTextStripper().apply {
+            sortByPosition = true
+        }
+        val result = ArrayList<Pair<Int, String>>(clampedEnd - clampedStart + 1)
+        for (page in clampedStart..clampedEnd) {
+            checkCancelled()
+            stripper.startPage = page
+            stripper.endPage = page
+            val text = stripper.getText(doc).orEmpty().trim()
+            result.add(page to text)
+        }
+        return result
     }
 
     override fun renderPagesToImages(
@@ -76,17 +119,38 @@ internal class AndroidPdfToolDriver(
         workspaceFs: WorkspaceFs,
         outputDirRelative: String,
         filePrefix: String,
-    ): List<PdfRenderedPage> {
+    ): List<PdfRenderedPage> = renderPagesWithSpec(
+        pdfFile = pdfFile,
+        resolvePages = { Result.success(pages) },
+        dpi = dpi,
+        workspaceFs = workspaceFs,
+        outputDirRelative = outputDirRelative,
+        filePrefix = filePrefix,
+        checkCancelled = {},
+    ).getOrThrow().rendered
+
+    override fun renderPagesWithSpec(
+        pdfFile: File,
+        resolvePages: (totalPages: Int) -> Result<List<Int>>,
+        dpi: Int,
+        workspaceFs: WorkspaceFs,
+        outputDirRelative: String,
+        filePrefix: String,
+        checkCancelled: () -> Unit,
+    ): Result<PdfRenderBatchResult> {
+        checkCancelled()
         val safeDpi = dpi.coerceIn(72, 300)
         val scale = safeDpi / 72f
         val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        val rendered = ArrayList<PdfRenderedPage>(pages.size)
         pfd.use { fd ->
             PdfRenderer(fd).use { renderer ->
                 val total = renderer.pageCount
-                if (total <= 0) return emptyList()
+                if (total <= 0) return Result.success(PdfRenderBatchResult(0, emptyList()))
+                val pages = resolvePages(total).getOrElse { return Result.failure(it) }
+                val rendered = ArrayList<PdfRenderedPage>(pages.size)
                 workspaceFs.mkdir(outputDirRelative, parents = true)
                 for (pageNum in pages) {
+                    checkCancelled()
                     if (pageNum !in 1..total) continue
                     renderer.openPage(pageNum - 1).use { page ->
                         val rawW = (page.width * scale).toInt().coerceAtLeast(1)
@@ -127,9 +191,9 @@ internal class AndroidPdfToolDriver(
                         }
                     }
                 }
+                return Result.success(PdfRenderBatchResult(totalPages = total, rendered = rendered))
             }
         }
-        return rendered
     }
 
     companion object {

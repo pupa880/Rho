@@ -301,13 +301,15 @@ internal class ChatStreamController(
             } else {
                 emptyList()
             }
-            val effectiveSystemPrompt = repository.composeEffectiveSystemPrompt(
-                conversationSystemPrompt = requestConv.systemPrompt,
-                enabledTools = enabledTools,
-                enabledConnectors = enabledConnectors,
-                includeToolsPrompts = modelSupportsTools,
-                isRhoAgent = requestConv.isRhoAgent,
-            )
+            val effectiveSystemPrompt = withContext(Dispatchers.IO) {
+                repository.composeEffectiveSystemPrompt(
+                    conversationSystemPrompt = requestConv.systemPrompt,
+                    enabledTools = enabledTools,
+                    enabledConnectors = enabledConnectors,
+                    includeToolsPrompts = modelSupportsTools,
+                    isRhoAgent = requestConv.isRhoAgent,
+                )
+            }
             val systemPromptFingerprint = repository.computePromptFingerprint(effectiveSystemPrompt)
             val toolExchanges = if (initialToolExchanges.isNotEmpty() &&
                 initialBlocks.any { it is ContentBlock.ToolCallBlock && it.images.isNotEmpty() }
@@ -528,24 +530,26 @@ internal class ChatStreamController(
                             async {
                                 val callStart = accumulator.markToolExecutionStarted(call.id, System.currentTimeMillis())
                                 var lastProgressFlushAtMs = 0L
-                                val executed = repository.executeBuiltInTool(
-                                    invocation = call,
-                                    enabledTools = enabledTools,
-                                    enabledConnectors = enabledConnectors,
-                                    conversationId = convId,
-                                    conversationTitle = requestConv.title,
-                                    onProgress = { progressText ->
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastProgressFlushAtMs >= 200L) {
-                                            lastProgressFlushAtMs = now
-                                            streamScope.launch {
-                                                if (accumulator.updateToolProgress(call.id, progressText, callStart, now)) {
-                                                    flushMessageThrottled()
+                                val executed = withContext(Dispatchers.IO) {
+                                    repository.executeBuiltInTool(
+                                        invocation = call,
+                                        enabledTools = enabledTools,
+                                        enabledConnectors = enabledConnectors,
+                                        conversationId = convId,
+                                        conversationTitle = requestConv.title,
+                                        onProgress = { progressText ->
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastProgressFlushAtMs >= 200L) {
+                                                lastProgressFlushAtMs = now
+                                                streamScope.launch {
+                                                    if (accumulator.updateToolProgress(call.id, progressText, callStart, now)) {
+                                                        flushMessageThrottled()
+                                                    }
                                                 }
                                             }
-                                        }
-                                    },
-                                )
+                                        },
+                                    )
+                                }
                                 val callEnd = System.currentTimeMillis()
                                 if (accumulator.finishToolExecution(
                                         callId = call.id,

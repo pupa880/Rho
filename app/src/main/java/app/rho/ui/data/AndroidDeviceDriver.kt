@@ -16,6 +16,8 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -44,6 +46,9 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -254,33 +259,62 @@ internal class AndroidDeviceDriver(
         appContext, title, startEpochMs, endEpochMs, allDay, location, description,
     )
 
-    override fun readClipboard(): Result<ClipboardReadResult> = runCatching {
-        val cm = appContext.getSystemService(ClipboardManager::class.java)
-            ?: return@runCatching ClipboardReadResult(false, note = "Clipboard service unavailable.")
-        if (!cm.hasPrimaryClip()) {
-            return@runCatching ClipboardReadResult(
-                hasText = false,
-                note = "Clipboard is empty or blocked because Rho is not in the foreground.",
+    override fun readClipboard(): Result<ClipboardReadResult> = runOnMainThread {
+        runCatching {
+            val cm = appContext.getSystemService(ClipboardManager::class.java)
+                ?: return@runCatching ClipboardReadResult(false, note = "Clipboard service unavailable.")
+            if (!cm.hasPrimaryClip()) {
+                return@runCatching ClipboardReadResult(
+                    hasText = false,
+                    note = "Clipboard is empty or blocked because Rho is not in the foreground.",
+                )
+            }
+            val clip = cm.primaryClip
+            val text = clip?.getItemAt(0)?.coerceToText(appContext)?.toString().orEmpty()
+            if (text.isEmpty()) {
+                return@runCatching ClipboardReadResult(false, note = "Clipboard does not contain readable text.")
+            }
+            val truncated = text.length > MAX_CLIPBOARD_CHARS
+            ClipboardReadResult(
+                hasText = true,
+                text = if (truncated) text.take(MAX_CLIPBOARD_CHARS) else text,
+                truncated = truncated,
+                totalChars = text.length,
             )
         }
-        val clip = cm.primaryClip
-        val text = clip?.getItemAt(0)?.coerceToText(appContext)?.toString().orEmpty()
-        if (text.isEmpty()) {
-            return@runCatching ClipboardReadResult(false, note = "Clipboard does not contain readable text.")
-        }
-        val truncated = text.length > MAX_CLIPBOARD_CHARS
-        ClipboardReadResult(
-            hasText = true,
-            text = if (truncated) text.take(MAX_CLIPBOARD_CHARS) else text,
-            truncated = truncated,
-            totalChars = text.length,
-        )
     }
 
-    override fun writeClipboard(text: String): Result<Unit> = runCatching {
-        val cm = appContext.getSystemService(ClipboardManager::class.java)
-            ?: throw IllegalStateException("Clipboard service unavailable.")
-        cm.setPrimaryClip(ClipData.newPlainText("Rho", text))
+    override fun writeClipboard(text: String): Result<Unit> = runOnMainThread {
+        runCatching {
+            val cm = appContext.getSystemService(ClipboardManager::class.java)
+                ?: throw IllegalStateException("Clipboard service unavailable.")
+            cm.setPrimaryClip(ClipData.newPlainText("Rho", text))
+        }
+    }
+
+    private fun <T> runOnMainThread(block: () -> Result<T>): Result<T> {
+        val mainLooper = Looper.getMainLooper()
+        if (Looper.myLooper() == mainLooper) return block()
+        val outcome = AtomicReference<Result<T>>()
+        val latch = CountDownLatch(1)
+        val posted = Handler(mainLooper).post {
+            try {
+                outcome.set(block())
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!posted) return Result.failure(IllegalStateException("Unable to dispatch clipboard operation to main thread."))
+        return try {
+            if (!latch.await(3, TimeUnit.SECONDS)) {
+                Result.failure(IllegalStateException("Timed out waiting for clipboard access."))
+            } else {
+                outcome.get() ?: Result.failure(IllegalStateException("Clipboard operation returned no result."))
+            }
+        } catch (ie: InterruptedException) {
+            Thread.currentThread().interrupt()
+            Result.failure(ie)
+        }
     }
 
     @SuppressLint("MissingPermission")
