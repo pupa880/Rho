@@ -5,7 +5,9 @@ import app.rho.core.model.AgentSecretMeta
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.AgentTask
 import app.rho.core.model.AgentTaskRunLog
+import app.rho.core.model.AppReleaseInfo
 import app.rho.core.model.AppSettings
+import app.rho.core.model.AppUpdateCheckResult
 import app.rho.core.model.Attachment
 import app.rho.core.model.BackupExportStats
 import app.rho.core.model.BackupImportMode
@@ -83,6 +85,7 @@ import app.rho.core.protocol.ImageReader
 import app.rho.core.protocol.ImageToolDriver
 import app.rho.core.protocol.McpClient
 import app.rho.core.protocol.McpConnector
+import app.rho.core.protocol.GitHubReleaseClient
 import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmHttpClientFactory
 import app.rho.core.protocol.LlmProtocolAdapter
@@ -181,6 +184,7 @@ class RhoRepository(
     private val deviceDriver: DeviceDriver? = null,
     private val cacheDir: File = File(dataDir, "connector_cache"),
     deferModelCache: Boolean = false,
+    releaseClient: GitHubReleaseClient? = null,
 ) {
     private val store = JsonStore(dataDir)
     private val serializedPersistDispatcher: CoroutineDispatcher? = persistDispatcher?.limitedParallelism(1)
@@ -204,6 +208,7 @@ class RhoRepository(
         httpClient = standardHttpClient,
     )
     private val modelsFetcher = ModelsFetcher(standardHttpClient)
+    private val githubReleaseClient = releaseClient ?: GitHubReleaseClient(standardHttpClient)
     private val chatAdapter = OpenAiChatAdapter(httpClient)
     private val responsesAdapter = OpenAiResponsesAdapter(httpClient)
     private val webToolClient = WebToolClient(standardHttpClient)
@@ -1512,6 +1517,39 @@ class RhoRepository(
         return res
     }
 
+    fun shouldAutoCheckAppUpdate(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val s = _settings.value
+        if (!s.autoCheckUpdatesEnabled) return false
+        return s.lastUpdateCheckAt <= 0L ||
+            (nowMs - s.lastUpdateCheckAt) >= GitHubReleaseClient.DEFAULT_AUTO_CHECK_INTERVAL_MS
+    }
+
+    suspend fun checkAppUpdate(
+        currentVersion: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Result<AppUpdateCheckResult> {
+        val res = githubReleaseClient.checkLatestRelease(
+            currentVersion = currentVersion,
+            nowMs = nowMs,
+        )
+        res.onSuccess { checkResult ->
+            updateSettings {
+                it.copy(
+                    lastUpdateCheckAt = checkResult.checkedAt,
+                    cachedLatestRelease = checkResult.latestRelease,
+                )
+            }
+        }
+        return res
+    }
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        updateSettings { it.copy(autoCheckUpdatesEnabled = enabled) }
+    }
+
+    fun availableAppUpdate(currentVersion: String): AppReleaseInfo? =
+        _settings.value.cachedLatestRelease?.takeIf { it.isNewerThan(currentVersion) }
+
     fun findModel(providerId: String?, modelId: String?): Pair<ProviderConfig, ModelConfig>? {
         if (providerId == null || modelId == null) return null
         val provider = _providers.value.firstOrNull { it.id == providerId && it.enabled } ?: return null
@@ -1544,7 +1582,10 @@ class RhoRepository(
                 cfg.copy(isLoggedIn = false, accountLabel = null)
             },
             conversations = exportedConversations,
-            settings = _settings.value,
+            settings = _settings.value.copy(
+                lastUpdateCheckAt = 0L,
+                cachedLatestRelease = null,
+            ),
             agentSettings = _agentSettings.value,
             agentTasks = _agentTasks.value,
         )

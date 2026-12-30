@@ -33,12 +33,12 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,9 +79,9 @@ import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ThemeMode
 import app.rho.ui.BrandIcon
-import app.rho.ui.RhoMark
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.SettingsSectionHeader
+import app.rho.ui.motion.RhoHorizontalBadgeReveal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,6 +97,7 @@ data class SettingsUiState(
     val widgetVisualizationEnabled: Boolean = true,
     val autoApprovedDeviceScopeCount: Int = 0,
     val pendingReminderCount: Int = 0,
+    val availableUpdateVersion: String? = null,
 )
 
 @Immutable
@@ -329,9 +330,26 @@ fun SettingsScreen(
             ) { Text("数据备份与恢复") }
             HorizontalDivider()
             ListItem(
-                supportingContent = { Text("Rho v${BuildConfig.VERSION_NAME} · 能力库更新") },
+                supportingContent = {
+                    val updateSuffix = state.availableUpdateVersion?.let { " · 发现新版本 v$it" }
+                        ?: " · 检查更新与能力库"
+                    Text("Rho v${BuildConfig.VERSION_NAME}$updateSuffix")
+                },
                 leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                trailingContent = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RhoHorizontalBadgeReveal(
+                            value = state.availableUpdateVersion,
+                            label = "settings_about_update_badge",
+                        ) {
+                            Badge()
+                        }
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                    }
+                },
                 modifier = Modifier.clickable(onClick = onOpenAbout),
             ) { Text("关于") }
             Spacer(modifier = Modifier.height(16.dp))
@@ -588,94 +606,6 @@ fun ProvidersListScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AboutScreen(
-    registryUpdatedAt: Long,
-    registryRefreshing: Boolean,
-    statusBanner: String?,
-    onDismissBanner: () -> Unit,
-    onRefreshRegistry: () -> Unit,
-    onBack: () -> Unit,
-) {
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(statusBanner) {
-        if (!statusBanner.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(statusBanner)
-            onDismissBanner()
-        }
-    }
-
-    val updatedLabel = remember(registryUpdatedAt) {
-        if (registryUpdatedAt <= 0L) {
-            "当前使用内置默认快照（尚未在线更新）"
-        } else {
-            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-            "上次更新：${fmt.format(Date(registryUpdatedAt))}"
-        }
-    }
-
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text("关于") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Spacer(modifier = Modifier.height(24.dp))
-            RhoMark(size = 64.dp)
-            Text("Rho", style = MaterialTheme.typography.headlineMedium)
-            Text(
-                "版本 ${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                "轻量级多提供商 LLM 对话聚合客户端\n支持 OpenAI Chat 与 Responses（有状态 + 无状态回退）\n模型能力参考 models.dev · 品牌图标来自 LobeHub Icons（编译期内置）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onRefreshRegistry,
-                enabled = !registryRefreshing,
-            ) {
-                if (registryRefreshing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(if (registryRefreshing) "正在更新…" else "更新 models.dev 能力库缓存")
-            }
-            Text(
-                text = updatedLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

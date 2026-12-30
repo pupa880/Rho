@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -220,6 +221,7 @@ internal fun ChatDrawerSheetContent(
     conversations: List<DrawerConversationItem>,
     pinnedAgentState: PinnedAgentDrawerState = PinnedAgentDrawerState(),
     activeConversationId: String?,
+    hasAvailableUpdate: Boolean = false,
     isDrawerOpenState: State<Boolean>,
     actions: ChatDrawerActions,
 ) {
@@ -484,7 +486,13 @@ internal fun ChatDrawerSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(Icons.Outlined.Settings, contentDescription = null)
-                    Text("设置", style = MaterialTheme.typography.bodyLarge)
+                    Text("设置", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    RhoHorizontalBadgeReveal(
+                        visible = hasAvailableUpdate,
+                        label = "drawer_settings_update_badge",
+                    ) {
+                        Badge()
+                    }
                 }
             }
         }

@@ -250,6 +250,7 @@ fun ChatScreen(
                 conversations = state.drawerConversations,
                 pinnedAgentState = state.pinnedAgentState,
                 activeConversationId = activeConvId,
+                hasAvailableUpdate = state.availableUpdateVersion != null,
                 isDrawerOpenState = isDrawerOpenState,
                 actions = drawerActions,
             )

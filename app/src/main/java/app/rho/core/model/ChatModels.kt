@@ -589,6 +589,12 @@ data class AppSettings(
     val usageUsdToCnyRate: Double = 7.2,
     /** Non-destructive device connector approval scopes the user chose to auto-allow in foreground. */
     val autoApprovedDeviceScopes: Set<String> = emptySet(),
+    /** Whether to silently check GitHub Releases at startup (throttled to at most once every 24h). */
+    val autoCheckUpdatesEnabled: Boolean = true,
+    /** Timestamp of the last successful GitHub Release check. */
+    val lastUpdateCheckAt: Long = 0L,
+    /** Cached latest stable release snapshot from GitHub Releases. */
+    val cachedLatestRelease: AppReleaseInfo? = null,
 ) {
     companion object {
         const val DEFAULT_FIREFOX_USER_AGENT: String =

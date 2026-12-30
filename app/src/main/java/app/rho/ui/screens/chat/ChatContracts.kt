@@ -60,6 +60,7 @@ data class ChatUiState(
     val registryUpdatedAt: Long = 0L,
     val activeWorkspaceDir: File? = null,
     val webPreviewNetworkPolicy: WebPreviewNetworkPolicy = WebPreviewNetworkPolicy.ASK,
+    val availableUpdateVersion: String? = null,
 )
 
 @Immutable
