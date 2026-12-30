@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoElevation
 import app.rho.ui.theme.RhoIconSize
 import app.rho.ui.theme.RhoRadius
 import app.rho.ui.theme.RhoThemeTokens
@@ -238,6 +239,7 @@ internal fun ChatInputOverlay(
             shape = RoundedCornerShape(RhoRadius.xl),
             color = RhoThemeTokens.colors.elevatedContainer,
             border = BorderStroke(0.5.dp, RhoThemeTokens.colors.subtleBorder),
+            shadowElevation = RhoElevation.composerBar,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),

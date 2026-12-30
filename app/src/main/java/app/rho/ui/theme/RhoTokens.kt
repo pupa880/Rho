@@ -113,6 +113,12 @@ object RhoRadius {
     val full: Dp = 999.dp
 }
 
+/** Unified elevation shadow scale for floating containers. */
+object RhoElevation {
+    /** Resting drop shadow for the floating composer input bar. */
+    val composerBar: Dp = 6.dp
+}
+
 /** Unified icon size scale eliminating ad-hoc dp sizes across screens. */
 object RhoIconSize {
     /** Micro inline indicators: dropdown carets, chip icons, compact badges. */
