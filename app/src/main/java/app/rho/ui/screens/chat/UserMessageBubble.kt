@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -553,6 +554,9 @@ internal fun UserBubbleItem(
             }
         }
         if (fileAttachments.isNotEmpty()) {
+            val bubbleBg = RhoThemeTokens.colors.userBubbleContainer
+            val bubbleFg = RhoThemeTokens.colors.onUserBubbleContainer
+            val bubbleBorder = RhoThemeTokens.colors.userBubbleBorder?.let { BorderStroke(0.5.dp, it) }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -560,7 +564,8 @@ internal fun UserBubbleItem(
             ) {
                 fileAttachments.forEach { att ->
                     UserBubblePressSurface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = bubbleBg,
+                        border = bubbleBorder,
                         shape = RoundedCornerShape(10.dp),
                         copyText = messageCopyText,
                         onClick = null,
@@ -575,11 +580,13 @@ internal fun UserBubbleItem(
                             Icon(
                                 RhoIcons.File,
                                 contentDescription = null,
+                                tint = bubbleFg,
                                 modifier = Modifier.size(RhoIconSize.xs),
                             )
                             Text(
                                 text = att.displayName,
                                 style = MaterialTheme.typography.labelSmall,
+                                color = bubbleFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.widthIn(max = 140.dp),
@@ -590,13 +597,16 @@ internal fun UserBubbleItem(
             }
         }
         if (hasTextContent) {
+            val bubbleBg = RhoThemeTokens.colors.userBubbleContainer
+            val bubbleFg = RhoThemeTokens.colors.onUserBubbleContainer
+            val bubbleBorder = RhoThemeTokens.colors.userBubbleBorder?.let { BorderStroke(0.5.dp, it) }
             val hasQuotes = remember(message.blocks) {
                 message.blocks.any { it is ContentBlock.QuoteBlock }
             }
             if (!hasQuotes) {
                 UserBubblePressSurface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    color = bubbleBg,
+                    border = bubbleBorder,
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
                     copyText = messageCopyText,
                     onClick = null,
@@ -607,15 +617,15 @@ internal fun UserBubbleItem(
                     Text(
                         text = message.plainText,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = bubbleFg,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
             } else {
                 val density = LocalDensity.current
                 val tapSlopPx = remember(density) { with(density) { 4.dp.toPx() } }
-                val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
-                val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+                val quoteTextColor = RhoThemeTokens.colors.onQuoteContainer
+                val quoteBgColor = RhoThemeTokens.colors.quoteContainer
                 val restored = remember(message.blocks) {
                     QuoteComposer.fromContentBlocks(message.blocks)
                 }
@@ -643,8 +653,8 @@ internal fun UserBubbleItem(
 
                 Box(modifier = Modifier.widthIn(max = 310.dp)) {
                     UserBubblePressSurface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        color = bubbleBg,
+                        border = bubbleBorder,
                         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
                         copyText = messageCopyText,
                         showClickIndication = false,
@@ -681,7 +691,7 @@ internal fun UserBubbleItem(
                         Text(
                             text = transformed.text,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = bubbleFg,
                             onTextLayout = { bubbleLayoutResult = it },
                             modifier = Modifier
                                 .padding(horizontal = 14.dp, vertical = 10.dp)

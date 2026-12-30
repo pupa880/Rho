@@ -45,8 +45,10 @@ import app.rho.ui.components.markdown.inlineKey
 import app.rho.ui.components.markdown.markdownReferenceLinks
 import app.rho.ui.components.markdown.parseTableSeparator as parseTableSeparatorImpl
 import app.rho.ui.components.markdown.preprocessLatexForMarkdown
+import app.rho.ui.components.markdown.promotedImageSpacing
 import app.rho.ui.components.markdown.renderLatexToUnicode as renderLatexToUnicodeImpl
 import app.rho.ui.components.markdown.splitTableRow as splitTableRowImpl
+import app.rho.ui.theme.RhoThemeTokens
 import com.mikepenz.markdown.compose.LocalImageTransformer
 import com.mikepenz.markdown.compose.LocalMarkdownAnimations
 import com.mikepenz.markdown.compose.LocalMarkdownAnnotator
@@ -229,12 +231,18 @@ fun ProvideRhoMarkdownEnvironment(
     content: @Composable () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val rhoColors = RhoThemeTokens.colors
     val appTypography = MaterialTheme.typography
-    val codeBg = colorScheme.surfaceContainerHighest
-    val codeHeaderBg = colorScheme.surfaceContainerHigh
+    val codeBg = colorScheme.surfaceContainerLow
+    val codeHeaderBg = colorScheme.surfaceContainer
+    val inlineCodeBg = rhoColors.inlineCodeContainer
+    val inlineCodeFg = rhoColors.inlineCodeContent
+    val tableHeaderBg = rhoColors.tableHeaderContainer
+    val tableBodyBg = rhoColors.tableBodyContainer
+    val tableBorderColor = rhoColors.tableBorder
     val mathBg = colorScheme.surfaceContainerLow
     val quoteBarColor = colorScheme.outlineVariant
-    val primaryColor = colorScheme.primary
+    val linkColor = colorScheme.primary
     val mutedColor = colorScheme.onSurfaceVariant
     val uriHandler = LocalUriHandler.current
     val openLink: (String) -> Unit = remember(uriHandler) {
@@ -248,7 +256,7 @@ fun ProvideRhoMarkdownEnvironment(
 
     val rawColors = markdownColor(
         codeBackground = codeBg,
-        inlineCodeBackground = codeBg,
+        inlineCodeBackground = inlineCodeBg,
         dividerColor = quoteBarColor,
         tableBackground = mathBg,
     )
@@ -328,17 +336,17 @@ fun ProvideRhoMarkdownEnvironment(
         inlineCode = appTypography.bodyMedium.copy(
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
-            color = textColor,
+            color = inlineCodeFg,
         ),
         textLink = TextLinkStyles(
             style = SpanStyle(
-                color = primaryColor,
+                color = linkColor,
                 textDecoration = TextDecoration.Underline,
             ),
         ),
         table = appTypography.bodyMedium.copy(color = textColor),
     )
-    val rememberedTypography = remember(appTypography, textColor, mutedColor, primaryColor) { rawTypography }
+    val rememberedTypography = remember(appTypography, textColor, mutedColor, linkColor, inlineCodeFg) { rawTypography }
 
     // GitHub Primer spacing mapped to mobile:
     // - listItemTop = 4.dp (`li + li { margin-top: 0.25em }`), list = 0.dp / listItemBottom = 0.dp
@@ -353,18 +361,23 @@ fun ProvideRhoMarkdownEnvironment(
     val rememberedPadding = remember { rawPadding }
     val rawDimens = markdownDimens()
     val rememberedDimens = remember { rawDimens }
-    val rememberedAnnotator = remember(rememberedTypography, codeBg) {
+    val rememberedAnnotator = remember(rememberedTypography, inlineCodeBg) {
         createRhoMarkdownAnnotator(
-            codeSpanStyle = rememberedTypography.inlineCode.toSpanStyle().copy(background = codeBg),
+            codeSpanStyle = rememberedTypography.inlineCode.toSpanStyle().copy(background = inlineCodeBg),
         )
     }
 
     val components = remember(
         codeBg,
         codeHeaderBg,
+        inlineCodeBg,
+        inlineCodeFg,
+        tableHeaderBg,
+        tableBodyBg,
+        tableBorderColor,
         mathBg,
         quoteBarColor,
-        primaryColor,
+        linkColor,
         mutedColor,
         textColor,
         openLink,
@@ -473,13 +486,14 @@ fun ProvideRhoMarkdownEnvironment(
                     MarkdownTableCard(
                         rows = parsed.first,
                         alignments = parsed.second,
-                        codeBg = codeBg,
-                        primaryColor = primaryColor,
+                        codeBg = inlineCodeBg,
+                        codeColor = inlineCodeFg,
+                        primaryColor = linkColor,
                         mutedColor = mutedColor,
                         textColor = textColor,
-                        headerBg = codeHeaderBg,
-                        bodyBg = mathBg,
-                        borderColor = quoteBarColor,
+                        headerBg = tableHeaderBg,
+                        bodyBg = tableBodyBg,
+                        borderColor = tableBorderColor,
                         onLinkClick = openLink,
                     )
                 }
@@ -496,6 +510,7 @@ fun ProvideRhoMarkdownEnvironment(
                     val isChunkStreaming = LocalMarkdownChunkStreaming.current
                     DisableSelection {
                         MarkdownImageCard(
+                            modifier = Modifier.promotedImageSpacing(model.node),
                             url = target.url,
                             alt = target.alt,
                             referer = target.referer,

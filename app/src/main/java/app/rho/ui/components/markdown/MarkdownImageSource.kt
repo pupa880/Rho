@@ -45,6 +45,11 @@ private fun ASTNode.descendant(type: org.intellij.markdown.IElementType): ASTNod
     return null
 }
 
+// When an inline image expands into a card, the renderer splits one paragraph into
+// separate Text layouts but shares a single ExtendedSpans draw state across them.
+internal fun ASTNode.needsNativeCodeBackground(): Boolean =
+    descendant(MarkdownElementTypes.IMAGE) != null && descendant(MarkdownElementTypes.CODE_SPAN) != null
+
 private fun ASTNode.linkTitle(content: String): String? =
     findChildOfType(MarkdownElementTypes.LINK_TITLE)?.getUnescapedTextInNode(content)?.let {
         it.removeSurrounding("\"").removeSurrounding("'").removeSurrounding("(", ")")

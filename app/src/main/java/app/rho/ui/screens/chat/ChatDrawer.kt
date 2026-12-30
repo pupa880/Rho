@@ -288,7 +288,10 @@ internal fun ChatDrawerSheetContent(
         keepSearchOnNextOpen = false
     }
 
-    ModalDrawerSheet(modifier = Modifier.widthIn(max = 310.dp)) {
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.widthIn(max = 310.dp),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()

@@ -1,7 +1,12 @@
 package app.rho.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
+import android.view.Window
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -10,76 +15,18 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 import app.rho.core.model.ThemeMode
-
-/**
- * Calm neutral-slate + sky-blue fallback palette aligned with Rho's brand mark (#0F172A / #0284C7)
- * used when Material You dynamic colors are unavailable or disabled.
- */
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF0369A1),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD8F0FE),
-    onPrimaryContainer = Color(0xFF082F49),
-    secondary = Color(0xFF475569),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE2E8F0),
-    onSecondaryContainer = Color(0xFF1E293B),
-    tertiary = Color(0xFFB45309),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFEF3C7),
-    onTertiaryContainer = Color(0xFF451A03),
-    error = Color(0xFFDC2626),
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFEE2E2),
-    onErrorContainer = Color(0xFF7F1D1D),
-    surface = Color(0xFFFAFBFD),
-    onSurface = Color(0xFF0F172A),
-    onSurfaceVariant = Color(0xFF475569),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF1F5F9),
-    surfaceContainer = Color(0xFFEAEFF5),
-    surfaceContainerHigh = Color(0xFFE2E8F0),
-    surfaceContainerHighest = Color(0xFFD8E0EA),
-    outline = Color(0xFF94A3B8),
-    outlineVariant = Color(0xFFCBD5E1),
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    onPrimary = Color(0xFF082F49),
-    primaryContainer = Color(0xFF0C4A6E),
-    onPrimaryContainer = Color(0xFFE0F2FE),
-    secondary = Color(0xFF94A3B8),
-    onSecondary = Color(0xFF0F172A),
-    secondaryContainer = Color(0xFF253244),
-    onSecondaryContainer = Color(0xFFE2E8F0),
-    tertiary = Color(0xFFFBBF24),
-    onTertiary = Color(0xFF451A03),
-    tertiaryContainer = Color(0xFF53330A),
-    onTertiaryContainer = Color(0xFFFEF3C7),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF5C1919),
-    onErrorContainer = Color(0xFFFECACA),
-    surface = Color(0xFF0E131B),
-    onSurface = Color(0xFFF1F5F9),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    surfaceContainerLowest = Color(0xFF090D12),
-    surfaceContainerLow = Color(0xFF151C27),
-    surfaceContainer = Color(0xFF1B2432),
-    surfaceContainerHigh = Color(0xFF222D3E),
-    surfaceContainerHighest = Color(0xFF2B384C),
-    outline = Color(0xFF64748B),
-    outlineVariant = Color(0xFF334155),
-)
 
 /** Exposes the effective dark-mode state including manual in-app ThemeMode overrides. */
 val LocalRhoIsDark = staticCompositionLocalOf { false }
@@ -102,7 +49,6 @@ private val RhoTypography = Typography(
 @Composable
 fun RhoTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -111,18 +57,23 @@ fun RhoTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val context = LocalContext.current
-    val colorScheme = remember(darkTheme, dynamicColor, context) {
-        when {
-            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
-            darkTheme -> DarkColors
-            else -> LightColors
-        }
+    val systemScheme = rememberMaterialScheme(darkTheme)
+    val colorScheme = remember(systemScheme, darkTheme) {
+        if (darkTheme) systemScheme else systemScheme.onWhiteCanvas()
     }
     val semanticColors = remember(colorScheme, darkTheme) {
         buildRhoSemanticColors(colorScheme = colorScheme, isDark = darkTheme)
+    }
+
+    // Keep system status bar & navigation bar icon contrast synced with manual in-app ThemeMode.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivityWindow() ?: return@SideEffect
+            val controller = WindowInsetsControllerCompat(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
     }
 
     CompositionLocalProvider(
@@ -135,4 +86,37 @@ fun RhoTheme(
             content = content,
         )
     }
+}
+
+@Composable
+private fun rememberMaterialScheme(darkTheme: Boolean): ColorScheme {
+    val context = LocalContext.current
+    return remember(darkTheme, context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (darkTheme) darkColorScheme() else lightColorScheme()
+        }
+    }
+}
+
+/** Use the M3 neutral foreground for subtle layers. Reserve hue for small, meaningful accents. */
+internal fun ColorScheme.onWhiteCanvas(): ColorScheme {
+    fun neutral(amount: Float) = onSurface.copy(alpha = amount).compositeOver(Color.White)
+    return copy(
+        background = Color.White,
+        surface = Color.White,
+        surfaceBright = Color.White,
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = neutral(0.022f),
+        surfaceContainer = neutral(0.035f),
+        surfaceContainerHigh = neutral(0.052f),
+        surfaceContainerHighest = neutral(0.075f),
+    )
+}
+
+private tailrec fun Context.findActivityWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> baseContext.findActivityWindow()
+    else -> null
 }

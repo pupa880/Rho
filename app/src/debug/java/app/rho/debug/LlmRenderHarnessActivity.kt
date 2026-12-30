@@ -580,6 +580,10 @@ private fun buildSpacingFixtureMessages(streamingPlaceholders: Boolean): List<Ch
 private fun buildCompletedPlaceholderMarkdown(): String = """
 # 一级标题：排版与组件间距对照
 
+**图片前的加粗标题，整行都应保持透明背景**
+![Markdown 图片空白占位]($PLACEHOLDER_IMAGE_DATA_URI)
+图片编号 · `BV1Abc123456`
+
 这是一段普通正文，包含**中文加粗（`inline_code`）**、*斜体*、~~删除线~~、行内公式 ${'$'}E = mc^2${'$'} 以及[参考链接][demo-ref]。重点观察标题到首段、段落到段落的间距。
 
 这是第二段连续正文。按**最新发布（`--sort`）**排序后，这是**「重点」**内容与**注意：**请查看相邻段落行高与段距是否舒服，以及末尾参考链接定义不会引入多余空白。
@@ -618,7 +622,7 @@ private fun buildCompletedPlaceholderMarkdown(): String = """
 
 ---
 
-### 三级标题：表格与图片占位
+### 三级标题：表格与图文混排
 
 | 组件 | 类型 | 状态 |
 | :--- | :---: | ---: |
@@ -626,7 +630,7 @@ private fun buildCompletedPlaceholderMarkdown(): String = """
 | SVG / LaTeX | 矢量 / 公式 | `placeholder` |
 | `rho-widget` | 空白占位 | `160dp` |
 
-![Markdown 图片空白占位]($PLACEHOLDER_IMAGE_DATA_URI)
+**行内大图前的标题** ![示例]($PLACEHOLDER_IMAGE_DATA_URI) 图片编号 · `BV1Abc123456`
 
 ### 三级标题：代码块与 LaTeX 占位
 

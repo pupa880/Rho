@@ -322,6 +322,7 @@ internal fun parseInlineMarkdown(
     linkColor: Color,
     mutedColor: Color,
     onLinkClick: ((String) -> Unit)? = null,
+    codeColor: Color = Color.Unspecified,
 ): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
@@ -329,7 +330,14 @@ internal fun parseInlineMarkdown(
             text[i] == '`' -> {
                 val end = text.indexOf('`', i + 1)
                 if (end > i) {
-                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 14.sp))
+                    pushStyle(
+                        SpanStyle(
+                            fontFamily = FontFamily.Monospace,
+                            color = codeColor,
+                            background = codeBg,
+                            fontSize = 14.sp,
+                        ),
+                    )
                     append(text.substring(i + 1, end))
                     pop()
                     i = end + 1
@@ -362,7 +370,7 @@ internal fun parseInlineMarkdown(
                 val end = text.indexOf("**", i + 2)
                 if (end > i) {
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                    append(parseInlineMarkdown(text.substring(i + 2, end), codeBg, linkColor, mutedColor, onLinkClick))
+                    append(parseInlineMarkdown(text.substring(i + 2, end), codeBg, linkColor, mutedColor, onLinkClick, codeColor))
                     pop()
                     i = end + 2
                 } else {

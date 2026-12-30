@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import app.rho.ui.components.createRhoMarkdownAnnotator
 import app.rho.ui.components.markdown.MarkdownRenderChunk
 import app.rho.ui.components.markdown.RHO_MARKDOWN_PARSER
+import app.rho.ui.components.markdown.needsNativeCodeBackground
 import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks
 import com.mikepenz.markdown.annotator.DefaultAnnotatorSettings
 import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
@@ -253,6 +254,32 @@ class MarkdownCjkAndChunkTest {
         assertTrue(first.markdown.contains("[ref]: https://example.com"))
         assertTrue(second.markdown.contains("末尾段落。"))
         assertTrue(second.markdown.contains("[ref]: https://example.com"))
+    }
+
+    @Test
+    fun imageBetweenTitleAndCodeSeparatesLayoutsEvenWithoutBlankLines() {
+        val title = "**5. 标题保持透明**"
+        val image = "![封面](https://example.com/cover.jpg)"
+        val caption = "编号 · `BV1Abc123456`"
+        val chunks = splitMarkdownIntoRenderChunks("$title\n$image\n$caption", useCache = false)
+        assertEquals(
+            listOf(
+                MarkdownRenderChunk.Prose(title),
+                MarkdownRenderChunk.ImageBlock("https://example.com/cover.jpg", "封面"),
+                MarkdownRenderChunk.Prose(caption),
+            ),
+            chunks,
+        )
+
+        fun needsNativeBackground(text: String) = RHO_MARKDOWN_PARSER
+            .buildMarkdownTreeFromString(text as CharSequence)
+            .children.single { it.type == MarkdownElementTypes.PARAGRAPH }
+            .needsNativeCodeBackground()
+
+        assertTrue(needsNativeBackground("$title $image **$caption**"))
+        assertFalse(needsNativeBackground("$title $caption"))
+        assertFalse(needsNativeBackground("$title $image"))
+        assertFalse(needsNativeBackground("`$image`"))
     }
 
     @Test

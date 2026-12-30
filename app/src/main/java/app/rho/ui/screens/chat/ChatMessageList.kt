@@ -128,7 +128,6 @@ internal fun ChatTopBar(
                     Icon(
                         imageVector = RhoIcons.Tune,
                         contentDescription = "rho agent 管理",
-                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

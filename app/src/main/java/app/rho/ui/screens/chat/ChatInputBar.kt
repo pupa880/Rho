@@ -237,8 +237,8 @@ internal fun ChatInputOverlay(
 
         Surface(
             shape = RoundedCornerShape(RhoRadius.xl),
-            color = RhoThemeTokens.colors.elevatedContainer,
-            border = BorderStroke(0.5.dp, RhoThemeTokens.colors.subtleBorder),
+            color = RhoThemeTokens.colors.composerContainer,
+            border = BorderStroke(0.5.dp, RhoThemeTokens.colors.composerBorder),
             shadowElevation = RhoElevation.composerBar,
             modifier = Modifier
                 .fillMaxWidth()
@@ -674,9 +674,9 @@ private fun ChatInputTextFieldBox(
     val inputText = inputState.text.toString()
     val composerQuotes = composerState.composerQuotes
     val inputScrollState = rememberScrollState()
-    val quoteTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val quoteTextColor = RhoThemeTokens.colors.onQuoteContainer
     val currentQuoteTextColor by rememberUpdatedState(quoteTextColor)
-    val quoteBgColor = MaterialTheme.colorScheme.secondaryContainer
+    val quoteBgColor = RhoThemeTokens.colors.quoteContainer
     val quoteVisualSpans = remember(inputText, composerQuotes, quoteTextColor) {
         if (composerQuotes.isEmpty() || !inputText.contains(QUOTE_PLACEHOLDER_CHAR)) {
             emptyList()

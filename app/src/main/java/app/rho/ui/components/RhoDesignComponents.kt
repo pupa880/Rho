@@ -43,7 +43,7 @@ import app.rho.ui.theme.RhoThemeTokens
 import app.rho.ui.theme.RhoTone
 
 /**
- * Grouped rounded card container (`surfaceContainerLow`, 16dp radius) shared by settings, tools,
+ * Grouped rounded card container shared by settings, tools,
  * connectors, permissions, storage, and Agent Hub screens.
  */
 @Composable
@@ -80,7 +80,8 @@ fun RhoSettingsGroup(
             }
         }
         Surface(
-            color = RhoThemeTokens.colors.cardContainer,
+            color = if (RhoThemeTokens.isDark) RhoThemeTokens.colors.cardContainer else MaterialTheme.colorScheme.surface,
+            border = if (RhoThemeTokens.isDark) null else BorderStroke(0.5.dp, RhoThemeTokens.colors.subtleBorder),
             shape = RoundedCornerShape(RhoRadius.lg),
             modifier = Modifier.fillMaxWidth(),
         ) {

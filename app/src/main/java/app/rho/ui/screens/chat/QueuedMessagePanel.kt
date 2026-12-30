@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
@@ -123,9 +125,9 @@ internal fun QueuedMessagesPanel(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = RhoThemeTokens.colors.elevatedContainer,
+        color = RhoThemeTokens.colors.composerContainer,
         shape = RoundedCornerShape(RhoRadius.lg),
-        border = BorderStroke(0.5.dp, RhoThemeTokens.colors.subtleBorder),
+        border = BorderStroke(0.5.dp, RhoThemeTokens.colors.composerBorder),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -153,17 +155,12 @@ internal fun QueuedMessagesPanel(
                         color = RhoThemeTokens.colors.mutedContent,
                     )
                 }
-                Surface(
+                TextButton(
                     onClick = onSendNow,
-                    shape = RoundedCornerShape(RhoRadius.full),
-                    color = RhoThemeTokens.colors.activeControlContainer,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.heightIn(max = 32.dp),
                 ) {
-                    Text(
-                        text = "立即发送",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RhoThemeTokens.colors.onActiveControlContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                    Text("立即发送", style = MaterialTheme.typography.labelMedium)
                 }
             }
 

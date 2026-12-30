@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -61,8 +62,10 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.LocalMarkdownExtendedSpans
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.elements.MarkdownParagraph
+import com.mikepenz.markdown.model.DefaultMarkdownExtendedSpans
 import com.mikepenz.markdown.model.ImageData
 import com.mikepenz.markdown.model.ImageTransformer
 import com.mikepenz.markdown.model.ImageWidth
@@ -113,11 +116,18 @@ val LocalWorkspaceRoot = compositionLocalOf<File?> { null }
 internal fun standaloneImageNode(paragraph: ASTNode): ASTNode? =
     paragraph.children.singleOrNull()?.takeIf { it.type == MarkdownElementTypes.IMAGE }
 
+private val NATIVE_SPAN_BACKGROUNDS = DefaultMarkdownExtendedSpans(null)
+
 @Composable
 internal fun RhoMarkdownParagraph(model: MarkdownComponentModel) {
     val image = standaloneImageNode(model.node)
     if (image != null) {
         LocalMarkdownComponents.current.image(model.copy(node = image))
+    } else if (remember(model.node) { model.node.needsNativeCodeBackground() }) {
+        // Let each Text paint its own code spans, so the caption cannot also tint the title.
+        CompositionLocalProvider(LocalMarkdownExtendedSpans provides NATIVE_SPAN_BACKGROUNDS) {
+            MarkdownParagraph(model.content, model.node, style = model.typography.paragraph)
+        }
     } else {
         MarkdownParagraph(model.content, model.node, style = model.typography.paragraph)
     }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
 import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -189,7 +190,7 @@ internal fun AgentImBubbleChunkItem(
     ) {
         Surface(
             shape = shape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = RhoThemeTokens.colors.agentBubbleContainer,
             modifier = if (item.isMultiChunkBubble) Modifier.fillMaxWidth() else Modifier,
         ) {
             Box(

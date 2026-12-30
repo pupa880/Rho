@@ -6,7 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import app.rho.ui.theme.LocalRhoColors
 import app.rho.ui.theme.LocalRhoIsDark
+import app.rho.ui.theme.RhoSemanticColors
 import java.util.Locale
 
 @Composable
@@ -15,17 +17,19 @@ fun rememberWidgetThemeTokens(
 ): WidgetThemeTokens {
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalRhoIsDark.current
-    return remember(scheme, isDark, bgOverride) {
-        scheme.toWidgetThemeTokens(isDark = isDark, bgOverride = bgOverride)
+    val semantic = LocalRhoColors.current
+    return remember(scheme, isDark, semantic, bgOverride) {
+        scheme.toWidgetThemeTokens(isDark = isDark, semantic = semantic, bgOverride = bgOverride)
     }
 }
 
 fun ColorScheme.toWidgetThemeTokens(
     isDark: Boolean,
+    semantic: RhoSemanticColors? = null,
     bgOverride: Color? = null,
 ): WidgetThemeTokens = WidgetThemeTokens(
     isDark = isDark,
-    bg = (bgOverride ?: surfaceContainerHighest).toCssHex(),
+    bg = (bgOverride ?: surface).toCssHex(),
     surface = surfaceContainerLow.toCssHex(),
     surface2 = surfaceContainerHigh.toCssHex(),
     text = onSurface.toCssHex(),
@@ -37,8 +41,8 @@ fun ColorScheme.toWidgetThemeTokens(
     secondaryContainer = secondaryContainer.toCssHex(),
     onSecondaryContainer = onSecondaryContainer.toCssHex(),
     border = outlineVariant.toCssHex(),
-    ok = if (isDark) "#81C995" else "#1E8E3E",
-    warn = if (isDark) "#FDD663" else "#E37400",
+    ok = (semantic?.success ?: if (isDark) Color(0xFF34D399) else Color(0xFF059669)).toCssHex(),
+    warn = (semantic?.warning ?: if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)).toCssHex(),
     error = error.toCssHex(),
 )
 

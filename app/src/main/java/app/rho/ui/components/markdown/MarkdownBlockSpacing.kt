@@ -1,5 +1,7 @@
 package app.rho.ui.components.markdown
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.intellij.markdown.MarkdownElementTypes
@@ -66,6 +68,16 @@ internal fun classifyMarkdownAstNodeKind(node: ASTNode): MarkdownBlockKind = whe
         if (standaloneImageNode(node) != null) MarkdownBlockKind.IMAGE else MarkdownBlockKind.PARAGRAPH
 
     else -> MarkdownBlockKind.PARAGRAPH
+}
+
+/** Only images promoted from inside prose lack the block spacing supplied by the column. */
+internal fun Modifier.promotedImageSpacing(image: ASTNode): Modifier {
+    val parent = image.parent ?: return this
+    if (parent.type != MarkdownElementTypes.PARAGRAPH || parent.children.size == 1) return this
+    return padding(
+        top = if (image.startOffset > parent.startOffset) MD_CARD_VERTICAL_SPACING else 0.dp,
+        bottom = if (image.endOffset < parent.endOffset) MD_CARD_VERTICAL_SPACING else 0.dp,
+    )
 }
 
 internal fun MarkdownBlockKind.isHeading(): Boolean =

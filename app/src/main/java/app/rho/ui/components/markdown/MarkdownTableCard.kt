@@ -63,6 +63,7 @@ internal fun MarkdownTableCard(
     rows: List<List<String>>,
     alignments: List<TableColumnAlign>,
     codeBg: Color,
+    codeColor: Color = Color.Unspecified,
     primaryColor: Color,
     mutedColor: Color,
     textColor: Color,
@@ -77,11 +78,11 @@ internal fun MarkdownTableCard(
     if (rows.isEmpty() || colCount == 0) return
 
     val rowCount = rows.size
-    val parsedRows = remember(rows, colCount, codeBg, primaryColor, mutedColor, onLinkClick) {
+    val parsedRows = remember(rows, colCount, codeBg, codeColor, primaryColor, mutedColor, onLinkClick) {
         rows.map { row ->
             List(colCount) { c ->
                 val raw = row.getOrElse(c) { "" }
-                parseInlineMarkdown(raw, codeBg, primaryColor, mutedColor, onLinkClick)
+                parseInlineMarkdown(raw, codeBg, primaryColor, mutedColor, onLinkClick, codeColor)
             }
         }
     }

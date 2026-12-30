@@ -267,8 +267,8 @@ internal fun ChatTimelinePane(
     }
 
     val isRhoAgent = state.activeConversation?.isRhoAgent == true
-    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
-    val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val codeBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainer
     val itemCallbacks = remember(activeConvId, isRhoAgent, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
         ChatItemRenderCallbacks(
             conversationId = activeConvId,
