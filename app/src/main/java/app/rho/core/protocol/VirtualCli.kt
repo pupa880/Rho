@@ -21,6 +21,8 @@ import app.rho.shell.core.ShellExecutor
 import app.rho.shell.core.ShellSession
 import app.rho.shell.core.VirtualFs
 import app.rho.shell.core.commandSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -455,10 +457,10 @@ class VirtualCliRouter(
     suspend fun execute(
         rawCommand: String,
         env: CliExecutionEnv,
-    ): CliResult {
+    ): CliResult = withContext(Dispatchers.IO) {
         val trimmed = rawCommand.trim()
         if (trimmed.isEmpty()) {
-            return CliResult.error(
+            return@withContext CliResult.error(
                 CliErrorCode.INVALID_ARGS,
                 "Command cannot be empty.\n${formatGlobalHelp(env)}",
             )
@@ -521,7 +523,7 @@ class VirtualCliRouter(
 
         val shellRes = executor.execute(trimmed, recordHistory = false)
         val mediaImages = synchronized(collectedImages) { collectedImages.toList() }
-        return mapShellResult(shellRes, env, mediaImages)
+        mapShellResult(shellRes, env, mediaImages)
     }
 
     private fun adaptConnectorCommand(
@@ -532,7 +534,7 @@ class VirtualCliRouter(
     ): CommandSpec = commandSpec(
         name = connector.commandName,
         category = CommandCategory.CONNECTOR,
-        summary = connector.quickPrompt(env.contextFor(connector.id)).trim(),
+        summary = "${connector.displayName} connector (run `${connector.commandName} -h` for subcommands and permissions).",
         usage = "Run `${connector.commandName} -h` for subcommands, flags, and permissions.",
         handlesOwnHelp = true,
     ) { ctx ->

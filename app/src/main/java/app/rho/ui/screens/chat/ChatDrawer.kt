@@ -26,6 +26,7 @@ import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
 import app.rho.ui.theme.RhoRadius
 import app.rho.ui.theme.RhoThemeTokens
+import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -215,6 +216,7 @@ internal fun ChatDrawerSheetContent(
     conversations: List<DrawerConversationItem>,
     pinnedAgentState: PinnedAgentDrawerState = PinnedAgentDrawerState(),
     activeConversationId: String?,
+    hasAvailableUpdate: Boolean = false,
     isDrawerOpenState: State<Boolean>,
     actions: ChatDrawerActions,
 ) {
@@ -489,7 +491,13 @@ internal fun ChatDrawerSheetContent(
                         tint = RhoThemeTokens.colors.mutedContent,
                         modifier = Modifier.size(RhoIconSize.lg),
                     )
-                    Text("设置", style = MaterialTheme.typography.bodyLarge)
+                    Text("设置", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    RhoHorizontalBadgeReveal(
+                        visible = hasAvailableUpdate,
+                        label = "drawer_settings_update_badge",
+                    ) {
+                        Badge()
+                    }
                 }
             }
         }

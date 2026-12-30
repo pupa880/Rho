@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.rho.BuildConfig
 import app.rho.core.data.AgentMemorySnapshot
 import app.rho.core.data.AgentCompactionService
 import app.rho.core.data.ConversationStorageItem
@@ -170,6 +171,14 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     private val _registryRefreshing = MutableStateFlow(false)
     val registryRefreshing: StateFlow<Boolean> = _registryRefreshing.asStateFlow()
 
+    private val _updateChecking = MutableStateFlow(false)
+    val updateChecking: StateFlow<Boolean> = _updateChecking.asStateFlow()
+
+    private var activeUpdateCheckSilent: Boolean = true
+
+    private val _updateCheckError = MutableStateFlow<String?>(null)
+    val updateCheckError: StateFlow<String?> = _updateCheckError.asStateFlow()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -283,6 +292,11 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             repository.modelRegistry.ensureCacheLoaded()
             if (repository.shouldAutoRefreshModelRegistry()) {
                 repository.refreshModelRegistry()
+            }
+        }
+        viewModelScope.launch {
+            if (repository.shouldAutoCheckAppUpdate()) {
+                checkAppUpdate(silent = true)
             }
         }
     }
@@ -985,6 +999,50 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
                 _registryRefreshing.value = false
             }
         }
+    }
+
+    fun checkAppUpdate(silent: Boolean = false) {
+        if (_updateChecking.value) {
+            if (!silent) {
+                activeUpdateCheckSilent = false
+                _updateCheckError.value = null
+            }
+            return
+        }
+        activeUpdateCheckSilent = silent
+        viewModelScope.launch {
+            _updateChecking.value = true
+            if (!silent) {
+                _updateCheckError.value = null
+            }
+            try {
+                val res = repository.checkAppUpdate(BuildConfig.VERSION_NAME)
+                if (!activeUpdateCheckSilent) {
+                    res.fold(
+                        onSuccess = { check ->
+                            _statusBanner.value = if (check.hasUpdate) {
+                                "发现新版本 v${check.latestRelease.versionName}"
+                            } else {
+                                "当前已是最新版本（v${BuildConfig.VERSION_NAME}）"
+                            }
+                        },
+                        onFailure = { err ->
+                            _updateCheckError.value = err.message ?: "检查更新失败，请稍后重试"
+                        },
+                    )
+                }
+            } finally {
+                _updateChecking.value = false
+            }
+        }
+    }
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        repository.setAutoCheckUpdatesEnabled(enabled)
+    }
+
+    fun clearUpdateCheckError() {
+        _updateCheckError.value = null
     }
 
     fun sendMessage(blocks: List<ContentBlock>, attachments: List<Attachment>) {

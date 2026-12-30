@@ -69,7 +69,9 @@ import app.rho.ui.StartupState
 import app.rho.ui.StartupViewModel
 import app.rho.ui.audio.AudioPlaybackController
 import app.rho.ui.audio.RhoAudioService
+import app.rho.ui.screens.AboutActions
 import app.rho.ui.screens.AboutScreen
+import app.rho.ui.screens.AboutUiState
 import app.rho.ui.screens.BiliLoginActions
 import app.rho.ui.screens.BiliLoginScreen
 import app.rho.ui.screens.ChatScreen
@@ -557,9 +559,15 @@ private fun ChatRootHost(
         viewModel.shouldSuggestAgentCompaction(activeConversation, selectedPair?.second)
     }
     val registryReady by viewModel.modelCacheReady.collectAsState()
+    val availableUpdateVersion = remember(settings.cachedLatestRelease) {
+        settings.cachedLatestRelease
+            ?.takeIf { it.isNewerThan(BuildConfig.VERSION_NAME) }
+            ?.versionName
+    }
     val chatState = ChatUiState(
         registryReady = registryReady,
         registryUpdatedAt = settings.registryUpdatedAt,
+        availableUpdateVersion = availableUpdateVersion,
         providers = providers,
         drawerConversations = drawerConversations,
         pinnedAgentState = pinnedAgentState,
@@ -659,6 +667,11 @@ private fun OverlayScreenHost(
             LaunchedEffect(reminderRefreshTick) {
                 pendingReminderCount = viewModel.loadDeviceReminders().size
             }
+            val availableUpdateVersion = remember(settings.cachedLatestRelease) {
+                settings.cachedLatestRelease
+                    ?.takeIf { it.isNewerThan(BuildConfig.VERSION_NAME) }
+                    ?.versionName
+            }
             SettingsScreen(
                 state = SettingsUiState(
                     providerCount = providers.size,
@@ -668,6 +681,7 @@ private fun OverlayScreenHost(
                     widgetVisualizationEnabled = settings.widgetVisualizationEnabled,
                     autoApprovedDeviceScopeCount = settings.autoApprovedDeviceScopes.size,
                     pendingReminderCount = pendingReminderCount,
+                    availableUpdateVersion = availableUpdateVersion,
                 ),
                 actions = SettingsActions(
                     onThemeModeChange = viewModel::setThemeMode,
@@ -1240,14 +1254,32 @@ private fun OverlayScreenHost(
         RhoScreen.About -> {
             val settings by viewModel.settings.collectAsState()
             val registryRefreshing by viewModel.registryRefreshing.collectAsState()
+            val updateChecking by viewModel.updateChecking.collectAsState()
+            val updateCheckError by viewModel.updateCheckError.collectAsState()
             val statusBanner by viewModel.statusBanner.collectAsState()
+            val aboutActions = remember(viewModel) {
+                AboutActions(
+                    onCheckUpdate = { viewModel.checkAppUpdate(silent = false) },
+                    onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdatesEnabled,
+                    onDismissUpdateError = viewModel::clearUpdateCheckError,
+                    onDismissBanner = viewModel::clearStatusBanner,
+                    onRefreshRegistry = viewModel::refreshModelRegistry,
+                    onBack = { viewModel.navigateBack() },
+                )
+            }
             AboutScreen(
-                registryUpdatedAt = settings.registryUpdatedAt,
-                registryRefreshing = registryRefreshing,
-                statusBanner = statusBanner,
-                onDismissBanner = viewModel::clearStatusBanner,
-                onRefreshRegistry = viewModel::refreshModelRegistry,
-                onBack = { viewModel.navigateBack() },
+                state = AboutUiState(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    autoCheckUpdatesEnabled = settings.autoCheckUpdatesEnabled,
+                    lastUpdateCheckAt = settings.lastUpdateCheckAt,
+                    cachedLatestRelease = settings.cachedLatestRelease,
+                    updateChecking = updateChecking,
+                    updateCheckError = updateCheckError,
+                    registryUpdatedAt = settings.registryUpdatedAt,
+                    registryRefreshing = registryRefreshing,
+                    statusBanner = statusBanner,
+                ),
+                actions = aboutActions,
             )
         }
     }

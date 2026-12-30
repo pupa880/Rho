@@ -5,11 +5,22 @@ import app.rho.shell.core.CommandCategory
 import app.rho.shell.core.CommandResult
 import app.rho.shell.core.CommandSpec
 import app.rho.shell.core.commandSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 private const val DEFAULT_PDF_TEXT_LIMIT = 4_000
 private const val MAX_PDF_TEXT_LIMIT = 12_000
 private const val DEFAULT_PDF_PAGE_WINDOW = 10
 private const val MAX_PDF_RENDER_PAGES = 10
+
+/**
+ * Serializes heavy PDFBox parsing and PdfRenderer rasterization on a dedicated I/O lane so
+ * concurrent PDF tool calls never race static FontBox state, starve UI/Default pools, or spike memory.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private val PDF_TOOL_DISPATCHER = Dispatchers.IO.limitedParallelism(1)
 
 /**
  * PDF inspection, text extraction, and page rendering commands exposed via `run_command`.
@@ -32,7 +43,7 @@ internal fun pdfCliCommands(
         if (!file.isFile) {
             return@commandSpec CommandResult.err("pdfinfo: file not found: '$targetPath'", ShellErrorCode.NOT_FOUND, 1)
         }
-        val info = driver.getInfo(file)
+        val info = withContext(PDF_TOOL_DISPATCHER) { driver.getInfo(file) }
         val rel = ctx.fs.toRelativePath(file)
         val out = buildString {
             appendLine("File: $rel")
@@ -65,17 +76,6 @@ internal fun pdfCliCommands(
         if (!file.isFile) {
             return@commandSpec CommandResult.err("pdftotext: file not found: '$targetPath'", ShellErrorCode.NOT_FOUND, 1)
         }
-        val info = driver.getInfo(file)
-        if (info.pageCount <= 0) {
-            return@commandSpec CommandResult.ok("(PDF contains 0 pages)\n")
-        }
-
-        val (startPage, endPage) = resolvePdfPageRange(
-            pagesSpec = parsed.stringFlag("pages"),
-            firstFlag = parsed.stringFlag("f"),
-            lastFlag = parsed.stringFlag("l"),
-            totalPages = info.pageCount,
-        ).getOrElse { return@commandSpec CommandResult.err("pdftotext: ${it.message}") }
 
         val offset = parsed.intFlag("offset", default = 0, min = 0).getOrElse {
             return@commandSpec CommandResult.err("pdftotext: ${it.message}")
@@ -84,11 +84,35 @@ internal fun pdfCliCommands(
             return@commandSpec CommandResult.err("pdftotext: ${it.message}")
         }
 
-        val pageTexts = driver.extractText(file, startPage, endPage)
+        val pagesSpec = parsed.stringFlag("pages")
+        val firstFlag = parsed.stringFlag("f")
+        val lastFlag = parsed.stringFlag("l")
+        val extracted = withContext(PDF_TOOL_DISPATCHER) {
+            driver.extractTextWithRange(
+                pdfFile = file,
+                resolvePageRange = { totalPages ->
+                    resolvePdfPageRange(
+                        pagesSpec = pagesSpec,
+                        firstFlag = firstFlag,
+                        lastFlag = lastFlag,
+                        totalPages = totalPages,
+                    )
+                },
+                checkCancelled = { coroutineContext.ensureActive() },
+            )
+        }.getOrElse { return@commandSpec CommandResult.err("pdftotext: ${it.message}") }
+
+        if (extracted.pageCount <= 0) {
+            return@commandSpec CommandResult.ok("(PDF contains 0 pages)\n")
+        }
+
+        val totalPages = extracted.pageCount
+        val startPage = extracted.startPage
+        val endPage = extracted.endPage
         val combined = buildString {
-            for ((pageNum, text) in pageTexts) {
+            for ((pageNum, text) in extracted.pages) {
                 if (isNotEmpty()) append("\n\n")
-                append("--- Page ").append(pageNum).append(" / ").append(info.pageCount).appendLine(" ---")
+                append("--- Page ").append(pageNum).append(" / ").append(totalPages).appendLine(" ---")
                 if (text.isBlank()) {
                     append("(no extractable text on this page; may be scanned/image-only)")
                 } else {
@@ -112,14 +136,14 @@ internal fun pdfCliCommands(
             if (hasMore) {
                 appendLine()
                 append(
-                    "[Truncated at offset=$offset..$end of $totalChars chars (pages $startPage-$endPage/${info.pageCount}). " +
+                    "[Truncated at offset=$offset..$end of $totalChars chars (pages $startPage-$endPage/$totalPages). " +
                         "Continue with `pdftotext \"$rel\" --pages $startPage-$endPage --offset $end --limit $limit`.]\n",
                 )
-            } else if (endPage < info.pageCount) {
+            } else if (endPage < totalPages) {
                 appendLine()
                 append(
-                    "[Showing pages $startPage-$endPage of ${info.pageCount}. " +
-                        "Read next pages with `pdftotext \"$rel\" --pages ${endPage + 1}-${minOf(endPage + 10, info.pageCount)}`.]\n",
+                    "[Showing pages $startPage-$endPage of $totalPages. " +
+                        "Read next pages with `pdftotext \"$rel\" --pages ${endPage + 1}-${minOf(endPage + 10, totalPages)}`.]\n",
                 )
             }
         }
@@ -145,13 +169,8 @@ internal fun pdfCliCommands(
         if (!file.isFile) {
             return@commandSpec CommandResult.err("pdf2img: file not found: '$targetPath'", ShellErrorCode.NOT_FOUND, 1)
         }
-        val info = driver.getInfo(file)
-        if (info.pageCount <= 0) {
-            return@commandSpec CommandResult.ok("(PDF contains 0 pages)\n")
-        }
 
-        val pages = parsePdfPageList(parsed.stringFlag("pages") ?: "1", info.pageCount, maxPages = MAX_PDF_RENDER_PAGES)
-            .getOrElse { return@commandSpec CommandResult.err("pdf2img: ${it.message}") }
+        val pagesFlag = parsed.stringFlag("pages") ?: "1"
         val dpi = parsed.intFlag("dpi", default = 150, min = 72, max = 300).getOrElse {
             return@commandSpec CommandResult.err("pdf2img: ${it.message}")
         }
@@ -163,17 +182,27 @@ internal fun pdfCliCommands(
             .take(40)
             .ifBlank { "page" }
 
-        val rendered = driver.renderPagesToImages(
-            pdfFile = file,
-            pages = pages,
-            dpi = dpi,
-            workspaceFs = workspaceFs,
-            outputDirRelative = outDirRel,
-            filePrefix = prefix,
-        )
+        val batch = withContext(PDF_TOOL_DISPATCHER) {
+            driver.renderPagesWithSpec(
+                pdfFile = file,
+                resolvePages = { totalPages ->
+                    parsePdfPageList(pagesFlag, totalPages, maxPages = MAX_PDF_RENDER_PAGES)
+                },
+                dpi = dpi,
+                workspaceFs = workspaceFs,
+                outputDirRelative = outDirRel,
+                filePrefix = prefix,
+                checkCancelled = { coroutineContext.ensureActive() },
+            )
+        }.getOrElse { return@commandSpec CommandResult.err("pdf2img: ${it.message}") }
+
+        if (batch.totalPages <= 0) {
+            return@commandSpec CommandResult.ok("(PDF contains 0 pages)\n")
+        }
+
         val out = buildString {
-            appendLine("Rendered ${rendered.size} page(s) from ${ctx.fs.toRelativePath(file)} (${info.pageCount} pages total):")
-            for (item in rendered) {
+            appendLine("Rendered ${batch.rendered.size} page(s) from ${ctx.fs.toRelativePath(file)} (${batch.totalPages} pages total):")
+            for (item in batch.rendered) {
                 appendLine("- page ${item.pageNumber}: ${item.relativePath} (${item.width}x${item.height}, ${WorkspaceFs.formatHumanSize(item.byteSize)})")
             }
         }

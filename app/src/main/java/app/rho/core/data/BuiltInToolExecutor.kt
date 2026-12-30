@@ -27,6 +27,8 @@ import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.WebCliRuntime
 import app.rho.core.protocol.WebToolClient
 import app.rho.core.protocol.WorkspaceFs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.util.Base64
 
@@ -57,12 +59,12 @@ internal class BuiltInToolExecutor(
         secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
         onProgress: ((String) -> Unit)? = null,
         onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
-    ): ExecutedToolResult {
+    ): ExecutedToolResult = withContext(Dispatchers.IO) {
         val argsObj = CoreJson.parseObjectOrNull(invocation.arguments.ifBlank { "{}" })
             ?: JsonObject(emptyMap())
 
         if (invocation.name.equals(VirtualCliToolDefinition.RUN_COMMAND_NAME, ignoreCase = true)) {
-            return executeRunCommand(
+            return@withContext executeRunCommand(
                 invocation = invocation,
                 argsObj = argsObj,
                 activeWebProvider = activeWebProvider,
@@ -80,7 +82,7 @@ internal class BuiltInToolExecutor(
         }
 
         val toolId = BuiltInToolId.fromApiName(invocation.name)
-            ?: return ExecutedToolResult(
+            ?: return@withContext ExecutedToolResult(
                 protocolResult = ToolCallExecutionResult(
                     callId = invocation.id,
                     name = invocation.name,
@@ -90,7 +92,7 @@ internal class BuiltInToolExecutor(
                 displayResult = "不支持的工具：${invocation.name}",
             )
 
-        return when (toolId) {
+        when (toolId) {
             BuiltInToolId.READ_IMAGE -> executeReadImage(
                 invocation = invocation,
                 argsObj = argsObj,

@@ -19,5 +19,9 @@
             android:name=".debug.LongImageHarnessActivity"
             android:exported="true"
             android:label="长图切片测试" />
+        <activity
+            android:name=".debug.ToolThreadingHarnessActivity"
+            android:exported="true"
+            android:label="工具主线程流畅度测试" />
     </application>
 </manifest>
