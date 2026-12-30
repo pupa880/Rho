@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Borderless Tonghuashun fanned cards + spade brand mark in official red (#E60012) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 4.4 15.8 L 2.8 11.4 C 2.4 10.3 3.0 9.1 4.1 8.7 L 6.6 7.8"
+        android:strokeColor="#E60012"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 7.0 13.4 L 6.6 7.6 C 6.5 6.4 7.4 5.4 8.6 5.3 L 11.4 5.1"
+        android:strokeColor="#E60012"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 10.6 10.6 L 11.7 5.2 C 12.0 4.0 13.1 3.3 14.3 3.6 L 19.6 4.8 C 20.7 5.1 21.4 6.2 21.1 7.3 L 20.1 10.8"
+        android:strokeColor="#E60012"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#E60012"
+        android:pathData="M 16.4 10.0 C 16.4 10.0 12.1 13.4 12.1 16.1 C 12.1 17.7 13.3 18.7 14.6 18.7 C 15.4 18.7 16.0 18.3 16.4 17.8 C 16.8 18.3 17.4 18.7 18.2 18.7 C 19.5 18.7 20.7 17.7 20.7 16.1 C 20.7 13.4 16.4 10.0 16.4 10.0 Z M 15.6 18.2 L 14.5 21.2 L 18.3 21.2 L 17.2 18.2 Z" />
+</vector>

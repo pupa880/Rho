@@ -38,12 +38,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.BrokenImage
-import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.PhotoLibrary
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -212,19 +209,19 @@ fun AttachmentPanel(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ActionTile(
-                        icon = Icons.Outlined.CameraAlt,
+                        icon = RhoIcons.Camera,
                         label = "拍照",
                         onClick = onTakePhoto,
                         modifier = Modifier.weight(1f),
                     )
                     ActionTile(
-                        icon = Icons.Outlined.PhotoLibrary,
+                        icon = RhoIcons.Gallery,
                         label = "相册",
                         onClick = onPickFromGallery,
                         modifier = Modifier.weight(1f),
                     )
                     ActionTile(
-                        icon = Icons.Outlined.AttachFile,
+                        icon = RhoIcons.Attach,
                         label = "文件",
                         onClick = onPickFile,
                         modifier = Modifier.weight(1f),
@@ -238,7 +235,7 @@ fun AttachmentPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ActionTile(
-                        icon = Icons.Outlined.AttachFile,
+                        icon = RhoIcons.Attach,
                         label = "文件",
                         onClick = onPickFile,
                         modifier = Modifier.fillMaxWidth(),
@@ -263,7 +260,7 @@ private fun ActionTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(RhoRadius.lg),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.height(92.dp),
     ) {
@@ -275,7 +272,7 @@ private fun ActionTile(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier.size(RhoIconSize.bar),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -334,7 +331,7 @@ private fun RecentPhotoTile(
                 when (stage) {
                     0 -> LoadingFeedback("正在加载缩略图", compact = true)
                     1 -> Icon(
-                        Icons.Outlined.BrokenImage,
+                        RhoIcons.BrokenImage,
                         "缩略图加载失败",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -372,10 +369,10 @@ private fun RecentPhotoTile(
                     fadeOut(tween(100)),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Check,
+                    imageVector = RhoIcons.Check,
                     contentDescription = "已选",
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(RhoIconSize.xs),
                 )
             }
         }

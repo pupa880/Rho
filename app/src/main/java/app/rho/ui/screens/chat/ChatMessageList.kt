@@ -14,14 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -77,7 +73,7 @@ internal fun ChatTopBar(
     TopAppBar(
         navigationIcon = {
             IconButton(onClick = onOpenDrawer) {
-                Icon(Icons.Outlined.Menu, contentDescription = "菜单")
+                Icon(RhoIcons.Menu, contentDescription = "菜单")
             }
         },
         title = {
@@ -91,7 +87,7 @@ internal fun ChatTopBar(
                         Modifier.padding(vertical = 2.dp)
                     } else {
                         Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(RhoRadius.sm))
                             .clickable(onClick = onOpenModelSheet)
                             .padding(vertical = 2.dp)
                     },
@@ -109,16 +105,16 @@ internal fun ChatTopBar(
                         Text(
                             text = if (curIsAgent) "个人助理 · $curModelLabel" else curModelLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = RhoThemeTokens.colors.mutedContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (!curIsAgent) {
                             Icon(
-                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                imageVector = RhoIcons.ChevronDown,
                                 contentDescription = "切换模型",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(RhoIconSize.xs),
+                                tint = RhoThemeTokens.colors.mutedContent,
                             )
                         }
                     }
@@ -129,18 +125,18 @@ internal fun ChatTopBar(
             RhoToolbarActionReveal(visible = isRhoAgent) {
                 IconButton(onClick = onOpenRhoAgentHub) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = RhoIcons.Tune,
                         contentDescription = "rho agent 管理",
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
             IconButton(onClick = onOpenWorkspaceSheet) {
-                Icon(Icons.Outlined.FolderOpen, contentDescription = "工作区文件")
+                Icon(RhoIcons.Workspace, contentDescription = "工作区文件")
             }
             RhoToolbarActionReveal(visible = !isRhoAgent) {
                 IconButton(onClick = onNewConversation) {
-                    Icon(Icons.Outlined.AddComment, contentDescription = "新建会话")
+                    Icon(RhoIcons.NewChat, contentDescription = "新建会话")
                 }
             }
         },
@@ -316,7 +312,7 @@ internal fun ChatListItemContent(
                     ) {
                         Surface(
                             onClick = { callbacks.onRetryCurrentRound(item.messageId) },
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(RhoRadius.full),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                         ) {
                             Row(
@@ -325,9 +321,9 @@ internal fun ChatListItemContent(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Refresh,
+                                    imageVector = RhoIcons.Refresh,
                                     contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
+                                    modifier = Modifier.size(RhoIconSize.sm),
                                     tint = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
@@ -366,9 +362,9 @@ internal fun ChatListItemContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Refresh,
+                        imageVector = RhoIcons.Refresh,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(RhoIconSize.sm),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
@@ -424,9 +420,9 @@ private fun CompactionDividerCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.History,
+                        imageVector = RhoIcons.History,
                         contentDescription = null,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(RhoIconSize.xs),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(

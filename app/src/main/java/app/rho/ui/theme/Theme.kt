@@ -12,14 +12,74 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.rho.core.model.ThemeMode
 
-private val LightColors = lightColorScheme()
-private val DarkColors = darkColorScheme()
+/**
+ * Calm neutral-slate + sky-blue fallback palette aligned with Rho's brand mark (#0F172A / #0284C7)
+ * used when Material You dynamic colors are unavailable or disabled.
+ */
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF0369A1),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD8F0FE),
+    onPrimaryContainer = Color(0xFF082F49),
+    secondary = Color(0xFF475569),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE2E8F0),
+    onSecondaryContainer = Color(0xFF1E293B),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF451A03),
+    error = Color(0xFFDC2626),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    surface = Color(0xFFFAFBFD),
+    onSurface = Color(0xFF0F172A),
+    onSurfaceVariant = Color(0xFF475569),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF1F5F9),
+    surfaceContainer = Color(0xFFEAEFF5),
+    surfaceContainerHigh = Color(0xFFE2E8F0),
+    surfaceContainerHighest = Color(0xFFD8E0EA),
+    outline = Color(0xFF94A3B8),
+    outlineVariant = Color(0xFFCBD5E1),
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF38BDF8),
+    onPrimary = Color(0xFF082F49),
+    primaryContainer = Color(0xFF0C4A6E),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = Color(0xFF94A3B8),
+    onSecondary = Color(0xFF0F172A),
+    secondaryContainer = Color(0xFF253244),
+    onSecondaryContainer = Color(0xFFE2E8F0),
+    tertiary = Color(0xFFFBBF24),
+    onTertiary = Color(0xFF451A03),
+    tertiaryContainer = Color(0xFF53330A),
+    onTertiaryContainer = Color(0xFFFEF3C7),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF5C1919),
+    onErrorContainer = Color(0xFFFECACA),
+    surface = Color(0xFF0E131B),
+    onSurface = Color(0xFFF1F5F9),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    surfaceContainerLowest = Color(0xFF090D12),
+    surfaceContainerLow = Color(0xFF151C27),
+    surfaceContainer = Color(0xFF1B2432),
+    surfaceContainerHigh = Color(0xFF222D3E),
+    surfaceContainerHighest = Color(0xFF2B384C),
+    outline = Color(0xFF64748B),
+    outlineVariant = Color(0xFF334155),
+)
 
 /** Exposes the effective dark-mode state including manual in-app ThemeMode overrides. */
 val LocalRhoIsDark = staticCompositionLocalOf { false }
@@ -61,8 +121,14 @@ fun RhoTheme(
             else -> LightColors
         }
     }
+    val semanticColors = remember(colorScheme, darkTheme) {
+        buildRhoSemanticColors(colorScheme = colorScheme, isDark = darkTheme)
+    }
 
-    CompositionLocalProvider(LocalRhoIsDark provides darkTheme) {
+    CompositionLocalProvider(
+        LocalRhoIsDark provides darkTheme,
+        LocalRhoColors provides semanticColors,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = RhoTypography,

@@ -13,9 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CloudDownload
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -210,7 +209,7 @@ fun OnboardingScreen(
                     },
                     enabled = manualModelId.isNotBlank(),
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 }
             }
 
@@ -233,7 +232,7 @@ fun OnboardingScreen(
                 if (fetching) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
-                    Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(RhoIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("拉取 /models 并勾选添加")

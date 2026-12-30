@@ -1,9 +1,8 @@
 package app.rho.ui.components
 
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -67,7 +66,7 @@ internal fun CopyIconButton(
     enabled: Boolean = true,
     iconSize: Dp = 24.dp,
     tint: Color = LocalContentColor.current,
-    activeTint: Color = tint,
+    activeTint: Color = RhoThemeTokens.colors.success,
     label: String = "copy_icon",
 ) {
     val feedback = rememberCopyFeedback(key)
@@ -81,8 +80,8 @@ internal fun CopyIconButton(
     ) {
         RhoToggleIcon(
             active = feedback.copied,
-            activeIcon = Icons.Outlined.Check,
-            inactiveIcon = Icons.Outlined.ContentCopy,
+            activeIcon = RhoIcons.Check,
+            inactiveIcon = RhoIcons.Copy,
             contentDescription = contentDescription,
             activeContentDescription = "已复制",
             tint = tint,

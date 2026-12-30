@@ -13,12 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.CurrencyExchange
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Tune
+import app.rho.ui.components.RhoDangerMenuItem
+import app.rho.ui.components.RhoMenuIcon
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -160,16 +157,16 @@ fun UsageStatsScreen(
                 title = { Text("用量与费用") },
                 navigationIcon = {
                     IconButton(onClick = actions.onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     IconButton(onClick = { showPricingSheet = true }) {
-                        Icon(Icons.Outlined.Tune, contentDescription = "单价与汇率")
+                        Icon(RhoIcons.Tune, contentDescription = "单价与汇率")
                     }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多")
+                            Icon(RhoIcons.MoreVert, contentDescription = "更多")
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
@@ -180,7 +177,7 @@ fun UsageStatsScreen(
                                     Text(if (state.convertToCny) "分币种显示" else "按汇率折算为 ¥")
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Outlined.CurrencyExchange, contentDescription = null)
+                                    RhoMenuIcon(RhoIcons.Currency)
                                 },
                                 onClick = {
                                     showOverflowMenu = false
@@ -190,11 +187,8 @@ fun UsageStatsScreen(
                                     )
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text("清空统计记录") },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null)
-                                },
+                            RhoDangerMenuItem(
+                                text = "清空统计记录",
                                 onClick = {
                                     showOverflowMenu = false
                                     showClearConfirm = true

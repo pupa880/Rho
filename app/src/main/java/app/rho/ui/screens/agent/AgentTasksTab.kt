@@ -14,12 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Schedule
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -108,7 +105,7 @@ internal fun AgentTasksTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FilledTonalButton(onClick = { showCreateDialog = true }) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("新建定时任务")
                 }
@@ -127,7 +124,7 @@ internal fun AgentTasksTab(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Schedule,
+                        imageVector = RhoIcons.Schedule,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(28.dp),
@@ -369,17 +366,22 @@ private fun AgentTaskCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("运行中…")
                     } else {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(RhoIcons.Play, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("立即运行")
                     }
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "编辑任务", modifier = Modifier.size(18.dp))
+                    Icon(RhoIcons.Edit, contentDescription = "编辑任务", modifier = Modifier.size(RhoIconSize.md))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除任务", modifier = Modifier.size(18.dp))
+                    Icon(
+                        RhoIcons.Delete,
+                        contentDescription = "删除任务",
+                        tint = RhoThemeTokens.colors.danger,
+                        modifier = Modifier.size(RhoIconSize.md),
+                    )
                 }
             }
         }

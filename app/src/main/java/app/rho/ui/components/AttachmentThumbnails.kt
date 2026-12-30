@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BrokenImage
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -79,10 +79,10 @@ internal fun AttachmentThumbnailImage(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.BrokenImage,
+                        imageVector = RhoIcons.BrokenImage,
                         contentDescription = "缩略图加载失败",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(RhoIconSize.lg),
                     )
                 }
             },

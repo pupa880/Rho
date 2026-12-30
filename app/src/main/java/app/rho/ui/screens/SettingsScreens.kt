@@ -21,23 +21,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Contrast
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.ImportExport
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.UploadFile
-import androidx.compose.material.icons.outlined.Widgets
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.RhoEmptyState
+import app.rho.ui.components.RhoGroupDivider
+import app.rho.ui.components.RhoSettingsGroup
+import app.rho.ui.components.RhoSettingsRow
+import app.rho.ui.components.RhoStatusPill
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoSpacing
+import app.rho.ui.theme.RhoThemeTokens
+import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,8 +75,6 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ThemeMode
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
-import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.SettingsSectionHeader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -201,7 +194,7 @@ fun SettingsScreen(
                 title = { Text("设置") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -212,129 +205,137 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = RhoSpacing.lg, vertical = RhoSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(RhoSpacing.lg),
         ) {
-            SettingsSectionHeader(title = "模型与对话", modifier = Modifier.padding(top = 4.dp))
-            ListItem(
-                supportingContent = { Text("已配置 $providerCount 个提供商") },
-                leadingContent = { Icon(Icons.Outlined.Hub, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenProviders),
-            ) { Text("提供商与模型") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = {
-                    val promptPreview = remember(systemPrompt) {
-                        val trimmed = systemPrompt.trim()
-                        if (trimmed.isEmpty()) {
-                            "未设置（仅注入内置规则）"
-                        } else {
-                            // Truncate before Text layout so multi-thousand-char prompts never block Settings frame 0.
-                            val prefix = trimmed.take(96).replace('\n', ' ').replace('\r', ' ').trim()
-                            if (trimmed.length > 96) "$prefix…" else prefix
-                        }
-                    }
-                    Text(
-                        text = promptPreview,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingContent = { Icon(Icons.Outlined.Description, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenSystemPrompt),
-            ) { Text("系统提示词") }
+            val promptPreview = remember(systemPrompt) {
+                val trimmed = systemPrompt.trim()
+                if (trimmed.isEmpty()) {
+                    "未设置（仅注入内置规则）"
+                } else {
+                    // Truncate before Text layout so multi-thousand-char prompts never block Settings frame 0.
+                    val prefix = trimmed.take(96).replace('\n', ' ').replace('\r', ' ').trim()
+                    if (trimmed.length > 96) "$prefix…" else prefix
+                }
+            }
+            RhoSettingsGroup(title = "模型与对话") {
+                RhoSettingsRow(
+                    title = "提供商与模型",
+                    subtitle = "已配置 $providerCount 个提供商",
+                    leadingIcon = RhoIcons.Providers,
+                    showChevron = true,
+                    onClick = onOpenProviders,
+                )
+                RhoGroupDivider()
+                RhoSettingsRow(
+                    title = "系统提示词",
+                    subtitle = promptPreview,
+                    subtitleMaxLines = 1,
+                    leadingIcon = RhoIcons.SystemPrompt,
+                    showChevron = true,
+                    onClick = onOpenSystemPrompt,
+                )
+            }
 
-            SettingsSectionHeader(title = "工具与能力")
-            ListItem(
-                supportingContent = { Text("联网搜索、连接器、MCP 与沙箱限制") },
-                leadingContent = { Icon(Icons.Outlined.Build, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenTools),
-            ) { Text("工具与连接器") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = {
-                    Text(
-                        if (state.pendingReminderCount > 0) {
-                            "${state.pendingReminderCount} 条待触发 · 查看与取消单次/重复通知"
-                        } else {
-                            "暂无待触发的本地定时通知提醒"
-                        }
-                    )
-                },
-                leadingContent = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenReminders),
-            ) { Text("定时提醒") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = {
-                    val countLabel = if (state.autoApprovedDeviceScopeCount > 0) {
-                        "已设 ${state.autoApprovedDeviceScopeCount} 项自动执行"
+            RhoSettingsGroup(title = "工具与能力") {
+                RhoSettingsRow(
+                    title = "工具与连接器",
+                    subtitle = "联网搜索、连接器、MCP 与沙箱限制",
+                    leadingIcon = RhoIcons.Tools,
+                    showChevron = true,
+                    onClick = onOpenTools,
+                )
+                RhoGroupDivider()
+                RhoSettingsRow(
+                    title = "定时提醒",
+                    subtitle = if (state.pendingReminderCount > 0) {
+                        "查看与取消单次或重复本地通知"
                     } else {
-                        "全部本机操作每次询问"
-                    }
-                    Text("$countLabel · 组件联网与操作确认策略")
-                },
-                leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenPermissions),
-            ) { Text("执行确认与弹窗") }
-
-            SettingsSectionHeader(title = "外观与预览")
-            ListItem(
-                supportingContent = { Text(themeLabel) },
-                leadingContent = { Icon(Icons.Outlined.Contrast, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable { showThemeDialog = true },
-            ) { Text("外观主题") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = { Text("允许模型输出并渲染内联交互组件") },
-                leadingContent = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = widgetVisualizationEnabled,
-                        onCheckedChange = onWidgetVisualizationChange,
-                    )
-                },
-                modifier = Modifier.clickable { onWidgetVisualizationChange(!widgetVisualizationEnabled) },
-            ) { Text("交互可视化") }
-
-            SettingsSectionHeader(title = "数据与关于")
-            ListItem(
-                supportingContent = { Text("查看各会话与 Agent 存储占用，管理工作区文件与缓存") },
-                leadingContent = { Icon(Icons.Outlined.Storage, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenStorageUsage),
-            ) { Text("会话文件管理") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = {
-                    Text(
-                        if (backupBusy) "正在处理备份文件…"
-                        else "导出或导入会话记录（$conversationCount 条）与全部配置"
-                    )
-                },
-                leadingContent = { Icon(Icons.Outlined.ImportExport, contentDescription = null) },
-                trailingContent = {
-                    if (backupBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        "暂无待触发的本地定时通知提醒"
+                    },
+                    leadingIcon = RhoIcons.Reminder,
+                    badge = if (state.pendingReminderCount > 0) {
+                        { RhoStatusPill("${state.pendingReminderCount} 条待触发", tone = RhoTone.ACCENT) }
                     } else {
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = null)
-                    }
-                },
-                modifier = Modifier.clickable(enabled = !backupBusy) { showBackupDialog = true },
-            ) { Text("数据备份与恢复") }
-            HorizontalDivider()
-            ListItem(
-                supportingContent = { Text("Rho v${BuildConfig.VERSION_NAME} · 能力库更新") },
-                leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable(onClick = onOpenAbout),
-            ) { Text("关于") }
-            Spacer(modifier = Modifier.height(16.dp))
+                        null
+                    },
+                    showChevron = true,
+                    onClick = onOpenReminders,
+                )
+                RhoGroupDivider()
+                RhoSettingsRow(
+                    title = "执行确认与弹窗",
+                    subtitle = if (state.autoApprovedDeviceScopeCount > 0) {
+                        "已设 ${state.autoApprovedDeviceScopeCount} 项自动执行 · 组件联网与操作确认策略"
+                    } else {
+                        "全部本机操作每次询问 · 组件联网与操作确认策略"
+                    },
+                    leadingIcon = RhoIcons.Security,
+                    showChevron = true,
+                    onClick = onOpenPermissions,
+                )
+            }
+
+            RhoSettingsGroup(title = "外观与预览") {
+                RhoSettingsRow(
+                    title = "外观主题",
+                    subtitle = themeLabel,
+                    leadingIcon = RhoIcons.Theme,
+                    showChevron = true,
+                    onClick = { showThemeDialog = true },
+                )
+                RhoGroupDivider()
+                RhoSettingsRow(
+                    title = "交互可视化",
+                    subtitle = "允许模型输出并渲染内联交互组件",
+                    leadingIcon = RhoIcons.Widget,
+                    trailingContent = {
+                        Switch(
+                            checked = widgetVisualizationEnabled,
+                            onCheckedChange = onWidgetVisualizationChange,
+                        )
+                    },
+                    onClick = { onWidgetVisualizationChange(!widgetVisualizationEnabled) },
+                )
+            }
+
+            RhoSettingsGroup(title = "数据与关于") {
+                RhoSettingsRow(
+                    title = "会话文件管理",
+                    subtitle = "查看各会话与 Agent 存储占用，管理工作区文件与缓存",
+                    leadingIcon = RhoIcons.Storage,
+                    showChevron = true,
+                    onClick = onOpenStorageUsage,
+                )
+                RhoGroupDivider()
+                RhoSettingsRow(
+                    title = "数据备份与恢复",
+                    subtitle = if (backupBusy) {
+                        "正在处理备份文件…"
+                    } else {
+                        "导出或导入会话记录（$conversationCount 条）与全部配置"
+                    },
+                    leadingIcon = RhoIcons.BackupRestore,
+                    trailingContent = if (backupBusy) {
+                        { CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.md), strokeWidth = 2.dp) }
+                    } else {
+                        null
+                    },
+                    showChevron = !backupBusy,
+                    enabled = !backupBusy,
+                    onClick = { showBackupDialog = true },
+                )
+                RhoGroupDivider()
+                RhoSettingsRow(
+                    title = "关于",
+                    subtitle = "Rho v${BuildConfig.VERSION_NAME} · 能力库更新",
+                    leadingIcon = RhoIcons.Info,
+                    showChevron = true,
+                    onClick = onOpenAbout,
+                )
+            }
+            Spacer(modifier = Modifier.height(RhoSpacing.sm))
         }
     }
 
@@ -358,7 +359,7 @@ fun SettingsScreen(
                         enabled = !backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Download, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("导出完整备份 (ZIP)")
                     }
@@ -370,7 +371,7 @@ fun SettingsScreen(
                         enabled = !backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Upload, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("导入备份 (ZIP / JSON)")
                     }
@@ -520,14 +521,14 @@ fun ProvidersListScreen(
                 title = { Text("提供商与模型") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = onAddProvider) {
-                Icon(Icons.Outlined.Add, contentDescription = "添加提供商")
+                Icon(RhoIcons.Add, contentDescription = "添加提供商")
             }
         },
     ) { innerPadding ->
@@ -535,17 +536,14 @@ fun ProvidersListScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(24.dp),
+                    .padding(innerPadding),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("还没有配置任何提供商", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    "点击右下角 + 添加提供商与模型",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                RhoEmptyState(
+                    icon = RhoIcons.Providers,
+                    title = "还没有配置任何提供商",
+                    subtitle = "点击右下角 + 添加提供商与模型",
                 )
             }
         } else {
@@ -553,36 +551,44 @@ fun ProvidersListScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = RhoSpacing.lg, vertical = RhoSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(providers, key = { it.id }) { provider ->
                     Surface(
                         onClick = { onEditProvider(provider) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(RhoRadius.lg),
+                        color = RhoThemeTokens.colors.cardContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(RhoSpacing.lg),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            BrandIcon(modelId = null, providerName = provider.name, size = 24.dp)
+                            BrandIcon(modelId = null, providerName = provider.name, size = RhoIconSize.bar)
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(provider.name, style = MaterialTheme.typography.titleSmall)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(provider.name, style = MaterialTheme.typography.titleSmall)
+                                    if (!provider.enabled) {
+                                        RhoStatusPill("已停用", tone = RhoTone.NEUTRAL)
+                                    }
+                                }
                                 val protoLabel = if (provider.protocol == LlmProtocolType.OPENAI_CHAT) "Chat" else "Responses"
-                                val stateLabel = if (provider.enabled) "${provider.models.size} 个模型" else "已停用"
                                 Text(
-                                    "$protoLabel · $stateLabel",
+                                    "$protoLabel · ${provider.models.size} 个模型",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = RhoThemeTokens.colors.mutedContent,
                                 )
                             }
                             Icon(
-                                Icons.Outlined.ChevronRight,
+                                RhoIcons.ChevronRight,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = RhoThemeTokens.colors.mutedContent,
+                                modifier = Modifier.size(RhoIconSize.md),
                             )
                         }
                     }
@@ -626,7 +632,7 @@ fun AboutScreen(
                 title = { Text("关于") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -666,7 +672,7 @@ fun AboutScreen(
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(RhoIcons.Refresh, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 }
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(if (registryRefreshing) "正在更新…" else "更新 models.dev 能力库缓存")

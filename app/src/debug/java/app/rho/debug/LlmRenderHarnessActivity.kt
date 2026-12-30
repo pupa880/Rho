@@ -23,9 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -291,9 +289,9 @@ private fun LlmRenderHarnessScreen(
                             IconButton(onClick = onToggleTheme) {
                                 Icon(
                                     imageVector = if (themeMode == ThemeMode.DARK) {
-                                        Icons.Outlined.LightMode
+                                        RhoIcons.LightMode
                                     } else {
-                                        Icons.Outlined.DarkMode
+                                        RhoIcons.DarkMode
                                     },
                                     contentDescription = "切换主题",
                                 )

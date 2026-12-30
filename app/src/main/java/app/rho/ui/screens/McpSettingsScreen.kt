@@ -14,13 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -96,12 +92,12 @@ fun McpSettingsScreen(
                 title = { Text("MCP 服务器") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     IconButton(onClick = { showHelpDialog = true }) {
-                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "运行原理")
+                        Icon(RhoIcons.Help, contentDescription = "运行原理")
                     }
                 },
             )
@@ -113,7 +109,7 @@ fun McpSettingsScreen(
                     showEditor = true
                 },
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = "添加 MCP 服务器")
+                Icon(RhoIcons.Add, contentDescription = "添加 MCP 服务器")
             }
         },
     ) { innerPadding ->
@@ -245,13 +241,11 @@ fun McpSettingsScreen(
                                 ) {
                                     if (isTesting) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(RhoIconSize.sm),
                                             strokeWidth = 2.dp,
                                         )
-                                    } else {
-                                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                     }
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(if (isTesting) "测试中…" else "测试并拉取工具")
                                 }
                                 Spacer(modifier = Modifier.weight(1f))
@@ -261,10 +255,15 @@ fun McpSettingsScreen(
                                         showEditor = true
                                     },
                                 ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "编辑")
+                                    Icon(RhoIcons.Edit, contentDescription = "编辑", modifier = Modifier.size(RhoIconSize.md))
                                 }
                                 IconButton(onClick = { deletingServer = server }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
+                                    Icon(
+                                        RhoIcons.Delete,
+                                        contentDescription = "删除",
+                                        tint = RhoThemeTokens.colors.danger,
+                                        modifier = Modifier.size(RhoIconSize.md),
+                                    )
                                 }
                             }
 
@@ -278,9 +277,9 @@ fun McpSettingsScreen(
                                     text = shownStatus.second,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (shownStatus.first) {
-                                        MaterialTheme.colorScheme.primary
+                                        RhoThemeTokens.colors.success
                                     } else {
-                                        MaterialTheme.colorScheme.error
+                                        RhoThemeTokens.colors.danger
                                     },
                                     modifier = Modifier.padding(top = 4.dp),
                                 )

@@ -8,8 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,7 +68,7 @@ internal fun RetryFeedback(label: String, onRetry: () -> Unit, modifier: Modifie
     ) {
         Text(label, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         IconButton(onClick = onRetry) {
-            Icon(Icons.Outlined.Refresh, contentDescription = "重试")
+            Icon(RhoIcons.Refresh, contentDescription = "重试")
         }
     }
 }

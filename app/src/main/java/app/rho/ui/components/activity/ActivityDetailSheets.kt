@@ -21,19 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Notes
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.ImageSearch
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.UnfoldLess
-import androidx.compose.material.icons.outlined.UnfoldMore
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -102,9 +93,9 @@ internal fun ThinkingDetailBottomSheet(
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Psychology,
+                        imageVector = RhoIcons.Thinking,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(RhoIconSize.lg),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -190,9 +181,9 @@ internal fun ProcessNoteDetailBottomSheet(
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Notes,
+                        imageVector = RhoIcons.Notes,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(RhoIconSize.lg),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
@@ -250,14 +241,14 @@ internal fun ToolCallDetailBottomSheet(
     val clipboard = LocalClipboard.current
     val toolId = BuiltInToolId.fromApiName(tool.name)
     val icon = when (toolId) {
-        BuiltInToolId.WORKSPACE -> Icons.Outlined.Folder
-        BuiltInToolId.WEB_SEARCH -> Icons.Outlined.Search
-        BuiltInToolId.WEB_IMAGE_SEARCH -> Icons.Outlined.ImageSearch
-        BuiltInToolId.WEB_FETCH -> Icons.Outlined.Language
-        BuiltInToolId.CURL -> Icons.Outlined.Terminal
-        BuiltInToolId.READ_IMAGE -> Icons.Outlined.Image
-        BuiltInToolId.RUN_JS -> Icons.Outlined.Code
-        null -> Icons.Outlined.Build
+        BuiltInToolId.WORKSPACE -> RhoIcons.Workspace
+        BuiltInToolId.WEB_SEARCH -> RhoIcons.Search
+        BuiltInToolId.WEB_IMAGE_SEARCH -> RhoIcons.ImageSearch
+        BuiltInToolId.WEB_FETCH -> RhoIcons.Web
+        BuiltInToolId.CURL -> RhoIcons.Terminal
+        BuiltInToolId.READ_IMAGE -> RhoIcons.Image
+        BuiltInToolId.RUN_JS -> RhoIcons.Code
+        null -> RhoIcons.Tools
     }
     val statusText = when (tool.status) {
         ToolCallStatus.RUNNING -> "执行中"
@@ -550,8 +541,8 @@ internal fun ToolCallDetailBottomSheet(
                     item(key = "result_expand_footer") {
                         Surface(
                             onClick = { showFullOutput = !showFullOutput },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(RhoRadius.md),
+                            color = RhoThemeTokens.colors.activeControlContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 8.dp),
@@ -565,13 +556,13 @@ internal fun ToolCallDetailBottomSheet(
                             ) {
                                 Icon(
                                     imageVector = if (showFullOutput) {
-                                        Icons.Outlined.UnfoldLess
+                                        RhoIcons.UnfoldLess
                                     } else {
-                                        Icons.Outlined.UnfoldMore
+                                        RhoIcons.UnfoldMore
                                     },
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(RhoIconSize.sm),
+                                    tint = RhoThemeTokens.colors.onActiveControlContainer,
                                 )
                                 Text(
                                     text = if (showFullOutput) {
@@ -580,7 +571,7 @@ internal fun ToolCallDetailBottomSheet(
                                         "展开全部（${formatCharCount(rawProtocolOutput.length)}）"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = RhoThemeTokens.colors.onActiveControlContainer,
                                 )
                             }
                         }

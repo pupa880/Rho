@@ -19,10 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -242,19 +239,19 @@ private fun AudioPlayControlGlyph(
             color = tint,
         )
         AudioButtonVisualState.ERROR -> Icon(
-            imageVector = Icons.Outlined.ErrorOutline,
+            imageVector = RhoIcons.Error,
             contentDescription = "重试播放",
             tint = tint,
             modifier = Modifier.size(18.dp),
         )
         AudioButtonVisualState.PLAYING -> Icon(
-            imageVector = Icons.Outlined.Pause,
+            imageVector = RhoIcons.Pause,
             contentDescription = "暂停",
             tint = tint,
             modifier = Modifier.size(18.dp),
         )
         AudioButtonVisualState.IDLE -> Icon(
-            imageVector = Icons.Outlined.PlayArrow,
+            imageVector = RhoIcons.Play,
             contentDescription = "播放",
             tint = tint,
             modifier = Modifier.size(18.dp),

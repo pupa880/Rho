@@ -20,15 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.WarningAmber
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import app.rho.ui.components.menuLabel
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
@@ -287,7 +281,7 @@ internal fun AgentSettingsTab(
                             trailingIcon = if (cfg.checkInTimesMinutes.size > 1) {
                                 {
                                     Icon(
-                                        imageVector = Icons.Outlined.Close,
+                                        imageVector = RhoIcons.Close,
                                         contentDescription = "移除时段",
                                         modifier = Modifier.size(14.dp),
                                     )
@@ -299,7 +293,7 @@ internal fun AgentSettingsTab(
                     }
                     if (cfg.checkInTimesMinutes.size < AgentSettings.MAX_CHECK_IN_SLOTS) {
                         OutlinedButton(onClick = { showAddSlotDialog = true }) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("添加时间")
                         }
@@ -331,7 +325,7 @@ internal fun AgentSettingsTab(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("正在巡检…")
                     } else {
-                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(RhoIcons.Reminder, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("立即巡检一次")
                     }
@@ -562,10 +556,10 @@ private fun PermissionStatusRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(
-            imageVector = if (granted) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
+            imageVector = if (granted) RhoIcons.Success else RhoIcons.Warning,
             contentDescription = null,
-            tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(20.dp),
+            tint = if (granted) RhoThemeTokens.colors.success else RhoThemeTokens.colors.warning,
+            modifier = Modifier.size(RhoIconSize.lg),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
@@ -658,12 +652,6 @@ private fun CompactSettingsLinkButton(
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
         modifier = Modifier.heightIn(min = 32.dp),
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = null,
-            modifier = Modifier.size(15.dp),
-        )
-        Spacer(modifier = Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }
@@ -726,7 +714,7 @@ private fun AgentModelPickerSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FilledTonalButton(onClick = onOpenProviders) {
-                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("去配置提供商")
                     }

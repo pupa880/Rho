@@ -20,12 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Functions
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -403,7 +398,7 @@ private fun LatexToolbarHeader(
                         label = "latex_toggle_icon",
                     ) { inSource ->
                         LatexTintedIcon(
-                            imageVector = if (inSource) Icons.Outlined.Functions else Icons.Outlined.Code,
+                            imageVector = if (inSource) RhoIcons.Formula else RhoIcons.Code,
                             contentDescription = if (inSource) "返回公式预览" else "查看源码",
                             size = iconSize,
                             tintState = toolbarTint,
@@ -419,7 +414,7 @@ private fun LatexToolbarHeader(
                         modifier = Modifier.size(32.dp),
                     ) {
                         LatexTintedIcon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            imageVector = RhoIcons.OpenInNew,
                             contentDescription = "在新页面打开",
                             size = 16.dp,
                             tintState = toolbarTint,
@@ -435,7 +430,7 @@ private fun LatexToolbarHeader(
                         label = "latex_copy_icon",
                     ) { isCopied ->
                         LatexTintedIcon(
-                            imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                             contentDescription = if (isCopied) "已复制" else "复制公式源码",
                             size = iconSize,
                             tintState = toolbarTint,

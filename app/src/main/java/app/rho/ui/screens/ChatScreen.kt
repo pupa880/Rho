@@ -13,25 +13,19 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.CircularProgressIndicator
+import app.rho.ui.components.RhoInfoBanner
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.ui.unit.dp
-import app.rho.ui.motion.RhoReveal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -295,55 +289,19 @@ fun ChatScreen(
                         visible = showCompactionHint,
                         label = "chat_compaction_hint",
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = "上下文较长，建议整理记忆并开启新上下文",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = actions.onCompactRhoAgent,
-                                    enabled = !state.isCompactingAgent,
-                                ) {
-                                    if (state.isCompactingAgent) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 1.8.dp,
-                                        )
-                                    } else {
-                                        Text("立即整理")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { compactionBannerDismissedAtCount = activeNodeCount },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "暂不提醒",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
+                        RhoInfoBanner(
+                            text = if (state.isCompactingAgent) {
+                                "正在整理记忆并开启新上下文…"
+                            } else {
+                                "上下文较长，建议整理记忆并开启新上下文"
+                            },
+                            tone = RhoTone.INFO,
+                            icon = RhoIcons.Agent,
+                            actionLabel = if (state.isCompactingAgent) null else "立即整理",
+                            onActionClick = if (state.isCompactingAgent) null else actions.onCompactRhoAgent,
+                            onDismiss = { compactionBannerDismissedAtCount = activeNodeCount },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
                     }
                     AudioMiniBarHost(
                         onLocateTrack = actions.onLocateAudioTrack,

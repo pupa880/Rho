@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Borderless Coolapk "CA" fluid monogram in official green (#11AB60) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 10.6 9.1 A 4.2 4.2 0 1 0 10.6 14.9 L 15.2 8.2 L 20.4 16.2"
+        android:strokeColor="#11AB60"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 14.5 13.4 L 18.8 13.4"
+        android:strokeColor="#11AB60"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+</vector>

@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
+import app.rho.ui.components.RhoEmptyState
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -115,12 +113,12 @@ fun RemindersSettingsScreen(
                 title = { Text("定时提醒") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     IconButton(onClick = { refresh() }, enabled = !isLoading) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                        Icon(RhoIcons.Refresh, contentDescription = "刷新")
                     }
                 },
             )
@@ -150,52 +148,33 @@ fun RemindersSettingsScreen(
                 }
                 RemindersBodyStage.EMPTY -> {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 32.dp),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.NotificationsActive,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(40.dp),
-                            )
-                            Text(
-                                text = "暂无待触发的定时提醒",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                text = if (isDeviceConnectorEnabled) {
-                                    "已在对话中启用「本机能力」，直接在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒即可。"
-                                } else {
-                                    "请先在「本机能力」连接器中启用开关与通知权限，即可在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒。"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                            if (onOpenDeviceConnector != null) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                if (isDeviceConnectorEnabled) {
-                                    TextButton(onClick = onOpenDeviceConnector) {
-                                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("查看本机能力设置")
-                                    }
-                                } else {
-                                    FilledTonalButton(onClick = onOpenDeviceConnector) {
-                                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("去开启本机能力")
+                        RhoEmptyState(
+                            icon = RhoIcons.Reminder,
+                            title = "暂无待触发的定时提醒",
+                            subtitle = if (isDeviceConnectorEnabled) {
+                                "已在对话中启用「本机能力」，直接在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒即可。"
+                            } else {
+                                "请先在「本机能力」连接器中启用开关与通知权限，即可在聊天中让模型为你创建单次、每天或每周重复的本地通知提醒。"
+                            },
+                            action = if (onOpenDeviceConnector != null) {
+                                {
+                                    if (isDeviceConnectorEnabled) {
+                                        TextButton(onClick = onOpenDeviceConnector) {
+                                            Text("查看本机能力设置")
+                                        }
+                                    } else {
+                                        FilledTonalButton(onClick = onOpenDeviceConnector) {
+                                            Text("去开启本机能力")
+                                        }
                                     }
                                 }
-                            }
-                        }
+                            } else {
+                                null
+                            },
+                        )
                     }
                 }
                 RemindersBodyStage.LIST -> {
@@ -377,7 +356,7 @@ private fun ReminderItemCard(
                 } else {
                     IconButton(onClick = onRequestCancel) {
                         Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
+                            imageVector = RhoIcons.Delete,
                             contentDescription = "取消提醒",
                             tint = MaterialTheme.colorScheme.error,
                         )

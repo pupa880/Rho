@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Share
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -125,7 +123,7 @@ fun VideoPlayerDialog(
                 ) {
                     IconButton(onClick = requestClose) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
+                            imageVector = RhoIcons.Close,
                             contentDescription = "关闭",
                             tint = Color.White,
                         )
@@ -157,7 +155,7 @@ fun VideoPlayerDialog(
                         },
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Share,
+                            imageVector = RhoIcons.Share,
                             contentDescription = "分享视频",
                             tint = Color.White,
                         )

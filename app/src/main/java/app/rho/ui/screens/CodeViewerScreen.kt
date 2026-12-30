@@ -21,10 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.WrapText
-import androidx.compose.material.icons.outlined.Visibility
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -190,7 +187,7 @@ fun CodeViewerScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            imageVector = RhoIcons.Back,
                             contentDescription = "返回",
                         )
                     }
@@ -201,7 +198,7 @@ fun CodeViewerScreen(
                             onClick = { onPreviewWidget(code, extractHtmlTitle(code, fallback = "交互演示")) },
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Visibility,
+                                imageVector = RhoIcons.Visibility,
                                 contentDescription = "预览交互演示",
                             )
                         }
@@ -210,7 +207,7 @@ fun CodeViewerScreen(
                             onClick = { onPreviewHtml(code, extractHtmlTitle(code)) },
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Visibility,
+                                imageVector = RhoIcons.Visibility,
                                 contentDescription = "预览 HTML",
                             )
                         }
@@ -229,7 +226,7 @@ fun CodeViewerScreen(
                         },
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.WrapText,
+                            imageVector = RhoIcons.WrapText,
                             contentDescription = if (softWrap) "切换为横向滚动" else "切换为自动换行",
                         )
                     }

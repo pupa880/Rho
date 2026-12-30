@@ -20,16 +20,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Phone
-import androidx.compose.material.icons.outlined.Sms
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -163,11 +155,11 @@ internal fun PasswordLoginTab(
             },
             label = { Text("账号") },
             placeholder = { Text("手机号 / 邮箱") },
-            leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+            leadingIcon = { Icon(RhoIcons.User, contentDescription = null, modifier = Modifier.size(RhoIconSize.md)) },
             trailingIcon = if (username.isNotEmpty() && !isSubmitting) {
                 {
                     IconButton(onClick = { username = "" }) {
-                        Icon(Icons.Outlined.Clear, contentDescription = "清空")
+                        Icon(RhoIcons.Close, contentDescription = "清空", modifier = Modifier.size(RhoIconSize.md))
                     }
                 }
             } else {
@@ -181,11 +173,11 @@ internal fun PasswordLoginTab(
         OutlinedSecureTextField(
             state = passwordState,
             label = { Text("密码") },
-            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            leadingIcon = { Icon(RhoIcons.Lock, contentDescription = null, modifier = Modifier.size(RhoIconSize.md)) },
             trailingIcon = {
                 IconButton(onClick = { showPassword = !showPassword }) {
                     Icon(
-                        imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        imageVector = if (showPassword) RhoIcons.VisibilityOff else RhoIcons.Visibility,
                         contentDescription = if (showPassword) "隐藏密码" else "显示密码",
                     )
                 }
@@ -211,7 +203,7 @@ internal fun PasswordLoginTab(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("登录中…")
             } else {
-                Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.Login, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("登录")
             }
@@ -399,7 +391,7 @@ internal fun SmsLoginTab(
                 modifier = Modifier.height(56.dp),
             ) {
                 Text("+${dialCode.countryId}")
-                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "选择区号", modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.ChevronDown, contentDescription = "选择区号", modifier = Modifier.size(RhoIconSize.md))
             }
             OutlinedTextField(
                 value = phone,
@@ -411,11 +403,11 @@ internal fun SmsLoginTab(
                     }
                 },
                 label = { Text("手机号") },
-                leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
+                leadingIcon = { Icon(RhoIcons.Phone, contentDescription = null, modifier = Modifier.size(RhoIconSize.md)) },
                 trailingIcon = if (phone.isNotEmpty() && !isLoggingIn) {
                     {
                         IconButton(onClick = { phone = "" }) {
-                            Icon(Icons.Outlined.Clear, contentDescription = "清空")
+                            Icon(RhoIcons.Close, contentDescription = "清空", modifier = Modifier.size(RhoIconSize.md))
                         }
                     }
                 } else {
@@ -443,7 +435,7 @@ internal fun SmsLoginTab(
                     }
                 },
                 label = { Text("短信验证码") },
-                leadingIcon = { Icon(Icons.Outlined.Sms, contentDescription = null) },
+                leadingIcon = { Icon(RhoIcons.Sms, contentDescription = null, modifier = Modifier.size(RhoIconSize.md)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 enabled = !isLoggingIn,
                 singleLine = true,
@@ -478,7 +470,7 @@ internal fun SmsLoginTab(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("登录中…")
             } else {
-                Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.Login, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("登录")
             }

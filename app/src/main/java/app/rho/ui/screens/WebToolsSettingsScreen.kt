@@ -22,22 +22,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Terminal
+import app.rho.ui.components.RhoGroupDivider
+import app.rho.ui.components.RhoInfoBanner
+import app.rho.ui.components.RhoSettingsGroup
+import app.rho.ui.components.RhoSettingsRow
+import app.rho.ui.components.RhoStatusPill
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoSpacing
+import app.rho.ui.theme.RhoThemeTokens
+import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -135,7 +130,7 @@ fun ToolsSettingsScreen(
                 title = { Text("工具与连接器") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -146,93 +141,95 @@ fun ToolsSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = RhoSpacing.lg,
+                vertical = RhoSpacing.md,
+            ),
+            verticalArrangement = Arrangement.spacedBy(RhoSpacing.lg),
         ) {
-            item(key = "section_external") {
-                SettingsSectionHeader(title = "外部服务", modifier = Modifier.padding(top = 4.dp))
-            }
-            items(externalCategories, key = { it.name }) { category ->
-                val supporting = when (category) {
-                    ToolCategory.INTERNET -> when {
-                        !state.activeWebProviderName.isNullOrBlank() -> "当前启用：${state.activeWebProviderName}"
-                        state.configuredWebProviderCount > 0 -> "已配置 ${state.configuredWebProviderCount} 个提供商（未启用）"
-                        else -> "未配置提供商"
-                    }
-                    ToolCategory.CONNECTORS -> when {
-                        state.enabledConnectorCount > 0 -> "已默认启用 ${state.enabledConnectorCount} 项 · 内置 ${state.totalConnectorCount} 项（含 MCP）"
-                        state.totalConnectorCount > 0 -> "内置 ${state.totalConnectorCount} 项（含 MCP）· 在对话工具栏按需启用"
-                        else -> "暂无可用连接器"
-                    }
-                    else -> ""
-                }
-                ToolCategoryRow(
-                    category = category,
-                    supporting = supporting,
-                    showChevron = true,
-                    onClick = { onOpenCategory(category) },
-                )
-                HorizontalDivider()
-            }
-            item(key = "mcp_shortcut") {
+            item(key = "group_external") {
                 val mcpSupporting = if (state.mcpServerCount == 0) {
                     "未添加自定义远程服务器"
                 } else {
                     "已启用 ${state.enabledMcpServerCount}/${state.mcpServerCount} 个远程服务器"
                 }
-                ListItem(
-                    leadingContent = { Icon(Icons.Outlined.Hub, contentDescription = null) },
-                    supportingContent = { Text(mcpSupporting) },
-                    trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable(onClick = onOpenMcp),
-                ) { Text("MCP 服务器") }
+                RhoSettingsGroup(title = "外部服务") {
+                    externalCategories.forEach { category ->
+                        val supporting = when (category) {
+                            ToolCategory.INTERNET -> when {
+                                !state.activeWebProviderName.isNullOrBlank() -> "当前启用：${state.activeWebProviderName}"
+                                state.configuredWebProviderCount > 0 -> "已配置 ${state.configuredWebProviderCount} 个提供商（未启用）"
+                                else -> "未配置提供商"
+                            }
+                            ToolCategory.CONNECTORS -> when {
+                                state.enabledConnectorCount > 0 -> "已默认启用 ${state.enabledConnectorCount} 项 · 内置 ${state.totalConnectorCount} 项（含 MCP）"
+                                state.totalConnectorCount > 0 -> "内置 ${state.totalConnectorCount} 项（含 MCP）· 在对话工具栏按需启用"
+                                else -> "暂无可用连接器"
+                            }
+                            else -> ""
+                        }
+                        ToolCategoryRow(
+                            category = category,
+                            supporting = supporting,
+                            showChevron = true,
+                            onClick = { onOpenCategory(category) },
+                        )
+                        RhoGroupDivider()
+                    }
+                    RhoSettingsRow(
+                        title = "MCP 服务器",
+                        subtitle = mcpSupporting,
+                        leadingIcon = RhoIcons.Mcp,
+                        showChevron = true,
+                        onClick = onOpenMcp,
+                    )
+                }
             }
 
-            item(key = "section_sandbox") {
-                SettingsSectionHeader(title = "本地沙箱与运行限制")
-            }
-            items(sandboxCategories.size, key = { sandboxCategories[it].name }) { index ->
-                val category = sandboxCategories[index]
-                val isVision = category == ToolCategory.VISION
-                val supporting = when (category) {
-                    ToolCategory.WORKSPACE -> {
-                        val defaultState = if (BuiltInToolId.WORKSPACE in state.defaultEnabledTools) "默认开启" else "默认关闭"
-                        "$defaultState · 单文件 ${normWs.maxSingleFileMb}MB · 总配额 ${normWs.maxTotalMb}MB"
-                    }
-                    ToolCategory.NETWORK -> {
-                        val defaultState = if (BuiltInToolId.CURL in state.defaultEnabledTools) "默认开启" else "默认关闭"
-                        val methodPart = if (normCurl.allowWriteMethods) "允许写方法" else "仅 GET/HEAD"
-                        "$defaultState · $methodPart · 上限 ${normCurl.maxResponseKb}KB"
-                    }
-                    ToolCategory.SCRIPTING -> {
-                        val defaultState = if (BuiltInToolId.RUN_JS in state.defaultEnabledTools) "默认开启" else "默认关闭"
-                        "$defaultState · 超时 ${normJs.defaultTimeoutSeconds}s · 上限 ${normJs.maxExternalCalls} 次调用"
-                    }
-                    ToolCategory.VISION -> {
-                        val defaultState = if (BuiltInToolId.READ_IMAGE in state.defaultEnabledTools) "默认开启" else "默认关闭"
-                        "$defaultState · 仅视觉模型生效 · 在对话工具栏切换"
-                    }
-                    else -> ""
-                }
-                ToolCategoryRow(
-                    category = category,
-                    supporting = supporting,
-                    showChevron = !isVision,
-                    onClick = {
-                        if (isVision) {
-                            scope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar("「读取图片」仅对支持视觉的模型生效，可在对话工具面板随时开关")
+            item(key = "group_sandbox") {
+                RhoSettingsGroup(title = "本地沙箱与运行限制") {
+                    sandboxCategories.forEachIndexed { index, category ->
+                        val isVision = category == ToolCategory.VISION
+                        val supporting = when (category) {
+                            ToolCategory.WORKSPACE -> {
+                                val defaultState = if (BuiltInToolId.WORKSPACE in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                                "$defaultState · 单文件 ${normWs.maxSingleFileMb}MB · 总配额 ${normWs.maxTotalMb}MB"
                             }
-                        } else {
-                            onOpenCategory(category)
+                            ToolCategory.NETWORK -> {
+                                val defaultState = if (BuiltInToolId.CURL in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                                val methodPart = if (normCurl.allowWriteMethods) "允许写方法" else "仅 GET/HEAD"
+                                "$defaultState · $methodPart · 上限 ${normCurl.maxResponseKb}KB"
+                            }
+                            ToolCategory.SCRIPTING -> {
+                                val defaultState = if (BuiltInToolId.RUN_JS in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                                "$defaultState · 超时 ${normJs.defaultTimeoutSeconds}s · 上限 ${normJs.maxExternalCalls} 次调用"
+                            }
+                            ToolCategory.VISION -> {
+                                val defaultState = if (BuiltInToolId.READ_IMAGE in state.defaultEnabledTools) "默认开启" else "默认关闭"
+                                "$defaultState · 仅视觉模型生效 · 在对话工具栏切换"
+                            }
+                            else -> ""
                         }
-                    },
-                )
-                if (index < sandboxCategories.lastIndex) {
-                    HorizontalDivider()
+                        ToolCategoryRow(
+                            category = category,
+                            supporting = supporting,
+                            showChevron = !isVision,
+                            onClick = {
+                                if (isVision) {
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar("「读取图片」仅对支持视觉的模型生效，可在对话工具面板随时开关")
+                                    }
+                                } else {
+                                    onOpenCategory(category)
+                                }
+                            },
+                        )
+                        if (index < sandboxCategories.lastIndex) {
+                            RhoGroupDivider()
+                        }
+                    }
                 }
-            }
-            item(key = "bottom_space") {
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -250,28 +247,20 @@ private fun ToolCategoryRow(
         ToolCategory.SCRIPTING -> "脚本执行 (QuickJS)"
         else -> category.label
     }
-    ListItem(
-        leadingContent = {
-            Icon(
-                imageVector = when (category) {
-                    ToolCategory.WORKSPACE -> Icons.Outlined.Folder
-                    ToolCategory.INTERNET -> Icons.Outlined.Language
-                    ToolCategory.NETWORK -> Icons.Outlined.Terminal
-                    ToolCategory.CONNECTORS -> Icons.Outlined.Extension
-                    ToolCategory.VISION -> Icons.Outlined.Image
-                    ToolCategory.SCRIPTING -> Icons.Outlined.Code
-                },
-                contentDescription = null,
-            )
+    RhoSettingsRow(
+        title = label,
+        subtitle = supporting,
+        leadingIcon = when (category) {
+            ToolCategory.WORKSPACE -> RhoIcons.Workspace
+            ToolCategory.INTERNET -> RhoIcons.Web
+            ToolCategory.NETWORK -> RhoIcons.Terminal
+            ToolCategory.CONNECTORS -> RhoIcons.Connectors
+            ToolCategory.VISION -> RhoIcons.Image
+            ToolCategory.SCRIPTING -> RhoIcons.Code
         },
-        supportingContent = { Text(supporting) },
-        trailingContent = if (showChevron) {
-            { Icon(Icons.Outlined.ChevronRight, contentDescription = null) }
-        } else {
-            null
-        },
-        modifier = Modifier.clickable(onClick = onClick),
-    ) { Text(label) }
+        showChevron = showChevron,
+        onClick = onClick,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -291,7 +280,7 @@ fun WebToolsSettingsScreen(
                 title = { Text("联网搜索与网页抓取") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -301,58 +290,65 @@ fun WebToolsSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = RhoSpacing.lg,
+                vertical = RhoSpacing.md,
+            ),
+            verticalArrangement = Arrangement.spacedBy(RhoSpacing.md),
         ) {
-            item {
-                Text(
+            item(key = "web_tools_intro") {
+                RhoInfoBanner(
                     text = "网络搜索与网页抓取共用同一个提供商，同一时刻仅启用一个。点击条目配置 API Key。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    tone = RhoTone.INFO,
                 )
-                HorizontalDivider()
             }
-            items(BuiltInWebProviderPresets.ALL, key = { it.kind.name }) { preset ->
-                val cfg = configByKind[preset.kind]
-                val isConfigured = cfg?.isConfigured == true
-                val isActive = isConfigured && cfg.id == activeWebProviderId
-                val capsLabel = buildList {
-                    if (preset.supportsSearch) add("搜索")
-                    if (preset.supportsImageSearch) add("搜图")
-                    if (preset.supportsFetch) add("抓取")
-                }.let { caps -> if (caps.size == 1) "仅${caps.first()}" else caps.joinToString(" · ") }
-                val statusLabel = when {
-                    isActive -> "使用中"
-                    isConfigured -> "已配置"
-                    else -> "未配置"
-                }
-                ListItem(
-                    leadingContent = {
-                        WebProviderIcon(kind = preset.kind, size = 24.dp)
-                    },
-                    supportingContent = {
-                        Text(
-                            text = "$statusLabel · $capsLabel",
-                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            item(key = "web_providers_group") {
+                RhoSettingsGroup(title = "提供商列表") {
+                    BuiltInWebProviderPresets.ALL.forEachIndexed { idx, preset ->
+                        val cfg = configByKind[preset.kind]
+                        val isConfigured = cfg?.isConfigured == true
+                        val isActive = isConfigured && cfg.id == activeWebProviderId
+                        val capsLabel = buildList {
+                            if (preset.supportsSearch) add("搜索")
+                            if (preset.supportsImageSearch) add("搜图")
+                            if (preset.supportsFetch) add("抓取")
+                        }.let { caps -> if (caps.size == 1) "仅${caps.first()}" else caps.joinToString(" · ") }
+                        RhoSettingsRow(
+                            title = preset.name,
+                            subtitle = capsLabel,
+                            leadingContent = {
+                                WebProviderIcon(kind = preset.kind, size = RhoIconSize.lg)
+                            },
+                            badge = when {
+                                isActive -> { { RhoStatusPill("使用中", tone = RhoTone.SUCCESS) } }
+                                isConfigured -> { { RhoStatusPill("已配置", tone = RhoTone.NEUTRAL) } }
+                                else -> null
+                            },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isConfigured) {
+                                        RadioButton(
+                                            selected = isActive,
+                                            onClick = {
+                                                onSelectActive(if (isActive) null else cfg.id)
+                                            },
+                                        )
+                                    }
+                                    Icon(
+                                        RhoIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = RhoThemeTokens.colors.mutedContent,
+                                        modifier = Modifier.size(RhoIconSize.md),
+                                    )
+                                }
+                            },
+                            onClick = { onEditPreset(preset.kind) },
                         )
-                    },
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isConfigured) {
-                                RadioButton(
-                                    selected = isActive,
-                                    onClick = {
-                                        onSelectActive(if (isActive) null else cfg.id)
-                                    },
-                                )
-                            }
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                        if (idx < BuiltInWebProviderPresets.ALL.lastIndex) {
+                            RhoGroupDivider()
                         }
-                    },
-                    modifier = Modifier.clickable { onEditPreset(preset.kind) },
-                ) {
-                    Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                HorizontalDivider()
             }
         }
     }
@@ -456,13 +452,13 @@ fun WebProviderEditorScreen(
                 title = { Text(preset.name) },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     if (onDelete != null) {
                         IconButton(onClick = onDelete) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "清除配置")
+                            Icon(RhoIcons.Delete, contentDescription = "清除配置")
                         }
                     }
                 },
@@ -540,7 +536,7 @@ fun WebProviderEditorScreen(
                 AssistChip(
                     onClick = { apiKeyState.setTextAndPlaceCursorAtEnd(matchingLlm.apiKey) },
                     leadingIcon = {
-                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Key, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                     },
                     label = { Text("从模型提供商「${matchingLlm.name}」一键填入 Key") },
                 )
@@ -600,9 +596,9 @@ fun WebProviderEditorScreen(
                     modifier = Modifier.weight(1f),
                 ) {
                     if (testingSearch) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.sm), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Play, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("测试搜索")
@@ -635,9 +631,9 @@ fun WebProviderEditorScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         if (testingFetch) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.sm), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(RhoIcons.Web, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("测试抓取")
@@ -648,41 +644,10 @@ fun WebProviderEditorScreen(
             RhoReveal(
                 value = testResultText?.let { testIsError to it },
             ) { (shownError, shownText) ->
-                Surface(
-                    color = if (shownError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (shownError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
-                            contentDescription = null,
-                            tint = if (shownError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = shownText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (shownError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
-                        )
-                    }
-                }
+                RhoInfoBanner(
+                    text = shownText,
+                    tone = if (shownError) RhoTone.DANGER else RhoTone.SUCCESS,
+                )
             }
 
             HorizontalDivider()
@@ -776,7 +741,7 @@ fun WebProviderEditorScreen(
                         ) {
                             Text("自定义请求头", style = MaterialTheme.typography.labelMedium)
                             TextButton(onClick = { headers.add("" to "") }) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("添加")
                             }
@@ -801,7 +766,7 @@ fun WebProviderEditorScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(onClick = { headers.removeAt(idx) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
+                                    Icon(RhoIcons.Delete, contentDescription = "删除")
                                 }
                             }
                         }

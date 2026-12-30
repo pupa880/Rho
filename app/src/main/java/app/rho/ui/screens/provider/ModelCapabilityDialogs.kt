@@ -12,9 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -155,13 +154,13 @@ fun ModelCapabilityListItem(
                 onClick = onEdit,
                 modifier = Modifier.size(32.dp),
             ) {
-                Icon(Icons.Outlined.Edit, contentDescription = "编辑模型能力", modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.Edit, contentDescription = "编辑模型能力", modifier = Modifier.size(RhoIconSize.md))
             }
             IconButton(
                 onClick = onRemove,
                 modifier = Modifier.size(32.dp),
             ) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = "移除模型", modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.Delete, contentDescription = "移除模型", modifier = Modifier.size(RhoIconSize.md))
             }
         }
     }

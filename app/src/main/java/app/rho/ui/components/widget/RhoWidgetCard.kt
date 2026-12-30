@@ -23,13 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Widgets
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -382,7 +376,7 @@ internal fun RhoWidgetCard(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Fullscreen,
+                        imageVector = RhoIcons.Fullscreen,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -468,7 +462,7 @@ private fun WidgetToolbarHeader(
             modifier = Modifier.weight(1f, fill = false),
         ) {
             WidgetTintedIcon(
-                imageVector = Icons.Outlined.Widgets,
+                imageVector = RhoIcons.Widget,
                 contentDescription = null,
                 size = 13.dp,
                 tintState = toolbarIconTint,
@@ -494,7 +488,7 @@ private fun WidgetToolbarHeader(
                         modifier = Modifier.size(btnSize),
                     ) {
                         WidgetTintedIcon(
-                            imageVector = Icons.Outlined.Refresh,
+                            imageVector = RhoIcons.Refresh,
                             contentDescription = "重新加载",
                             size = iconSize,
                             tintState = toolbarIconTint,
@@ -507,7 +501,7 @@ private fun WidgetToolbarHeader(
                         modifier = Modifier.size(btnSize),
                     ) {
                         WidgetTintedIcon(
-                            imageVector = Icons.Outlined.Fullscreen,
+                            imageVector = RhoIcons.Fullscreen,
                             contentDescription = if (showSource) "全屏查看源码" else "全屏交互",
                             size = iconSize + 1.dp,
                             tintState = toolbarIconTint,
@@ -523,7 +517,7 @@ private fun WidgetToolbarHeader(
                         label = "widget_toggle_icon",
                     ) { inSource ->
                         WidgetTintedIcon(
-                            imageVector = if (inSource) Icons.Outlined.Widgets else Icons.Outlined.Code,
+                            imageVector = if (inSource) RhoIcons.Widget else RhoIcons.Code,
                             contentDescription = if (inSource) "返回视图" else "查看源码",
                             size = iconSize,
                             tintState = toolbarIconTint,
@@ -543,7 +537,7 @@ private fun WidgetToolbarHeader(
                             label = "widget_copy_icon",
                         ) { isCopied ->
                             WidgetTintedIcon(
-                                imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                                 contentDescription = if (isCopied) "已复制" else "复制源码",
                                 size = iconSize,
                                 tintState = toolbarIconTint,

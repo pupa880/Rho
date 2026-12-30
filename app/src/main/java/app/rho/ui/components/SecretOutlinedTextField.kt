@@ -6,11 +6,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,12 +56,12 @@ fun SecretOutlinedTextField(
                     ) {
                         RhoToggleIcon(
                             active = copyFeedback.copied,
-                            activeIcon = Icons.Outlined.Check,
-                            inactiveIcon = Icons.Outlined.ContentCopy,
+                            activeIcon = RhoIcons.Check,
+                            inactiveIcon = RhoIcons.Copy,
                             contentDescription = "复制密钥",
                             activeContentDescription = "已复制",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            activeTint = MaterialTheme.colorScheme.primary,
+                            tint = RhoThemeTokens.colors.mutedContent,
+                            activeTint = RhoThemeTokens.colors.success,
                             label = "secret_copy_icon",
                         )
                     }
@@ -73,8 +70,8 @@ fun SecretOutlinedTextField(
             IconButton(onClick = onToggleVisible) {
                 RhoToggleIcon(
                     active = visible,
-                    activeIcon = Icons.Outlined.VisibilityOff,
-                    inactiveIcon = Icons.Outlined.Visibility,
+                    activeIcon = RhoIcons.VisibilityOff,
+                    inactiveIcon = RhoIcons.Visibility,
                     contentDescription = "显示 API Key",
                     activeContentDescription = "隐藏 API Key",
                     label = "secret_visibility_icon",

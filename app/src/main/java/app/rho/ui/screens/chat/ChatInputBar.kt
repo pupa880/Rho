@@ -29,15 +29,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Stop
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -240,9 +235,9 @@ internal fun ChatInputOverlay(
         }
 
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(RhoRadius.xl),
+            color = RhoThemeTokens.colors.elevatedContainer,
+            border = BorderStroke(0.5.dp, RhoThemeTokens.colors.subtleBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -255,8 +250,8 @@ internal fun ChatInputOverlay(
                     exitDurationMs = 180,
                 ) { previewText ->
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(12.dp),
+                        color = RhoThemeTokens.colors.infoContainer,
+                        shape = RoundedCornerShape(RhoRadius.md),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp),
@@ -267,15 +262,15 @@ internal fun ChatInputOverlay(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Edit,
+                                imageVector = RhoIcons.Edit,
                                 contentDescription = "编辑消息",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(RhoIconSize.sm),
+                                tint = RhoThemeTokens.colors.info,
                             )
                             Text(
                                 text = previewText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = RhoThemeTokens.colors.onInfoContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -285,10 +280,10 @@ internal fun ChatInputOverlay(
                                 modifier = Modifier.size(28.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
+                                    imageVector = RhoIcons.Close,
                                     contentDescription = "取消编辑",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(RhoIconSize.sm),
+                                    tint = RhoThemeTokens.colors.onInfoContainer,
                                 )
                             }
                         }
@@ -340,17 +335,17 @@ internal fun ChatInputOverlay(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Close,
+                                            imageVector = RhoIcons.Close,
                                             contentDescription = "移除图片",
                                             tint = Color.White,
-                                            modifier = Modifier.size(12.dp),
+                                            modifier = Modifier.size(RhoIconSize.xs),
                                         )
                                     }
                                 }
                             } else {
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(RhoRadius.sm),
                                     modifier = rhoListItemModifier(),
                                 ) {
                                     Row(
@@ -359,9 +354,9 @@ internal fun ChatInputOverlay(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
-                                            Icons.AutoMirrored.Outlined.InsertDriveFile,
+                                            RhoIcons.File,
                                             contentDescription = null,
-                                            modifier = Modifier.size(14.dp),
+                                            modifier = Modifier.size(RhoIconSize.xs),
                                         )
                                         Text(
                                             att.displayName,
@@ -371,10 +366,10 @@ internal fun ChatInputOverlay(
                                             modifier = Modifier.widthIn(max = 110.dp),
                                         )
                                         Icon(
-                                            Icons.Outlined.Close,
+                                            RhoIcons.Close,
                                             contentDescription = "移除",
                                             modifier = Modifier
-                                                .size(16.dp)
+                                                .size(RhoIconSize.sm)
                                                 .clickable { onRemoveAttachment(att.id) },
                                         )
                                     }
@@ -417,9 +412,11 @@ internal fun ChatInputOverlay(
                             modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Add,
+                                imageVector = RhoIcons.Add,
                                 contentDescription = if (showAttachmentPanel) "关闭附件面板" else "附件",
-                                modifier = Modifier.graphicsLayer { rotationZ = plusRotation.value },
+                                modifier = Modifier
+                                    .size(RhoIconSize.md)
+                                    .graphicsLayer { rotationZ = plusRotation.value },
                             )
                         }
 
@@ -436,7 +433,7 @@ internal fun ChatInputOverlay(
                             val isEffortHighlighted = badgeLabel != null && !isEffortOff
                             val effortBg by animateColorAsState(
                                 targetValue = if (isEffortHighlighted) {
-                                    MaterialTheme.colorScheme.secondaryContainer
+                                    RhoThemeTokens.colors.activeControlContainer
                                 } else {
                                     Color.Transparent
                                 },
@@ -445,9 +442,9 @@ internal fun ChatInputOverlay(
                             )
                             val effortTint by animateColorAsState(
                                 targetValue = when {
-                                    isEffortHighlighted -> MaterialTheme.colorScheme.onSecondaryContainer
-                                    isEffortOff -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    isEffortHighlighted -> RhoThemeTokens.colors.onActiveControlContainer
+                                    isEffortOff -> RhoThemeTokens.colors.disabledContent
+                                    else -> RhoThemeTokens.colors.mutedContent
                                 },
                                 animationSpec = RhoMotion.ColorSpec,
                                 label = "effort_chip_tint",
@@ -455,7 +452,7 @@ internal fun ChatInputOverlay(
                             Box {
                                 Surface(
                                     onClick = { showEffortMenu = true },
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(RhoRadius.full),
                                     color = effortBg,
                                 ) {
                                     Row(
@@ -463,9 +460,9 @@ internal fun ChatInputOverlay(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Psychology,
+                                            imageVector = RhoIcons.Thinking,
                                             contentDescription = if (isEffortOff) "思考已关闭" else "思考深度",
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(RhoIconSize.md),
                                             tint = effortTint,
                                         )
                                         RhoHorizontalBadgeReveal(
@@ -475,7 +472,7 @@ internal fun ChatInputOverlay(
                                             Text(
                                                 text = label,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                color = RhoThemeTokens.colors.onActiveControlContainer,
                                                 modifier = Modifier.padding(start = 4.dp),
                                             )
                                         }
@@ -491,9 +488,21 @@ internal fun ChatInputOverlay(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    if (isSelected) "✓ $label" else label,
+                                                    label,
                                                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                 )
+                                            },
+                                            trailingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = RhoIcons.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(RhoIconSize.sm),
+                                                    )
+                                                }
+                                            } else {
+                                                null
                                             },
                                             onClick = {
                                                 actions.onSelectReasoningEffort(effort)
@@ -509,7 +518,7 @@ internal fun ChatInputOverlay(
                             val isToolsActive = supportsTools && activeToolCount > 0
                             val toolsBg by animateColorAsState(
                                 targetValue = if (isToolsActive) {
-                                    MaterialTheme.colorScheme.secondaryContainer
+                                    RhoThemeTokens.colors.activeControlContainer
                                 } else {
                                     Color.Transparent
                                 },
@@ -518,16 +527,16 @@ internal fun ChatInputOverlay(
                             )
                             val toolsTint by animateColorAsState(
                                 targetValue = when {
-                                    isToolsActive -> MaterialTheme.colorScheme.onSecondaryContainer
-                                    !supportsTools -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    isToolsActive -> RhoThemeTokens.colors.onActiveControlContainer
+                                    !supportsTools -> RhoThemeTokens.colors.disabledContent
+                                    else -> RhoThemeTokens.colors.mutedContent
                                 },
                                 animationSpec = RhoMotion.ColorSpec,
                                 label = "tools_chip_tint",
                             )
                             Surface(
                                 onClick = actions.onOpenToolsSheet,
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(RhoRadius.full),
                                 color = toolsBg,
                             ) {
                                 Row(
@@ -535,9 +544,9 @@ internal fun ChatInputOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Build,
+                                        imageVector = RhoIcons.Tools,
                                         contentDescription = if (supportsTools) "工具" else "工具（当前模型不支持）",
-                                        modifier = Modifier.size(19.dp),
+                                        modifier = Modifier.size(RhoIconSize.md),
                                         tint = toolsTint,
                                     )
                                     RhoHorizontalBadgeReveal(
@@ -547,7 +556,7 @@ internal fun ChatInputOverlay(
                                         Text(
                                             text = countLabel,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            color = RhoThemeTokens.colors.onActiveControlContainer,
                                             modifier = Modifier.padding(start = 4.dp),
                                         )
                                     }
@@ -572,15 +581,15 @@ internal fun ChatInputOverlay(
                             FilledTonalIconButton(
                                 onClick = actions.onStopStreaming,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    containerColor = RhoThemeTokens.colors.dangerContainer,
+                                    contentColor = RhoThemeTokens.colors.onDangerContainer,
                                 ),
                                 modifier = Modifier.size(38.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Stop,
+                                    imageVector = RhoIcons.Stop,
                                     contentDescription = "停止",
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(RhoIconSize.sm),
                                 )
                             }
                         }
@@ -595,11 +604,11 @@ internal fun ChatInputOverlay(
                         ) {
                             RhoToggleIcon(
                                 active = showOnlyStop,
-                                activeIcon = Icons.Outlined.Stop,
-                                inactiveIcon = Icons.AutoMirrored.Outlined.Send,
+                                activeIcon = RhoIcons.Stop,
+                                inactiveIcon = RhoIcons.Send,
                                 contentDescription = if (showDualStopAndSend) "加入待发送队列" else "发送",
                                 activeContentDescription = "停止",
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(RhoIconSize.md),
                                 label = "composer_primary_action_icon",
                             )
                         }

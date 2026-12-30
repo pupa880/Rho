@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -129,22 +127,22 @@ private fun AudioMiniBar(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             MiniBarIconState.ERROR -> Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
+                                imageVector = RhoIcons.Error,
                                 contentDescription = "重试播放",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp),
+                                tint = RhoThemeTokens.colors.danger,
+                                modifier = Modifier.size(RhoIconSize.md),
                             )
                             MiniBarIconState.PLAYING -> Icon(
-                                imageVector = Icons.Outlined.Pause,
+                                imageVector = RhoIcons.Pause,
                                 contentDescription = "暂停",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(RhoIconSize.md),
                             )
                             MiniBarIconState.IDLE -> Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
+                                imageVector = RhoIcons.Play,
                                 contentDescription = "播放",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(RhoIconSize.md),
                             )
                         }
                     }
@@ -178,10 +176,10 @@ private fun AudioMiniBar(
                     modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Close,
+                        imageVector = RhoIcons.Close,
                         contentDescription = "关闭音频条",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        tint = RhoThemeTokens.colors.mutedContent,
+                        modifier = Modifier.size(RhoIconSize.sm),
                     )
                 }
             }

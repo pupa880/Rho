@@ -15,20 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Videocam
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -194,9 +184,9 @@ internal fun WorkspaceBreadcrumbBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    imageVector = RhoIcons.Back,
                     contentDescription = "返回上一级",
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(RhoIconSize.sm),
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -211,10 +201,10 @@ internal fun WorkspaceBreadcrumbBar(
                     val isLast = idx == segments.lastIndex
                     if (idx > 0) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            imageVector = RhoIcons.ChevronRight,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(RhoIconSize.xs),
+                            tint = RhoThemeTokens.colors.mutedContent,
                         )
                     }
                     Text(
@@ -270,10 +260,10 @@ internal fun WorkspaceDirectoryRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Folder,
+                    imageVector = RhoIcons.Workspace,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(RhoIconSize.lg),
                 )
             }
 
@@ -299,17 +289,17 @@ internal fun WorkspaceDirectoryRow(
 
             IconButton(onClick = onDelete) {
                 Icon(
-                    imageVector = Icons.Outlined.Delete,
+                    imageVector = RhoIcons.Delete,
                     contentDescription = "删除目录",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(RhoIconSize.md),
+                    tint = RhoThemeTokens.colors.mutedContent,
                 )
             }
             Icon(
-                imageVector = Icons.Outlined.ChevronRight,
+                imageVector = RhoIcons.ChevronRight,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(RhoIconSize.md),
+                tint = RhoThemeTokens.colors.mutedContent,
             )
         }
     }
@@ -367,17 +357,17 @@ internal fun WorkspaceFileRow(
                 ) {
                     Icon(
                         imageVector = when {
-                            mime.startsWith("image/") -> Icons.Outlined.Image
-                            mime.startsWith("video/") -> Icons.Outlined.Videocam
-                            mime.startsWith("audio/") -> Icons.Outlined.AudioFile
-                            mime == "application/pdf" -> Icons.Outlined.PictureAsPdf
-                            mime.contains("zip") || mime.contains("gzip") -> Icons.Outlined.Archive
-                            mime.startsWith("text/") || mime.contains("json") || mime.contains("xml") -> Icons.Outlined.Description
-                            else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+                            mime.startsWith("image/") -> RhoIcons.Image
+                            mime.startsWith("video/") -> RhoIcons.Video
+                            mime.startsWith("audio/") -> RhoIcons.FileAudio
+                            mime == "application/pdf" -> RhoIcons.FileText
+                            mime.contains("zip") || mime.contains("gzip") -> RhoIcons.FileArchive
+                            mime.startsWith("text/") || mime.contains("json") || mime.contains("xml") -> RhoIcons.FileText
+                            else -> RhoIcons.File
                         },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(RhoIconSize.lg),
                     )
                 }
             }
@@ -402,18 +392,18 @@ internal fun WorkspaceFileRow(
 
             IconButton(onClick = onShare) {
                 Icon(
-                    imageVector = Icons.Outlined.Share,
+                    imageVector = RhoIcons.Share,
                     contentDescription = "分享",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(RhoIconSize.md),
+                    tint = RhoThemeTokens.colors.mutedContent,
                 )
             }
             IconButton(onClick = onDelete) {
                 Icon(
-                    imageVector = Icons.Outlined.Delete,
+                    imageVector = RhoIcons.Delete,
                     contentDescription = "删除",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(RhoIconSize.md),
+                    tint = RhoThemeTokens.colors.mutedContent,
                 )
             }
         }

@@ -8,10 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Visibility
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,7 +80,7 @@ internal fun CodeBlockCard(
                                 modifier = Modifier.size(28.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Visibility,
+                                    imageVector = RhoIcons.Visibility,
                                     contentDescription = "预览",
                                     modifier = Modifier.size(15.dp),
                                     tint = CODE_BLOCK_DARK_MUTED,
@@ -95,7 +92,7 @@ internal fun CodeBlockCard(
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Code,
+                                        imageVector = RhoIcons.Code,
                                         contentDescription = "全屏查看代码",
                                         modifier = Modifier.size(15.dp),
                                         tint = CODE_BLOCK_DARK_MUTED,
@@ -110,7 +107,7 @@ internal fun CodeBlockCard(
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        imageVector = RhoIcons.OpenInNew,
                                         contentDescription = "在新页面打开",
                                         modifier = Modifier.size(15.dp),
                                         tint = CODE_BLOCK_DARK_MUTED,

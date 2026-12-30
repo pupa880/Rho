@@ -17,9 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Settings
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -98,7 +97,7 @@ fun RhoAgentSetupDialog(
                     title = { Text(if (isFirstRun) "配置 rho agent" else "rho agent 专属配置") },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                            Icon(RhoIcons.Close, contentDescription = "关闭")
                         }
                     },
                 )
@@ -175,7 +174,7 @@ fun RhoAgentSetupDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             FilledTonalButton(onClick = onOpenProviders) {
-                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("去配置提供商")
                             }
@@ -391,7 +390,7 @@ private fun SetupSectionHeader(
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             modifier = Modifier.heightIn(min = 32.dp),
         ) {
-            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+            Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
             Spacer(modifier = Modifier.width(4.dp))
             Text(actionLabel, style = MaterialTheme.typography.labelMedium)
         }

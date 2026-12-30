@@ -24,10 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -303,7 +301,7 @@ fun ConnectorWebViewLoginScreen(
                 title = { Text(config.title) },
                 navigationIcon = {
                     IconButton(onClick = onBack, enabled = !isVerifying) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
@@ -313,7 +311,7 @@ fun ConnectorWebViewLoginScreen(
                         },
                         enabled = !isSettling && !isVerifying && !loginCompleted && (!preparing || pageFailed),
                     ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                        Icon(RhoIcons.Refresh, contentDescription = "刷新")
                     }
                     TextButton(
                         onClick = { tryVerifyAndSave(manual = true) },
@@ -324,7 +322,7 @@ fun ConnectorWebViewLoginScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("确认中")
                         } else {
-                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(RhoIcons.Check, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("完成")
                         }

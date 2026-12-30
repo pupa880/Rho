@@ -18,15 +18,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.WarningAmber
+import app.rho.ui.components.RhoInfoBanner
+import app.rho.ui.components.RhoStatusPill
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
+import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,7 +122,7 @@ fun PermissionsSettingsScreen(
                 title = { Text("执行确认与弹窗") },
                 navigationIcon = {
                     IconButton(onClick = actions.onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
@@ -138,12 +136,6 @@ fun PermissionsSettingsScreen(
                                 scope.launch { snackbarHostState.showSnackbar("已全部恢复为每次询问") }
                             },
                         ) {
-                            Icon(
-                                Icons.Outlined.RestartAlt,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.size(4.dp))
                             Text("全部重置")
                         }
                     }
@@ -174,10 +166,10 @@ fun PermissionsSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Language,
+                        imageVector = RhoIcons.Web,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
+                        tint = RhoThemeTokens.colors.mutedContent,
+                        modifier = Modifier.size(RhoIconSize.lg),
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -187,22 +179,19 @@ fun PermissionsSettingsScreen(
                         Text(
                             text = "交互组件与 HTML 预览访问外部网络时的处理方式",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = RhoThemeTokens.colors.mutedContent,
                         )
                     }
                     Box {
+                        val networkTone = when (state.webPreviewNetworkPolicy) {
+                            WebPreviewNetworkPolicy.ALLOW -> RhoTone.SUCCESS
+                            WebPreviewNetworkPolicy.BLOCK -> RhoTone.DANGER
+                            WebPreviewNetworkPolicy.ASK -> RhoTone.NEUTRAL
+                        }
                         PolicyDropdownTrigger(
                             text = networkPolicyLabel,
-                            containerColor = when (state.webPreviewNetworkPolicy) {
-                                WebPreviewNetworkPolicy.ALLOW -> MaterialTheme.colorScheme.primaryContainer
-                                WebPreviewNetworkPolicy.BLOCK -> MaterialTheme.colorScheme.errorContainer
-                                WebPreviewNetworkPolicy.ASK -> MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            contentColor = when (state.webPreviewNetworkPolicy) {
-                                WebPreviewNetworkPolicy.ALLOW -> MaterialTheme.colorScheme.onPrimaryContainer
-                                WebPreviewNetworkPolicy.BLOCK -> MaterialTheme.colorScheme.onErrorContainer
-                                WebPreviewNetworkPolicy.ASK -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            containerColor = RhoThemeTokens.containerColorFor(networkTone),
+                            contentColor = RhoThemeTokens.contentColorFor(networkTone),
                             onClick = { showNetworkMenu = true },
                         )
                         DropdownMenu(
@@ -259,15 +248,13 @@ fun PermissionsSettingsScreen(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.heightIn(min = 32.dp),
                 ) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text("管理本机能力", style = MaterialTheme.typography.labelMedium)
                 }
             }
             Text(
                 text = "仅控制模型调用本机操作前是否先弹窗征得同意，不影响功能本身开关；后台定时任务另受独立授权限制。",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = RhoThemeTokens.colors.mutedContent,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             )
 
@@ -275,35 +262,13 @@ fun PermissionsSettingsScreen(
                 visible = !state.isDeviceConnectorEnabled,
                 label = "device_connector_disabled_hint",
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "「本机能力」当前未启用，以下规则将在启用后生效",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = actions.onOpenDeviceConnector) {
-                            Text("去开启")
-                        }
-                    }
-                }
+                RhoInfoBanner(
+                    text = "「本机能力」当前未启用，以下规则将在启用后生效",
+                    tone = RhoTone.WARNING,
+                    actionLabel = "去开启",
+                    onActionClick = actions.onOpenDeviceConnector,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -341,9 +306,9 @@ fun PermissionsSettingsScreen(
             onDismissRequest = { pendingHighRiskScope = null },
             icon = {
                 Icon(
-                    imageVector = Icons.Outlined.WarningAmber,
+                    imageVector = RhoIcons.Warning,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = RhoThemeTokens.colors.danger,
                 )
             },
             title = { Text("谨慎开启自动执行") },
@@ -398,10 +363,10 @@ private fun WebNetworkPolicyOption(
         trailingIcon = if (selected) {
             {
                 Icon(
-                    imageVector = Icons.Outlined.Check,
+                    imageVector = RhoIcons.Check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(RhoIconSize.md),
                 )
             }
         } else {
@@ -579,10 +544,10 @@ private fun ApprovalScopeRow(
                     trailingIcon = if (!allowed) {
                         {
                             Icon(
-                                imageVector = Icons.Outlined.Check,
+                                imageVector = RhoIcons.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(RhoIconSize.md),
                             )
                         }
                     } else {
@@ -599,22 +564,22 @@ private fun ApprovalScopeRow(
                             Text(
                                 text = "自动执行",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (def.isHighRisk) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                color = if (def.isHighRisk) RhoThemeTokens.colors.danger else MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = if (def.isHighRisk) "不弹窗直接执行（高危）" else "前台直接执行，不弹窗",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = RhoThemeTokens.colors.mutedContent,
                             )
                         }
                     },
                     trailingIcon = if (allowed) {
                         {
                             Icon(
-                                imageVector = Icons.Outlined.Check,
+                                imageVector = RhoIcons.Check,
                                 contentDescription = null,
-                                tint = if (def.isHighRisk) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                tint = if (def.isHighRisk) RhoThemeTokens.colors.danger else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(RhoIconSize.md),
                             )
                         }
                     } else {
@@ -632,17 +597,7 @@ private fun ApprovalScopeRow(
 
 @Composable
 private fun HighRiskBadge() {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = RoundedCornerShape(6.dp),
-    ) {
-        Text(
-            text = "高危",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
+    RhoStatusPill(text = "高危", tone = RhoTone.DANGER)
 }
 
 @Composable
@@ -691,10 +646,10 @@ private fun PolicyDropdownTrigger(
                 color = contentColor,
             )
             Icon(
-                imageVector = Icons.Outlined.ArrowDropDown,
+                imageVector = RhoIcons.ChevronDown,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(RhoIconSize.sm),
             )
         }
     }

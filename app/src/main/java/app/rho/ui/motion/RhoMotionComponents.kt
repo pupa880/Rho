@@ -14,8 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ExpandMore
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -228,7 +227,7 @@ fun RhoExpandChevron(
     modifier: Modifier = Modifier,
     contentDescription: String? = if (expanded) "收起" else "展开",
     tint: Color = LocalContentColor.current,
-    imageVector: ImageVector = Icons.Outlined.ExpandMore,
+    imageVector: ImageVector = RhoIcons.ChevronDown,
     collapsedDegrees: Float = 0f,
     expandedDegrees: Float = 180f,
 ) {

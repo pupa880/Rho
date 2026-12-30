@@ -18,16 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.ImageNotSupported
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Tune
+import app.rho.ui.components.RhoDangerMenuItem
+import app.rho.ui.components.RhoMenuIcon
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -266,18 +260,18 @@ fun ConversationStorageScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = navigateUpOrBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     if (currentDetail?.existsInList == true) {
                         IconButton(onClick = { actions.onOpenConversation(state.conversationId) }) {
-                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "打开会话")
+                            Icon(RhoIcons.OpenInNew, contentDescription = "打开会话")
                         }
                     }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多")
+                            Icon(RhoIcons.MoreVert, contentDescription = "更多")
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
@@ -285,7 +279,7 @@ fun ConversationStorageScreen(
                         ) {
                             DropdownMenuItem(
                                 text = { Text("工作区配额设置") },
-                                leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                                leadingIcon = { RhoMenuIcon(RhoIcons.Tune) },
                                 onClick = {
                                     showOverflowMenu = false
                                     actions.onOpenWorkspaceSettings()
@@ -294,7 +288,7 @@ fun ConversationStorageScreen(
                             DropdownMenuItem(
                                 text = { Text("清空工作区文件") },
                                 enabled = !busyAction && files.isNotEmpty(),
-                                leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
+                                leadingIcon = { RhoMenuIcon(RhoIcons.CleanSweep) },
                                 onClick = {
                                     showOverflowMenu = false
                                     showClearWorkspaceDialog = true
@@ -304,7 +298,7 @@ fun ConversationStorageScreen(
                                 DropdownMenuItem(
                                     text = { Text("清理工具读取图片") },
                                     enabled = !busyAction,
-                                    leadingIcon = { Icon(Icons.Outlined.ImageNotSupported, contentDescription = null) },
+                                    leadingIcon = { RhoMenuIcon(RhoIcons.BrokenImage) },
                                     onClick = {
                                         showOverflowMenu = false
                                         showClearToolImagesDialog = true
@@ -312,21 +306,9 @@ fun ConversationStorageScreen(
                                 )
                             }
                             if (currentDetail != null && !currentDetail.isRhoAgent && currentDetail.existsInList) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "删除此会话",
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
+                                RhoDangerMenuItem(
+                                    text = "删除此会话",
                                     enabled = !busyAction,
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
                                     onClick = {
                                         showOverflowMenu = false
                                         showDeleteConversationDialog = true
@@ -406,7 +388,7 @@ fun ConversationStorageScreen(
                                 enabled = !busyAction,
                                 onClick = { importLauncher.launch(arrayOf("*/*")) },
                             ) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.size(4.dp))
                                 Text(if (busyAction) "处理中…" else "导入文件")
                             }
@@ -453,7 +435,7 @@ fun ConversationStorageScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.FolderOpen,
+                                    imageVector = RhoIcons.FolderOpen,
                                     contentDescription = null,
                                     modifier = Modifier.size(32.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

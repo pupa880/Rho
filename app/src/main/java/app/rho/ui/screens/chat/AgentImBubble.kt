@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -305,7 +306,7 @@ internal fun AgentImFooterItem(
                     ) {
                         Surface(
                             onClick = { callbacks.onRetryCurrentRound(msg.id) },
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(RhoRadius.full),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                         ) {
                             Row(
@@ -314,9 +315,9 @@ internal fun AgentImFooterItem(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Refresh,
+                                    imageVector = RhoIcons.Refresh,
                                     contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(RhoIconSize.xs),
                                 )
                                 Text(
                                     text = if (item.hasCompletedToolRounds) "重试当前轮" else "重试",
@@ -346,9 +347,9 @@ internal fun AgentImFooterItem(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Refresh,
+                        imageVector = RhoIcons.Refresh,
                         contentDescription = null,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(RhoIconSize.xs),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(

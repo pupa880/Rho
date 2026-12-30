@@ -32,20 +32,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.ImageSearch
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Terminal
+import app.rho.ui.components.RhoInfoBanner
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
+import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -139,8 +131,8 @@ internal fun ModelSwitchBottomSheet(
                             val isSelected = selectedPair?.first?.id == provider.id && selectedPair.second.id == model.id
                             Surface(
                                 onClick = { onSelect(provider, model) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(RhoRadius.md),
+                                color = if (isSelected) RhoThemeTokens.colors.selectedContainer else MaterialTheme.colorScheme.surface,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -148,7 +140,7 @@ internal fun ModelSwitchBottomSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    BrandIcon(modelId = model.id, providerName = provider.name, size = 20.dp)
+                                    BrandIcon(modelId = model.id, providerName = provider.name, size = RhoIconSize.lg)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(model.effectiveName, style = MaterialTheme.typography.bodyMedium)
                                         val tags = buildList {
@@ -161,16 +153,16 @@ internal fun ModelSwitchBottomSheet(
                                             Text(
                                                 tags.joinToString(" · "),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = RhoThemeTokens.colors.mutedContent,
                                             )
                                         }
                                     }
                                     if (isSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary)
+                                        Icon(
+                                            imageVector = RhoIcons.Check,
+                                            contentDescription = "已选中",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(RhoIconSize.md),
                                         )
                                     }
                                 }
@@ -301,33 +293,16 @@ private fun ToolsCategoryListContent(
         Text("工具", style = MaterialTheme.typography.titleMedium)
 
         if (!state.supportsTools) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "当前模型不支持工具调用",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            RhoInfoBanner(
+                text = "当前模型不支持工具调用",
+                tone = RhoTone.NEUTRAL,
+            )
         }
 
         for (category in ToolCategory.entries) {
             if (category == ToolCategory.WORKSPACE) {
                 StandaloneToolToggleCard(
-                    icon = Icons.Outlined.Folder,
+                    icon = RhoIcons.Workspace,
                     label = BuiltInToolId.WORKSPACE.label,
                     summary = if (state.isRhoAgent) {
                         "rho agent 长期记忆载体（保持开启）"
@@ -341,7 +316,7 @@ private fun ToolsCategoryListContent(
                     },
                     isEnabled = BuiltInToolId.WORKSPACE in enabledTools || state.isRhoAgent,
                     toggleEnabled = !state.isRhoAgent,
-                    actionIcon = Icons.Outlined.FolderOpen,
+                    actionIcon = RhoIcons.FolderOpen,
                     settingsContentDescription = "浏览工作区文件",
                     onToggle = onToggleWorkspace,
                     onOpenSettings = onOpenWorkspaceFiles,
@@ -350,7 +325,7 @@ private fun ToolsCategoryListContent(
             }
             if (category == ToolCategory.NETWORK) {
                 StandaloneToolToggleCard(
-                    icon = Icons.Outlined.Terminal,
+                    icon = RhoIcons.Terminal,
                     label = BuiltInToolId.CURL.label,
                     summary = formatToolCategorySummary(
                         category = category,
@@ -367,7 +342,7 @@ private fun ToolsCategoryListContent(
             }
             if (category == ToolCategory.SCRIPTING) {
                 StandaloneToolToggleCard(
-                    icon = Icons.Outlined.Code,
+                    icon = RhoIcons.Code,
                     label = BuiltInToolId.RUN_JS.label,
                     summary = formatToolCategorySummary(
                         category = category,
@@ -393,8 +368,8 @@ private fun ToolsCategoryListContent(
                 )
                 Surface(
                     onClick = onToggleReadImage,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(14.dp),
+                    color = RhoThemeTokens.colors.cardContainer,
+                    shape = RoundedCornerShape(RhoRadius.lg),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -403,17 +378,17 @@ private fun ToolsCategoryListContent(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Image,
+                            imageVector = RhoIcons.Image,
                             contentDescription = null,
-                            tint = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp),
+                            tint = if (isEnabled) MaterialTheme.colorScheme.primary else RhoThemeTokens.colors.mutedContent,
+                            modifier = Modifier.size(RhoIconSize.lg),
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(BuiltInToolId.READ_IMAGE.label, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 summary,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isEnabled) MaterialTheme.colorScheme.primary else RhoThemeTokens.colors.mutedContent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -440,8 +415,8 @@ private fun ToolsCategoryListContent(
             val isHighlighted = summary.startsWith("已启用")
             Surface(
                 onClick = { onSelectCategory(category) },
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
+                color = RhoThemeTokens.colors.cardContainer,
+                shape = RoundedCornerShape(RhoRadius.lg),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -451,19 +426,19 @@ private fun ToolsCategoryListContent(
                 ) {
                     Icon(
                         imageVector = when (category) {
-                            ToolCategory.WORKSPACE -> Icons.Outlined.Folder
-                            ToolCategory.INTERNET -> Icons.Outlined.Language
-                            ToolCategory.NETWORK -> Icons.Outlined.Terminal
-                            ToolCategory.CONNECTORS -> Icons.Outlined.Extension
-                            ToolCategory.VISION -> Icons.Outlined.Image
-                            ToolCategory.SCRIPTING -> Icons.Outlined.Code
+                            ToolCategory.WORKSPACE -> RhoIcons.Workspace
+                            ToolCategory.INTERNET -> RhoIcons.Web
+                            ToolCategory.NETWORK -> RhoIcons.Terminal
+                            ToolCategory.CONNECTORS -> RhoIcons.Connectors
+                            ToolCategory.VISION -> RhoIcons.Image
+                            ToolCategory.SCRIPTING -> RhoIcons.Code
                         },
                         contentDescription = null,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(RhoIconSize.lg),
                         tint = if (isHighlighted) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            RhoThemeTokens.colors.mutedContent
                         },
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -474,16 +449,17 @@ private fun ToolsCategoryListContent(
                             color = if (isHighlighted) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                RhoThemeTokens.colors.mutedContent
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
+                        imageVector = RhoIcons.ChevronRight,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = RhoThemeTokens.colors.mutedContent,
+                        modifier = Modifier.size(RhoIconSize.md),
                     )
                 }
             }
@@ -502,12 +478,12 @@ private fun StandaloneToolToggleCard(
     onToggle: () -> Unit,
     onOpenSettings: () -> Unit,
     toggleEnabled: Boolean = true,
-    actionIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Outlined.Settings,
+    actionIcon: androidx.compose.ui.graphics.vector.ImageVector = RhoIcons.Settings,
 ) {
     Surface(
         onClick = { if (toggleEnabled) onToggle() else onOpenSettings() },
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
+        color = RhoThemeTokens.colors.cardContainer,
+        shape = RoundedCornerShape(RhoRadius.lg),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -518,11 +494,11 @@ private fun StandaloneToolToggleCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(RhoIconSize.lg),
                 tint = if (isEnabled) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    RhoThemeTokens.colors.mutedContent
                 },
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -533,7 +509,7 @@ private fun StandaloneToolToggleCard(
                     color = if (isEnabled) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        RhoThemeTokens.colors.mutedContent
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -546,8 +522,8 @@ private fun StandaloneToolToggleCard(
                 Icon(
                     imageVector = actionIcon,
                     contentDescription = settingsContentDescription,
-                    modifier = Modifier.size(19.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(RhoIconSize.md),
+                    tint = RhoThemeTokens.colors.mutedContent,
                 )
             }
             Switch(
@@ -589,14 +565,14 @@ private fun InternetToolsDetailContent(
                 onClick = onBack,
                 modifier = Modifier.size(36.dp),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回工具列表")
+                Icon(RhoIcons.Back, contentDescription = "返回工具列表")
             }
             Text(ToolCategory.INTERNET.label, style = MaterialTheme.typography.titleMedium)
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(14.dp),
+            color = RhoThemeTokens.colors.cardContainer,
+            shape = RoundedCornerShape(RhoRadius.lg),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
@@ -613,13 +589,13 @@ private fun InternetToolsDetailContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(RhoIcons.Search, contentDescription = null, modifier = Modifier.size(RhoIconSize.lg))
                         Column {
                             Text(BuiltInToolId.WEB_SEARCH.label, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 BuiltInToolId.WEB_SEARCH.description,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = RhoThemeTokens.colors.mutedContent,
                             )
                         }
                     }
@@ -645,13 +621,13 @@ private fun InternetToolsDetailContent(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Icon(RhoIcons.ImageSearch, contentDescription = null, modifier = Modifier.size(RhoIconSize.lg))
                                 Column {
                                     Text(BuiltInToolId.WEB_IMAGE_SEARCH.label, style = MaterialTheme.typography.bodyLarge)
                                     Text(
                                         BuiltInToolId.WEB_IMAGE_SEARCH.description,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = RhoThemeTokens.colors.mutedContent,
                                     )
                                 }
                             }
@@ -683,7 +659,7 @@ private fun InternetToolsDetailContent(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Icon(RhoIcons.Web, contentDescription = null, modifier = Modifier.size(RhoIconSize.lg))
                                 Column {
                                     Text(BuiltInToolId.WEB_FETCH.label, style = MaterialTheme.typography.bodyLarge)
                                     Text(
@@ -733,8 +709,6 @@ private fun InternetToolsDetailContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FilledTonalButton(onClick = onManageProviders) {
-                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text("去配置提供商")
                     }
                 }
@@ -783,8 +757,6 @@ private fun InternetToolsDetailContent(
                 onClick = onManageProviders,
                 modifier = Modifier.align(Alignment.End),
             ) {
-                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
                 Text("管理互联网工具提供商")
             }
         }
@@ -829,14 +801,14 @@ private fun ConnectorsToolsDetailContent(
                 onClick = onBack,
                 modifier = Modifier.size(36.dp),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回工具列表")
+                Icon(RhoIcons.Back, contentDescription = "返回工具列表")
             }
             Text(ToolCategory.CONNECTORS.label, style = MaterialTheme.typography.titleMedium)
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(14.dp),
+            color = RhoThemeTokens.colors.cardContainer,
+            shape = RoundedCornerShape(RhoRadius.lg),
             modifier = Modifier.fillMaxWidth(),
         ) {
             LazyColumn(
@@ -891,10 +863,10 @@ private fun ConnectorsToolsDetailContent(
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Settings,
+                                    imageVector = RhoIcons.Settings,
                                     contentDescription = "配置${id.label}",
-                                    modifier = Modifier.size(19.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(RhoIconSize.md),
+                                    tint = RhoThemeTokens.colors.mutedContent,
                                 )
                             }
                         }
@@ -911,8 +883,6 @@ private fun ConnectorsToolsDetailContent(
             onClick = onManageConnectors,
             modifier = Modifier.align(Alignment.End),
         ) {
-            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
             Text("管理连接器与权限")
         }
         Spacer(modifier = Modifier.height(12.dp))

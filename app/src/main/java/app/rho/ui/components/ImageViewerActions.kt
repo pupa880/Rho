@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Link
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,7 +72,7 @@ internal fun ViewerLinkButton(item: ImageViewerItem, onCopied: () -> Unit) {
                 }
             },
         ) {
-            Icon(Icons.Outlined.Link, contentDescription = "复制图片链接", tint = Color.White)
+            Icon(RhoIcons.Link, contentDescription = "复制图片链接", tint = Color.White)
         }
     }
 }
@@ -172,7 +170,7 @@ internal fun ViewerSaveButton(action: ViewerSaveAction, source: ImageViewerItem)
                     color = Color.White,
                 )
             } else {
-                Icon(Icons.Outlined.Download, contentDescription = "保存到本地", tint = Color.White)
+                Icon(RhoIcons.Download, contentDescription = "保存到本地", tint = Color.White)
             }
         }
     }

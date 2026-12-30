@@ -95,7 +95,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
@@ -124,6 +123,13 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.quickjs.kt.jvm)
+}
+
+tasks.register<Exec>("syncLucideIcons") {
+    group = "rho"
+    description = "Download pinned Lucide SVGs and regenerate Compose ImageVectors in LucideVectors.kt."
+    workingDir = rootProject.projectDir
+    commandLine("python3", "scripts/sync_lucide_icons.py")
 }
 
 tasks.register<Exec>("syncBrandIcons") {

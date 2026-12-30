@@ -24,12 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.WrapText
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Visibility
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -209,7 +204,7 @@ fun HtmlPreviewScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            imageVector = RhoIcons.Back,
                             contentDescription = "返回",
                         )
                     }
@@ -237,7 +232,7 @@ fun HtmlPreviewScreen(
                                 enabled = preparedHtml != null,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Refresh,
+                                    imageVector = RhoIcons.Refresh,
                                     contentDescription = "重新加载",
                                 )
                             }
@@ -256,7 +251,7 @@ fun HtmlPreviewScreen(
                                 },
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.WrapText,
+                                    imageVector = RhoIcons.WrapText,
                                     contentDescription = if (softWrap) "切换为横向滚动" else "切换为自动换行",
                                 )
                             }
@@ -278,7 +273,7 @@ fun HtmlPreviewScreen(
                             label = "html_preview_toggle_icon",
                         ) { inCodeMode ->
                             Icon(
-                                imageVector = if (inCodeMode) Icons.Outlined.Visibility else Icons.Outlined.Code,
+                                imageVector = if (inCodeMode) RhoIcons.Visibility else RhoIcons.Code,
                                 contentDescription = if (inCodeMode) "切换到预览" else "查看源码",
                             )
                         }
@@ -488,7 +483,7 @@ fun HtmlPreviewScreen(
                                 },
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Refresh,
+                                    imageVector = RhoIcons.Refresh,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )

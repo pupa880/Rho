@@ -10,11 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.PlayArrow
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -112,7 +111,7 @@ fun ProviderTestSection(
                     if (testing) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Play, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(if (testing) "测试中" else "测试")
@@ -134,7 +133,7 @@ fun ProviderTestSection(
                     trailingIcon = if (models.isNotEmpty()) {
                         {
                             IconButton(onClick = { showModelMenu = true }) {
-                                Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择模型")
+                                Icon(RhoIcons.ChevronDown, contentDescription = "选择模型", modifier = Modifier.size(RhoIconSize.md))
                             }
                         }
                     } else null,
@@ -181,8 +180,8 @@ fun ProviderTestSection(
                 result.fold(
                     onSuccess = { info ->
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(10.dp),
+                            color = RhoThemeTokens.colors.successContainer,
+                            shape = RoundedCornerShape(RhoRadius.sm),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -194,10 +193,10 @@ fun ProviderTestSection(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
+                                        imageVector = RhoIcons.Success,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(RhoIconSize.sm),
+                                        tint = RhoThemeTokens.colors.success,
                                     )
                                     val meta = buildList {
                                         add("连接成功")
@@ -210,13 +209,13 @@ fun ProviderTestSection(
                                     Text(
                                         text = meta,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        color = RhoThemeTokens.colors.onSuccessContainer,
                                     )
                                 }
                                 Text(
                                     text = "回复：${info.replyPreview}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = RhoThemeTokens.colors.onSuccessContainer,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -225,8 +224,8 @@ fun ProviderTestSection(
                     },
                     onFailure = { err ->
                         Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
+                            color = RhoThemeTokens.colors.dangerContainer,
+                            shape = RoundedCornerShape(RhoRadius.sm),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -235,15 +234,15 @@ fun ProviderTestSection(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.ErrorOutline,
+                                    imageVector = RhoIcons.Error,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(RhoIconSize.sm),
+                                    tint = RhoThemeTokens.colors.danger,
                                 )
                                 Text(
                                     text = "测试失败：${err.message ?: "未知错误"}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    color = RhoThemeTokens.colors.onDangerContainer,
                                 )
                             }
                         }

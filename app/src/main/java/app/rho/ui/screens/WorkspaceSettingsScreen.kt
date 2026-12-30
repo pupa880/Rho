@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.RestartAlt
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -116,7 +113,7 @@ fun WorkspaceSettingsScreen(
                 title = { Text("会话工作区") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -124,7 +121,6 @@ fun WorkspaceSettingsScreen(
         bottomBar = {
             SettingsSaveBottomBar(
                 primaryLabel = "保存设置",
-                primaryIcon = Icons.Outlined.Check,
                 primaryEnabled = isValid && isDirty,
                 onPrimaryClick = {
                     val cfg = parsedConfig ?: return@SettingsSaveBottomBar
@@ -135,7 +131,6 @@ fun WorkspaceSettingsScreen(
                     scope.launch { snackbarHostState.showSnackbar("已保存工作区配额") }
                 },
                 secondaryLabel = "恢复默认",
-                secondaryIcon = Icons.Outlined.RestartAlt,
                 secondaryEnabled = hasNonDefaultDraft,
                 onSecondaryClick = {
                     maxSingleFileText = defaultConfig.maxSingleFileMb.toString()

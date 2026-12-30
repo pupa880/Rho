@@ -32,11 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -312,7 +309,7 @@ private fun UserBubblePressSurface(
                         ) {
                             if (copyText.isNotBlank()) {
                                 CompactPopupMenuRow(
-                                    icon = Icons.Outlined.ContentCopy,
+                                    icon = RhoIcons.Copy,
                                     label = "复制",
                                     onClick = {
                                         if (!showMenu) return@CompactPopupMenuRow
@@ -322,7 +319,7 @@ private fun UserBubblePressSurface(
                                 )
                             }
                             CompactPopupMenuRow(
-                                icon = Icons.Outlined.Edit,
+                                icon = RhoIcons.Edit,
                                 label = "编辑",
                                 onClick = {
                                     if (!showMenu) return@CompactPopupMenuRow
@@ -331,7 +328,7 @@ private fun UserBubblePressSurface(
                                 },
                             )
                             CompactPopupMenuRow(
-                                icon = Icons.Outlined.Refresh,
+                                icon = RhoIcons.Refresh,
                                 label = "重试",
                                 onClick = {
                                     if (!showMenu) return@CompactPopupMenuRow
@@ -455,9 +452,9 @@ private fun QuotePreviewPopup(
                             modifier = Modifier.size(28.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.ContentCopy,
+                                imageVector = RhoIcons.Copy,
                                 contentDescription = "复制引用",
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(RhoIconSize.sm),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -563,9 +560,9 @@ internal fun UserBubbleItem(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Outlined.InsertDriveFile,
+                                RhoIcons.File,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(RhoIconSize.xs),
                             )
                             Text(
                                 text = att.displayName,

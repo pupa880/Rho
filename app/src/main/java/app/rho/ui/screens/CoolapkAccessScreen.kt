@@ -10,11 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.VerifiedUser
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -65,16 +61,16 @@ fun CoolapkAccessScreen(
     Box(Modifier.fillMaxSize()) {
         Scaffold(topBar = {
             TopAppBar(title = { Text("酷安账号与验证") }, navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                IconButton(onClick = onBack) { Icon(RhoIcons.Back, "返回") }
             })
         }) { padding ->
             Column(Modifier.padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("酷安可能频繁要求人机验证，登录后也可能出现。遇到限制时可在这里验证；是否放行由服务端决定。")
                 Button(onClick = { page = "login" }) {
-                    Icon(Icons.AutoMirrored.Outlined.Login, null); Spacer(Modifier.width(8.dp)); Text("登录酷安")
+                    Icon(RhoIcons.Login, null); Spacer(Modifier.width(8.dp)); Text("登录酷安")
                 }
                 OutlinedButton(onClick = { page = "verify" }) {
-                    Icon(Icons.Outlined.VerifiedUser, null); Spacer(Modifier.width(8.dp)); Text("验证访问")
+                    Icon(RhoIcons.Security, null); Spacer(Modifier.width(8.dp)); Text("验证访问")
                 }
             }
         }
@@ -135,8 +131,8 @@ private fun CoolapkVerificationScreen(actions: CoolapkAccessActions, onSuccess: 
     DisposableEffect(Unit) { onDispose { browser?.stopLoading(); browser?.destroy(); browser = null } }
     Scaffold(topBar = {
         TopAppBar(title = { Text("酷安访问验证") }, navigationIcon = {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-        }, actions = { IconButton(onClick = { if (!busy) attempt++ }, enabled = !busy) { Icon(Icons.Outlined.Refresh, "重新验证") } })
+            IconButton(onClick = onBack) { Icon(RhoIcons.Back, "返回") }
+        }, actions = { IconButton(onClick = { if (!busy) attempt++ }, enabled = !busy) { Icon(RhoIcons.Refresh, "重新验证") } })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Box(Modifier.fillMaxWidth()) {

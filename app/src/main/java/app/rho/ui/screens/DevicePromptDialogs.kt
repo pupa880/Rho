@@ -16,13 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.WarningAmber
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -221,7 +217,7 @@ private fun DevicePermissionRequestDialog(
 
     AlertDialog(
         onDismissRequest = { onResolve(false) },
-        icon = { Icon(Icons.Outlined.Security, contentDescription = null) },
+        icon = { Icon(RhoIcons.Security, contentDescription = null) },
         title = { Text("需要本机系统权限") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -303,7 +299,7 @@ fun DevicePermissionsAccessCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Security,
+                    imageVector = RhoIcons.Security,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
@@ -316,7 +312,7 @@ fun DevicePermissionsAccessCard(
                 )
                 IconButton(onClick = refresh, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        imageVector = Icons.Outlined.Refresh,
+                        imageVector = RhoIcons.Refresh,
                         contentDescription = "刷新权限状态",
                         modifier = Modifier.size(18.dp),
                     )
@@ -338,7 +334,7 @@ fun DevicePermissionsAccessCard(
                     Button(
                         onClick = { launcher.launch(deniedRuntimePerms.toTypedArray()) },
                     ) {
-                        Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(RhoIcons.Security, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("一键授权全部（${deniedRuntimePerms.size}）")
                     }
@@ -368,10 +364,10 @@ fun DevicePermissionsAccessCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = if (granted) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
+                        imageVector = if (granted) RhoIcons.Success else RhoIcons.Warning,
                         contentDescription = null,
-                        tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        tint = if (granted) RhoThemeTokens.colors.success else RhoThemeTokens.colors.warning,
+                        modifier = Modifier.size(RhoIconSize.md),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -411,20 +407,20 @@ fun DevicePermissionsAccessCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TextButton(onClick = actions.openAppPermissionSettings) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("系统应用权限")
                 }
                 actions.openApprovalSettings?.let { openApproval ->
                     TextButton(onClick = openApproval) {
-                        Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(RhoIcons.Security, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("执行确认与弹窗")
                     }
                 }
                 actions.openReminders?.let { openReminders ->
                     TextButton(onClick = openReminders) {
-                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(RhoIcons.Reminder, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("定时提醒")
                     }

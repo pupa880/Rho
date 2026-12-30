@@ -33,10 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BrokenImage
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.RestartAlt
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -239,7 +236,7 @@ fun ImageViewerDialog(
                 ) {
                     IconButton(onClick = requestClose) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
+                            imageVector = RhoIcons.Close,
                             contentDescription = "关闭",
                             tint = Color.White,
                         )
@@ -288,7 +285,7 @@ fun ImageViewerDialog(
                                     color = Color.White,
                                 )
                                 Icon(
-                                    imageVector = Icons.Outlined.RestartAlt,
+                                    imageVector = RhoIcons.Reset,
                                     contentDescription = "重置缩放",
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp),
@@ -563,7 +560,7 @@ private fun ZoomableImagePage(
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.BrokenImage,
+                        imageVector = RhoIcons.BrokenImage,
                         contentDescription = "图片加载失败",
                         tint = Color.White.copy(alpha = 0.7f),
                         modifier = Modifier.size(40.dp),

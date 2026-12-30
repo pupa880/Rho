@@ -23,16 +23,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Lock
+import app.rho.ui.components.ConnectorIcon
+import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.RetryFeedback
+import app.rho.ui.components.RhoGroupDivider
+import app.rho.ui.components.RhoSettingsGroup
+import app.rho.ui.components.RhoSettingsRow
+import app.rho.ui.components.RhoStatusPill
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoSpacing
+import app.rho.ui.theme.RhoThemeTokens
+import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -71,9 +74,6 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.formatCacheBytes
 import app.rho.core.model.groupConnectorPermissions
-import app.rho.ui.components.ConnectorIcon
-import app.rho.ui.components.LoadingFeedback
-import app.rho.ui.components.RetryFeedback
 import app.rho.ui.motion.RhoExpandChevron
 import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.rememberOverlayTransitionSettled
@@ -130,7 +130,7 @@ fun ConnectorsSettingsScreen(
                 title = { Text("连接器") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -141,54 +141,54 @@ fun ConnectorsSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = RhoSpacing.lg,
+                vertical = RhoSpacing.md,
+            ),
+            verticalArrangement = Arrangement.spacedBy(RhoSpacing.lg),
         ) {
-            items(sortedConnectors, key = { it.name }, contentType = { "connector_row" }) { id ->
-                val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
-                val isEnabled = id in enabledConnectors
-                val perms = remember(id, permissionsFor) { permissionsFor(id) }
-                val statusText = remember(id, config, perms, isEnabled) {
-                    val grantedCount = config.effectivePermissions(perms).size
-                    val baseStatus = when {
-                        id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
-                        id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
-                        !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
-                        else -> buildString {
-                            if (config.isLoggedIn) {
-                                append("已登录")
-                                config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
-                            } else {
-                                append("未登录")
+            item(key = "connectors_group") {
+                RhoSettingsGroup(title = "已内置连接器") {
+                    sortedConnectors.forEachIndexed { idx, id ->
+                        val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
+                        val isEnabled = id in enabledConnectors
+                        val perms = remember(id, permissionsFor) { permissionsFor(id) }
+                        val statusText = remember(id, config, perms, isEnabled) {
+                            val grantedCount = config.effectivePermissions(perms).size
+                            when {
+                                id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
+                                id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
+                                !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
+                                else -> buildString {
+                                    if (config.isLoggedIn) {
+                                        append("已登录")
+                                        config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
+                                    } else {
+                                        append("未登录")
+                                    }
+                                    append(" · $grantedCount/${perms.size} 权限")
+                                }
                             }
-                            append(" · $grantedCount/${perms.size} 权限")
+                        }
+                        RhoSettingsRow(
+                            title = id.label,
+                            subtitle = statusText,
+                            leadingContent = {
+                                ConnectorIcon(connectorId = id, size = RhoIconSize.lg, enabled = isEnabled)
+                            },
+                            badge = if (isEnabled) {
+                                { RhoStatusPill("已启用", tone = RhoTone.SUCCESS) }
+                            } else {
+                                null
+                            },
+                            showChevron = true,
+                            onClick = { onOpenConnector(id) },
+                        )
+                        if (idx < sortedConnectors.lastIndex) {
+                            RhoGroupDivider()
                         }
                     }
-                    if (isEnabled) baseStatus else "未启用 · $baseStatus"
                 }
-                val titleColor = if (isEnabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
-                }
-                val subtitleColor = if (isEnabled) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f)
-                }
-                ListItem(
-                    leadingContent = {
-                        ConnectorIcon(connectorId = id, size = 24.dp, enabled = isEnabled)
-                    },
-                    supportingContent = { Text(statusText, color = subtitleColor) },
-                    trailingContent = {
-                        Icon(
-                            Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = subtitleColor,
-                        )
-                    },
-                    modifier = Modifier.clickable { onOpenConnector(id) },
-                ) { Text(id.label, color = titleColor) }
-                HorizontalDivider()
             }
 
             item(key = "connector_cache_section") {
@@ -261,123 +261,96 @@ private fun ConnectorCacheSettingsSection(
     onToggleCacheEnabled: (Boolean) -> Unit,
     onRequestClear: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = "缓存",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
+    RhoSettingsGroup(title = "缓存") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleCacheEnabled(!cacheEnabled) }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggleCacheEnabled(!cacheEnabled) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "命令结果缓存",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "缓存同一只读命令的返回结果，重启后仍可复用（上限 ${formatCacheBytes(cacheStats.maxBytes)}，超限时优先清理旧缓存）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "命令结果缓存",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "缓存同一只读命令的返回结果，重启后仍可复用（上限 ${formatCacheBytes(cacheStats.maxBytes)}，超限时优先清理旧缓存）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RhoThemeTokens.colors.mutedContent,
+                )
+            }
+            Switch(
+                checked = cacheEnabled,
+                onCheckedChange = onToggleCacheEnabled,
+            )
+        }
+
+        RhoGroupDivider(insetStart = 16.dp)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                AnimatedContent(
+                    targetState = cacheRead,
+                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
+                    label = "cache_read",
+                ) { read ->
+                    when (read) {
+                        CacheRead.LOADING -> LoadingFeedback("正在读取缓存…", Modifier.height(22.dp))
+                        CacheRead.FAILED -> RetryFeedback("读取失败", onRetry)
+                        CacheRead.READY -> Text(
+                            text = if (cacheStats.entryCount > 0) {
+                                "已使用 ${formatCacheBytes(cacheStats.totalBytes)} / ${formatCacheBytes(cacheStats.maxBytes)} · ${cacheStats.entryCount} 条"
+                            } else {
+                                "暂无缓存 · 上限 ${formatCacheBytes(cacheStats.maxBytes)}"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    Switch(
-                        checked = cacheEnabled,
-                        onCheckedChange = onToggleCacheEnabled,
+                }
+                AnimatedContent(
+                    targetState = cacheEnabled,
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                    label = "connector_cache_note",
+                ) { enabled ->
+                    val note = if (enabled) {
+                        "仅缓存只读查询，MCP 工具调用与推荐流不缓存"
+                    } else {
+                        "当前已关闭缓存，已有缓存不会生效"
+                    }
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RhoThemeTokens.colors.mutedContent,
                     )
                 }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        AnimatedContent(
-                            targetState = cacheRead,
-                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
-                            label = "cache_read",
-                        ) { read ->
-                            when (read) {
-                                CacheRead.LOADING -> LoadingFeedback("正在读取缓存…", Modifier.height(22.dp))
-                                CacheRead.FAILED -> RetryFeedback("读取失败", onRetry)
-                                CacheRead.READY -> Text(
-                                    text = if (cacheStats.entryCount > 0) {
-                                        "已使用 ${formatCacheBytes(cacheStats.totalBytes)} / ${formatCacheBytes(cacheStats.maxBytes)} · ${cacheStats.entryCount} 条"
-                                    } else {
-                                        "暂无缓存 · 上限 ${formatCacheBytes(cacheStats.maxBytes)}"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                        AnimatedContent(
-                            targetState = cacheEnabled,
-                            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
-                            label = "connector_cache_note",
-                        ) { enabled ->
-                            val note = if (enabled) {
-                                "仅缓存只读查询，MCP 工具调用与推荐流不缓存"
-                            } else {
-                                "当前已关闭缓存，已有缓存不会生效"
-                            }
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onRequestClear,
-                        enabled = cacheRead == CacheRead.READY && !isClearing && (cacheStats.entryCount > 0 || cacheStats.totalBytes > 0L),
-                    ) {
-                        if (isClearing) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("清空中")
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("清空缓存")
-                        }
-                    }
+            }
+            OutlinedButton(
+                onClick = onRequestClear,
+                enabled = cacheRead == CacheRead.READY && !isClearing && (cacheStats.entryCount > 0 || cacheStats.totalBytes > 0L),
+            ) {
+                if (isClearing) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(RhoIconSize.sm),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("清空中")
+                } else {
+                    Text("清空缓存")
                 }
             }
         }
@@ -420,12 +393,12 @@ fun ConnectorDetailScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     IconButton(onClick = { showHelpDialog = true }) {
-                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "运行原理")
+                        Icon(RhoIcons.Help, contentDescription = "运行原理")
                     }
                 },
             )
@@ -464,14 +437,14 @@ fun ConnectorDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = if (config.isLoggedIn) Icons.Outlined.CheckCircle else Icons.Outlined.Lock,
+                                imageVector = if (config.isLoggedIn) RhoIcons.Success else RhoIcons.Lock,
                                 contentDescription = null,
                                 tint = if (config.isLoggedIn) {
-                                    MaterialTheme.colorScheme.primary
+                                    RhoThemeTokens.colors.success
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    RhoThemeTokens.colors.mutedContent
                                 },
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(RhoIconSize.lg),
                             )
                             Text(
                                 text = if (config.isLoggedIn) {
@@ -520,13 +493,13 @@ fun ConnectorDetailScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onLogin) {
-                                Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(RhoIcons.Login, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (connectorId == ConnectorId.COOLAPK) "账号与访问验证" else if (config.isLoggedIn) "重新登录" else "登录${connectorId.label}")
                             }
                             if (config.isLoggedIn) {
                                 OutlinedButton(onClick = onLogout) {
-                                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(RhoIcons.Logout, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("退出登录")
                                 }
@@ -664,17 +637,7 @@ fun ConnectorDetailScreen(
                                                             style = MaterialTheme.typography.bodyLarge,
                                                         )
                                                         if (perm.requiresAuth) {
-                                                            Surface(
-                                                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                                                shape = RoundedCornerShape(6.dp),
-                                                            ) {
-                                                                Text(
-                                                                    text = "需登录",
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                                                )
-                                                            }
+                                                            RhoStatusPill(text = "需登录", tone = RhoTone.INFO)
                                                         }
                                                     }
                                                     Text(
@@ -779,7 +742,7 @@ private fun PublicConnectorAccessCard() {
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Icon(RhoIcons.Success, contentDescription = null, tint = RhoThemeTokens.colors.success, modifier = Modifier.size(RhoIconSize.lg))
                 Text("公开数据 · 无需登录", style = MaterialTheme.typography.titleSmall)
             }
             Text("数据来源：同花顺。支持个股行情、近期 K 线、行业与概念板块及指数日线。",

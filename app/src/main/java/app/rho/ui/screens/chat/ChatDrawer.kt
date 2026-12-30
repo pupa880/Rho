@@ -20,17 +20,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
+import app.rho.ui.components.RhoDangerMenuItem
+import app.rho.ui.components.RhoMenuIcon
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -336,15 +331,15 @@ internal fun ChatDrawerSheetContent(
                     resetSearchAndExit()
                     actions.onNewConversation()
                 },
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(RhoRadius.xl),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.AddComment,
+                    imageVector = RhoIcons.NewChat,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(RhoIconSize.md),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("新建会话")
@@ -458,7 +453,7 @@ internal fun ChatDrawerSheetContent(
                     resetSearchAndExit()
                     actions.onOpenUsageStats()
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RhoRadius.md),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -466,7 +461,12 @@ internal fun ChatDrawerSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Outlined.BarChart, contentDescription = null)
+                    Icon(
+                        RhoIcons.UsageStats,
+                        contentDescription = null,
+                        tint = RhoThemeTokens.colors.mutedContent,
+                        modifier = Modifier.size(RhoIconSize.lg),
+                    )
                     Text("用量与费用", style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -475,7 +475,7 @@ internal fun ChatDrawerSheetContent(
                     resetSearchAndExit()
                     actions.onOpenSettings()
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RhoRadius.md),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -483,7 +483,12 @@ internal fun ChatDrawerSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null)
+                    Icon(
+                        RhoIcons.Settings,
+                        contentDescription = null,
+                        tint = RhoThemeTokens.colors.mutedContent,
+                        modifier = Modifier.size(RhoIconSize.lg),
+                    )
                     Text("设置", style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -500,11 +505,11 @@ private fun PinnedRhoAgentDrawerCard(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RhoRadius.lg),
         color = if (isActive) {
-            MaterialTheme.colorScheme.secondaryContainer
+            RhoThemeTokens.colors.selectedContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            RhoThemeTokens.colors.cardContainer
         },
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -519,16 +524,16 @@ private fun PinnedRhoAgentDrawerCard(
             ) { streaming ->
                 if (streaming) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(RhoIconSize.md),
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = RhoIcons.Agent,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(RhoIconSize.md),
                     )
                 }
             }
@@ -579,10 +584,10 @@ private fun PinnedRhoAgentDrawerCard(
                 modifier = Modifier.size(32.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Tune,
+                    imageVector = RhoIcons.Tune,
                     contentDescription = "管理 rho agent",
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(RhoIconSize.sm),
+                    tint = RhoThemeTokens.colors.mutedContent,
                 )
             }
         }
@@ -605,9 +610,9 @@ private fun DrawerSearchField(
             placeholder = { Text("搜索会话…") },
             leadingIcon = {
                 Icon(
-                    Icons.Outlined.Search,
+                    RhoIcons.Search,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(RhoIconSize.md),
                 )
             },
             trailingIcon = {
@@ -617,15 +622,15 @@ private fun DrawerSearchField(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            Icons.Outlined.Close,
+                            RhoIcons.Close,
                             contentDescription = "清除搜索",
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(RhoIconSize.md),
                         )
                     }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(RhoRadius.xl),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)
@@ -666,8 +671,8 @@ private fun DrawerConversationRow(
     }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(RhoRadius.md),
+        color = if (isActive) RhoThemeTokens.colors.selectedContainer else MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -698,9 +703,9 @@ private fun DrawerConversationRow(
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
-                        Icons.Outlined.MoreVert,
+                        RhoIcons.MoreVert,
                         contentDescription = "更多操作",
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(RhoIconSize.sm),
                     )
                 }
                 DropdownMenu(
@@ -709,15 +714,14 @@ private fun DrawerConversationRow(
                 ) {
                     DropdownMenuItem(
                         text = { Text("重命名") },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                        leadingIcon = { RhoMenuIcon(RhoIcons.Edit) },
                         onClick = {
                             menuOpen = false
                             onRenameRequest()
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text("删除") },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
+                    RhoDangerMenuItem(
+                        text = "删除",
                         onClick = {
                             menuOpen = false
                             onDeleteConversation()

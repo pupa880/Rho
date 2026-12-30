@@ -20,15 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Tune
+import app.rho.ui.components.RhoMenuIcon
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -173,7 +167,7 @@ fun StorageUsageScreen(
                 title = { Text("会话文件管理") },
                 navigationIcon = {
                     IconButton(onClick = actions.onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
@@ -181,11 +175,11 @@ fun StorageUsageScreen(
                         enabled = !refreshing && !busyCleaning,
                         onClick = { attempt++ },
                     ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "重新统计")
+                        Icon(RhoIcons.Refresh, contentDescription = "重新统计")
                     }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多")
+                            Icon(RhoIcons.MoreVert, contentDescription = "更多")
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
@@ -193,7 +187,7 @@ fun StorageUsageScreen(
                         ) {
                             DropdownMenuItem(
                                 text = { Text("工作区配额设置") },
-                                leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                                leadingIcon = { RhoMenuIcon(RhoIcons.Tune) },
                                 onClick = {
                                     showOverflowMenu = false
                                     actions.onOpenWorkspaceSettings()
@@ -202,7 +196,7 @@ fun StorageUsageScreen(
                             DropdownMenuItem(
                                 text = { Text("清理应用缓存") },
                                 enabled = !busyCleaning && (currentSnapshot?.cacheBytes ?: 0L) > 0L,
-                                leadingIcon = { Icon(Icons.Outlined.CleaningServices, contentDescription = null) },
+                                leadingIcon = { RhoMenuIcon(RhoIcons.CleanSweep) },
                                 onClick = {
                                     showOverflowMenu = false
                                     showClearCacheDialog = true
@@ -212,7 +206,7 @@ fun StorageUsageScreen(
                                 DropdownMenuItem(
                                     text = { Text("清理残留文件") },
                                     enabled = !busyCleaning,
-                                    leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
+                                    leadingIcon = { RhoMenuIcon(RhoIcons.CleanSweep) },
                                     onClick = {
                                         showOverflowMenu = false
                                         showPruneOrphansDialog = true
@@ -317,7 +311,7 @@ fun StorageUsageScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.FolderOpen,
+                                    imageVector = RhoIcons.FolderOpen,
                                     contentDescription = null,
                                     modifier = Modifier.size(32.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -581,7 +575,7 @@ private fun StorageOverviewCard(
                                 if (busyCleaning) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(RhoIcons.CleanSweep, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("清理缓存")
@@ -593,7 +587,7 @@ private fun StorageOverviewCard(
                                 onClick = onRequestPruneOrphans,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             ) {
-                                Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(RhoIcons.CleanSweep, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("清理残留 (${WorkspaceFs.formatHumanSize(snapshot.orphanBytes)})")
                             }
@@ -837,7 +831,7 @@ private fun ConversationStorageRow(
                 }
 
                 Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
+                    imageVector = RhoIcons.ChevronRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),

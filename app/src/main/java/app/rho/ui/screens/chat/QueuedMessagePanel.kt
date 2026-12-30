@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Schedule
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -123,9 +123,9 @@ internal fun QueuedMessagesPanel(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        color = RhoThemeTokens.colors.elevatedContainer,
+        shape = RoundedCornerShape(RhoRadius.lg),
+        border = BorderStroke(0.5.dp, RhoThemeTokens.colors.subtleBorder),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -142,39 +142,28 @@ internal fun QueuedMessagesPanel(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Schedule,
+                        imageVector = RhoIcons.Schedule,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(RhoIconSize.xs),
+                        tint = RhoThemeTokens.colors.mutedContent,
                     )
                     Text(
                         text = "待发送（${items.size}）",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = RhoThemeTokens.colors.mutedContent,
                     )
                 }
                 Surface(
                     onClick = onSendNow,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(RhoRadius.full),
+                    color = RhoThemeTokens.colors.activeControlContainer,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Send,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Text(
-                            text = "立即发送",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
+                    Text(
+                        text = "立即发送",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RhoThemeTokens.colors.onActiveControlContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
                 }
             }
 
@@ -191,8 +180,8 @@ internal fun QueuedMessagesPanel(
                         formatQueuedMessagePreview(item)
                     }
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(10.dp),
+                        color = RhoThemeTokens.colors.subtleContainer,
+                        shape = RoundedCornerShape(RhoRadius.sm),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -213,10 +202,10 @@ internal fun QueuedMessagesPanel(
                                 modifier = Modifier.size(26.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
+                                    imageVector = RhoIcons.Close,
                                     contentDescription = "退回输入框编辑",
-                                    modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(RhoIconSize.sm),
+                                    tint = RhoThemeTokens.colors.mutedContent,
                                 )
                             }
                         }

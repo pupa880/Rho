@@ -20,12 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Image
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -382,7 +377,7 @@ private fun SvgToolbarHeader(
                             label = "svg_toggle_icon",
                         ) { inSource ->
                             SvgTintedIcon(
-                                imageVector = if (inSource) Icons.Outlined.Image else Icons.Outlined.Code,
+                                imageVector = if (inSource) RhoIcons.Image else RhoIcons.Code,
                                 contentDescription = if (inSource) "返回绘图" else "查看源码",
                                 size = 15.dp,
                                 tintState = iconTint,
@@ -399,7 +394,7 @@ private fun SvgToolbarHeader(
                         modifier = Modifier.size(32.dp),
                     ) {
                         SvgTintedIcon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            imageVector = RhoIcons.OpenInNew,
                             contentDescription = "在新页面打开",
                             size = 16.dp,
                             tintState = iconTint,
@@ -419,7 +414,7 @@ private fun SvgToolbarHeader(
                             label = "svg_copy_icon",
                         ) { isCopied ->
                             SvgTintedIcon(
-                                imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                                 contentDescription = if (isCopied) "已复制" else "复制 SVG",
                                 size = 15.dp,
                                 tintState = iconTint,

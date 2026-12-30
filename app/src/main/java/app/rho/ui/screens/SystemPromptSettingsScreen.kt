@@ -13,11 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Lock
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,7 +81,7 @@ fun SystemPromptSettingsScreen(
                 title = { Text("系统提示词") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -92,14 +89,12 @@ fun SystemPromptSettingsScreen(
         bottomBar = {
             SettingsSaveBottomBar(
                 primaryLabel = "保存设置",
-                primaryIcon = Icons.Outlined.Check,
                 primaryEnabled = isDirty,
                 onPrimaryClick = {
                     onSave(draft)
                     scope.launch { snackbarHostState.showSnackbar("已保存系统提示词") }
                 },
                 secondaryLabel = "清空",
-                secondaryIcon = Icons.Outlined.DeleteOutline,
                 secondaryEnabled = draft.isNotEmpty(),
                 onSecondaryClick = { draft = "" },
             )
@@ -159,9 +154,9 @@ fun SystemPromptSettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Lock,
+                    imageVector = RhoIcons.Lock,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(RhoIconSize.sm),
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
@@ -270,7 +265,7 @@ private fun InjectedPromptSectionCard(
                             ) {
                                 if (section.locked) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Lock,
+                                        imageVector = RhoIcons.Lock,
                                         contentDescription = null,
                                         modifier = Modifier.size(11.dp),
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,

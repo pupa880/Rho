@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import app.rho.ui.theme.RhoIconSize
 
 /**
  * Consistent section label used across settings and tool overview lists.
@@ -32,7 +33,7 @@ fun SettingsSectionHeader(
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+        modifier = modifier.padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
     )
 }
 
@@ -70,7 +71,7 @@ fun SettingsSaveBottomBar(
                     modifier = Modifier.weight(1f),
                 ) {
                     if (secondaryIcon != null) {
-                        Icon(secondaryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(secondaryIcon, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         Spacer(modifier = Modifier.width(6.dp))
                     }
                     Text(secondaryLabel)
@@ -82,7 +83,7 @@ fun SettingsSaveBottomBar(
                 modifier = Modifier.weight(1f),
             ) {
                 if (primaryIcon != null) {
-                    Icon(primaryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(primaryIcon, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(primaryLabel)

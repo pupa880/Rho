@@ -16,8 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -115,7 +114,7 @@ fun GeetestCaptchaDialog(
                             if (finished.compareAndSet(false, true)) onDismiss()
                         },
                     ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                        Icon(RhoIcons.Close, contentDescription = "关闭")
                     }
                 }
                 HorizontalDivider()

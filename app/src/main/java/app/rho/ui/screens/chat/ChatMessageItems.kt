@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
@@ -804,9 +802,9 @@ internal fun AssistantFooterRow(
                 modifier = Modifier.size(30.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Refresh,
+                    imageVector = RhoIcons.Refresh,
                     contentDescription = "重新生成",
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(RhoIconSize.sm),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -893,9 +891,9 @@ internal fun BranchSwitcherRow(
             modifier = Modifier.size(28.dp),
         ) {
             Icon(
-                imageVector = Icons.Outlined.ChevronLeft,
+                imageVector = RhoIcons.ChevronLeft,
                 contentDescription = "上一分支",
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(RhoIconSize.md),
                 tint = if (canPrev) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
@@ -916,9 +914,9 @@ internal fun BranchSwitcherRow(
             modifier = Modifier.size(28.dp),
         ) {
             Icon(
-                imageVector = Icons.Outlined.ChevronRight,
+                imageVector = RhoIcons.ChevronRight,
                 contentDescription = "下一分支",
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(RhoIconSize.md),
                 tint = if (canNext) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {

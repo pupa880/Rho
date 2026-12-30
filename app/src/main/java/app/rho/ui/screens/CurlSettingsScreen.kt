@@ -12,11 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.RestartAlt
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -129,12 +125,12 @@ fun CurlSettingsScreen(
                 title = { Text("网络请求 (xh)") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     IconButton(onClick = { showHelpDialog = true }) {
-                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "使用说明")
+                        Icon(RhoIcons.Help, contentDescription = "使用说明")
                     }
                 },
             )
@@ -142,7 +138,6 @@ fun CurlSettingsScreen(
         bottomBar = {
             SettingsSaveBottomBar(
                 primaryLabel = "保存设置",
-                primaryIcon = Icons.Outlined.Check,
                 primaryEnabled = parsedConfig != null && isDirty,
                 onPrimaryClick = {
                     val cfg = parsedConfig ?: return@SettingsSaveBottomBar
@@ -157,7 +152,6 @@ fun CurlSettingsScreen(
                     scope.launch { snackbarHostState.showSnackbar("已保存网络请求配置") }
                 },
                 secondaryLabel = "恢复默认",
-                secondaryIcon = Icons.Outlined.RestartAlt,
                 secondaryEnabled = hasNonDefaultDraft,
                 onSecondaryClick = {
                     allowWriteMethods = defaultConfig.allowWriteMethods

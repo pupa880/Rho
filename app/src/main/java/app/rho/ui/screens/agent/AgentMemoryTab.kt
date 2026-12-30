@@ -19,12 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Undo
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -111,10 +107,10 @@ internal fun AgentMemoryTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = RhoIcons.Agent,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(RhoIconSize.lg),
                     )
                     Text("上下文压缩与记忆整理", style = MaterialTheme.typography.titleSmall)
                 }
@@ -139,7 +135,7 @@ internal fun AgentMemoryTab(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("正在整理记忆…")
                     } else {
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(RhoIcons.Agent, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("整理记忆并开启新上下文")
                     }
@@ -205,19 +201,15 @@ internal fun AgentMemoryTab(
                 modifier = Modifier.weight(1f),
             ) {
                 if (isSaving) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.sm), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(if (isSaving) "保存中…" else "保存记忆")
             }
             OutlinedButton(
                 onClick = onResetDraft,
                 enabled = isDirty && !isSaving,
             ) {
-                Icon(Icons.Outlined.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
                 Text("撤销")
             }
         }
@@ -255,7 +247,7 @@ internal fun AgentMemoryTab(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Description,
+                                imageVector = RhoIcons.FileText,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
@@ -270,7 +262,7 @@ internal fun AgentMemoryTab(
                             }
                             IconButton(onClick = { deleteConfirmLog = entry }) {
                                 Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    imageVector = RhoIcons.Delete,
                                     contentDescription = "删除日志",
                                     modifier = Modifier.size(18.dp),
                                 )

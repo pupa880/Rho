@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Settings
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -212,9 +212,9 @@ internal fun WorkspaceFilesSheet(
                             },
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Settings,
+                                imageVector = RhoIcons.Settings,
                                 contentDescription = "工作区设置",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = RhoThemeTokens.colors.mutedContent,
                             )
                         }
                     }
@@ -222,7 +222,7 @@ internal fun WorkspaceFilesSheet(
                         enabled = !busyImporting,
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         Spacer(modifier = Modifier.size(4.dp))
                         Text(if (busyImporting) "导入中…" else "导入文件")
                     }
@@ -258,8 +258,8 @@ internal fun WorkspaceFilesSheet(
                     }
 
                     1 -> Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(RhoRadius.lg),
+                        color = RhoThemeTokens.colors.cardContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -270,10 +270,10 @@ internal fun WorkspaceFilesSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.FolderOpen,
+                                imageVector = RhoIcons.FolderOpen,
                                 contentDescription = null,
-                                modifier = Modifier.size(32.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(RhoIconSize.hero),
+                                tint = RhoThemeTokens.colors.mutedContent,
                             )
                             Text(
                                 text = "工作区为空",

@@ -43,9 +43,14 @@
     - **多 Tab / 多态内容（加载/空态/失败/内容） / 列表项**：分别使用 `RhoTabContent`（自动按方向滑入）、`RhoStateContent`、`LazyItemScope.rhoListItemModifier()`；
     - **全屏弹层与重页面延迟挂载**：全屏弹层（含 `AndroidView`/播放器）复用 `RhoFullscreenModal`；重页面（WebView / 大代码高亮 / 磁盘扫描）订阅 `rememberOverlayTransitionSettled()`（由 `OverlayNavigationHost` 透出），禁止硬编码 `delay(310L)` 猜测转场时长；
     - **含 `AndroidView`/`WebView` 的卡片**：继续用叠层淡入轻缩放替代 `Crossfade` 避免节点 detach 崩溃，非流式态容器复用 `ui/motion/RhoMotion.kt` 的 `rhoPreviewHeightTransition` 平滑过渡高度；列表内文本严禁滥用 `animateContentSize()`。
-- **按钮形态**：
-  - **小按钮 / 高频操作**（发送、停止、复制、重新生成、思考深度、`+` 等）：**纯图标，不显示文字**；
-  - **较长或需说明的按钮**：默认使用 **图标 + 文字**。
+- **设计 Token 与统一图标体系（SSOT，`ui/theme/RhoTokens.kt` & `ui/icons/RhoIcons.kt`）**：
+  - 所有系统图标必须通过 `app.rho.ui.icons.RhoIcons`（编译期内置 Lucide 统一线宽 `1.85f` 矢量）引用，**禁止引入或直接使用 `Icons.Outlined.*` / `Icons.Rounded.*` / `Icons.Filled.*`**（由 `DesignSystemContractTest` 在单测期守护）；
+  - 语义颜色优先使用 `RhoThemeTokens.colors`（`success` / `warning` / `info` / `danger` / `selectedContainer` / `activeControlContainer` / `cardContainer`），严禁将 `secondaryContainer` 混用于选中态、提示横幅、状态标签与激活控件；
+  - 圆角、图标尺寸与间距统一走 `RhoRadius` / `RhoIconSize` / `RhoSpacing`；设置与管理页统一使用 `RhoSettingsGroup` + `RhoSettingsRow` + `RhoGroupDivider` 分组卡片容器，危险菜单项使用 `RhoDangerMenuItem`，状态标签使用 `RhoStatusPill`，页内横幅使用 `RhoInfoBanner`。
+- **按钮形态（克制用图标，宁缺毋滥）**：
+  - **高频小按钮 / 工具栏按钮**（发送、停止、复制、重新生成、编辑、思考深度、工具、`+` 等）：**纯图标，不显示文字**；
+  - **紧凑行内操作 / 胶囊 / 弹窗与表单常规动作**（如队列「立即发送」、横幅操作、保存、恢复默认、取消、全部重置等语义本身已足够明确的动词）：**纯文字，不强塞冗余小图标**；
+  - **图标 + 文字**仅用于需要视觉锚点或辨识动作类别/方向的独立入口（如侧边栏「新建会话」、导出/导入备份、多种登录方式、空态引导等）。
 - **字体与图标一致性**：
   - 同一层级字体大小与行高保持统一协调；
   - Markdown 排版与块间距遵循 **GitHub Primer（`github-markdown-css`）** 规范；

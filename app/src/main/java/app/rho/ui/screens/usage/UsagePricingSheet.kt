@@ -16,8 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -136,7 +136,7 @@ internal fun UsagePricingBottomSheet(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.heightIn(min = 32.dp),
                         ) {
-                            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("管理提供商", style = MaterialTheme.typography.labelMedium)
                         }
@@ -151,7 +151,7 @@ internal fun UsagePricingBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             FilledTonalButton(onClick = onOpenProviders) {
-                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("去配置提供商")
                             }
@@ -224,7 +224,7 @@ internal fun UsagePricingBottomSheet(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.heightIn(min = 32.dp),
                         ) {
-                            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("管理搜索源", style = MaterialTheme.typography.labelMedium)
                         }
@@ -239,7 +239,7 @@ internal fun UsagePricingBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             FilledTonalButton(onClick = onOpenWebToolsSettings) {
-                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("去配置搜索提供商")
                             }

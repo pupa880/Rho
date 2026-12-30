@@ -20,14 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.QrCode2
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Sms
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -120,7 +114,7 @@ fun BiliLoginScreen(
                 title = { Text("登录 B 站") },
                 navigationIcon = {
                     IconButton(onClick = onBack, enabled = !isBusy) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
             )
@@ -145,9 +139,9 @@ fun BiliLoginScreen(
                         shape = SegmentedButtonDefaults.itemShape(index, BiliLoginTab.entries.size),
                         icon = {
                             val icon = when (tab) {
-                                BiliLoginTab.PASSWORD -> Icons.Outlined.Lock
-                                BiliLoginTab.SMS -> Icons.Outlined.Sms
-                                BiliLoginTab.QR_CODE -> Icons.Outlined.QrCode2
+                                BiliLoginTab.PASSWORD -> RhoIcons.Lock
+                                BiliLoginTab.SMS -> RhoIcons.Sms
+                                BiliLoginTab.QR_CODE -> RhoIcons.QrCode
                             }
                             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
                         },
@@ -388,7 +382,7 @@ private fun QrLoginTab(
             ) {
                 if (isScanned || isCompleted) {
                     Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
+                        imageVector = RhoIcons.Success,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(18.dp),
@@ -428,7 +422,7 @@ private fun QrLoginTab(
                 },
                 enabled = !activeUrl.isNullOrBlank() && !isExpired && !isCompleted,
             ) {
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("在 B 站 App 打开")
             }
@@ -437,7 +431,7 @@ private fun QrLoginTab(
                 onClick = { refreshNonce++ },
                 enabled = !isLoadingQr && !isCompleted,
             ) {
-                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(RhoIcons.Refresh, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("刷新")
             }

@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BrokenImage
-import androidx.compose.material.icons.outlined.Refresh
+import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -125,7 +123,7 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
     @Composable
     override fun intrinsicSize(painter: Painter): Size {
         if (painter !is AsyncImagePainter) {
-            Icon(Icons.Outlined.BrokenImage, "不支持的图片链接", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(RhoIcons.BrokenImage, "不支持的图片链接", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             return Size.Unspecified
         }
         val state by painter.state.collectAsState()
@@ -135,7 +133,7 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
                 return current.painter.intrinsicSize
             }
             is AsyncImagePainter.State.Error -> Icon(
-                Icons.Outlined.Refresh,
+                RhoIcons.Refresh,
                 "图片加载失败，点击重试",
                 Modifier.fillMaxSize().clickable(onClickLabel = "重试", onClick = painter::restart),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -295,7 +293,7 @@ private fun ImageFailure(onRetry: (() -> Unit)? = null) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Icon(if (onRetry == null) Icons.Outlined.BrokenImage else Icons.Outlined.Refresh, null, Modifier.size(20.dp), tint)
+        Icon(if (onRetry == null) RhoIcons.BrokenImage else RhoIcons.Refresh, null, Modifier.size(20.dp), tint)
         Text(
             if (onRetry == null) "不支持的图片链接" else "图片加载失败，点击重试",
             style = MaterialTheme.typography.bodyMedium,

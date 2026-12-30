@@ -1,23 +1,21 @@
 package app.rho.ui.components
 
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.WebProviderKind
 import app.rho.ui.BrandIcon
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 
 @Composable
 fun WebProviderIcon(
     kind: WebProviderKind,
-    size: Dp = 24.dp,
+    size: Dp = RhoIconSize.lg,
     modifier: Modifier = Modifier,
 ) {
     when (kind) {
@@ -28,9 +26,9 @@ fun WebProviderIcon(
         WebProviderKind.EXA,
         WebProviderKind.BOCHA,
         -> Icon(
-            imageVector = if (kind == WebProviderKind.BOCHA) Icons.Outlined.TravelExplore else Icons.Outlined.Language,
+            imageVector = RhoIcons.Web,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = RhoThemeTokens.colors.mutedContent,
             modifier = modifier.size(size),
         )
     }

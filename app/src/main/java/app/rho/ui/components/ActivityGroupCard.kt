@@ -20,14 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.StopCircle
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -158,45 +153,45 @@ fun StickyThinkingHeaderBar(
             ) {
                 if (state.hasError) {
                     Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
+                        imageVector = RhoIcons.Error,
                         contentDescription = "存在工具调用失败",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(RhoIconSize.md),
+                        tint = RhoThemeTokens.colors.danger,
                     )
                 } else if (state.isThinking) {
                     Box(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(RhoIconSize.md),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(RhoIconSize.sm),
                             strokeWidth = 1.8.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 } else {
                     Icon(
-                        imageVector = if (state.hasThinking) Icons.Outlined.Psychology else Icons.Outlined.Build,
+                        imageVector = if (state.hasThinking) RhoIcons.Thinking else RhoIcons.Tools,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(RhoIconSize.md),
+                        tint = RhoThemeTokens.colors.mutedContent,
                     )
                 }
                 ActivitySummaryTitleText(
                     staticText = state.summaryText,
                     liveSpec = state.liveSpec,
                     color = if (state.hasError) {
-                        MaterialTheme.colorScheme.error
+                        RhoThemeTokens.colors.danger
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        RhoThemeTokens.colors.mutedContent
                     },
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = Icons.Outlined.ExpandMore,
+                    imageVector = RhoIcons.ChevronDown,
                     contentDescription = "收起",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(RhoIconSize.md),
+                    tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
                 )
             }
             HorizontalDivider(
@@ -820,47 +815,47 @@ private fun ActivitySummaryHeaderRow(
     ) {
         if (!isActiveNow && errorToolCount > 0) {
             Icon(
-                imageVector = Icons.Outlined.ErrorOutline,
+                imageVector = RhoIcons.Error,
                 contentDescription = "存在工具调用失败",
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(RhoIconSize.md),
+                tint = RhoThemeTokens.colors.danger,
             )
         } else if (isCurrentlyThinkingIcon) {
             Box(
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(RhoIconSize.md),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(RhoIconSize.sm),
                     strokeWidth = 1.8.dp,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
         } else {
             Icon(
-                imageVector = if (hasThinking) Icons.Outlined.Psychology else Icons.Outlined.Build,
+                imageVector = if (hasThinking) RhoIcons.Thinking else RhoIcons.Tools,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(RhoIconSize.md),
+                tint = RhoThemeTokens.colors.mutedContent,
             )
         }
         ActivitySummaryTitleText(
             staticText = summaryText,
             liveSpec = liveSpec,
             color = if (!isActiveNow && errorToolCount > 0) {
-                MaterialTheme.colorScheme.error
+                RhoThemeTokens.colors.danger
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+                RhoThemeTokens.colors.mutedContent
             },
             modifier = Modifier.weight(1f),
         )
         Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+            imageVector = RhoIcons.ChevronRight,
             contentDescription = if (isExpanded) "收起" else "展开",
             modifier = Modifier
-                .size(18.dp)
+                .size(RhoIconSize.md)
                 .graphicsLayer { rotationZ = chevronRotation.value },
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
     }
 }
@@ -976,16 +971,16 @@ private fun ThinkingCompactRow(
             )
         } else {
             Icon(
-                imageVector = Icons.Outlined.Psychology,
+                imageVector = RhoIcons.Thinking,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(RhoIconSize.md),
+                tint = RhoThemeTokens.colors.mutedContent,
             )
         }
         Text(
             text = preview,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = RhoThemeTokens.colors.mutedContent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -995,13 +990,13 @@ private fun ThinkingCompactRow(
             reportedDurationMs = block.durationMs,
             isRunning = block.isStreaming,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            color = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
         Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+            imageVector = RhoIcons.ChevronRight,
             contentDescription = "查看思考详情",
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(RhoIconSize.md),
+            tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
     }
 }
@@ -1030,33 +1025,33 @@ internal fun ToolCallCompactRow(
             )
 
             ToolCallStatus.DONE -> Icon(
-                imageVector = Icons.Outlined.CheckCircle,
+                imageVector = RhoIcons.Success,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(RhoIconSize.md),
+                tint = RhoThemeTokens.colors.mutedContent,
             )
 
             ToolCallStatus.ERROR -> Icon(
-                imageVector = Icons.Outlined.ErrorOutline,
+                imageVector = RhoIcons.Error,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(RhoIconSize.md),
+                tint = RhoThemeTokens.colors.danger,
             )
 
             ToolCallStatus.CANCELLED -> Icon(
-                imageVector = Icons.Outlined.StopCircle,
+                imageVector = RhoIcons.Stop,
                 contentDescription = "已停止",
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(RhoIconSize.sm),
+                tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
             )
         }
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = if (tool.status == ToolCallStatus.ERROR) {
-                MaterialTheme.colorScheme.error
+                RhoThemeTokens.colors.danger
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+                RhoThemeTokens.colors.mutedContent
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1067,13 +1062,13 @@ internal fun ToolCallCompactRow(
             reportedDurationMs = tool.durationMs,
             isRunning = liveTimerEnabled && tool.status == ToolCallStatus.RUNNING,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            color = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
         Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+            imageVector = RhoIcons.ChevronRight,
             contentDescription = "查看调用详情",
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(RhoIconSize.md),
+            tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
     }
 }
@@ -1093,24 +1088,24 @@ private fun ConcurrentToolsOverflowRow(
             .padding(vertical = 4.dp),
     ) {
         Icon(
-            imageVector = Icons.Outlined.Build,
+            imageVector = RhoIcons.Tools,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(RhoIconSize.md),
+            tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
         Text(
             text = "另有 $extraCount 个工具正在并发执行",
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            color = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.8f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+            imageVector = RhoIcons.ChevronRight,
             contentDescription = "展开查看全部工具",
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(RhoIconSize.md),
+            tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
     }
 }

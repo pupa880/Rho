@@ -21,16 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.PlayArrow
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -194,13 +187,13 @@ fun ProviderEditorScreen(
                 title = { Text(if (existing == null) "添加提供商" else "编辑提供商") },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
                     if (onDelete != null) {
                         IconButton(onClick = onDelete) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除提供商")
+                            Icon(RhoIcons.Delete, contentDescription = "删除提供商", tint = RhoThemeTokens.colors.danger)
                         }
                     }
                 },
@@ -341,13 +334,13 @@ fun ProviderEditorScreen(
                                 if (fetching) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(RhoIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("拉取")
                             }
                             OutlinedButton(onClick = { showManualModelDialog = true }) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("添加")
                             }
@@ -475,12 +468,12 @@ fun ProviderEditorScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(onClick = { headers.removeAt(idx) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除请求头")
+                                    Icon(RhoIcons.Delete, contentDescription = "删除请求头")
                                 }
                             }
                         }
                         OutlinedButton(onClick = { headers.add("" to "") }) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("添加请求头")
                         }
