@@ -32,6 +32,7 @@ import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.LatexBlockCard
+import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.widget.RhoWidgetCard
 import app.rho.ui.motion.RhoReveal
@@ -56,6 +57,14 @@ internal sealed interface AgentBubblePart {
         override val key: String,
         val markdown: String,
         val isStreaming: Boolean,
+    ) : AgentBubblePart
+
+    data class Image(
+        override val key: String,
+        val url: String,
+        val alt: String,
+        val referer: String? = null,
+        val isStreaming: Boolean = false,
     ) : AgentBubblePart
 
     data class Latex(
@@ -214,6 +223,23 @@ internal fun AgentImBubbleChunkItem(
                                         isStreaming = part.isStreaming,
                                     )
                                 }
+                            }
+                        }
+
+                        is AgentBubblePart.Image -> {
+                            val audioCtx = remember(callbacks.conversationId, part.key) {
+                                AudioSourceContext(
+                                    conversationId = callbacks.conversationId,
+                                    itemKey = part.key,
+                                )
+                            }
+                            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                                MarkdownImageCard(
+                                    url = part.url,
+                                    alt = part.alt,
+                                    isStreaming = part.isStreaming,
+                                    referer = part.referer,
+                                )
                             }
                         }
 

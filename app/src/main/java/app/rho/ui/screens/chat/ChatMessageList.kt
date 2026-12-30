@@ -55,6 +55,7 @@ import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.LatexBlockCard
+import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.widget.RhoWidgetCard
 
@@ -238,6 +239,23 @@ internal fun ChatListItemContent(
                         isStreaming = item.isStreaming,
                     )
                 }
+            }
+        }
+
+        is ChatListItem.AssistantImage -> {
+            val audioCtx = remember(callbacks.conversationId, item.key) {
+                AudioSourceContext(
+                    conversationId = callbacks.conversationId,
+                    itemKey = item.key,
+                )
+            }
+            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                MarkdownImageCard(
+                    url = item.url,
+                    alt = item.alt,
+                    isStreaming = item.isStreaming,
+                    referer = item.referer,
+                )
             }
         }
 

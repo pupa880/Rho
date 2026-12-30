@@ -19,6 +19,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -26,6 +28,8 @@ import java.util.concurrent.TimeUnit
 private const val MAX_DISK_CACHE_BYTES = 80L * 1024L * 1024L
 private const val MEMORY_CACHE_PERCENT = 0.15
 private const val IMAGE_HTTP_TIMEOUT_SECONDS = 20L
+private const val MAX_CONCURRENT_IMAGE_DECODES = 3
+private const val MAX_WORKSPACE_MEDIA_CACHE_ENTRIES = 256
 
 /**
  * Configures the process-wide Coil 3 singleton [ImageLoader] backed by OkHttp (with default
@@ -53,7 +57,7 @@ private object ImageCacheStrategy : CacheStrategy by CacheStrategy.DEFAULT {
     }
 }
 
-@OptIn(ExperimentalCoilApi::class)
+@OptIn(ExperimentalCoilApi::class, ExperimentalCoroutinesApi::class)
 private fun buildRhoImageLoader(
     context: Context,
     userAgentProvider: () -> String,
@@ -75,6 +79,7 @@ private fun buildRhoImageLoader(
         .build()
 
     return ImageLoader.Builder(context)
+        .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(MAX_CONCURRENT_IMAGE_DECODES))
         .components {
             add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }, cacheStrategy = { ImageCacheStrategy }))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -132,51 +137,90 @@ private val WORKSPACE_VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "m4v
 private val WORKSPACE_AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "opus", "m4a", "flac", "aac")
 private val WORKSPACE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "heic", "heif")
 
-internal fun resolveSafeMarkdownMedia(
+private val WORKSPACE_MEDIA_CACHE = object : LinkedHashMap<String, ResolvedMarkdownMedia>(128, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedMarkdownMedia>?): Boolean =
+        size > MAX_WORKSPACE_MEDIA_CACHE_ENTRIES
+}
+
+internal sealed interface FastMarkdownMediaLookup {
+    data class Resolved(val media: ResolvedMarkdownMedia) : FastMarkdownMediaLookup
+    data object NeedsWorkspaceLookup : FastMarkdownMediaLookup
+    data object Blocked : FastMarkdownMediaLookup
+}
+
+private fun workspaceMediaCacheKey(workspaceRoot: File, raw: String): String =
+    "${workspaceRoot.path}\n$raw"
+
+/**
+ * Pure in-memory media resolution safe to call during Compose composition (zero disk I/O).
+ * Returns [FastMarkdownMediaLookup.NeedsWorkspaceLookup] only for uncached local workspace paths
+ * that must be resolved on [Dispatchers.IO].
+ */
+internal fun resolveFastMarkdownMedia(
     raw: String,
     workspaceRoot: File?,
-): ResolvedMarkdownMedia? {
+): FastMarkdownMediaLookup {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
+    if (trimmed.isEmpty()) return FastMarkdownMediaLookup.Blocked
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         val afterScheme = trimmed.substringAfter("://")
         val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
         return if (host.isNotBlank() && !host.any { it.isWhitespace() }) {
-            ResolvedMarkdownMedia.RemoteImage(trimmed)
+            FastMarkdownMediaLookup.Resolved(ResolvedMarkdownMedia.RemoteImage(trimmed))
         } else {
-            null
+            FastMarkdownMediaLookup.Blocked
         }
     }
     if (trimmed.startsWith("data:", ignoreCase = true)) {
         val commaIdx = trimmed.indexOf(',')
-        if (commaIdx <= 5) return null
+        if (commaIdx <= 5) return FastMarkdownMediaLookup.Blocked
         val meta = trimmed.substring(5, commaIdx)
         val payload = trimmed.substring(commaIdx + 1)
         return if (meta.startsWith("image/", ignoreCase = true) &&
             meta.contains(";base64", ignoreCase = true) &&
             payload.isNotBlank()
         ) {
-            ResolvedMarkdownMedia.DataImage(trimmed)
+            FastMarkdownMediaLookup.Resolved(ResolvedMarkdownMedia.DataImage(trimmed))
         } else {
-            null
+            FastMarkdownMediaLookup.Blocked
         }
     }
 
     // Strictly reject arbitrary schemes (`file://`, `content://`, `javascript:`, etc.) except `workspace://`.
     val schemeIdx = trimmed.indexOf("://")
     val isWorkspaceUri = trimmed.startsWith(WorkspaceFs.WORKSPACE_URI_SCHEME, ignoreCase = true)
-    if (schemeIdx > 0 && !isWorkspaceUri) return null
-    if (':' in trimmed.substringBefore('/') && !isWorkspaceUri) return null
+    if (schemeIdx > 0 && !isWorkspaceUri) return FastMarkdownMediaLookup.Blocked
+    if (':' in trimmed.substringBefore('/') && !isWorkspaceUri) return FastMarkdownMediaLookup.Blocked
+    if (workspaceRoot == null) return FastMarkdownMediaLookup.Blocked
 
-    if (workspaceRoot == null || !workspaceRoot.isDirectory) return null
+    val cached = synchronized(WORKSPACE_MEDIA_CACHE) {
+        WORKSPACE_MEDIA_CACHE[workspaceMediaCacheKey(workspaceRoot, trimmed)]
+    }
+    if (cached != null) return FastMarkdownMediaLookup.Resolved(cached)
+    return FastMarkdownMediaLookup.NeedsWorkspaceLookup
+}
+
+internal fun resolveSafeMarkdownMedia(
+    raw: String,
+    workspaceRoot: File?,
+): ResolvedMarkdownMedia? {
+    when (val fast = resolveFastMarkdownMedia(raw, workspaceRoot)) {
+        is FastMarkdownMediaLookup.Resolved -> return fast.media
+        FastMarkdownMediaLookup.Blocked -> return null
+        FastMarkdownMediaLookup.NeedsWorkspaceLookup -> Unit
+    }
+
+    val trimmed = raw.trim()
+    val root = workspaceRoot ?: return null
+    if (!root.isDirectory) return null
     val pathNoQuery = trimmed.substringBefore('?').substringBefore('#')
     val resolved = runCatching {
-        WorkspaceFs(workspaceRoot).resolve(pathNoQuery)
+        WorkspaceFs(root).resolve(pathNoQuery)
     }.getOrNull() ?: return null
     if (!resolved.isFile) return null
 
     val ext = resolved.extension.lowercase()
-    return when {
+    val media = when {
         ext in WORKSPACE_VIDEO_EXTENSIONS -> ResolvedMarkdownMedia.LocalVideo(resolved)
         ext in WORKSPACE_AUDIO_EXTENSIONS -> ResolvedMarkdownMedia.LocalAudio(resolved)
         ext in WORKSPACE_IMAGE_EXTENSIONS -> ResolvedMarkdownMedia.LocalImage(resolved)
@@ -190,6 +234,12 @@ internal fun resolveSafeMarkdownMedia(
             }
         }
     }
+    if (media != null) {
+        synchronized(WORKSPACE_MEDIA_CACHE) {
+            WORKSPACE_MEDIA_CACHE[workspaceMediaCacheKey(root, trimmed)] = media
+        }
+    }
+    return media
 }
 
 /**

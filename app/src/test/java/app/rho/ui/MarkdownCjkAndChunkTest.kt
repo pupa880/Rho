@@ -256,6 +256,68 @@ class MarkdownCjkAndChunkTest {
     }
 
     @Test
+    fun chunkSplitterSeparatesStandaloneImagesWhileKeepingProseAndInlineImagesIntact() {
+        val md = """
+            前文段落一
+
+            前文段落二，包含行内图 ![小图标](https://example.com/icon.png) 继续文字。
+
+            ![主图一](https://example.com/1.jpg "referer: https://weibo.com/")
+            ![主图二](https://example.com/2.jpg)
+
+            ![引用图][photo]
+
+            并排两图留在正文：
+            ![a](https://example.com/a.png) ![b](https://example.com/b.png)
+
+            - 列表内图片 ![item](https://example.com/item.png)
+
+            [photo]: <https://example.com/ref.jpg> "referer: https://m.weibo.cn/"
+        """.trimIndent()
+
+        val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
+        assertEquals(5, chunks.size)
+
+        val leadProse = chunks[0] as MarkdownRenderChunk.Prose
+        assertTrue(leadProse.markdown.contains("前文段落一"))
+        assertTrue(leadProse.markdown.contains("前文段落二，包含行内图"))
+
+        val img1 = chunks[1] as MarkdownRenderChunk.ImageBlock
+        assertEquals("https://example.com/1.jpg", img1.url)
+        assertEquals("主图一", img1.alt)
+        assertEquals("https://weibo.com/", img1.referer)
+
+        val img2 = chunks[2] as MarkdownRenderChunk.ImageBlock
+        assertEquals("https://example.com/2.jpg", img2.url)
+        assertEquals("主图二", img2.alt)
+        assertEquals(null, img2.referer)
+
+        val img3 = chunks[3] as MarkdownRenderChunk.ImageBlock
+        assertEquals("https://example.com/ref.jpg", img3.url)
+        assertEquals("引用图", img3.alt)
+        assertEquals("https://m.weibo.cn/", img3.referer)
+
+        val tailProse = chunks[4] as MarkdownRenderChunk.Prose
+        assertTrue(tailProse.markdown.contains("![a](https://example.com/a.png) ![b](https://example.com/b.png)"))
+        assertTrue(tailProse.markdown.contains("- 列表内图片"))
+    }
+
+    @Test
+    fun chunkSplitterKeepsUnresolvedReferenceOrIndentedImagesInProse() {
+        val md = """
+            ![未定义引用]
+
+                ![缩进代码块](https://example.com/code.png)
+
+            [![外链图](https://example.com/badge.png)](https://example.com)
+        """.trimIndent()
+
+        val chunks = splitMarkdownIntoRenderChunks(md, useCache = false)
+        assertEquals(1, chunks.size)
+        assertTrue(chunks[0] is MarkdownRenderChunk.Prose)
+    }
+
+    @Test
     fun inlineCodeAnnotatorPreservesVerbatimSpanTextAndCleanOuterGaps() {
         val codeBg = Color(0xFFCCCCCC)
         val codeStyle = SpanStyle(background = codeBg)

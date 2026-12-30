@@ -122,6 +122,7 @@ internal sealed interface ChatListItem {
     ) : ChatListItem {
         override val contentType: String = when (part) {
             is AgentBubblePart.Prose -> "agent_im_prose"
+            is AgentBubblePart.Image -> "agent_im_image"
             is AgentBubblePart.Code -> "agent_im_code"
             is AgentBubblePart.Latex -> "agent_im_latex"
             is AgentBubblePart.Svg -> "agent_im_svg"
@@ -182,6 +183,19 @@ internal sealed interface ChatListItem {
     ) : ChatListItem {
         override val isMessageStart: Boolean = false
         override val contentType: String = "asst_prose"
+    }
+
+    @Immutable
+    data class AssistantImage(
+        override val key: String,
+        override val messageId: String,
+        val url: String,
+        val alt: String,
+        val referer: String? = null,
+        val isStreaming: Boolean = false,
+    ) : ChatListItem {
+        override val isMessageStart: Boolean = false
+        override val contentType: String = "asst_image"
     }
 
     @Immutable
@@ -342,6 +356,16 @@ internal suspend fun buildChatListItems(
                                                 AgentBubblePart.Prose(
                                                     key = "$baseKey:p",
                                                     markdown = chunk.markdown,
+                                                    isStreaming = isTrailingChunk,
+                                                )
+                                            )
+
+                                            is MarkdownRenderChunk.ImageBlock -> add(
+                                                AgentBubblePart.Image(
+                                                    key = "$baseKey:i",
+                                                    url = chunk.url,
+                                                    alt = chunk.alt,
+                                                    referer = chunk.referer,
                                                     isStreaming = isTrailingChunk,
                                                 )
                                             )
@@ -560,6 +584,17 @@ internal suspend fun buildChatListItems(
                                             )
                                         )
                                     }
+
+                                    is MarkdownRenderChunk.ImageBlock -> result.add(
+                                        ChatListItem.AssistantImage(
+                                            key = "$baseKey:i",
+                                            messageId = msg.id,
+                                            url = chunk.url,
+                                            alt = chunk.alt,
+                                            referer = chunk.referer,
+                                            isStreaming = isTrailingChunk,
+                                        )
+                                    )
 
                                     is MarkdownRenderChunk.LatexBlock -> result.add(
                                         ChatListItem.AssistantLatex(

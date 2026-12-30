@@ -165,6 +165,7 @@ private fun compensateForList(desired: Dp, currentIsList: Boolean): Dp =
     compensateForListTopPadding(desired, currentIsList)
 
 private fun ChatListItem.isLeadingVisualCard(): Boolean = when (this) {
+    is ChatListItem.AssistantImage,
     is ChatListItem.AssistantCode,
     is ChatListItem.AssistantLatex,
     is ChatListItem.AssistantSvg,
@@ -177,6 +178,7 @@ private fun ChatListItem.isLeadingVisualCard(): Boolean = when (this) {
 }
 
 private fun ChatListItem.isTrailingVisualCard(): Boolean = when (this) {
+    is ChatListItem.AssistantImage,
     is ChatListItem.AssistantCode,
     is ChatListItem.AssistantLatex,
     is ChatListItem.AssistantSvg,

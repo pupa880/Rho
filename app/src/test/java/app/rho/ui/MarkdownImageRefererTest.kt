@@ -2,13 +2,20 @@ package app.rho.ui
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import app.rho.ui.components.FastMarkdownMediaLookup
+import app.rho.ui.components.ResolvedMarkdownMedia
 import app.rho.ui.components.createRhoMarkdownAnnotator
 import app.rho.ui.components.markdown.MarkdownImageTarget
+import app.rho.ui.components.markdown.cacheImageAspectRatio
+import app.rho.ui.components.markdown.cachedImageAspectRatio
 import app.rho.ui.components.markdown.decodeMarkdownImageKey
 import app.rho.ui.components.markdown.extractMarkdownImageTarget
 import app.rho.ui.components.markdown.inlineKey
 import app.rho.ui.components.normalizeImageReferer
 import app.rho.ui.components.parseMarkdownToState
+import app.rho.ui.components.resolveFastMarkdownMedia
+import app.rho.ui.components.resolveSafeMarkdownMedia
+import java.nio.file.Files
 import com.mikepenz.markdown.utils.MARKDOWN_TAG_IMAGE_URL
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.ASTNode
@@ -80,5 +87,31 @@ class MarkdownImageRefererTest {
         assertNull(target("""![a](data:image/png;base64,AAAA "referer: $referer")""").referer)
         assertNull(decodeMarkdownImageKey("rho-image:invalid"))
         assertEquals(url, decodeMarkdownImageKey(url)?.url)
+    }
+
+    @Test
+    fun fastMediaLookupAvoidsDiskIoAndCachesResolvedWorkspaceMedia() {
+        val dir = Files.createTempDirectory("rho-fast-media-test").toFile()
+        try {
+            val img = dir.resolve("chart.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            assertEquals(
+                FastMarkdownMediaLookup.Resolved(ResolvedMarkdownMedia.RemoteImage(url)),
+                resolveFastMarkdownMedia(url, dir),
+            )
+            assertEquals(FastMarkdownMediaLookup.Blocked, resolveFastMarkdownMedia("file:///etc/hosts", dir))
+            assertEquals(FastMarkdownMediaLookup.NeedsWorkspaceLookup, resolveFastMarkdownMedia("chart.png", dir))
+
+            val resolved = resolveSafeMarkdownMedia("chart.png", dir)
+            assertEquals(ResolvedMarkdownMedia.LocalImage(img.canonicalFile), resolved)
+            assertEquals(
+                FastMarkdownMediaLookup.Resolved(ResolvedMarkdownMedia.LocalImage(img.canonicalFile)),
+                resolveFastMarkdownMedia("chart.png", dir),
+            )
+
+            cacheImageAspectRatio("https://example.com/aspect-test.png", 1.5f)
+            assertEquals(1.5f, cachedImageAspectRatio("https://example.com/aspect-test.png"))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

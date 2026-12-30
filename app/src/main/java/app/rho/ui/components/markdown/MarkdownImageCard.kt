@@ -23,7 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,20 +44,22 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.rho.ui.components.FastMarkdownMediaLookup
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.ResolvedMarkdownMedia
 import app.rho.ui.components.imageReferer
+import app.rho.ui.components.resolveFastMarkdownMedia
 import app.rho.ui.components.resolveSafeMarkdownMedia
-import app.rho.ui.motion.RhoStateContent
+import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import java.io.File
-import coil3.compose.SubcomposeAsyncImage
-import coil3.compose.SubcomposeAsyncImageContent
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.elements.MarkdownParagraph
@@ -61,11 +67,44 @@ import com.mikepenz.markdown.model.ImageData
 import com.mikepenz.markdown.model.ImageTransformer
 import com.mikepenz.markdown.model.ImageWidth
 import com.mikepenz.markdown.model.PlaceholderConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.ASTNode
 
 private val BLOCKED_IMAGE = ImageData(ColorPainter(Color.Transparent))
 private val MAX_MARKDOWN_IMAGE_HEIGHT = 600.dp
+private const val DEFAULT_IMAGE_ASPECT_RATIO = 16f / 9f
+private const val MIN_IMAGE_ASPECT_RATIO = 0.45f
+private const val MAX_IMAGE_ASPECT_RATIO = 3f
+private const val IMAGE_STAGE_LOADING = 0
+private const val IMAGE_STAGE_ERROR = 1
+private const val IMAGE_STAGE_SUCCESS = 2
+private const val MAX_ASPECT_RATIO_CACHE_ENTRIES = 512
+
+private val IMAGE_ASPECT_RATIO_CACHE = object : LinkedHashMap<String, Float>(256, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Float>?): Boolean =
+        size > MAX_ASPECT_RATIO_CACHE_ENTRIES
+}
+
+private fun imageAspectCacheKey(data: Any): String = when (data) {
+    is File -> data.absolutePath
+    is String -> if (data.startsWith("data:", ignoreCase = true)) {
+        "data:${data.length}:${data.hashCode()}"
+    } else {
+        data
+    }
+    else -> data.toString()
+}
+
+internal fun cachedImageAspectRatio(key: String): Float? =
+    synchronized(IMAGE_ASPECT_RATIO_CACHE) { IMAGE_ASPECT_RATIO_CACHE[key] }
+
+internal fun cacheImageAspectRatio(key: String, ratio: Float) {
+    synchronized(IMAGE_ASPECT_RATIO_CACHE) {
+        IMAGE_ASPECT_RATIO_CACHE[key] = ratio
+    }
+}
 
 /** Active conversation's workspace root directory lifted outside the chat LazyColumn for safe local media resolution. */
 val LocalWorkspaceRoot = compositionLocalOf<File?> { null }
@@ -95,7 +134,7 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
         val source = remember(link) { decodeMarkdownImageKey(link) } ?: return BLOCKED_IMAGE
         val url = source.url.trim().removeSurrounding("<", ">")
         val workspaceRoot = LocalWorkspaceRoot.current
-        val media = remember(url, workspaceRoot) { resolveSafeMarkdownMedia(url, workspaceRoot) } ?: return BLOCKED_IMAGE
+        val media = rememberResolvedMarkdownMedia(url, workspaceRoot).media ?: return BLOCKED_IMAGE
         val coilData: Any = when (media) {
             is ResolvedMarkdownMedia.RemoteImage -> media.url
             is ResolvedMarkdownMedia.DataImage -> media.dataUrl
@@ -106,7 +145,7 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
         }
         // Bound the probe to the largest card we can show, even for full-resolution photos.
         val context = LocalContext.current
-        val maxHeight = with(LocalDensity.current) { MAX_MARKDOWN_IMAGE_HEIGHT.roundToPx() }
+        val maxHeight = with(LocalDensity.current) { MAX_MARKDOWN_IMAGE_HEIGHT.roundToPx() }.coerceAtLeast(1)
         val width = LocalWindowInfo.current.containerSize.width.takeIf { it > 0 } ?: maxHeight
         val request = remember(context, coilData, source.referer, width, maxHeight) {
             ImageRequest.Builder(context)
@@ -115,6 +154,7 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
                     if (media is ResolvedMarkdownMedia.RemoteImage) imageReferer(media.url, source.referer)
                 }
                 .size(width, maxHeight)
+                .precision(Precision.INEXACT)
                 .build()
         }
         return ImageData(rememberAsyncImagePainter(request))
@@ -158,6 +198,36 @@ internal object SafeMarkdownImageTransformer : ImageTransformer {
     }
 }
 
+private data class MediaResolutionState(
+    val media: ResolvedMarkdownMedia?,
+    val isResolving: Boolean,
+)
+
+@Composable
+private fun rememberResolvedMarkdownMedia(
+    url: String,
+    workspaceRoot: File?,
+): MediaResolutionState {
+    val fast = remember(url, workspaceRoot) { resolveFastMarkdownMedia(url, workspaceRoot) }
+    return when (fast) {
+        is FastMarkdownMediaLookup.Resolved -> MediaResolutionState(fast.media, isResolving = false)
+        FastMarkdownMediaLookup.Blocked -> MediaResolutionState(null, isResolving = false)
+        FastMarkdownMediaLookup.NeedsWorkspaceLookup -> {
+            val resolved by produceState(
+                initialValue = MediaResolutionState(null, isResolving = true),
+                key1 = url,
+                key2 = workspaceRoot,
+            ) {
+                val found = withContext(Dispatchers.IO) {
+                    resolveSafeMarkdownMedia(url, workspaceRoot)
+                }
+                value = MediaResolutionState(found, isResolving = false)
+            }
+            resolved
+        }
+    }
+}
+
 @Composable
 internal fun MarkdownImageCard(
     url: String,
@@ -167,7 +237,8 @@ internal fun MarkdownImageCard(
     referer: String? = null,
 ) {
     val workspaceRoot = LocalWorkspaceRoot.current
-    val media = remember(url, workspaceRoot) { resolveSafeMarkdownMedia(url, workspaceRoot) }
+    val resolution = rememberResolvedMarkdownMedia(url, workspaceRoot)
+    val media = resolution.media
     if (media is ResolvedMarkdownMedia.LocalVideo) {
         MarkdownVideoCard(file = media.file, alt = alt, modifier = modifier)
         return
@@ -192,7 +263,7 @@ internal fun MarkdownImageCard(
                     MarkdownAsyncImage(data = media.dataUrl, remoteUrlForReferer = null, title = title, referer = null, onOpen = { showViewer = true })
                 is ResolvedMarkdownMedia.LocalImage ->
                     MarkdownAsyncImage(data = media.file, remoteUrlForReferer = null, title = title, referer = null, onOpen = { showViewer = true })
-                null -> if (isStreaming) ImageLoadingPlaceholder() else ImageFailure()
+                null -> if (isStreaming || resolution.isResolving) ImageLoadingPlaceholder() else ImageFailure()
             }
         }
         if (alt.isNotBlank()) {
@@ -231,47 +302,72 @@ private fun MarkdownAsyncImage(
     onOpen: () -> Unit,
 ) {
     val context = LocalContext.current
-    val request = remember(context, data, remoteUrlForReferer, referer) {
+    val maxHeightPx = with(LocalDensity.current) { MAX_MARKDOWN_IMAGE_HEIGHT.roundToPx() }.coerceAtLeast(1)
+    val targetWidthPx = LocalWindowInfo.current.containerSize.width.takeIf { it > 0 } ?: maxHeightPx
+    val aspectKey = remember(data) { imageAspectCacheKey(data) }
+    var aspectRatio by remember(aspectKey) {
+        mutableFloatStateOf(cachedImageAspectRatio(aspectKey) ?: DEFAULT_IMAGE_ASPECT_RATIO)
+    }
+    var loadStage by remember(data, referer) { mutableIntStateOf(IMAGE_STAGE_LOADING) }
+    var retryNonce by remember(data, referer) { mutableIntStateOf(0) }
+
+    val request = remember(context, data, remoteUrlForReferer, referer, targetWidthPx, maxHeightPx) {
         ImageRequest.Builder(context)
             .data(data)
             .apply {
                 if (remoteUrlForReferer != null) imageReferer(remoteUrlForReferer, referer)
             }
+            .size(targetWidthPx, maxHeightPx)
+            .precision(Precision.INEXACT)
+            .crossfade(180)
             .build()
     }
-    SubcomposeAsyncImage(
-        model = request,
-        contentDescription = title,
-        contentScale = ContentScale.Fit,
-        modifier = Modifier.fillMaxWidth(),
+
+    if (loadStage == IMAGE_STAGE_ERROR) {
+        ImageFailure(
+            onRetry = {
+                loadStage = IMAGE_STAGE_LOADING
+                retryNonce++
+            },
+        )
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .then(
+                if (loadStage == IMAGE_STAGE_SUCCESS) {
+                    Modifier.clickable(onClickLabel = "查看大图", onClick = onOpen)
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        val state by painter.state.collectAsState()
-        val visualStage = when (state) {
-            is AsyncImagePainter.State.Success -> 2
-            is AsyncImagePainter.State.Error -> 1
-            else -> 0
+        key(retryNonce) {
+            AsyncImage(
+                model = request,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                onLoading = { loadStage = IMAGE_STAGE_LOADING },
+                onSuccess = { state ->
+                    val image = state.result.image
+                    if (image.width > 0 && image.height > 0) {
+                        val ratio = (image.width.toFloat() / image.height.toFloat())
+                            .coerceIn(MIN_IMAGE_ASPECT_RATIO, MAX_IMAGE_ASPECT_RATIO)
+                        aspectRatio = ratio
+                        cacheImageAspectRatio(aspectKey, ratio)
+                    }
+                    loadStage = IMAGE_STAGE_SUCCESS
+                },
+                onError = { loadStage = IMAGE_STAGE_ERROR },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
-        RhoStateContent(
-            targetState = visualStage,
-            label = "markdown_image_state",
-        ) { stage ->
-            when (stage) {
-                2 -> {
-                    val current = state as? AsyncImagePainter.State.Success
-                    val image = current?.result?.image
-                    val ratio = if (image != null && image.width > 0 && image.height > 0) {
-                        (image.width.toFloat() / image.height).coerceIn(0.45f, 3f)
-                    } else 16f / 9f
-                    SubcomposeAsyncImageContent(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(ratio)
-                            .clickable(onClickLabel = "查看大图", onClick = onOpen),
-                    )
-                }
-                1 -> ImageFailure(onRetry = painter::restart)
-                else -> ImageLoadingPlaceholder()
-            }
+        if (loadStage == IMAGE_STAGE_LOADING) {
+            LoadingFeedback("正在加载图片…")
         }
     }
 }

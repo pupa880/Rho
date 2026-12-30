@@ -2,11 +2,18 @@ package app.rho.ui.components.markdown
 
 import app.rho.core.protocol.WIDGET_FENCE_LANGUAGE
 import app.rho.core.protocol.parseWidgetFenceMeta
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.MarkdownTokenTypes
 
 private val REF_LINK_DEF_RE = Regex("""^\s{0,3}\[[^\]\r\n]+\]:\s+\S+.*$""")
 
 internal sealed interface MarkdownRenderChunk {
     data class Prose(val markdown: String) : MarkdownRenderChunk
+    data class ImageBlock(
+        val url: String,
+        val alt: String,
+        val referer: String? = null,
+    ) : MarkdownRenderChunk
     data class LatexBlock(
         val code: String,
         val languageLabel: String,
@@ -54,6 +61,13 @@ internal fun splitMarkdownIntoRenderChunks(
     // Collect top-level reference-style link definitions outside code fences so split prose
     // chunks can still resolve `[text][ref]` links if a message uses them.
     val refLinkDefs = collectTopLevelRefLinkDefs(lines)
+    var parsedRefLinks: MarkdownReferenceLinks? = null
+    fun getRefLinks(): MarkdownReferenceLinks? {
+        if (refLinkDefs.isEmpty()) return null
+        parsedRefLinks?.let { return it }
+        val root = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(refLinkDefs as CharSequence)
+        return markdownReferenceLinks(refLinkDefs, root).also { parsedRefLinks = it }
+    }
 
     val chunks = ArrayList<MarkdownRenderChunk>()
     val proseBuf = ArrayList<String>()
@@ -188,9 +202,31 @@ internal fun splitMarkdownIntoRenderChunks(
             continue
         }
 
-        // 4. Keep consecutive prose blocks (paragraphs, headings, lists, quotes, tables, dividers)
+        // 4. Standalone top-level image / workspace media line (`![alt](url)` or `![alt][ref]`).
+        // Virtualized as its own LazyColumn item so responses with dozens of images only compose,
+        // fetch, and decode images near the viewport while keeping consecutive prose blocks
+        // merged for cross-block text selection.
+        val imageTarget = tryParseStandaloneImageLine(
+            line = line,
+            hasActiveProseLine = proseBuf.lastOrNull()?.isNotBlank() == true,
+            refLinksProvider = ::getRefLinks,
+        )
+        if (imageTarget != null) {
+            flushProse()
+            chunks.add(
+                MarkdownRenderChunk.ImageBlock(
+                    url = imageTarget.url,
+                    alt = imageTarget.alt,
+                    referer = imageTarget.referer,
+                ),
+            )
+            i++
+            continue
+        }
+
+        // 5. Keep consecutive prose blocks (paragraphs, headings, lists, quotes, tables, dividers)
         // in a single chunk so SelectionContainer allows cross-block text selection and copy in
-        // both main chat and agent IM bubbles. Only split at code/math/svg/widget card boundaries.
+        // both main chat and agent IM bubbles. Only split at code/math/svg/widget/image boundaries.
         if (trimmed.isEmpty() && proseBuf.isEmpty()) {
             i++
             continue
@@ -276,4 +312,42 @@ private fun collectTopLevelRefLinkDefs(lines: List<String>): String {
         }
     }
     return if (defs.isEmpty()) "" else defs.joinToString("\n")
+}
+
+private val EMPTY_IMAGE_REF_LINKS = MarkdownReferenceLinks()
+
+private fun tryParseStandaloneImageLine(
+    line: String,
+    hasActiveProseLine: Boolean,
+    refLinksProvider: () -> MarkdownReferenceLinks?,
+): MarkdownImageTarget? {
+    var leadingSpaces = 0
+    while (leadingSpaces < line.length && line[leadingSpaces] == ' ') leadingSpaces++
+    if (leadingSpaces > 3 || leadingSpaces >= line.length) return null
+    if (line[leadingSpaces] == '\t') return null
+    // Indented continuation line inside an active list item / paragraph stays in prose.
+    if (leadingSpaces > 0 && hasActiveProseLine) return null
+
+    val trimmed = line.substring(leadingSpaces).trimEnd()
+    if (!trimmed.startsWith("![")) return null
+    val endsWithParen = trimmed.endsWith(')')
+    val endsWithBracket = trimmed.endsWith(']')
+    if (!endsWithParen && !endsWithBracket) return null
+
+    val tree = RHO_MARKDOWN_PARSER.buildMarkdownTreeFromString(trimmed as CharSequence)
+    var singleParagraph: org.intellij.markdown.ast.ASTNode? = null
+    for (child in tree.children) {
+        val type = child.type
+        if (type == MarkdownTokenTypes.EOL || type == MarkdownTokenTypes.WHITE_SPACE) continue
+        if (singleParagraph != null || type != MarkdownElementTypes.PARAGRAPH) return null
+        singleParagraph = child
+    }
+    val paragraph = singleParagraph ?: return null
+    val imageNode = standaloneImageNode(paragraph) ?: return null
+    val refLinks = if (endsWithBracket) {
+        refLinksProvider() ?: EMPTY_IMAGE_REF_LINKS
+    } else {
+        EMPTY_IMAGE_REF_LINKS
+    }
+    return extractMarkdownImageTarget(trimmed, imageNode, refLinks)
 }

@@ -115,6 +115,16 @@ class ChatItemSpacingTest {
         assertEquals(12.dp, computeChatItemTopSpacing(widget1, widget2))
         assertEquals(2.dp, computeChatItemTopSpacing(para, footer))
         assertEquals(6.dp, computeChatItemTopSpacing(code, footer))
+
+        val img1 = ChatListItem.AssistantImage("i1", "a1", "https://example.com/1.png", "图一")
+        val img2 = ChatListItem.AssistantImage("i2", "a1", "https://example.com/2.png", "图二")
+        val h2 = prose("## 小节")
+        assertEquals(12.dp, computeChatItemTopSpacing(para, img1))
+        assertEquals(12.dp, computeChatItemTopSpacing(img1, img2))
+        assertEquals(12.dp, computeChatItemTopSpacing(img2, para))
+        assertEquals(12.dp, computeChatItemTopSpacing(h2, img1))
+        assertEquals(15.dp, computeChatItemTopSpacing(img2, h2))
+        assertEquals(6.dp, computeChatItemTopSpacing(img2, footer))
     }
 
     private fun prose(markdown: String): ChatListItem.AssistantProse {
