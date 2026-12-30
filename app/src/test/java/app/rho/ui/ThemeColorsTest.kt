@@ -8,6 +8,8 @@ import app.rho.ui.theme.buildRhoSemanticColors
 import app.rho.ui.theme.onWhiteCanvas
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,21 +30,23 @@ class ThemeColorsTest {
     }
 
     @Test
-    fun agentReplyUsesASoftDynamicTintInLightModeAndKeepsDarkElevation() {
+    fun agentReplyUsesWhiteCardWithSubtleBorderInLightModeAndKeepsDarkElevation() {
         val light = lightColorScheme().onWhiteCanvas()
         val colors = buildRhoSemanticColors(light, isDark = false)
         val alternate = light.copy(tertiaryContainer = Color(0xFFBBF4DD))
-        val tinted = buildRhoSemanticColors(alternate, isDark = false)
-        assertNotEquals(colors.agentBubbleContainer, tinted.agentBubbleContainer)
-        assertEquals(colors.userBubbleContainer, tinted.userBubbleContainer)
-        assertEquals(1f, colors.agentBubbleContainer.alpha)
-        assertTrue(colors.agentBubbleContainer.luminance() > light.tertiaryContainer.luminance())
-        assertNotEquals(light.surface, colors.agentBubbleContainer)
+        val alternateColors = buildRhoSemanticColors(alternate, isDark = false)
+        assertEquals(light.surface, colors.agentBubbleContainer)
+        assertEquals(colors.agentBubbleContainer, alternateColors.agentBubbleContainer)
+        assertNotNull(colors.agentBubbleBorder)
+        assertTrue(colors.agentBubbleBorder!!.alpha > 0f)
+        assertEquals(colors.userBubbleContainer, alternateColors.userBubbleContainer)
         assertNotEquals(colors.userBubbleContainer, colors.agentBubbleContainer)
         assertNotEquals(colors.inlineCodeContainer, colors.agentBubbleContainer)
 
         val dark = darkColorScheme()
-        assertEquals(dark.surfaceContainerLow, buildRhoSemanticColors(dark, isDark = true).agentBubbleContainer)
+        val darkColors = buildRhoSemanticColors(dark, isDark = true)
+        assertEquals(dark.surfaceContainerLow, darkColors.agentBubbleContainer)
+        assertNull(darkColors.agentBubbleBorder)
     }
 
     @Test

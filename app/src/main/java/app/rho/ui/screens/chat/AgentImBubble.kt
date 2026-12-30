@@ -1,5 +1,6 @@
 package app.rho.ui.screens.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
 import app.rho.ui.theme.RhoRadius
@@ -183,6 +190,9 @@ internal fun AgentImBubbleChunkItem(
     val topPad = if (item.isFirstInBubble) 10.dp else 4.dp
     val bottomPad = if (item.isLastInBubble) 10.dp else 4.dp
 
+    val borderColor = RhoThemeTokens.colors.agentBubbleBorder
+    val isSingleChunk = item.isFirstInBubble && item.isLastInBubble
+
     AgentImRowFrame(
         isMessageStart = item.isMessageStart,
         createdAt = item.createdAt,
@@ -191,7 +201,19 @@ internal fun AgentImBubbleChunkItem(
         Surface(
             shape = shape,
             color = RhoThemeTokens.colors.agentBubbleContainer,
-            modifier = if (item.isMultiChunkBubble) Modifier.fillMaxWidth() else Modifier,
+            border = if (borderColor != null && isSingleChunk) BorderStroke(0.75.dp, borderColor) else null,
+            modifier = (if (item.isMultiChunkBubble) Modifier.fillMaxWidth() else Modifier)
+                .then(
+                    if (borderColor != null && !isSingleChunk) {
+                        Modifier.drawMultiChunkBubbleBorder(
+                            color = borderColor,
+                            isFirst = item.isFirstInBubble,
+                            isLast = item.isLastInBubble,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Box(
                 modifier = Modifier.padding(
@@ -403,6 +425,73 @@ internal fun AgentImFooterItem(
                 onSwitchBranch = callbacks.onSwitchBranch,
                 onRegenerate = { callbacks.onRegenerateMessage(msg.id) },
             )
+        }
+    }
+}
+
+private fun Modifier.drawMultiChunkBubbleBorder(
+    color: Color,
+    isFirst: Boolean,
+    isLast: Boolean,
+): Modifier = drawWithContent {
+    drawContent()
+    val strokePx = 0.75.dp.toPx()
+    val half = strokePx / 2f
+    val w = size.width
+    val h = size.height
+    val stroke = Stroke(width = strokePx)
+    when {
+        isFirst -> {
+            val rTL = 4.dp.toPx()
+            val rTR = 18.dp.toPx()
+            val path = Path().apply {
+                moveTo(half, h)
+                lineTo(half, half + rTL)
+                arcTo(
+                    rect = Rect(half, half, half + 2f * rTL, half + 2f * rTL),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = 90f,
+                    forceMoveTo = false,
+                )
+                lineTo(w - half - rTR, half)
+                arcTo(
+                    rect = Rect(w - half - 2f * rTR, half, w - half, half + 2f * rTR),
+                    startAngleDegrees = 270f,
+                    sweepAngleDegrees = 90f,
+                    forceMoveTo = false,
+                )
+                lineTo(w - half, h)
+            }
+            drawPath(path = path, color = color, style = stroke)
+        }
+
+        isLast -> {
+            val rBL = 18.dp.toPx()
+            val rBR = 18.dp.toPx()
+            val path = Path().apply {
+                moveTo(half, 0f)
+                lineTo(half, h - half - rBL)
+                arcTo(
+                    rect = Rect(half, h - half - 2f * rBL, half + 2f * rBL, h - half),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = -90f,
+                    forceMoveTo = false,
+                )
+                lineTo(w - half - rBR, h - half)
+                arcTo(
+                    rect = Rect(w - half - 2f * rBR, h - half - 2f * rBR, w - half, h - half),
+                    startAngleDegrees = 90f,
+                    sweepAngleDegrees = -90f,
+                    forceMoveTo = false,
+                )
+                lineTo(w - half, 0f)
+            }
+            drawPath(path = path, color = color, style = stroke)
+        }
+
+        else -> {
+            drawLine(color = color, start = Offset(half, 0f), end = Offset(half, h), strokeWidth = strokePx)
+            drawLine(color = color, start = Offset(w - half, 0f), end = Offset(w - half, h), strokeWidth = strokePx)
         }
     }
 }
