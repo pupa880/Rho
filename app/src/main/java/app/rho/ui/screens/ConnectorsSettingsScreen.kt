@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.rho.ui.components.ConnectorIcon
 import app.rho.ui.components.LoadingFeedback
@@ -145,31 +146,58 @@ fun ConnectorsSettingsScreen(
                 horizontal = RhoSpacing.lg,
                 vertical = RhoSpacing.md,
             ),
-            verticalArrangement = Arrangement.spacedBy(RhoSpacing.lg),
+            verticalArrangement = Arrangement.Top,
         ) {
-            item(key = "connectors_group") {
-                RhoSettingsGroup(title = "已内置连接器") {
-                    sortedConnectors.forEachIndexed { idx, id ->
-                        val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
-                        val isEnabled = id in enabledConnectors
-                        val perms = remember(id, permissionsFor) { permissionsFor(id) }
-                        val statusText = remember(id, config, perms, isEnabled) {
-                            val grantedCount = config.effectivePermissions(perms).size
-                            when {
-                                id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
-                                id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
-                                !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
-                                else -> buildString {
-                                    if (config.isLoggedIn) {
-                                        append("已登录")
-                                        config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
-                                    } else {
-                                        append("未登录")
-                                    }
-                                    append(" · $grantedCount/${perms.size} 权限")
-                                }
+            item(key = "connectors_header", contentType = "section_header") {
+                Text(
+                    text = "已内置连接器",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                )
+            }
+
+            itemsIndexed(
+                items = sortedConnectors,
+                key = { _, id -> "conn_${id.name}" },
+                contentType = { _, _ -> "connector_row" },
+            ) { idx, id ->
+                val isFirst = idx == 0
+                val isLast = idx == sortedConnectors.lastIndex
+                val rowShape = remember(isFirst, isLast) {
+                    RoundedCornerShape(
+                        topStart = if (isFirst) RhoRadius.lg else 0.dp,
+                        topEnd = if (isFirst) RhoRadius.lg else 0.dp,
+                        bottomStart = if (isLast) RhoRadius.lg else 0.dp,
+                        bottomEnd = if (isLast) RhoRadius.lg else 0.dp,
+                    )
+                }
+                val config = connectorConfigs[id] ?: ConnectorConfig(id = id)
+                val isEnabled = id in enabledConnectors
+                val perms = remember(id, permissionsFor) { permissionsFor(id) }
+                val statusText = remember(id, config, perms, isEnabled) {
+                    val grantedCount = config.effectivePermissions(perms).size
+                    when {
+                        id == ConnectorId.MCP -> "自定义远程服务器 · $grantedCount/${perms.size} 权限"
+                        id == ConnectorId.DEVICE -> "本机系统能力 · $grantedCount/${perms.size} 权限"
+                        !id.supportsAccountLogin -> "无需登录 · $grantedCount/${perms.size} 权限"
+                        else -> buildString {
+                            if (config.isLoggedIn) {
+                                append("已登录")
+                                config.accountLabel?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
+                            } else {
+                                append("未登录")
                             }
+                            append(" · $grantedCount/${perms.size} 权限")
                         }
+                    }
+                }
+                Surface(
+                    color = RhoThemeTokens.colors.cardContainer,
+                    shape = rowShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         RhoSettingsRow(
                             title = id.label,
                             subtitle = statusText,
@@ -184,14 +212,15 @@ fun ConnectorsSettingsScreen(
                             showChevron = true,
                             onClick = { onOpenConnector(id) },
                         )
-                        if (idx < sortedConnectors.lastIndex) {
+                        if (!isLast) {
                             RhoGroupDivider()
                         }
                     }
                 }
             }
 
-            item(key = "connector_cache_section") {
+            item(key = "connector_cache_section", contentType = "cache_section") {
+                Spacer(modifier = Modifier.height(RhoSpacing.lg))
                 ConnectorCacheSettingsSection(
                     cacheEnabled = cacheState.enabled,
                     cacheStats = cacheState.stats,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,20 +23,39 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
+import app.rho.core.model.ReasoningEffort
 import app.rho.ui.data.AttachmentImportResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * Narrow, streaming-invariant slice of chat state consumed by [ChatComposerHost].
+ * Decouples the input bar from [ChatUiState.activeConversation] so streaming token updates
+ * never recompose the composer subtree.
+ */
+@Immutable
+internal data class ChatComposerHostState(
+    val activeConvId: String?,
+    val isRhoAgent: Boolean,
+    val currentReasoningEffort: ReasoningEffort,
+    val selectedPair: Pair<ProviderConfig, ModelConfig>?,
+    val isStreaming: Boolean,
+    val queuedMessages: List<QueuedChatMessage>,
+    val pendingQuotedText: String?,
+    val pendingComposerRestore: ComposerRestoreRequest?,
+)
+
 @Composable
 internal fun ChatComposerHost(
-    state: ChatUiState,
+    hostState: ChatComposerHostState,
     actions: ChatActions,
     composerState: ChatComposerState,
     inputFocusRequester: FocusRequester,
     inputInteractionSource: MutableInteractionSource,
-    hasMessages: Boolean,
-    waitingForChat: Boolean,
+    isMessagesEmptyProvider: () -> Boolean,
     hasProviders: Boolean,
     drawerClosed: Boolean,
     activeToolCount: Int,
@@ -49,10 +69,9 @@ internal fun ChatComposerHost(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    val activeConversation = state.activeConversation
-    val activeConvId = activeConversation?.id
-    val selectedPair = state.selectedPair
-    val isStreaming = state.streamingMessageId != null
+    val activeConvId = hostState.activeConvId
+    val selectedPair = hostState.selectedPair
+    val isStreaming = hostState.isStreaming
 
     // Preserve composer draft across conversation switches; only detach old-conversation edit target.
     var lastObservedConvId by remember { mutableStateOf(activeConvId) }
@@ -66,8 +85,8 @@ internal fun ChatComposerHost(
     }
 
     var pendingFocusAfterQuote by remember { mutableStateOf(false) }
-    LaunchedEffect(state.pendingQuotedText) {
-        val quoted = state.pendingQuotedText ?: return@LaunchedEffect
+    LaunchedEffect(hostState.pendingQuotedText) {
+        val quoted = hostState.pendingQuotedText ?: return@LaunchedEffect
         composerState.insertQuote(quoted)
         actions.onAcknowledgePendingQuotedText()
         pendingFocusAfterQuote = true
@@ -84,8 +103,8 @@ internal fun ChatComposerHost(
         pendingFocusAfterQuote = false
     }
 
-    LaunchedEffect(state.pendingComposerRestore?.id) {
-        val restore = state.pendingComposerRestore ?: return@LaunchedEffect
+    LaunchedEffect(hostState.pendingComposerRestore?.id) {
+        val restore = hostState.pendingComposerRestore ?: return@LaunchedEffect
         composerState.restoreQueuedContent(restore.blocks, restore.attachments)
         actions.onAcknowledgeComposerRestore(restore.conversationId, restore.id)
         if (restore.focusInput) {
@@ -146,12 +165,12 @@ internal fun ChatComposerHost(
     }
 
     val currentOnDismissEmptyState by rememberUpdatedState(actions.onDismissEmptyState)
-    val currentMessagesEmpty by rememberUpdatedState(!hasMessages && !waitingForChat)
+    val currentIsMessagesEmptyProvider by rememberUpdatedState(isMessagesEmptyProvider)
     val currentHasProviders by rememberUpdatedState(hasProviders)
     LaunchedEffect(inputInteractionSource) {
         inputInteractionSource.interactions.collect { interaction ->
             if (interaction is FocusInteraction.Focus || interaction is PressInteraction.Press) {
-                if (currentMessagesEmpty && currentHasProviders) currentOnDismissEmptyState()
+                if (currentIsMessagesEmptyProvider() && currentHasProviders) currentOnDismissEmptyState()
                 if (composerState.showAttachmentPanel) composerState.showAttachmentPanel = false
             }
         }
@@ -199,7 +218,7 @@ internal fun ChatComposerHost(
                 }
             },
             onInputFocused = {
-                if (currentMessagesEmpty && currentHasProviders) currentOnDismissEmptyState()
+                if (currentIsMessagesEmptyProvider() && currentHasProviders) currentOnDismissEmptyState()
                 if (composerState.showAttachmentPanel) composerState.showAttachmentPanel = false
             },
             onHideKeyboardAndClearFocus = {
@@ -216,13 +235,13 @@ internal fun ChatComposerHost(
         supportsReasoning = selectedPair?.second?.capabilities?.let {
             it.supportsReasoning || it.supportsEffortControl
         } == true,
-        currentEffort = activeConversation?.reasoningEffort ?: state.draftReasoningEffort,
+        currentEffort = hostState.currentReasoningEffort,
         supportsTools = selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true,
         activeToolCount = activeToolCount,
         isStreaming = isStreaming,
-        queuedMessages = state.queuedMessages,
+        queuedMessages = hostState.queuedMessages,
         applyImePadding = drawerClosed,
-        isRhoAgent = activeConversation?.isRhoAgent == true,
+        isRhoAgent = hostState.isRhoAgent,
     )
 
     ChatComposerOverlaySection(

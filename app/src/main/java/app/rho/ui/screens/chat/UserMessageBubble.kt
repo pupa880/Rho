@@ -210,8 +210,8 @@ private fun UserBubblePressSurface(
     copyText: String,
     onClick: (() -> Unit)? = null,
     showClickIndication: Boolean = false,
-    onEdit: () -> Unit,
-    onRetry: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onRetry: (() -> Unit)?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -221,10 +221,11 @@ private fun UserBubblePressSurface(
     val edgeMarginPx = remember(density) { with(density) { 10.dp.roundToPx() } }
     val pressPoint = remember { PressPointState() }
     val interactionSource = remember { MutableInteractionSource() }
+    val hasMenuActions = copyText.isNotBlank() || onEdit != null || onRetry != null
     var showMenu by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf(Offset.Zero) }
     val menuTransitionState = remember { MutableTransitionState(false) }
-    menuTransitionState.targetState = showMenu
+    menuTransitionState.targetState = showMenu && hasMenuActions
 
     Box(modifier = modifier) {
         Surface(
@@ -248,10 +249,14 @@ private fun UserBubblePressSurface(
                     if (showClickIndication) {
                         Modifier.combinedClickable(
                             onClick = { onClick?.invoke() },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menuAnchor = pressPoint.localOffset
-                                showMenu = true
+                            onLongClick = if (hasMenuActions) {
+                                {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuAnchor = pressPoint.localOffset
+                                    showMenu = true
+                                }
+                            } else {
+                                null
                             },
                         )
                     } else {
@@ -259,10 +264,14 @@ private fun UserBubblePressSurface(
                             interactionSource = interactionSource,
                             indication = null,
                             onClick = { onClick?.invoke() },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menuAnchor = pressPoint.localOffset
-                                showMenu = true
+                            onLongClick = if (hasMenuActions) {
+                                {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuAnchor = pressPoint.localOffset
+                                    showMenu = true
+                                }
+                            } else {
+                                null
                             },
                         )
                     }
@@ -318,24 +327,28 @@ private fun UserBubblePressSurface(
                                     },
                                 )
                             }
-                            CompactPopupMenuRow(
-                                icon = RhoIcons.Edit,
-                                label = "编辑",
-                                onClick = {
-                                    if (!showMenu) return@CompactPopupMenuRow
-                                    showMenu = false
-                                    onEdit()
-                                },
-                            )
-                            CompactPopupMenuRow(
-                                icon = RhoIcons.Refresh,
-                                label = "重试",
-                                onClick = {
-                                    if (!showMenu) return@CompactPopupMenuRow
-                                    showMenu = false
-                                    onRetry()
-                                },
-                            )
+                            if (onEdit != null) {
+                                CompactPopupMenuRow(
+                                    icon = RhoIcons.Edit,
+                                    label = "编辑",
+                                    onClick = {
+                                        if (!showMenu) return@CompactPopupMenuRow
+                                        showMenu = false
+                                        onEdit()
+                                    },
+                                )
+                            }
+                            if (onRetry != null) {
+                                CompactPopupMenuRow(
+                                    icon = RhoIcons.Refresh,
+                                    label = "重试",
+                                    onClick = {
+                                        if (!showMenu) return@CompactPopupMenuRow
+                                        showMenu = false
+                                        onRetry()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -491,9 +504,9 @@ internal fun UserBubbleItem(
     branchInfo: BranchInfo? = null,
     branchSwitchEnabled: Boolean = true,
     onSwitchBranch: (String) -> Unit = {},
-    onEdit: () -> Unit,
+    onEdit: (() -> Unit)?,
     onImageClick: (images: List<Attachment>, initialIndex: Int) -> Unit = { _, _ -> },
-    onRetry: () -> Unit = {},
+    onRetry: (() -> Unit)? = null,
 ) {
     val imageAttachments = remember(message.attachments) {
         message.attachments.filter { it.isImageAttachment() }

@@ -3,6 +3,7 @@ package app.rho.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import app.rho.ui.motion.RhoMotion
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -19,15 +20,15 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,6 +69,19 @@ internal class OverlayPredictiveBackState {
     internal var pendingCommittedDragFraction: Float = 0f
 }
 
+internal fun shouldDrawOverlayLayer(
+    isTopActive: Boolean,
+    isExiting: Boolean,
+    isImmediateUnderlay: Boolean,
+    predictiveBackDragFraction: Float,
+    topActiveSlideFraction: Float,
+): Boolean = when {
+    isTopActive || isExiting -> true
+    !isImmediateUnderlay -> false
+    predictiveBackDragFraction > 0.001f -> true
+    else -> topActiveSlideFraction > 0.001f
+}
+
 @Stable
 private class OverlayLayerEntry(
     val id: Long,
@@ -87,10 +101,11 @@ private class OverlayStackSyncState {
     private var lastSyncedStack: List<RhoScreen> = emptyList()
     var activeEntries: List<OverlayLayerEntry> = emptyList()
         private set
-    val uncommittedExits = ArrayList<OverlayLayerEntry>()
+    private val _exitingEntries = ArrayList<OverlayLayerEntry>()
+    val exitingEntries: List<OverlayLayerEntry> get() = _exitingEntries
 
-    fun sync(targetStack: List<RhoScreen>, committedDragFraction: Float = 0f) {
-        if (targetStack == lastSyncedStack) return
+    fun sync(targetStack: List<RhoScreen>, committedDragFraction: Float = 0f): Boolean {
+        if (targetStack == lastSyncedStack) return false
         val prev = activeEntries
         var commonPrefix = 0
         val minSize = minOf(prev.size, targetStack.size)
@@ -99,14 +114,16 @@ private class OverlayStackSyncState {
         }
 
         val removedCount = prev.size - commonPrefix
+        var consumedDrag = false
         if (removedCount > 0) {
             // Only the topmost removed screen is visible during slide-out; drop covered ones immediately.
             val topRemoved = prev.last()
             if (committedDragFraction > 0.001f) {
                 topRemoved.pendingExitDragFraction = committedDragFraction
+                consumedDrag = true
             }
-            if (topRemoved !in uncommittedExits) {
-                uncommittedExits.add(topRemoved)
+            if (topRemoved !in _exitingEntries) {
+                _exitingEntries.add(topRemoved)
             }
         }
 
@@ -116,6 +133,7 @@ private class OverlayStackSyncState {
         }
         if (removedCount > 0 && committedDragFraction > 0.001f && commonPrefix > 0 && commonPrefix == targetStack.size) {
             nextActive.lastOrNull()?.pendingRevealDragFraction = committedDragFraction
+            consumedDrag = true
         }
         for (i in commonPrefix until targetStack.size) {
             val isTopNew = i == targetStack.lastIndex
@@ -130,7 +148,10 @@ private class OverlayStackSyncState {
 
         activeEntries = nextActive
         lastSyncedStack = targetStack
+        return consumedDrag
     }
+
+    fun removeExiting(entry: OverlayLayerEntry): Boolean = _exitingEntries.remove(entry)
 }
 
 /**
@@ -138,8 +159,9 @@ private class OverlayStackSyncState {
  * (e.g. Settings -> Tools -> Connectors -> Detail) never destroys parent screens or loses
  * their scroll state, eliminating pop-time full recomposition jank.
  *
- * Slide, parallax, scrim, predictive-back drag, and edge-shadow animations are read strictly in
- * [graphicsLayer] and draw phases so transitions stay on the GPU without recomposing screen subtrees.
+ * Slide, parallax, scrim, predictive-back drag, occlusion, and edge-shadow animations are read
+ * strictly inside dedicated [graphicsLayer] nodes so transitions stay on the GPU without
+ * recomposing screen subtrees or re-recording covered display lists.
  */
 @Composable
 internal fun OverlayNavigationHost(
@@ -149,38 +171,26 @@ internal fun OverlayNavigationHost(
     content: @Composable (RhoScreen) -> Unit,
 ) {
     val syncState = remember { OverlayStackSyncState() }
-    val exitingEntries = remember { mutableStateListOf<OverlayLayerEntry>() }
+    var exitRemovalTick by remember { mutableIntStateOf(0) }
+    // Subscribe to exit removals without mutating snapshot state during composition.
+    @Suppress("UNUSED_VARIABLE")
+    val removalVersion = exitRemovalTick
 
-    syncState.sync(overlayStack, predictiveBackState.pendingCommittedDragFraction)
-    if (predictiveBackState.pendingCommittedDragFraction > 0f && syncState.uncommittedExits.isNotEmpty()) {
+    val consumedDrag = syncState.sync(overlayStack, predictiveBackState.pendingCommittedDragFraction)
+    if (consumedDrag) {
         predictiveBackState.pendingCommittedDragFraction = 0f
     }
     val activeEntries = syncState.activeEntries
-    val pendingExitsSnapshot = if (syncState.uncommittedExits.isNotEmpty()) {
-        syncState.uncommittedExits.toList()
-    } else {
-        emptyList()
-    }
+    val exitingEntries = syncState.exitingEntries
 
     LaunchedEffect(overlayStack) {
         predictiveBackState.pendingCommittedDragFraction = 0f
-        if (syncState.uncommittedExits.isNotEmpty()) {
-            for (entry in syncState.uncommittedExits) {
-                if (entry !in exitingEntries) {
-                    exitingEntries.add(entry)
-                }
-            }
-            syncState.uncommittedExits.clear()
-        }
     }
 
-    val visibleEntries = buildList(activeEntries.size + exitingEntries.size + pendingExitsSnapshot.size) {
+    val visibleEntries = buildList(activeEntries.size + exitingEntries.size) {
         addAll(activeEntries)
         for (exiting in exitingEntries) {
             if (exiting !in activeEntries) add(exiting)
-        }
-        for (pending in pendingExitsSnapshot) {
-            if (pending !in activeEntries && pending !in exitingEntries) add(pending)
         }
     }
 
@@ -188,7 +198,6 @@ internal fun OverlayNavigationHost(
         val topActiveEntry = activeEntries.lastOrNull()
         val topActiveId = topActiveEntry?.id
         val secondTopActiveId = if (activeEntries.size >= 2) activeEntries[activeEntries.lastIndex - 1].id else null
-        val hasExiting = exitingEntries.isNotEmpty() || pendingExitsSnapshot.isNotEmpty()
         for (entry in visibleEntries) {
             val isExiting = entry.id != topActiveId && activeEntries.none { it.id == entry.id }
             val isCovered = !isExiting && entry.id != topActiveId
@@ -198,13 +207,16 @@ internal fun OverlayNavigationHost(
                 OverlayLayerContainer(
                     entry = entry,
                     topActiveEntry = topActiveEntry,
-                    hasExiting = hasExiting,
                     isExiting = isExiting,
                     isCovered = isCovered,
                     isTopActive = isTopActive,
                     isImmediateUnderlay = isImmediateUnderlay,
                     predictiveBackState = predictiveBackState,
-                    onExitFinished = { exitingEntries.remove(entry) },
+                    onExitFinished = {
+                        if (syncState.removeExiting(entry)) {
+                            exitRemovalTick++
+                        }
+                    },
                 ) {
                     content(entry.screen)
                 }
@@ -217,7 +229,6 @@ internal fun OverlayNavigationHost(
 private fun OverlayLayerContainer(
     entry: OverlayLayerEntry,
     topActiveEntry: OverlayLayerEntry?,
-    hasExiting: Boolean,
     isExiting: Boolean,
     isCovered: Boolean,
     isTopActive: Boolean,
@@ -314,32 +325,32 @@ private fun OverlayLayerContainer(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(entry.id.toFloat())
-            .drawWithContent {
-                // Skip drawing layers completely occluded by an opaque foreground screen to avoid
-                // multi-layer full-screen overdraw while preserving scroll and remembered state.
-                val shouldDraw = when {
-                    isTopActive || isExiting -> true
-                    !isImmediateUnderlay -> false
-                    hasExiting -> true
-                    predictiveBackState.dragFraction > 0.001f -> true
-                    else -> (topActiveEntry?.slideFraction?.value ?: 0f) > 0.001f
-                }
-                if (shouldDraw) {
-                    drawContent()
-                }
-            }
             .graphicsLayer {
+                // Skip drawing layers completely occluded by an opaque foreground screen via
+                // RenderNode alpha=0f so sliding never re-records display lists or draws a 3rd layer.
                 val drag = predictiveBackState.dragFraction
-                val effectiveFraction = when {
-                    isTopActive && drag > 0.001f -> (entry.slideFraction.value + drag).coerceIn(0f, 1f)
-                    isImmediateUnderlay && drag > 0.001f -> entry.slideFraction.value * (1f - drag)
-                    else -> entry.slideFraction.value
+                val visible = shouldDrawOverlayLayer(
+                    isTopActive = isTopActive,
+                    isExiting = isExiting,
+                    isImmediateUnderlay = isImmediateUnderlay,
+                    predictiveBackDragFraction = drag,
+                    topActiveSlideFraction = topActiveEntry?.slideFraction?.value ?: 0f,
+                )
+                if (!visible) {
+                    alpha = 0f
+                } else {
+                    alpha = 1f
+                    val effectiveFraction = when {
+                        isTopActive && drag > 0.001f -> (entry.slideFraction.value + drag).coerceIn(0f, 1f)
+                        isImmediateUnderlay && drag > 0.001f -> entry.slideFraction.value * (1f - drag)
+                        else -> entry.slideFraction.value
+                    }
+                    translationX = size.width * effectiveFraction
                 }
-                translationX = size.width * effectiveFraction
             }
             .then(swallowTouchesModifier),
     ) {
-        // Lightweight sibling edge-shadow strip so sliding never invalidates the screen's draw pass.
+        // Lightweight sibling edge-shadow strip in its own RenderNode so sliding never invalidates the screen.
         Spacer(
             modifier = Modifier
                 .width(14.dp)
@@ -364,6 +375,21 @@ private fun OverlayLayerContainer(
             shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    // Cache static screen content into a hardware offscreen texture ONLY while
+                    // sliding or dragging so the GPU composites textured quads instead of
+                    // re-rasterizing every vector/glyph/card on each transition frame.
+                    val drag = predictiveBackState.dragFraction
+                    val inMotion = isExiting ||
+                        drag > 0.001f ||
+                        entry.slideFraction.isRunning ||
+                        (isImmediateUnderlay && topActiveEntry?.slideFraction?.isRunning == true)
+                    compositingStrategy = if (inMotion) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -375,17 +401,16 @@ private fun OverlayLayerContainer(
             }
         }
 
-        // Sibling scrim drawn in its own layer so animating alpha never re-records the covered screen.
+        // Dedicated RenderNode for scrim so animating alpha only updates a GPU layer property
+        // and never invalidates or re-records the covered screen's display list.
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
+                .graphicsLayer {
                     val drag = if (isImmediateUnderlay) predictiveBackState.dragFraction else 0f
-                    val alpha = entry.scrimAlpha.value * (1f - drag)
-                    if (alpha > 0.001f) {
-                        drawRect(Color.Black.copy(alpha = alpha))
-                    }
-                },
+                    alpha = (entry.scrimAlpha.value * (1f - drag)).coerceIn(0f, 1f)
+                }
+                .background(Color.Black),
         )
     }
 }

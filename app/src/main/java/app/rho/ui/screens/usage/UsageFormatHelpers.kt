@@ -2,9 +2,12 @@ package app.rho.ui.screens.usage
 
 import app.rho.core.data.CurrencyTotals
 import app.rho.core.model.UsageCurrency
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val USAGE_DATE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd HH:mm")
 
 internal object UsageCostFormatter {
 
@@ -54,8 +57,7 @@ internal object UsageCostFormatter {
 
     fun formatDateTime(timestampMs: Long): String {
         if (timestampMs <= 0L) return ""
-        val fmt = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
-        return fmt.format(Date(timestampMs))
+        return USAGE_DATE_TIME_FMT.format(Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()))
     }
 
     fun formatCompactLong(value: Long): String {

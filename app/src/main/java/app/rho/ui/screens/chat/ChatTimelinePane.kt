@@ -81,6 +81,15 @@ internal class BottomOverlayMetricsState {
 }
 
 /**
+ * Isolated observable holder for timeline viewport height so layout/banner height changes only
+ * invalidate the bottom spacer item instead of subcomposing [ChatScreen] via `BoxWithConstraints`.
+ */
+@Stable
+internal class ViewportHeightState {
+    var heightPx by mutableIntStateOf(0)
+}
+
+/**
  * Non-snapshot holder for LazyColumn viewport coordinates so onGloballyPositioned never writes
  * Compose snapshot state or triggers recompositions.
  */
@@ -97,7 +106,7 @@ internal fun ChatTimelinePane(
     state: ChatUiState,
     actions: ChatActions,
     preparation: ChatPreparation,
-    viewportHeight: Dp,
+    viewportHeightState: ViewportHeightState,
     hasProviders: Boolean,
     bottomOverlayMetrics: BottomOverlayMetricsState,
     onBackgroundTap: () -> Unit,
@@ -257,11 +266,13 @@ internal fun ChatTimelinePane(
         Modifier.fillMaxSize().onChatBackgroundTap { currentOnBackgroundTap() }
     }
 
+    val isRhoAgent = state.activeConversation?.isRhoAgent == true
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val itemCallbacks = remember(activeConvId, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
+    val itemCallbacks = remember(activeConvId, isRhoAgent, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
         ChatItemRenderCallbacks(
             conversationId = activeConvId,
+            isRhoAgent = isRhoAgent,
             codeBg = codeBg,
             codeHeaderBg = codeHeaderBg,
             viewportTopInWindowProvider = { viewportMetrics.topInWindowY },
@@ -353,7 +364,7 @@ internal fun ChatTimelinePane(
                             lastUserItemIndex = lastUserItemIndex,
                             lastTurnItemKeys = lastTurnItemKeys,
                             lastUserTopSpacingDp = lastUserTopSpacingDp,
-                            viewportHeight = viewportHeight,
+                            viewportHeightState = viewportHeightState,
                             bottomOverlayHeightDpProvider = resolveBottomOverlayHeightDp,
                             listAlpha = listAlpha,
                             isStreaming = isStreaming,
@@ -395,7 +406,7 @@ private fun ChatTimelineLazyColumn(
     lastUserItemIndex: Int,
     lastTurnItemKeys: Set<String>,
     lastUserTopSpacingDp: Dp,
-    viewportHeight: Dp,
+    viewportHeightState: ViewportHeightState,
     bottomOverlayHeightDpProvider: () -> Dp,
     listAlpha: androidx.compose.runtime.State<Float>,
     isStreaming: Boolean,
@@ -485,6 +496,7 @@ private fun ChatTimelineLazyColumn(
             }
         }
         item(key = "__bottom_spacer__") {
+            val viewportHeight = with(density) { viewportHeightState.heightPx.toDp() }
             val spacerDp = scrollController.computeBottomSpacerDp(
                 viewportHeight = viewportHeight,
                 bottomOverlayHeightDp = bottomOverlayHeightDp,

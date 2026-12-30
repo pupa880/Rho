@@ -22,6 +22,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,9 +37,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -244,46 +244,10 @@ class MainActivity : ComponentActivity() {
                 RhoTheme(themeMode = themeMode) {
                     val stack by viewModel.screenStack.collectAsState()
                     val currentScreen = stack.lastOrNull() ?: RhoScreen.Chat
-                    val verifyCoolapk by viewModel.coolapkVerificationRequested.collectAsState()
-                    if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
-                        CoolapkVerificationPrompt(
-                            onVerify = {
-                                viewModel.beginCoolapkVerification()
-                                viewModel.navigateTo(RhoScreen.CoolapkVerification)
-                            },
-                            onDismiss = viewModel::dismissCoolapkVerificationRequest,
-                        )
-                    }
-                    val devicePrompt by viewModel.devicePendingPrompt.collectAsState()
-                    DevicePendingPromptHost(
-                        prompt = devicePrompt,
-                        onResolve = viewModel::resolveDevicePrompt,
-                        onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
-                        onOpenAppSettings = viewModel::openAppPermissionSettings,
+                    GlobalOverlayPromptsHost(
+                        viewModel = viewModel,
+                        currentScreen = currentScreen,
                     )
-                    val activeConv by viewModel.activeConversation.collectAsState()
-                    val globalAgentSettings by viewModel.agentSettings.collectAsState()
-                    val globalProviders by viewModel.providers.collectAsState()
-                    val firstRunAgentConv = remember(activeConv, globalAgentSettings.setupCompleted, currentScreen) {
-                        if (currentScreen == RhoScreen.Chat && !globalAgentSettings.setupCompleted) {
-                            activeConv?.takeIf { it.isRhoAgent && it.nodes.isEmpty() }
-                        } else {
-                            null
-                        }
-                    }
-                    if (firstRunAgentConv != null) {
-                        RhoAgentSetupDialog(
-                            conversation = firstRunAgentConv,
-                            agentSettings = globalAgentSettings,
-                            providers = globalProviders,
-                            isFirstRun = true,
-                            onConfirm = viewModel::completeRhoAgentSetup,
-                            onDismiss = viewModel::markRhoAgentSetupSkipped,
-                            onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
-                            onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
-                            onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
-                        )
-                    }
                     val showOnboarding = currentScreen == RhoScreen.Onboarding && RhoScreen.Chat !in stack
                     AnimatedContent(
                         targetState = showOnboarding,
@@ -392,21 +356,28 @@ class MainActivity : ComponentActivity() {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .drawWithContent {
-                                            // Avoid redrawing the heavy ChatScreen underneath when 2+ overlays are
-                                            // stacked or a single overlay has fully covered it without active drag.
+                                        .graphicsLayer {
+                                            // Skip drawing heavy ChatScreen via RenderNode alpha=0f when fully occluded,
+                                            // without invalidating or re-recording its display list during slide frames.
+                                            val drag = if (revealChatOnPredictiveBack) predictiveBackState.dragFraction else 0f
                                             val occludedByStack = overlayDepth >= 2
                                             val occludedBySettledOverlay = overlayDepth == 1 &&
                                                 !settledChatForeground &&
                                                 chatParallax.value <= NAV_PARALLAX_FRACTION + 0.001f &&
-                                                predictiveBackState.dragFraction <= 0.001f
-                                            if (!occludedByStack && !occludedBySettledOverlay) {
-                                                drawContent()
+                                                drag <= 0.001f
+                                            if (occludedByStack || occludedBySettledOverlay) {
+                                                alpha = 0f
+                                                compositingStrategy = CompositingStrategy.Auto
+                                            } else {
+                                                alpha = 1f
+                                                translationX = size.width * (chatParallax.value * (1f - drag))
+                                                val inMotion = chatParallax.isRunning || (revealChatOnPredictiveBack && drag > 0.001f)
+                                                compositingStrategy = if (inMotion) {
+                                                    CompositingStrategy.Offscreen
+                                                } else {
+                                                    CompositingStrategy.Auto
+                                                }
                                             }
-                                        }
-                                        .graphicsLayer {
-                                            val drag = if (revealChatOnPredictiveBack) predictiveBackState.dragFraction else 0f
-                                            translationX = size.width * (chatParallax.value * (1f - drag))
                                         },
                                 ) {
                                     ChatRootHost(
@@ -415,18 +386,16 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
-                                // Subtle scrim over underlying chat page while an overlay screen is pushed.
-                                // Drawn in drawBehind so animating alpha never triggers recomposition.
+                                // Subtle scrim over underlying chat page in its own RenderNode so animating
+                                // alpha only updates a GPU layer property and never re-records ChatScreen.
                                 Spacer(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .drawBehind {
+                                        .graphicsLayer {
                                             val drag = if (revealChatOnPredictiveBack) predictiveBackState.dragFraction else 0f
-                                            val alpha = chatScrim.value * (1f - drag)
-                                            if (alpha > 0.001f) {
-                                                drawRect(Color.Black.copy(alpha = alpha))
-                                            }
-                                        },
+                                            alpha = (chatScrim.value * (1f - drag)).coerceIn(0f, 1f)
+                                        }
+                                        .background(Color.Black),
                                 )
 
                                 OverlayNavigationHost(
@@ -444,6 +413,52 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Isolated host for infrequent global prompts/dialogs so collecting their flows never
+ * recomposes the root navigation shell or [OverlayNavigationHost] during streaming.
+ */
+@Composable
+private fun GlobalOverlayPromptsHost(
+    viewModel: RhoViewModel,
+    currentScreen: RhoScreen,
+) {
+    val verifyCoolapk by viewModel.coolapkVerificationRequested.collectAsState()
+    if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
+        CoolapkVerificationPrompt(
+            onVerify = {
+                viewModel.beginCoolapkVerification()
+                viewModel.navigateTo(RhoScreen.CoolapkVerification)
+            },
+            onDismiss = viewModel::dismissCoolapkVerificationRequest,
+        )
+    }
+    val devicePrompt by viewModel.devicePendingPrompt.collectAsState()
+    DevicePendingPromptHost(
+        prompt = devicePrompt,
+        onResolve = viewModel::resolveDevicePrompt,
+        onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
+        onOpenAppSettings = viewModel::openAppPermissionSettings,
+    )
+    if (currentScreen == RhoScreen.Chat) {
+        val firstRunAgentConv by viewModel.firstRunAgentConversation.collectAsState()
+        if (firstRunAgentConv != null) {
+            val globalAgentSettings by viewModel.agentSettings.collectAsState()
+            val globalProviders by viewModel.providers.collectAsState()
+            RhoAgentSetupDialog(
+                conversation = firstRunAgentConv!!,
+                agentSettings = globalAgentSettings,
+                providers = globalProviders,
+                isFirstRun = true,
+                onConfirm = viewModel::completeRhoAgentSetup,
+                onDismiss = viewModel::markRhoAgentSetupSkipped,
+                onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
+            )
         }
     }
 }
@@ -622,16 +637,8 @@ private fun OverlayScreenHost(
             val webProviders by viewModel.webProviders.collectAsState()
             val settings by viewModel.settings.collectAsState()
             val scope = rememberCoroutineScope()
-            UsageStatsScreen(
-                state = UsageStatsUiState(
-                    events = events,
-                    conversations = conversations,
-                    providers = providers,
-                    webProviders = webProviders,
-                    convertToCny = settings.usageConvertToCny,
-                    usdToCnyRate = settings.usageUsdToCnyRate,
-                ),
-                actions = UsageStatsActions(
+            val usageActions = remember(viewModel, scope) {
+                UsageStatsActions(
                     resolveModelPricing = viewModel::resolveModelPricing,
                     resolveWebPricing = viewModel::resolveWebProviderPricing,
                     onSaveModelPricing = viewModel::updateModelPricing,
@@ -653,37 +660,42 @@ private fun OverlayScreenHost(
                     onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
                     onOpenWebToolsSettings = { viewModel.navigateTo(RhoScreen.WebToolsSettings) },
                     onBack = { viewModel.navigateBack() },
+                )
+            }
+            UsageStatsScreen(
+                state = UsageStatsUiState(
+                    events = events,
+                    conversations = conversations,
+                    providers = providers,
+                    webProviders = webProviders,
+                    convertToCny = settings.usageConvertToCny,
+                    usdToCnyRate = settings.usageUsdToCnyRate,
                 ),
+                actions = usageActions,
             )
         }
 
         RhoScreen.Settings -> {
             val settings by viewModel.settings.collectAsState()
             val providers by viewModel.providers.collectAsState()
-            val conversations by viewModel.conversations.collectAsState()
+            val conversationCount by viewModel.conversationCount.collectAsState()
+            val transitionSettled = app.rho.ui.motion.rememberOverlayTransitionSettled()
             var pendingReminderCount by remember { mutableStateOf(0) }
             var reminderRefreshTick by remember { mutableStateOf(0) }
+            var loadedReminderCountOnce by remember { mutableStateOf(false) }
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reminderRefreshTick++ }
-            LaunchedEffect(reminderRefreshTick) {
+            LaunchedEffect(transitionSettled, reminderRefreshTick) {
+                if (!transitionSettled && !loadedReminderCountOnce) return@LaunchedEffect
                 pendingReminderCount = viewModel.loadDeviceReminders().size
+                loadedReminderCountOnce = true
             }
             val availableUpdateVersion = remember(settings.cachedLatestRelease) {
                 settings.cachedLatestRelease
                     ?.takeIf { it.isNewerThan(BuildConfig.VERSION_NAME) }
                     ?.versionName
             }
-            SettingsScreen(
-                state = SettingsUiState(
-                    providerCount = providers.size,
-                    conversationCount = conversations.size,
-                    themeMode = settings.themeMode,
-                    systemPrompt = settings.systemPrompt,
-                    widgetVisualizationEnabled = settings.widgetVisualizationEnabled,
-                    autoApprovedDeviceScopeCount = settings.autoApprovedDeviceScopes.size,
-                    pendingReminderCount = pendingReminderCount,
-                    availableUpdateVersion = availableUpdateVersion,
-                ),
-                actions = SettingsActions(
+            val settingsActions = remember(viewModel) {
+                SettingsActions(
                     onThemeModeChange = viewModel::setThemeMode,
                     onWidgetVisualizationChange = viewModel::setWidgetVisualizationEnabled,
                     onExportBackup = viewModel::exportBackupToUri,
@@ -698,15 +710,35 @@ private fun OverlayScreenHost(
                     onOpenStorageUsage = { viewModel.navigateTo(RhoScreen.StorageUsage) },
                     onOpenAbout = { viewModel.navigateTo(RhoScreen.About) },
                     onBack = { viewModel.navigateBack() },
+                )
+            }
+            SettingsScreen(
+                state = SettingsUiState(
+                    providerCount = providers.size,
+                    conversationCount = conversationCount,
+                    themeMode = settings.themeMode,
+                    systemPrompt = settings.systemPrompt,
+                    widgetVisualizationEnabled = settings.widgetVisualizationEnabled,
+                    autoApprovedDeviceScopeCount = settings.autoApprovedDeviceScopes.size,
+                    pendingReminderCount = pendingReminderCount,
+                    availableUpdateVersion = availableUpdateVersion,
                 ),
+                actions = settingsActions,
             )
         }
 
         RhoScreen.PermissionsSettings -> {
             val settings by viewModel.settings.collectAsState()
-            val activeConversation by viewModel.activeConversation.collectAsState()
-            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
-            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
+            val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
+            val permissionsActions = remember(viewModel) {
+                PermissionsSettingsActions(
+                    onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
+                    onToggleDeviceScope = viewModel::setDeviceApprovalScopeAllowed,
+                    onResetAllDeviceScopes = viewModel::clearAutoApprovedDeviceScopes,
+                    onOpenDeviceConnector = { viewModel.navigateTo(RhoScreen.ConnectorDetail(ConnectorId.DEVICE)) },
+                    onBack = { viewModel.navigateBack() },
+                )
+            }
             PermissionsSettingsScreen(
                 state = PermissionsSettingsUiState(
                     webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
@@ -714,21 +746,13 @@ private fun OverlayScreenHost(
                     isDeviceConnectorEnabled = ConnectorId.DEVICE in enabledConnectors ||
                         ConnectorId.DEVICE in settings.defaultEnabledConnectors,
                 ),
-                actions = PermissionsSettingsActions(
-                    onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
-                    onToggleDeviceScope = viewModel::setDeviceApprovalScopeAllowed,
-                    onResetAllDeviceScopes = viewModel::clearAutoApprovedDeviceScopes,
-                    onOpenDeviceConnector = { viewModel.navigateTo(RhoScreen.ConnectorDetail(ConnectorId.DEVICE)) },
-                    onBack = { viewModel.navigateBack() },
-                ),
+                actions = permissionsActions,
             )
         }
 
         RhoScreen.RemindersSettings -> {
             val settings by viewModel.settings.collectAsState()
-            val activeConversation by viewModel.activeConversation.collectAsState()
-            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
-            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
+            val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
             RemindersSettingsScreen(
                 isDeviceConnectorEnabled = ConnectorId.DEVICE in enabledConnectors ||
                     ConnectorId.DEVICE in settings.defaultEnabledConnectors,
@@ -845,13 +869,9 @@ private fun OverlayScreenHost(
 
         RhoScreen.StorageUsage -> {
             val storageRevision by viewModel.storageRevision.collectAsState()
-            val conversations by viewModel.conversations.collectAsState()
-            StorageUsageScreen(
-                state = StorageUsageUiState(
-                    storageRevision = storageRevision,
-                    conversationCount = conversations.size,
-                ),
-                actions = StorageUsageActions(
+            val conversationCount by viewModel.conversationCount.collectAsState()
+            val storageActions = remember(viewModel) {
+                StorageUsageActions(
                     onScanStorage = viewModel::scanStorageUsage,
                     onClearCaches = viewModel::clearAppCaches,
                     onPruneOrphans = viewModel::pruneOrphanStorage,
@@ -860,7 +880,14 @@ private fun OverlayScreenHost(
                     },
                     onOpenWorkspaceSettings = { viewModel.navigateTo(RhoScreen.WorkspaceSettings) },
                     onBack = { viewModel.navigateBack() },
+                )
+            }
+            StorageUsageScreen(
+                state = StorageUsageUiState(
+                    storageRevision = storageRevision,
+                    conversationCount = conversationCount,
                 ),
+                actions = storageActions,
             )
         }
 
@@ -871,14 +898,8 @@ private fun OverlayScreenHost(
             val workspaceRoot = remember(screen.conversationId) {
                 viewModel.workspaceDirFor(screen.conversationId)
             }
-            ConversationStorageScreen(
-                state = ConversationStorageUiState(
-                    conversationId = screen.conversationId,
-                    workspaceRoot = workspaceRoot,
-                    workspaceConfig = settings.workspaceConfig,
-                    storageRevision = storageRevision,
-                ),
-                actions = ConversationStorageActions(
+            val convStorageActions = remember(viewModel, scope) {
+                ConversationStorageActions(
                     onLoadDetail = viewModel::loadConversationStorageDetail,
                     onImportFile = viewModel::importFileToWorkspace,
                     onDeleteFile = viewModel::deleteWorkspaceFile,
@@ -898,7 +919,16 @@ private fun OverlayScreenHost(
                     },
                     onOpenWorkspaceSettings = { viewModel.navigateTo(RhoScreen.WorkspaceSettings) },
                     onBack = { viewModel.navigateBack() },
+                )
+            }
+            ConversationStorageScreen(
+                state = ConversationStorageUiState(
+                    conversationId = screen.conversationId,
+                    workspaceRoot = workspaceRoot,
+                    workspaceConfig = settings.workspaceConfig,
+                    storageRevision = storageRevision,
                 ),
+                actions = convStorageActions,
             )
         }
 
@@ -906,9 +936,7 @@ private fun OverlayScreenHost(
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
             val settings by viewModel.settings.collectAsState()
             val cacheStats by viewModel.connectorCacheStats.collectAsState()
-            val activeConversation by viewModel.activeConversation.collectAsState()
-            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
-            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
+            val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
             ConnectorsSettingsScreen(
                 connectorConfigs = connectorConfigs,
                 enabledConnectors = enabledConnectors,
@@ -933,17 +961,16 @@ private fun OverlayScreenHost(
 
         RhoScreen.McpSettings -> {
             val mcpServers by viewModel.mcpServers.collectAsState()
-            val activeConversation by viewModel.activeConversation.collectAsState()
-            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
-            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
+            val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
+            val howItWorksText = remember(viewModel) { viewModel.connectorHowItWorksText(ConnectorId.MCP) }
             McpSettingsScreen(
                 servers = mcpServers,
                 isConnectorEnabled = ConnectorId.MCP in enabledConnectors,
                 onToggleConnectorEnabled = { enabled ->
                     viewModel.setConnectorEnabled(ConnectorId.MCP, enabled)
                 },
-                secretFor = viewModel::mcpSecretFor,
-                howItWorksText = viewModel.connectorHowItWorksText(ConnectorId.MCP),
+                loadSecret = viewModel::loadMcpSecret,
+                howItWorksText = howItWorksText,
                 onSaveServer = viewModel::saveMcpServer,
                 onDeleteServer = viewModel::deleteMcpServer,
                 onToggleServer = viewModel::toggleMcpServer,
@@ -955,10 +982,15 @@ private fun OverlayScreenHost(
 
         is RhoScreen.ConnectorDetail -> {
             val connectorConfigs by viewModel.connectorConfigs.collectAsState()
-            val activeConversation by viewModel.activeConversation.collectAsState()
-            val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
-            val enabledConnectors = activeConversation?.enabledConnectors ?: draftEnabledConnectors
+            val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
+            val biliAutoRefresh by viewModel.biliAutoRefreshEnabled.collectAsState()
             val cfg = connectorConfigs[screen.connectorId] ?: ConnectorConfig(id = screen.connectorId)
+            val permissions = remember(viewModel, screen.connectorId) {
+                viewModel.permissionsForConnector(screen.connectorId)
+            }
+            val howItWorksText = remember(viewModel, screen.connectorId) {
+                viewModel.connectorHowItWorksText(screen.connectorId)
+            }
             val deviceActions = remember(viewModel, screen.connectorId) {
                 if (screen.connectorId == ConnectorId.DEVICE) {
                     DeviceOsPermissionsActions(
@@ -980,9 +1012,9 @@ private fun OverlayScreenHost(
                 onToggleEnabled = { enabled ->
                     viewModel.setConnectorEnabled(screen.connectorId, enabled)
                 },
-                permissions = viewModel.permissionsForConnector(screen.connectorId),
-                howItWorksText = viewModel.connectorHowItWorksText(screen.connectorId),
-                autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && viewModel.biliAutoRefreshEnabled(),
+                permissions = permissions,
+                howItWorksText = howItWorksText,
+                autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && biliAutoRefresh,
                 devicePermissionsActions = deviceActions,
                 onTogglePermission = { permId ->
                     viewModel.toggleConnectorPermission(screen.connectorId, permId)
@@ -1140,9 +1172,9 @@ private fun OverlayScreenHost(
 
         is RhoScreen.HtmlPreview -> {
             val settings by viewModel.settings.collectAsState()
-            val activeConversation by viewModel.activeConversation.collectAsState()
-            val workspaceDir = remember(activeConversation?.id) {
-                viewModel.workspaceDirFor(activeConversation?.id)
+            val activeConvId by viewModel.activeConversationId.collectAsState()
+            val workspaceDir = remember(activeConvId) {
+                viewModel.workspaceDirFor(activeConvId)
             }
             HtmlPreviewScreen(
                 html = screen.html,
@@ -1176,37 +1208,32 @@ private fun OverlayScreenHost(
             val agentTasks by viewModel.agentTasks.collectAsState()
             val runLogs by viewModel.agentTaskRunLogs.collectAsState()
             val providers by viewModel.providers.collectAsState()
-            val conversations by viewModel.conversations.collectAsState()
+            val rhoAgentConv by viewModel.rhoAgentConversation.collectAsState()
             val isCompacting by viewModel.isCompactingAgent.collectAsState()
             val runningTaskIds by viewModel.runningAgentTaskIds.collectAsState()
             val isRunningCheckIn by viewModel.isRunningCheckIn.collectAsState()
-            val rhoAgentConv = remember(conversations) {
-                conversations.firstOrNull { it.isRhoAgent }
-            }
             val uncompactedCount = remember(rhoAgentConv) {
                 AgentCompactionService.uncompactedMessageCount(rhoAgentConv)
             }
-            val settings by viewModel.settings.collectAsState()
-            val hubConversations by viewModel.conversations.collectAsState()
-            val agentConv = remember(hubConversations) { hubConversations.firstOrNull { it.isRhoAgent } }
-            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            val transitionSettled = app.rho.ui.motion.rememberOverlayTransitionSettled()
             val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
             var permRefreshTick by remember { mutableStateOf(0) }
-            androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                        permRefreshTick++
-                    }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permRefreshTick++ }
+            val systemPermStatus by produceState(
+                initialValue = Triple(true, true, true),
+                key1 = permRefreshTick,
+                key2 = transitionSettled,
+            ) {
+                if (!transitionSettled && permRefreshTick <= 1) return@produceState
+                value = withContext(Dispatchers.IO) {
+                    val notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    val exactAlarms = viewModel.canScheduleExactAlarms()
+                    val battery = viewModel.isIgnoringBatteryOptimizations()
+                    Triple(notifications, exactAlarms, battery)
                 }
-                lifecycleOwner.lifecycle.addObserver(obs)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
             }
-            val notificationsGranted = remember(permRefreshTick) {
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            }
-            val exactAlarmsGranted = remember(permRefreshTick) { viewModel.canScheduleExactAlarms() }
-            val batteryIgnored = remember(permRefreshTick) { viewModel.isIgnoringBatteryOptimizations() }
+            val (notificationsGranted, exactAlarmsGranted, batteryIgnored) = systemPermStatus
             val hubActions = remember(viewModel) {
                 RhoAgentHubActions(
                     onLoadMemory = viewModel::loadAgentMemorySnapshot,
@@ -1245,7 +1272,7 @@ private fun OverlayScreenHost(
                     notificationsGranted = notificationsGranted,
                     exactAlarmsGranted = exactAlarmsGranted,
                     batteryOptimizationIgnored = batteryIgnored,
-                    agentConversation = agentConv,
+                    agentConversation = rhoAgentConv,
                 ),
                 actions = hubActions,
             )

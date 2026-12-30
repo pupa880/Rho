@@ -28,6 +28,7 @@ import app.rho.core.data.AgentMemorySnapshot
 import app.rho.core.data.DailyMemoryLogEntry
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.motion.RhoTabContent
+import app.rho.ui.motion.rememberOverlayTransitionSettled
 import kotlinx.coroutines.launch
 
 private enum class AgentHubTab(val title: String) {
@@ -70,7 +71,12 @@ fun RhoAgentHubScreen(
         memoryLoading = false
     }
 
-    LaunchedEffect(Unit) {
+    val transitionSettled = rememberOverlayTransitionSettled()
+    var hasLoadedMemory by remember { mutableStateOf(false) }
+
+    LaunchedEffect(transitionSettled) {
+        if (!transitionSettled || hasLoadedMemory) return@LaunchedEffect
+        hasLoadedMemory = true
         reloadMemory()
     }
 

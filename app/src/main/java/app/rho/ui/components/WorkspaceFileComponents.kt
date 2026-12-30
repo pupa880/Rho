@@ -45,10 +45,12 @@ import app.rho.core.protocol.WorkspaceFs
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private val WORKSPACE_FILE_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 internal const val WORKSPACE_MAX_PREVIEW_TEXT_BYTES: Long = 512L * 1024L
 
@@ -318,7 +320,7 @@ internal fun WorkspaceFileRow(
     val context = LocalContext.current
     val mime = info.mimeType.lowercase()
     val dateText = remember(info.lastModifiedMs) {
-        SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(info.lastModifiedMs))
+        WORKSPACE_FILE_DATE_FMT.format(Instant.ofEpochMilli(info.lastModifiedMs).atZone(ZoneId.systemDefault()))
     }
     Surface(
         shape = RoundedCornerShape(12.dp),

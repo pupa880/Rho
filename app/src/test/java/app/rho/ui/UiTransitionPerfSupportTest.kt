@@ -10,6 +10,7 @@ import app.rho.ui.screens.chat.PrewarmedChatStore
 import app.rho.ui.screens.findVisibleLogicalLineRange
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -179,5 +180,78 @@ class UiTransitionPerfSupportTest {
         assertNotNull(consumed.streamingPrefix!!.matchingTail(convAfterClose, "a1"))
         // And it is consumed once.
         assertNull(store.consumeForPreparation(convAfterClose, streamId = "a1", state = state))
+    }
+
+    @Test
+    fun shouldDrawOverlayLayer_skipsThirdLayerDuringPopAndSettledUnderlay() {
+        // Active foreground and exiting foreground always draw.
+        assertTrue(
+            shouldDrawOverlayLayer(
+                isTopActive = true,
+                isExiting = false,
+                isImmediateUnderlay = false,
+                predictiveBackDragFraction = 0f,
+                topActiveSlideFraction = 0f,
+            ),
+        )
+        assertTrue(
+            shouldDrawOverlayLayer(
+                isTopActive = false,
+                isExiting = true,
+                isImmediateUnderlay = false,
+                predictiveBackDragFraction = 0f,
+                topActiveSlideFraction = 0f,
+            ),
+        )
+        // During pop (e.g. stack [Settings, Tools] with Connectors exiting):
+        // Tools is isTopActive (slideFraction <= 0f), Settings is isImmediateUnderlay -> must NOT draw!
+        assertFalse(
+            shouldDrawOverlayLayer(
+                isTopActive = false,
+                isExiting = false,
+                isImmediateUnderlay = true,
+                predictiveBackDragFraction = 0f,
+                topActiveSlideFraction = -0.18f,
+            ),
+        )
+        // Settled immediate underlay (topActiveSlideFraction == 0f, no drag) must NOT draw.
+        assertFalse(
+            shouldDrawOverlayLayer(
+                isTopActive = false,
+                isExiting = false,
+                isImmediateUnderlay = true,
+                predictiveBackDragFraction = 0f,
+                topActiveSlideFraction = 0f,
+            ),
+        )
+        // During push (topActive sliding in from right > 0) or predictive back drag -> immediate underlay MUST draw.
+        assertTrue(
+            shouldDrawOverlayLayer(
+                isTopActive = false,
+                isExiting = false,
+                isImmediateUnderlay = true,
+                predictiveBackDragFraction = 0f,
+                topActiveSlideFraction = 0.4f,
+            ),
+        )
+        assertTrue(
+            shouldDrawOverlayLayer(
+                isTopActive = false,
+                isExiting = false,
+                isImmediateUnderlay = true,
+                predictiveBackDragFraction = 0.15f,
+                topActiveSlideFraction = 0f,
+            ),
+        )
+        // Deeper covered layers never draw even during drag.
+        assertFalse(
+            shouldDrawOverlayLayer(
+                isTopActive = false,
+                isExiting = false,
+                isImmediateUnderlay = false,
+                predictiveBackDragFraction = 0.3f,
+                topActiveSlideFraction = 0.5f,
+            ),
+        )
     }
 }

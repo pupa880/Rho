@@ -78,6 +78,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -148,6 +149,18 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     val screenStack: StateFlow<List<RhoScreen>> = _screenStack.asStateFlow()
 
     private val _activeConversationId = MutableStateFlow<String?>(repository.conversations.value.firstOrNull()?.id)
+    val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
+
+    val conversationCount: StateFlow<Int> = repository.conversations
+        .map { it.size }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.conversations.value.size)
+
+    val rhoAgentConversation: StateFlow<Conversation?> = repository.conversations
+        .map { list -> list.firstOrNull { it.isRhoAgent } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.conversations.value.firstOrNull { it.isRhoAgent })
+
     val activeConversation: StateFlow<Conversation?> = combine(
         repository.conversations,
         _activeConversationId,
@@ -155,6 +168,17 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         if (id == null) null else list.firstOrNull { it.id == id }
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, repository.conversations.value.firstOrNull())
+
+    val firstRunAgentConversation: StateFlow<Conversation?> = combine(
+        activeConversation,
+        repository.agentSettings.map { it.setupCompleted }.distinctUntilChanged(),
+    ) { conv, setupCompleted ->
+        if (!setupCompleted && conv != null && conv.isRhoAgent && conv.nodes.isEmpty()) conv else null
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _biliAutoRefreshEnabled = MutableStateFlow(false)
+    val biliAutoRefreshEnabled: StateFlow<Boolean> = _biliAutoRefreshEnabled.asStateFlow()
 
     /** Kept only in memory while on the blank draft screen so repeated "New chat" taps never add empty items. */
     private val _draftReasoningEffort = MutableStateFlow(ReasoningEffort.AUTO)
@@ -167,6 +191,18 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     /** Inherited from [AppSettings.defaultEnabledConnectors] for new conversations. */
     private val _draftEnabledConnectors = MutableStateFlow(repository.settings.value.defaultEnabledConnectors)
     val draftEnabledConnectors: StateFlow<Set<ConnectorId>> = _draftEnabledConnectors.asStateFlow()
+
+    val activeEnabledConnectors: StateFlow<Set<ConnectorId>> = combine(
+        activeConversation.map { it?.enabledConnectors }.distinctUntilChanged(),
+        _draftEnabledConnectors,
+    ) { convConnectors, draftConnectors ->
+        convConnectors ?: draftConnectors
+    }.distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            activeConversation.value?.enabledConnectors ?: _draftEnabledConnectors.value,
+        )
 
     private val _registryRefreshing = MutableStateFlow(false)
     val registryRefreshing: StateFlow<Boolean> = _registryRefreshing.asStateFlow()
@@ -284,8 +320,11 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     init {
         syncRhoAgentForegroundFlag()
         viewModelScope.launch(Dispatchers.IO) {
-            if (repository.getBiliCredential()?.canAutoRefresh == true) {
+            val canAutoRefresh = repository.getBiliCredential()?.canAutoRefresh == true
+            _biliAutoRefreshEnabled.value = canAutoRefresh
+            if (canAutoRefresh) {
                 repository.refreshBiliCookieIfNeeded(force = false)
+                _biliAutoRefreshEnabled.value = repository.getBiliCredential()?.canAutoRefresh == true
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -602,6 +641,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> =
         saveConnectorLogin(ConnectorId.BILIBILI) { repository.saveBiliCredential(credential) }
+            .onSuccess { _biliAutoRefreshEnabled.value = credential.canAutoRefresh }
 
     suspend fun saveDoubanCookie(cookie: String): Result<String> =
         saveConnectorLogin(ConnectorId.DOUBAN) { repository.saveDoubanCookie(cookie) }
@@ -625,7 +665,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     suspend fun completeCoolapkVerification(challenge: app.rho.core.protocol.CoolapkAccessChallenge, validate: String): Result<Unit> =
         repository.completeCoolapkVerification(challenge, validate)
 
-    fun mcpSecretFor(serverId: String): McpServerSecret? = repository.mcpSecretFor(serverId)
+    suspend fun loadMcpSecret(serverId: String): McpServerSecret? =
+        withContext(Dispatchers.IO) { repository.mcpSecretFor(serverId) }
 
     fun saveMcpServer(config: McpServerConfig, secret: McpServerSecret?) {
         repository.saveMcpServer(config, secret)
@@ -648,6 +689,9 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun logoutConnector(connectorId: ConnectorId) {
         repository.logoutConnector(connectorId)
+        if (connectorId == ConnectorId.BILIBILI) {
+            _biliAutoRefreshEnabled.value = false
+        }
     }
 
     fun setConnectorCacheEnabled(enabled: Boolean) {
@@ -1350,6 +1394,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     ) {
         if (blocks.isEmpty() && attachments.isEmpty()) return
         val conv = activeConversation.value ?: return
+        if (conv.isRhoAgent) return
         val target = conv.nodes[messageId] ?: return
 
         val pair = selectedProviderAndModel()
@@ -1424,6 +1469,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun retryFromUserMessage(userMessageId: String) {
         val conv = activeConversation.value ?: return
+        if (conv.isRhoAgent) return
         val userMsg = conv.nodes[userMessageId] ?: return
         if (userMsg.role != MessageRole.USER) return
         editAndResendMessage(

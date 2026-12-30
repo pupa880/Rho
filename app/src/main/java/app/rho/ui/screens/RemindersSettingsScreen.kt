@@ -53,6 +53,7 @@ import app.rho.core.protocol.ReminderRepeat
 import app.rho.core.protocol.ScheduledReminder
 import app.rho.ui.motion.RhoIconCrossfade
 import app.rho.ui.motion.RhoStateContent
+import app.rho.ui.motion.rememberOverlayTransitionSettled
 import app.rho.ui.motion.rhoListItemModifier
 import java.time.Instant
 import java.time.ZoneId
@@ -88,8 +89,11 @@ fun RemindersSettingsScreen(
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val transitionSettled = rememberOverlayTransitionSettled()
     var reminders by remember { mutableStateOf<List<ScheduledReminder>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var hasLoadedOnce by remember { mutableStateOf(false) }
+    var resumeTick by remember { mutableStateOf(0) }
     var cancellingId by remember { mutableStateOf<String?>(null) }
     var pendingCancel by remember { mutableStateOf<ScheduledReminder?>(null) }
 
@@ -98,14 +102,24 @@ fun RemindersSettingsScreen(
             isLoading = true
             try {
                 reminders = onLoadReminders()
+                hasLoadedOnce = true
             } finally {
                 isLoading = false
             }
         }
     }
 
-    LaunchedEffect(Unit) { refresh() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
+    LaunchedEffect(transitionSettled, resumeTick) {
+        if (!transitionSettled && !hasLoadedOnce) return@LaunchedEffect
+        isLoading = true
+        try {
+            reminders = onLoadReminders()
+            hasLoadedOnce = true
+        } finally {
+            isLoading = false
+        }
+    }
 
     Scaffold(
         topBar = {

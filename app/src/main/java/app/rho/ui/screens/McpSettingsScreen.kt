@@ -66,7 +66,7 @@ fun McpSettingsScreen(
     servers: List<McpServerConfig>,
     isConnectorEnabled: Boolean,
     onToggleConnectorEnabled: (Boolean) -> Unit,
-    secretFor: (String) -> McpServerSecret?,
+    loadSecret: suspend (String) -> McpServerSecret?,
     howItWorksText: String,
     onSaveServer: (McpServerConfig, McpServerSecret?) -> Unit,
     onDeleteServer: (String) -> Unit,
@@ -78,6 +78,7 @@ fun McpSettingsScreen(
     val scope = rememberCoroutineScope()
     var showHelpDialog by remember { mutableStateOf(false) }
     var editingTarget by remember { mutableStateOf<McpServerConfig?>(null) }
+    var editingSecret by remember { mutableStateOf<McpServerSecret?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var deletingServer by remember { mutableStateOf<McpServerConfig?>(null) }
 
@@ -106,6 +107,7 @@ fun McpSettingsScreen(
             FloatingActionButton(
                 onClick = {
                     editingTarget = null
+                    editingSecret = null
                     showEditor = true
                 },
             ) {
@@ -223,7 +225,7 @@ fun McpSettingsScreen(
                                         testingIds[server.id] = true
                                         statusMessages.remove(server.id)
                                         scope.launch {
-                                            val res = onTestServer(server, secretFor(server.id))
+                                            val res = onTestServer(server, loadSecret(server.id))
                                             testingIds[server.id] = false
                                             res.fold(
                                                 onSuccess = { list ->
@@ -251,8 +253,12 @@ fun McpSettingsScreen(
                                 Spacer(modifier = Modifier.weight(1f))
                                 IconButton(
                                     onClick = {
-                                        editingTarget = server
-                                        showEditor = true
+                                        scope.launch {
+                                            val loadedSecret = loadSecret(server.id)
+                                            editingTarget = server
+                                            editingSecret = loadedSecret
+                                            showEditor = true
+                                        }
                                     },
                                 ) {
                                     Icon(RhoIcons.Edit, contentDescription = "编辑", modifier = Modifier.size(RhoIconSize.md))
@@ -334,12 +340,16 @@ fun McpSettingsScreen(
     if (showEditor) {
         McpServerEditorDialog(
             editing = editingTarget,
-            existingSecret = editingTarget?.let { secretFor(it.id) },
+            existingSecret = editingSecret,
             existingAliases = servers.filter { it.id != editingTarget?.id }.map { it.alias.lowercase() }.toSet(),
-            onDismiss = { showEditor = false },
+            onDismiss = {
+                showEditor = false
+                editingSecret = null
+            },
             onSave = { config, secret ->
                 onSaveServer(config, secret)
                 showEditor = false
+                editingSecret = null
             },
         )
     }

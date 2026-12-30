@@ -132,7 +132,7 @@ fun StorageUsageScreen(
     }
 
     val currentSnapshot = snapshot
-    val contentAlpha by animateFloatAsState(
+    val contentAlpha = animateFloatAsState(
         targetValue = if (currentSnapshot == null) 0f else if (refreshing || failed) 0.72f else 1f,
         animationSpec = tween(durationMillis = RhoMotion.SHORT_MS, easing = RhoMotion.StandardEasing),
         label = "storage_refresh_alpha",
@@ -253,7 +253,7 @@ fun StorageUsageScreen(
                 }
 
                 item(key = "overview_card") {
-                    Box(modifier = Modifier.graphicsLayer { alpha = contentAlpha }) {
+                    Box(modifier = Modifier.graphicsLayer { alpha = contentAlpha.value }) {
                         StorageOverviewCard(
                             snapshot = currentSnapshot,
                             busyCleaning = busyCleaning,

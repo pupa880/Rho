@@ -62,13 +62,13 @@ import app.rho.ui.components.MarkdownText
 import app.rho.ui.motion.RhoCollapsibleSection
 import app.rho.ui.motion.RhoHorizontalBadgeReveal
 import app.rho.ui.motion.RhoReveal
-import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
+
+private val ABOUT_DATE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 @Immutable
 data class AboutUiState(
@@ -126,8 +126,10 @@ fun AboutScreen(
         if (state.registryUpdatedAt <= 0L) {
             "当前使用内置默认快照（尚未在线更新）"
         } else {
-            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-            "上次更新：${fmt.format(Date(state.registryUpdatedAt))}"
+            val timeStr = ABOUT_DATE_TIME_FMT.format(
+                Instant.ofEpochMilli(state.registryUpdatedAt).atZone(ZoneId.systemDefault()),
+            )
+            "上次更新：$timeStr"
         }
     }
 
@@ -236,8 +238,9 @@ private fun AppUpdateCard(
         if (state.lastUpdateCheckAt <= 0L) {
             "尚未检查更新"
         } else {
-            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-            val timeStr = fmt.format(Date(state.lastUpdateCheckAt))
+            val timeStr = ABOUT_DATE_TIME_FMT.format(
+                Instant.ofEpochMilli(state.lastUpdateCheckAt).atZone(ZoneId.systemDefault()),
+            )
             if (availableUpdate != null) {
                 "发现新版本 v${availableUpdate.versionName}\n上次检查：$timeStr"
             } else {

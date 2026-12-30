@@ -6,15 +6,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ProviderConfig
 import app.rho.core.model.WebProviderConfig
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.data.AttachmentImportResult
+import java.io.File
 
 @Composable
 internal fun ChatOverlayDialogs(
-    state: ChatUiState,
+    providers: List<ProviderConfig>,
+    selectedPair: Pair<ProviderConfig, ModelConfig>?,
+    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    isRhoAgent: Boolean,
+    activeWorkspaceDir: File?,
     actions: ChatActions,
     showModelSheet: Boolean,
     onDismissModelSheet: () -> Unit,
@@ -35,11 +43,9 @@ internal fun ChatOverlayDialogs(
     unsupportedAttachmentDialog: AttachmentImportResult.Unsupported?,
     onDismissUnsupportedAttachment: () -> Unit,
 ) {
-    val selectedPair = state.selectedPair
-
     if (showModelSheet) {
-        val enabledProviders = remember(state.providers) {
-            state.providers.filter { it.enabled && it.models.isNotEmpty() }
+        val enabledProviders = remember(providers) {
+            providers.filter { it.enabled && it.models.isNotEmpty() }
         }
         ModelSwitchBottomSheet(
             providers = enabledProviders,
@@ -65,9 +71,9 @@ internal fun ChatOverlayDialogs(
                 configuredProviders = configuredWebProviders,
                 activeProvider = activeWebProvider,
                 enabledConnectors = currentEnabledConnectors,
-                connectorConfigs = state.connectorConfigs,
+                connectorConfigs = connectorConfigs,
                 supportsTools = modelSupportsTools,
-                isRhoAgent = state.activeConversation?.isRhoAgent == true,
+                isRhoAgent = isRhoAgent,
             ),
             actions = ToolsSheetActions(
                 onToggleTool = actions.onToggleTool,
@@ -104,7 +110,7 @@ internal fun ChatOverlayDialogs(
 
     if (showWorkspaceSheet) {
         WorkspaceFilesSheet(
-            workspaceRoot = state.activeWorkspaceDir,
+            workspaceRoot = activeWorkspaceDir,
             onListFiles = actions.onListWorkspaceFiles,
             onImportFile = actions.onImportWorkspaceFile,
             onDeleteFile = actions.onDeleteWorkspaceFile,

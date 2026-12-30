@@ -23,6 +23,17 @@ import androidx.compose.ui.unit.dp
 import app.rho.R
 import app.rho.ui.theme.LocalRhoIsDark
 
+private val RHO_MARK_PATH = Path().apply {
+    moveTo(19f, 48.5f)
+    cubicTo(19f, 38.5f, 20f, 30f, 22f, 24f)
+    cubicTo(25f, 15f, 41.5f, 14f, 45.5f, 23.5f)
+    cubicTo(49f, 31.8f, 40.5f, 40.5f, 26.5f, 38f)
+}
+private val RHO_MARK_STROKE = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val RHO_MARK_DOT1 = Offset(27.8f, 28.4f)
+private val RHO_MARK_DOT2 = Offset(34f, 27.6f)
+private val RHO_MARK_DOT3 = Offset(40.2f, 26.8f)
+
 /**
  * Pure ρ brand mark (stroke + 3 colored dots, no card/background).
  * Respects manual in-app ThemeMode overrides immediately via [LocalRhoIsDark].
@@ -49,20 +60,14 @@ fun RhoMark(
             translate(dx - 14f * s, dy - 13f * s)
             scale(s, s, pivot = Offset.Zero)
         }) {
-            val path = Path().apply {
-                moveTo(19f, 48.5f)
-                cubicTo(19f, 38.5f, 20f, 30f, 22f, 24f)
-                cubicTo(25f, 15f, 41.5f, 14f, 45.5f, 23.5f)
-                cubicTo(49f, 31.8f, 40.5f, 40.5f, 26.5f, 38f)
-            }
             drawPath(
-                path = path,
+                path = RHO_MARK_PATH,
                 color = strokeColor,
-                style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                style = RHO_MARK_STROKE,
             )
-            drawCircle(color = dot1, radius = 2.2f, center = Offset(27.8f, 28.4f))
-            drawCircle(color = dot2, radius = 2.2f, center = Offset(34f, 27.6f))
-            drawCircle(color = dot3, radius = 2.2f, center = Offset(40.2f, 26.8f))
+            drawCircle(color = dot1, radius = 2.2f, center = RHO_MARK_DOT1)
+            drawCircle(color = dot2, radius = 2.2f, center = RHO_MARK_DOT2)
+            drawCircle(color = dot3, radius = 2.2f, center = RHO_MARK_DOT3)
         }
     }
 }

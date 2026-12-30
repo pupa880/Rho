@@ -3,7 +3,7 @@ package app.rho.ui.screens
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.onSizeChanged
 import app.rho.ui.components.RhoInfoBanner
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoReveal
@@ -53,6 +54,7 @@ import app.rho.ui.data.AttachmentImportResult
 import app.rho.ui.screens.chat.BottomOverlayMetricsState
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatComposerHost
+import app.rho.ui.screens.chat.ChatComposerHostState
 import app.rho.ui.screens.chat.ChatComposerState
 import app.rho.ui.screens.chat.ChatDrawerActions
 import app.rho.ui.screens.chat.ChatDrawerSheetContent
@@ -62,6 +64,7 @@ import app.rho.ui.screens.chat.ChatTopBar
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.screens.chat.DrawerConversationItem
 import app.rho.ui.screens.chat.PrewarmedChatStore
+import app.rho.ui.screens.chat.ViewportHeightState
 import app.rho.ui.screens.chat.computeActiveToolCount
 import app.rho.ui.screens.chat.rememberChatPreparation
 import kotlinx.coroutines.CancellationException
@@ -95,12 +98,10 @@ fun ChatScreen(
     val prewarmedChatStore = remember { PrewarmedChatStore() }
     val drawerJobHolder = remember { DrawerTransitionJobHolder() }
     val preparation = rememberChatPreparation(state, actions, prewarmedChatStore)
-    val prepared = preparation.content
-    val waitingForChat = activeConvId != null && prepared == null
-    val hasMessages = prepared?.hasMessages == true
 
     val composerState = remember { ChatComposerState() }
     val bottomOverlayMetrics = remember { BottomOverlayMetricsState() }
+    val viewportHeightState = remember { ViewportHeightState() }
     var showModelSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
@@ -310,18 +311,17 @@ fun ChatScreen(
                 }
             },
         ) { innerPadding ->
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding()),
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .onSizeChanged { viewportHeightState.heightPx = it.height },
             ) {
-                val viewportHeight = maxHeight
-
                 ChatTimelinePane(
                     state = state,
                     actions = actions,
                     preparation = preparation,
-                    viewportHeight = viewportHeight,
+                    viewportHeightState = viewportHeightState,
                     hasProviders = hasProviders,
                     bottomOverlayMetrics = bottomOverlayMetrics,
                     onBackgroundTap = {
@@ -364,14 +364,29 @@ fun ChatScreen(
                     onClearEditing = { composerState.clearEditing() },
                 )
 
+                val composerHostState = ChatComposerHostState(
+                    activeConvId = activeConvId,
+                    isRhoAgent = activeConversation?.isRhoAgent == true,
+                    currentReasoningEffort = activeConversation?.reasoningEffort ?: state.draftReasoningEffort,
+                    selectedPair = state.selectedPair,
+                    isStreaming = state.streamingMessageId != null,
+                    queuedMessages = state.queuedMessages,
+                    pendingQuotedText = state.pendingQuotedText,
+                    pendingComposerRestore = state.pendingComposerRestore,
+                )
+                val isMessagesEmptyProvider = remember(preparation, activeConvId) {
+                    {
+                        val preparedNow = preparation.content
+                        if (activeConvId == null) true else (preparedNow != null && !preparedNow.hasMessages)
+                    }
+                }
                 ChatComposerHost(
-                    state = state,
+                    hostState = composerHostState,
                     actions = actions,
                     composerState = composerState,
                     inputFocusRequester = inputFocusRequester,
                     inputInteractionSource = inputInteractionSource,
-                    hasMessages = hasMessages,
-                    waitingForChat = waitingForChat,
+                    isMessagesEmptyProvider = isMessagesEmptyProvider,
                     hasProviders = hasProviders,
                     drawerClosed = isDrawerClosed,
                     activeToolCount = activeToolCount,
@@ -385,7 +400,11 @@ fun ChatScreen(
     }
 
     ChatOverlayDialogs(
-        state = state,
+        providers = state.providers,
+        selectedPair = state.selectedPair,
+        connectorConfigs = state.connectorConfigs,
+        isRhoAgent = activeConversation?.isRhoAgent == true,
+        activeWorkspaceDir = state.activeWorkspaceDir,
         actions = actions,
         showModelSheet = showModelSheet,
         onDismissModelSheet = { showModelSheet = false },

@@ -146,6 +146,7 @@ internal fun ChatTopBar(
 @Immutable
 internal data class ChatItemRenderCallbacks(
     val conversationId: String? = null,
+    val isRhoAgent: Boolean = false,
     val codeBg: Color,
     val codeHeaderBg: Color,
     val viewportTopInWindowProvider: () -> Float = { Float.NaN },
@@ -180,9 +181,9 @@ internal fun ChatListItemContent(
             branchInfo = item.branchInfo,
             branchSwitchEnabled = !isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
-            onEdit = { callbacks.onEditUserMessage(item.message) },
+            onEdit = if (callbacks.isRhoAgent) null else { { callbacks.onEditUserMessage(item.message) } },
             onImageClick = callbacks.onOpenImageViewer,
-            onRetry = { callbacks.onRetryUserMessage(item.message) },
+            onRetry = if (callbacks.isRhoAgent) null else { { callbacks.onRetryUserMessage(item.message) } },
         )
 
         is ChatListItem.CompactionDivider -> CompactionDividerCard(meta = item.meta)
