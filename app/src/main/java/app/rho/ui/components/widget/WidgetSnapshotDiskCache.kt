@@ -16,23 +16,25 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /** Bump whenever host CSS/template layout changes so stale snapshots auto-invalidate. */
-internal const val WIDGET_TEMPLATE_VERSION: String = "v3"
+internal const val WIDGET_TEMPLATE_VERSION: String = "v4"
 private const val DISK_CACHE_DIR_NAME = "widget_snapshots"
 private const val DISK_CACHE_MAX_BYTES = 32L * 1024L * 1024L // 32 MiB
 private const val WEBP_QUALITY = 88
 
 /**
- * Deterministic snapshot key incorporating content, theme polarity, bucketed viewport width,
- * and host template version so snapshots survive restarts without cross-theme/layout artifacts.
+ * Deterministic snapshot key incorporating content, theme polarity, host surface color,
+ * bucketed viewport width, and host template version so snapshots survive restarts without
+ * cross-theme/surface/layout artifacts.
  */
 internal fun buildWidgetSnapshotKey(
     code: String,
     isDark: Boolean,
     widthDp: Int,
     templateVersion: String = WIDGET_TEMPLATE_VERSION,
+    bgHex: String = "",
 ): String {
     val widthBucket = ((widthDp.coerceAtLeast(160)) / 32) * 32
-    val raw = "$templateVersion|${if (isDark) "d" else "l"}|$widthBucket|$code"
+    val raw = "$templateVersion|${if (isDark) "d" else "l"}|$bgHex|$widthBucket|$code"
     val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
     return buildString(digest.size * 2) {
         for (b in digest) {

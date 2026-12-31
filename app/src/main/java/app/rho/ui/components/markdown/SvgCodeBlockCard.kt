@@ -55,6 +55,7 @@ import app.rho.ui.motion.RhoToolbarActionReveal
 import app.rho.ui.motion.rhoPreviewHeightTransition
 import app.rho.ui.components.widget.CachedWidgetSnapshot
 import app.rho.ui.components.widget.LiveWidgetWebViewHost
+import app.rho.ui.components.widget.LocalInlineSurfaceColor
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.WidgetThemeTokens
 import app.rho.ui.components.widget.WidgetWebViewPool
@@ -133,15 +134,21 @@ internal fun SvgCodeBlockCard(
         label = "svg_icon_tint",
     )
 
-    val chatSurface = MaterialTheme.colorScheme.surface
+    val inlineSurface = LocalInlineSurfaceColor.current
+    val chatSurface = if (inlineSurface != Color.Unspecified) inlineSurface else MaterialTheme.colorScheme.surface
     val svgThemeTokens = rememberWidgetThemeTokens(bgOverride = chatSurface)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val svgWrappedHtml = remember(code, webViewFallback != null) {
         if (webViewFallback != null) wrapSvgForWebView(code) else ""
     }
-    val svgSnapshotKey = remember(svgWrappedHtml, svgThemeTokens.isDark, screenWidthDp) {
+    val svgSnapshotKey = remember(svgWrappedHtml, svgThemeTokens.isDark, svgThemeTokens.bg, screenWidthDp) {
         if (svgWrappedHtml.isNotEmpty()) {
-            buildWidgetSnapshotKey(code = svgWrappedHtml, isDark = svgThemeTokens.isDark, widthDp = screenWidthDp)
+            buildWidgetSnapshotKey(
+                code = svgWrappedHtml,
+                isDark = svgThemeTokens.isDark,
+                widthDp = screenWidthDp,
+                bgHex = svgThemeTokens.bg,
+            )
         } else {
             ""
         }

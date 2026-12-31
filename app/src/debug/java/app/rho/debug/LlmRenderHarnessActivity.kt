@@ -104,11 +104,16 @@ class LlmRenderHarnessActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled(true)
         enableEdgeToEdge()
         findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
+        val initialMode = intent?.getStringExtra("mode").orEmpty()
+        val initialDark = intent?.getBooleanExtra("dark", false) == true
+        val initialAgent = intent?.getBooleanExtra("agent", initialMode == "widget_repro") == true
         setContent {
-            var themeMode by remember { mutableStateOf(ThemeMode.LIGHT) }
+            var themeMode by remember { mutableStateOf(if (initialDark) ThemeMode.DARK else ThemeMode.LIGHT) }
             RhoTheme(themeMode = themeMode) {
                 LlmRenderHarnessScreen(
                     themeMode = themeMode,
+                    initialMode = initialMode,
+                    initialAgentStyle = initialAgent,
                     onToggleTheme = {
                         themeMode = if (themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
                     },
@@ -136,6 +141,8 @@ private sealed interface HarnessOverlay {
 @Composable
 private fun LlmRenderHarnessScreen(
     themeMode: ThemeMode,
+    initialMode: String = "",
+    initialAgentStyle: Boolean = false,
     onToggleTheme: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -148,6 +155,8 @@ private fun LlmRenderHarnessScreen(
     var activityResumed by remember { mutableStateOf(true) }
     var overlay by remember { mutableStateOf<HarnessOverlay?>(null) }
     var streamingPlaceholders by remember { mutableStateOf(false) }
+    var isAgentStyle by remember { mutableStateOf(initialAgentStyle) }
+    val isWidgetRepro = initialMode == "widget_repro"
 
     BackHandler(enabled = overlay != null) {
         overlay = null
@@ -197,17 +206,20 @@ private fun LlmRenderHarnessScreen(
     }
 
     val providers = remember { listOf(demoProvider()) }
-    val messages = remember(streamingPlaceholders) { buildSpacingFixtureMessages(streamingPlaceholders) }
+    val messages = remember(streamingPlaceholders, isWidgetRepro) {
+        if (isWidgetRepro) buildWidgetReproMessages() else buildSpacingFixtureMessages(streamingPlaceholders)
+    }
     val branchInfoMap = remember {
         mapOf(
             "a1" to BranchInfo(index = 0, count = 2, prevId = null, nextId = "a1_alt"),
         )
     }
-    val streamingMessageId = if (streamingPlaceholders) "a1" else null
+    val streamingMessageId = if (streamingPlaceholders && !isWidgetRepro) "a1" else null
     val chatItems by produceState<List<ChatListItem>>(
         initialValue = emptyList(),
         key1 = messages,
         key2 = streamingMessageId,
+        key3 = isAgentStyle,
     ) {
         val lastAssistantIdx = messages.indexOfLast { it.role == MessageRole.ASSISTANT }
         value = buildChatListItems(
@@ -216,6 +228,7 @@ private fun LlmRenderHarnessScreen(
             branchInfoMap = branchInfoMap,
             streamingMessageId = streamingMessageId,
             lastAssistantIndex = lastAssistantIdx,
+            isRhoAgentImStyle = isAgentStyle,
             lookupCapabilities = {
                 ModelCapabilities(
                     contextWindow = 128_000,
@@ -267,18 +280,28 @@ private fun LlmRenderHarnessScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Surface(
-                                onClick = { streamingPlaceholders = !streamingPlaceholders },
+                                onClick = {
+                                    if (isWidgetRepro) {
+                                        isAgentStyle = !isAgentStyle
+                                    } else {
+                                        streamingPlaceholders = !streamingPlaceholders
+                                    }
+                                },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (streamingPlaceholders) {
+                                color = if (if (isWidgetRepro) isAgentStyle else streamingPlaceholders) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                             ) {
                                 Text(
-                                    text = if (streamingPlaceholders) "流式占位中" else "静态占位",
+                                    text = if (isWidgetRepro) {
+                                        if (isAgentStyle) "Agent气泡" else "普通会话"
+                                    } else {
+                                        if (streamingPlaceholders) "流式占位中" else "静态占位"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (streamingPlaceholders) {
+                                    color = if (if (isWidgetRepro) isAgentStyle else streamingPlaceholders) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -488,6 +511,164 @@ private val PLACEHOLDER_IMAGE_DATA_URI: String by lazy {
     """.trimIndent()
     val encoded = Base64.encodeToString(svg.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
     "data:image/svg+xml;base64,$encoded"
+}
+
+private fun buildWidgetReproMessages(): List<ChatMessage> {
+    val widgetMd = """
+可以，可视化工具正好用得上——庶政学这套就是坐标系和函数图。先用它把「纲领×行动」坐标系画出来：
+
+```rho-widget title="庶政学坐标系 · 纲领 × 行动"
+<div id="app"></div>
+<script>
+const FN = {
+  pow: {n:'y = xᵃ', f:x=>x, pts:[[1,1,'(1,1) 机械和谐点']], t:'幂函数：过 (1,1)。有单元性的纲领，就有单元性的行动 —— 古典理性主义的乐观。'},
+  ln:  {n:'y = ln x', f:x=>Math.log(x), pts:[[1,0,'(1,0)']], t:'对数：过 (1,0)。有纲领反而无行动；x>1 之后才开始“计较”。康德式理性主义 / 启蒙化保守。'},
+  exp: {n:'y = eˣ', f:x=>Math.exp(x), pts:[[0,1,'(0,1)']], t:'指数：过 (0,1)。导数还是自己，无意识形态状态；x=0（无纲领）时才有有理的行动。'},
+  cos: {n:'y = cos x', f:x=>Math.cos(x), pts:[[0,1,'(0,1) 朴素道德点']], band:true, t:'三角：过 (0,1) 朴素道德点；活动被限制在 [-1,1] 的统治区间里，并且周期性循环。'},
+  tan: {n:'y = tan x', f:x=>Math.tan(x), pts:[], t:'断裂：保守者眼中左翼是中心对称图形，左翼自己看是两极断裂 —— 构不成同一张图（视差）。'}
+};
+const XR=[-3.2,3.2], YR=[-3.2,3.2];
+
+function App(){
+  const [k,setK]=useState('pow');
+  const ref=useRef(null);
+  useEffect(()=>{
+    const cv=ref.current; if(!cv) return;
+    const dpr=window.devicePixelRatio||1;
+    const W=cv.clientWidth||330, H=260;
+    cv.width=W*dpr; cv.height=H*dpr;
+    const g=cv.getContext('2d');
+    g.setTransform(dpr,0,0,dpr,0,0);
+    const css=getComputedStyle(document.documentElement);
+    const cText=(css.getPropertyValue('--text')||'#ddd').trim();
+    const cMuted=(css.getPropertyValue('--text-muted')||'#888').trim();
+    const cBord=(css.getPropertyValue('--border')||'#444').trim();
+    const cPrim=(css.getPropertyValue('--primary')||'#5b8def').trim();
+    const pad=18;
+    const X=x=>pad+(x-XR[0])/(XR[1]-XR[0])*(W-2*pad);
+    const Y=y=>H-pad-(y-YR[0])/(YR[1]-YR[0])*(H-2*pad);
+    const cfg=FN[k];
+    g.clearRect(0,0,W,H);
+    if(cfg.band){
+      g.fillStyle=cPrim; g.globalAlpha=0.12;
+      g.fillRect(pad, Y(1), W-2*pad, Y(-1)-Y(1));
+      g.globalAlpha=1;
+    }
+    g.strokeStyle=cBord; g.lineWidth=1; g.globalAlpha=0.28;
+    for(let i=-3;i<=3;i++){
+      g.beginPath(); g.moveTo(X(i),Y(-3.2)); g.lineTo(X(i),Y(3.2)); g.stroke();
+      g.beginPath(); g.moveTo(X(-3.2),Y(i)); g.lineTo(X(3.2),Y(i)); g.stroke();
+    }
+    g.globalAlpha=1;
+    g.strokeStyle=cMuted; g.lineWidth=1.2;
+    g.beginPath(); g.moveTo(X(-3.2),Y(0)); g.lineTo(X(3.2),Y(0)); g.stroke();
+    g.beginPath(); g.moveTo(X(0),Y(-3.2)); g.lineTo(X(0),Y(3.2)); g.stroke();
+    g.fillStyle=cMuted; g.font='10px sans-serif';
+    g.textAlign='right'; g.fillText('纲领化 →', W-pad, Y(0)-6);
+    g.textAlign='left'; g.fillText('← 去纲领化', pad, Y(0)-6);
+    g.fillText('无对价行动 ↑', X(0)+5, Y(3.2)+12);
+    g.fillText('有对价行动 ↓', X(0)+5, Y(-3.2)-4);
+    g.strokeStyle=cPrim; g.lineWidth=2.2; g.beginPath();
+    let prev=null;
+    for(let px=0;px<=W;px+=1){
+      const x=XR[0]+(px-pad)/(W-2*pad)*(XR[1]-XR[0]);
+      let y; try{ y=cfg.f(x); }catch(e){ y=NaN; }
+      if(!isFinite(y)||Math.abs(y)>3.6){ prev=null; continue; }
+      const sx=X(x), sy=Y(y);
+      if(prev && Math.abs(sy-prev[1])>70) prev=null;
+      if(prev) g.lineTo(sx,sy); else g.moveTo(sx,sy);
+      prev=[sx,sy];
+    }
+    g.stroke();
+    for(let i=0;i<cfg.pts.length;i++){
+      const p=cfg.pts[i];
+      const px=X(p[0]), py=Y(p[1]);
+      g.fillStyle=cText; g.beginPath(); g.arc(px,py,3.6,0,Math.PI*2); g.fill();
+      g.font='11px sans-serif';
+      const right = px < W*0.62;
+      g.textAlign = right ? 'left' : 'right';
+      const tx = px + (right ? 9 : -9);
+      g.fillStyle=cMuted;
+      g.fillText(p[2], tx, py - 9);
+    }
+  },[k]);
+  return html`<div class="stack">
+    <div class="seg">
+      ${'$'}{Object.keys(FN).map(id=>html`<button key=${'$'}{id} class=${'$'}{k===id?'primary':''} onClick=${'$'}{()=>setK(id)}>${'$'}{FN[id].n}</button>`)}
+    </div>
+    <canvas ref=${'$'}{ref} style="width:100%;height:260px"></canvas>
+    <div class="muted">${'$'}{FN[k].t}</div>
+    <div class="muted">横轴：纲领化 ↔ 去纲领化/习俗化　纵轴：无对价行动 ↔ 有对价行动</div>
+  </div>`;
+}
+render(html`<${'$'}{App} />`, document.getElementById('app'));
+</script>
+```
+
+下方补充几段文字用于上下滚动，验证滚离再滚回后的状态保持与点击响应。
+
+- 测试项 1：直接点击 `y = ln x`、`y = eˣ`、`y = cos x`，再右滑 `.seg` 点击 `y = tan x`
+- 测试项 2：向下滚动离开可视区再滚回，确认选中函数保持不变且可立即点击
+- 测试项 3：深色与浅色模式下检查卡片背景与气泡/页面背景完全一致
+
+${'$'}${'$'}
+y = \tan(x), \quad x \in \left(-\frac{\pi}{2}, \frac{\pi}{2}\right)
+${'$'}${'$'}
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 60">
+  <rect x="4" y="4" width="272" height="52" rx="10" fill="#F8F9FA" stroke="#CED4DA"/>
+  <circle cx="32" cy="30" r="10" fill="#45598A">
+    <animate attributeName="cx" values="32;248;32" dur="3s" repeatCount="indefinite"/>
+  </circle>
+</svg>
+```
+""".trimIndent()
+    return buildList {
+        add(
+            ChatMessage(
+                id = "wr_u1",
+                role = MessageRole.USER,
+                blocks = listOf(ContentBlock.TextBlock(id = "wr_u1_t", text = "画一个庶政学坐标系交互图")),
+            )
+        )
+        add(
+            ChatMessage(
+                id = "wr_a1",
+                parentId = "wr_u1",
+                role = MessageRole.ASSISTANT,
+                providerId = "demo_provider",
+                modelId = "claude-sonnet-4-5",
+                blocks = listOf(ContentBlock.TextBlock(id = "wr_a1_t", text = widgetMd)),
+            )
+        )
+        // Extra turns below so the widget can be scrolled fully offscreen and back.
+        for (i in 2..6) {
+            add(
+                ChatMessage(
+                    id = "wr_u$i",
+                    parentId = "wr_a${i - 1}",
+                    role = MessageRole.USER,
+                    blocks = listOf(ContentBlock.TextBlock(id = "wr_u${i}_t", text = "滚动占位消息 #$i")),
+                )
+            )
+            add(
+                ChatMessage(
+                    id = "wr_a$i",
+                    parentId = "wr_u$i",
+                    role = MessageRole.ASSISTANT,
+                    providerId = "demo_provider",
+                    modelId = "claude-sonnet-4-5",
+                    blocks = listOf(
+                        ContentBlock.TextBlock(
+                            id = "wr_a${i}_t",
+                            text = "这是用于将上方 `rho-widget` 滚出屏幕的占位段落 #$i。\n\n包含多行文本以便测试滚离屏幕后回收复用和状态保持。",
+                        ),
+                    ),
+                )
+            )
+        }
+    }
 }
 
 private fun buildSpacingFixtureMessages(streamingPlaceholders: Boolean): List<ChatMessage> {

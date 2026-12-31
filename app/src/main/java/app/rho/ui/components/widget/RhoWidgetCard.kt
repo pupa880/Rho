@@ -93,11 +93,17 @@ internal fun RhoWidgetCard(
 ) {
     val pool = LocalWidgetWebViewPool.current
     val clipboard = LocalClipboard.current
-    val chatSurface = MaterialTheme.colorScheme.surface
+    val inlineSurface = LocalInlineSurfaceColor.current
+    val chatSurface = if (inlineSurface != Color.Unspecified) inlineSurface else MaterialTheme.colorScheme.surface
     val themeTokens = rememberWidgetThemeTokens(bgOverride = chatSurface)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val snapshotKey = remember(code, themeTokens.isDark, screenWidthDp) {
-        buildWidgetSnapshotKey(code = code, isDark = themeTokens.isDark, widthDp = screenWidthDp)
+    val snapshotKey = remember(code, themeTokens.isDark, themeTokens.bg, screenWidthDp) {
+        buildWidgetSnapshotKey(
+            code = code,
+            isDark = themeTokens.isDark,
+            widthDp = screenWidthDp,
+            bgHex = themeTokens.bg,
+        )
     }
     val displayTitle = remember(code, title) { extractWidgetTitle(code, fenceTitle = title) }
     val lineCount = remember(code, isStreaming) { if (isStreaming) countLines(code) else 0 }
@@ -118,8 +124,17 @@ internal fun RhoWidgetCard(
     val isActive by remember(pool, widgetKey) {
         derivedStateOf { pool == null || pool.isWidgetActive(widgetKey) }
     }
-    val snapshot = remember(pool?.snapshotVersion, snapshotKey, diskSnapshot) {
-        pool?.getSnapshot(snapshotKey) ?: diskSnapshot
+    var keepSnapshotUnderlay by remember(widgetKey) { mutableStateOf(false) }
+    // Avoid reading pool.snapshotVersion while a live widget is already active so background
+    // snapshot captures never recompose active WebViews during user interaction.
+    val snapshot = if (!isActive || keepSnapshotUnderlay || showSource) {
+        remember(pool?.snapshotVersion, snapshotKey, diskSnapshot) {
+            pool?.getSnapshot(snapshotKey) ?: diskSnapshot
+        }
+    } else {
+        remember(snapshotKey, diskSnapshot) {
+            pool?.getSnapshot(snapshotKey) ?: diskSnapshot
+        }
     }
 
     LaunchedEffect(snapshot) {
@@ -202,7 +217,6 @@ internal fun RhoWidgetCard(
 
     // Keep the captured preview snapshot briefly underneath while source overlay fades in,
     // avoiding a blank flash after detaching the live WebView.
-    var keepSnapshotUnderlay by remember(widgetKey) { mutableStateOf(false) }
     LaunchedEffect(showSource) {
         if (showSource) {
             keepSnapshotUnderlay = true

@@ -39,6 +39,8 @@ const val DEFAULT_MAX_WEBVIEW_SLOTS = 3
 private const val WIDGET_SNAPSHOT_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB
 private const val WIDGET_STATE_CACHE_MAX_ENTRIES = 64
 private const val WIDGET_STATE_MAX_BYTES = 16 * 1024
+private const val INITIAL_SNAPSHOT_DELAY_MS = 350L
+private const val INTERACTION_SNAPSHOT_DELAY_MS = 1200L
 
 data class CachedWidgetSnapshot(
     val imageBitmap: ImageBitmap,
@@ -301,7 +303,9 @@ class WidgetWebViewPool(
     fun saveState(key: String, stateJson: String) {
         if (stateJson.length > WIDGET_STATE_MAX_BYTES) return
         val previous = synchronized(widgetStates) { widgetStates.put(key, stateJson) }
-        if (previous != stateJson) findSlotByWidget(key)?.let(::scheduleSnapshot)
+        if (previous != stateJson) {
+            findSlotByWidget(key)?.let { scheduleSnapshot(it, delayMs = INTERACTION_SNAPSHOT_DELAY_MS) }
+        }
     }
 
     fun clearState(key: String) {
@@ -512,7 +516,9 @@ class WidgetWebViewPool(
         val resized = slot.heightDp != heightDp || slot.snapshotKey != snapshotKey
         slot.snapshotKey = snapshotKey
         slot.heightDp = heightDp
-        if (resized && slot.pageLoadedOnce) scheduleSnapshot(slot)
+        if (resized && slot.pageLoadedOnce) {
+            scheduleSnapshot(slot, delayMs = INTERACTION_SNAPSHOT_DELAY_MS)
+        }
         wv.setBackgroundColor(surfaceArgb)
 
         val fullLoadTag = "$widgetKey|$loadKey"
@@ -545,10 +551,10 @@ class WidgetWebViewPool(
 
     // Never draw a software bitmap during lazy item disposal. Apart from blocking the
     // scroll frame, an offscreen WebView may already have discarded its canvas layer.
-    private fun scheduleSnapshot(slot: WebViewSlot) {
+    private fun scheduleSnapshot(slot: WebViewSlot, delayMs: Long = INITIAL_SNAPSHOT_DELAY_MS) {
         slot.pendingSnapshot?.cancel()
         slot.pendingSnapshot = scope.launch {
-            delay(350L)
+            delay(delayMs)
             scrolling.first { !it }
             val wv = slot.webView ?: return@launch
             val key = slot.boundWidgetKey ?: return@launch

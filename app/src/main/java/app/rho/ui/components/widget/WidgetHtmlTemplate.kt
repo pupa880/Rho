@@ -218,7 +218,10 @@ private fun buildHostHeadInjection(
     initialStateJson: String?,
     allowExternalNetworkInCsp: Boolean,
 ): String {
-    val bodyBg = if (isInline) "transparent" else "var(--bg)"
+    // Always paint html/body with var(--bg) rather than `transparent`: under `color-scheme: dark`,
+    // Android Chromium paints its opaque dark canvas (#121212) behind transparent roots, overriding
+    // WebView.setBackgroundColor and leaving a visible dark box inside elevated surfaces.
+    val bodyBg = "var(--bg)"
     val bodyPadding = if (isInline) "0" else "16px"
     val overflowRule = if (isInline) "overflow-x: hidden; overflow-y: hidden;" else "overflow-x: hidden;"
     val chartJsTag = if (includeChartJs) "\n<script src=\"$WIDGET_CHARTJS_SCRIPT_URL\"></script>" else ""
@@ -541,12 +544,84 @@ if (window.preact && window.preactHooks && window.htm) {
   window.render = window.preact.render;
   window.Fragment = window.preact.Fragment;
   window.html = window.htm.bind(window.preact.h);
-  window.useState = window.preactHooks.useState;
   window.useEffect = window.preactHooks.useEffect;
   window.useMemo = window.preactHooks.useMemo;
   window.useRef = window.preactHooks.useRef;
   window.useCallback = window.preactHooks.useCallback;
   window.useReducer = window.preactHooks.useReducer;
+
+  var __rhoRawUseState = window.preactHooks.useState;
+  var __rhoNextHookSlot = 0;
+  var __rhoHookValues = Object.create(null);
+  window.__rhoHookValues = __rhoHookValues;
+
+  function __rhoCanPersist(v) {
+    if (v === null || v === undefined) return true;
+    var t = typeof v;
+    if (t === 'boolean' || t === 'string') return true;
+    if (t === 'number') return isFinite(v);
+    if (t !== 'object') return false;
+    if (typeof Node !== 'undefined' && v instanceof Node) return false;
+    try {
+      var s = JSON.stringify(v);
+      return typeof s === 'string' && s.length <= 4096;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function __rhoMatchesType(saved, initVal) {
+    if (initVal === null || initVal === undefined) return true;
+    if (Array.isArray(initVal)) return Array.isArray(saved);
+    return typeof saved === typeof initVal;
+  }
+
+  window.useState = function(initialState) {
+    var slotRef = window.preactHooks.useRef(null);
+    var isFirstMount = slotRef.current === null;
+    if (isFirstMount) {
+      slotRef.current = 'h' + (__rhoNextHookSlot++);
+    }
+    var slotKey = slotRef.current;
+    var pair = __rhoRawUseState(function() {
+      var resolvedInit = typeof initialState === 'function' ? initialState() : initialState;
+      var savedHooks = window.__rhoInitialState && window.__rhoInitialState.__hooks;
+      if (isFirstMount && savedHooks && Object.prototype.hasOwnProperty.call(savedHooks, slotKey)) {
+        var restored = savedHooks[slotKey];
+        if (__rhoMatchesType(restored, resolvedInit)) {
+          __rhoHookValues[slotKey] = restored;
+          return restored;
+        }
+      }
+      if (__rhoCanPersist(resolvedInit)) {
+        __rhoHookValues[slotKey] = resolvedInit;
+      }
+      return resolvedInit;
+    });
+    var rawSet = pair[1];
+    var setterRef = window.preactHooks.useRef(null);
+    if (!setterRef.current) {
+      setterRef.current = function(next) {
+        if (typeof next === 'function') {
+          rawSet(function(prev) {
+            var computed = next(prev);
+            if (__rhoCanPersist(computed)) {
+              __rhoHookValues[slotKey] = computed;
+              if (window.__rhoNotifyStateChange) window.__rhoNotifyStateChange();
+            }
+            return computed;
+          });
+        } else {
+          if (__rhoCanPersist(next)) {
+            __rhoHookValues[slotKey] = next;
+            if (window.__rhoNotifyStateChange) window.__rhoNotifyStateChange();
+          }
+          rawSet(next);
+        }
+      };
+    }
+    return [pair[0], setterRef.current];
+  };
 }
 </script>
 <script id="rho-host-bridge">
@@ -567,6 +642,18 @@ if (window.preact && window.preactHooks && window.htm) {
 
   function collectControlState() {
     var state = {};
+    var hooks = window.__rhoHookValues;
+    if (hooks) {
+      var hookKeys = Object.keys(hooks);
+      if (hookKeys.length > 0) {
+        var hooksCopy = {};
+        for (var hi = 0; hi < hookKeys.length; hi++) {
+          var hk = hookKeys[hi];
+          hooksCopy[hk] = hooks[hk];
+        }
+        state.__hooks = hooksCopy;
+      }
+    }
     var els = document.querySelectorAll('input, select, textarea');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
@@ -590,8 +677,9 @@ if (window.preact && window.preactHooks && window.htm) {
       try {
         bridge.onStateChange(JSON.stringify(collectControlState()));
       } catch (_) {}
-    }, 120);
+    }, 180);
   }
+  window.__rhoNotifyStateChange = scheduleSaveState;
 
   function setNativeValue(el, value) {
     var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype
@@ -691,6 +779,24 @@ if (window.preact && window.preactHooks && window.htm) {
     for (var j = 0; j < tables.length; j++) updateTableOverflow(tables[j]);
   }
 
+  function revealActiveSegButtons() {
+    var segs = document.querySelectorAll('.seg');
+    for (var i = 0; i < segs.length; i++) {
+      var seg = segs[i];
+      if (seg.scrollWidth <= seg.clientWidth + 2) continue;
+      var activeBtn = seg.querySelector('button.primary, button.active');
+      if (!activeBtn) continue;
+      var br = activeBtn.getBoundingClientRect();
+      var sr = seg.getBoundingClientRect();
+      if (br.right > sr.right - 12) {
+        seg.scrollLeft += (br.right - sr.right) + 16;
+      } else if (br.left < sr.left + 12) {
+        seg.scrollLeft = Math.max(0, seg.scrollLeft - (sr.left - br.left) - 16);
+      }
+      updateSegFade(seg);
+    }
+  }
+
   function reportHeight() {
     rafId = 0;
     updateOverflowHints();
@@ -700,8 +806,6 @@ if (window.preact && window.preactHooks && window.htm) {
     var app = document.getElementById('app');
     var h = 0;
     if (body) {
-      var bodyRect = body.getBoundingClientRect();
-      h = Math.max(h, Math.ceil(bodyRect.height), body.scrollHeight);
       var children = body.children;
       for (var i = 0; i < children.length; i++) {
         var child = children[i];
@@ -716,7 +820,13 @@ if (window.preact && window.preactHooks && window.htm) {
     }
     if (app) {
       var appRect = app.getBoundingClientRect();
-      h = Math.max(h, Math.ceil(appRect.bottom), Math.ceil(appRect.height), app.scrollHeight);
+      if (appRect.height > 0) {
+        h = Math.max(h, Math.ceil(appRect.bottom));
+      }
+    }
+    if (h <= 0 && body) {
+      var bodyRect = body.getBoundingClientRect();
+      h = Math.max(Math.ceil(bodyRect.height), body.scrollHeight);
     }
     if (h <= 0 && root) h = root.scrollHeight;
     if (h > 0) {
@@ -868,7 +978,10 @@ if (window.preact && window.preactHooks && window.htm) {
   window.addEventListener('resize', updateOverflowHints);
 
   window.addEventListener('load', function() {
-    setTimeout(restoreControlState, 30);
+    setTimeout(function() {
+      restoreControlState();
+      revealActiveSegButtons();
+    }, 30);
     scheduleHeight();
     setTimeout(scheduleHeight, 120);
     setTimeout(scheduleHeight, 400);

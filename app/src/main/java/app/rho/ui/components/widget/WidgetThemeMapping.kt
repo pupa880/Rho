@@ -4,12 +4,19 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import app.rho.ui.theme.LocalRhoColors
 import app.rho.ui.theme.LocalRhoIsDark
 import app.rho.ui.theme.RhoSemanticColors
 import java.util.Locale
+
+/**
+ * Immediate host surface color behind inline renderers (such as `rho-widget` and animated SVG
+ * WebViews). Defaults to [Color.Unspecified], falling back to `MaterialTheme.colorScheme.surface`.
+ */
+val LocalInlineSurfaceColor = staticCompositionLocalOf { Color.Unspecified }
 
 @Composable
 fun rememberWidgetThemeTokens(
@@ -18,8 +25,12 @@ fun rememberWidgetThemeTokens(
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalRhoIsDark.current
     val semantic = LocalRhoColors.current
-    return remember(scheme, isDark, semantic, bgOverride) {
-        scheme.toWidgetThemeTokens(isDark = isDark, semantic = semantic, bgOverride = bgOverride)
+    val inlineSurface = LocalInlineSurfaceColor.current
+    val effectiveBg = bgOverride
+        ?: inlineSurface.takeIf { it != Color.Unspecified }
+        ?: scheme.surface
+    return remember(scheme, isDark, semantic, effectiveBg) {
+        scheme.toWidgetThemeTokens(isDark = isDark, semantic = semantic, bgOverride = effectiveBg)
     }
 }
 
@@ -27,24 +38,28 @@ fun ColorScheme.toWidgetThemeTokens(
     isDark: Boolean,
     semantic: RhoSemanticColors? = null,
     bgOverride: Color? = null,
-): WidgetThemeTokens = WidgetThemeTokens(
-    isDark = isDark,
-    bg = (bgOverride ?: surface).toCssHex(),
-    surface = surfaceContainerLow.toCssHex(),
-    surface2 = surfaceContainerHigh.toCssHex(),
-    text = onSurface.toCssHex(),
-    textMuted = onSurfaceVariant.toCssHex(),
-    primary = primary.toCssHex(),
-    onPrimary = onPrimary.toCssHex(),
-    primaryContainer = primaryContainer.toCssHex(),
-    onPrimaryContainer = onPrimaryContainer.toCssHex(),
-    secondaryContainer = secondaryContainer.toCssHex(),
-    onSecondaryContainer = onSecondaryContainer.toCssHex(),
-    border = outlineVariant.toCssHex(),
-    ok = (semantic?.success ?: if (isDark) Color(0xFF34D399) else Color(0xFF059669)).toCssHex(),
-    warn = (semantic?.warning ?: if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)).toCssHex(),
-    error = error.toCssHex(),
-)
+): WidgetThemeTokens {
+    val effectiveBg = bgOverride ?: surface
+    val cardSurface = if (isDark && effectiveBg == surfaceContainerLow) surfaceContainer else surfaceContainerLow
+    return WidgetThemeTokens(
+        isDark = isDark,
+        bg = effectiveBg.toCssHex(),
+        surface = cardSurface.toCssHex(),
+        surface2 = surfaceContainerHigh.toCssHex(),
+        text = onSurface.toCssHex(),
+        textMuted = onSurfaceVariant.toCssHex(),
+        primary = primary.toCssHex(),
+        onPrimary = onPrimary.toCssHex(),
+        primaryContainer = primaryContainer.toCssHex(),
+        onPrimaryContainer = onPrimaryContainer.toCssHex(),
+        secondaryContainer = secondaryContainer.toCssHex(),
+        onSecondaryContainer = onSecondaryContainer.toCssHex(),
+        border = outlineVariant.toCssHex(),
+        ok = (semantic?.success ?: if (isDark) Color(0xFF34D399) else Color(0xFF059669)).toCssHex(),
+        warn = (semantic?.warning ?: if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)).toCssHex(),
+        error = error.toCssHex(),
+    )
+}
 
 private fun Color.toCssHex(): String {
     val rgb = toArgb() and 0x00FFFFFF

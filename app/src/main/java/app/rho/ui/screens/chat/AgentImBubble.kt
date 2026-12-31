@@ -42,6 +42,7 @@ import app.rho.ui.components.markdown.CodeBlockCard
 import app.rho.ui.components.markdown.LatexBlockCard
 import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.SvgCodeBlockCard
+import app.rho.ui.components.widget.LocalInlineSurfaceColor
 import app.rho.ui.components.widget.RhoWidgetCard
 import app.rho.ui.motion.RhoReveal
 import java.time.Instant
@@ -223,6 +224,9 @@ internal fun AgentImBubbleChunkItem(
                     bottom = bottomPad,
                 ),
             ) {
+                CompositionLocalProvider(
+                    LocalInlineSurfaceColor provides RhoThemeTokens.colors.agentBubbleContainer,
+                ) {
                 val placeholder = item.placeholderText
                 if (placeholder != null) {
                     Text(
@@ -277,7 +281,7 @@ internal fun AgentImBubbleChunkItem(
 
                         is AgentBubblePart.Svg -> SvgCodeBlockCard(
                             code = part.code,
-                            svgKey = part.key,
+                            svgKey = item.key,
                             isStreaming = part.isStreaming,
                             headerColor = callbacks.codeHeaderBg,
                             bodyColor = callbacks.codeBg,
@@ -285,7 +289,7 @@ internal fun AgentImBubbleChunkItem(
                         )
 
                         is AgentBubblePart.Widget -> RhoWidgetCard(
-                            widgetKey = part.key,
+                            widgetKey = item.key,
                             code = part.code,
                             title = part.title,
                             heightHintDp = part.heightHintDp,
@@ -309,6 +313,7 @@ internal fun AgentImBubbleChunkItem(
 
                         is AgentBubblePart.Activity, null -> Unit
                     }
+                }
                 }
             }
         }
