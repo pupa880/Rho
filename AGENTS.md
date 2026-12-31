@@ -17,6 +17,10 @@
 - **控制单文件体量**：单个源码文件一般不超过 **~600–800 行**；接近或超过时按职责拆分为同包或子包文件（如模型、格式化器、子区块组件分离），避免出现千行上帝文件。
 - **控制函数参数与嵌套深度**：函数或 Composable 参数超过 **8 个**时，优先归拢为语义清晰、不可变的 `UiState` / `Actions` / `Options` / `Params` 对象；控制流与 UI 布局嵌套一般不超过 **3–4 层**，通过早返回（early return）和提取小函数/子 Composable 保持扁平可读。以上均为常规工程约定而非死板教条，按内聚度与可读性灵活权衡。
 - **重构后及时收口**：替换底层库或拆分模块后，及时清理已废弃的旧 Composable 与重复解析逻辑，保持单一事实来源（SSOT）。
+- **聊天内容块与内嵌 WebView 约束（SSOT）**：
+  - 普通会话与 Agent IM 气泡共用 `ChatContentChunk` 与 `ChatContentChunkBody(itemKey = item.key, ...)`，**禁止**为不同会话形态复制内容渲染分支或在子模型上维护第二套 `key`（`LazyColumn` 项、WebView 池、音频回跳统一以 `ChatListItem.key` 为唯一标识）；
+  - 内嵌 WebView 卡片（`rho-widget` / 动画 SVG）统一经 `WidgetWebViewPool.rememberSnapshot(snapshotKey, observeUpdates = ...)` 订阅快照（激活态须传 `observeUpdates = false` 避免后台截图引发重组），并经 `LocalInlineSurfaceColor` / `rememberInlineSurfaceColor()` 与外层容器底色对齐；
+  - `rho-widget` / WebView 模板在 `color-scheme: dark` 下须显式设 `html, body { background: var(--bg); }`（禁止 `transparent`，避免 Android Chromium 垫不透明 `#121212` 黑底）；宿主 JS 增强（如 `.seg`、宽 `table` 滚动）只写 `data-*` 属性与 CSS，**禁止** reparent/包裹 Preact 托管的 DOM；运行时导出须先构建统一对象再挂到 `window` 与 `window.hooks`，避免先建别名后覆写导致失步。
 - **连接器开发**：编写或修改连接器前，先阅读并遵循 `docs/CONNECTOR_GUIDE.md`。
 - **LLM 提示词与 Tool Schema 精简（SSOT）**：
   - 系统提示词与 tool `description` 各守边界，**不重复**同一限制、参数表、桥接列表或端侧实现细节；

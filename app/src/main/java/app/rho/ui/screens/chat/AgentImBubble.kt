@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -27,23 +26,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.rho.ui.RhoMark
-import app.rho.ui.audio.AudioSourceContext
-import app.rho.ui.audio.LocalAudioSourceContext
 import app.rho.ui.components.ActivityGroupCard
-import app.rho.ui.components.MarkdownProseChunk
-import app.rho.ui.components.MessageSegment
-import app.rho.ui.components.markdown.CodeBlockCard
-import app.rho.ui.components.markdown.LatexBlockCard
-import app.rho.ui.components.markdown.MarkdownImageCard
-import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.widget.LocalInlineSurfaceColor
-import app.rho.ui.components.widget.RhoWidgetCard
 import app.rho.ui.motion.RhoReveal
 import java.time.Instant
 import java.time.ZoneId
@@ -51,59 +40,6 @@ import java.time.format.DateTimeFormatter
 
 private val IM_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val AGENT_MARK_SIZE = 18.dp
-
-@Immutable
-internal sealed interface AgentBubblePart {
-    val key: String
-
-    data class Activity(
-        override val key: String,
-        val group: MessageSegment.ActivityGroup,
-        val isInterrupted: Boolean,
-    ) : AgentBubblePart
-
-    data class Prose(
-        override val key: String,
-        val markdown: String,
-        val isStreaming: Boolean,
-    ) : AgentBubblePart
-
-    data class Image(
-        override val key: String,
-        val url: String,
-        val alt: String,
-        val referer: String? = null,
-        val isStreaming: Boolean = false,
-    ) : AgentBubblePart
-
-    data class Latex(
-        override val key: String,
-        val code: String,
-        val languageLabel: String,
-        val isStreaming: Boolean,
-    ) : AgentBubblePart
-
-    data class Svg(
-        override val key: String,
-        val code: String,
-        val isStreaming: Boolean,
-    ) : AgentBubblePart
-
-    data class Widget(
-        override val key: String,
-        val code: String,
-        val title: String,
-        val heightHintDp: Int?,
-        val isStreaming: Boolean,
-    ) : AgentBubblePart
-
-    data class Code(
-        override val key: String,
-        val language: String,
-        val code: String,
-        val isStreaming: Boolean,
-    ) : AgentBubblePart
-}
 
 @Composable
 private fun AgentImRowFrame(
@@ -227,93 +163,20 @@ internal fun AgentImBubbleChunkItem(
                 CompositionLocalProvider(
                     LocalInlineSurfaceColor provides RhoThemeTokens.colors.agentBubbleContainer,
                 ) {
-                val placeholder = item.placeholderText
-                if (placeholder != null) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    when (val part = item.part) {
-                        is AgentBubblePart.Prose -> {
-                            val audioCtx = remember(callbacks.conversationId, part.key) {
-                                AudioSourceContext(
-                                    conversationId = callbacks.conversationId,
-                                    itemKey = part.key,
-                                )
-                            }
-                            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
-                                SelectionContainer {
-                                    MarkdownProseChunk(
-                                        markdown = part.markdown,
-                                        isStreaming = part.isStreaming,
-                                    )
-                                }
-                            }
-                        }
-
-                        is AgentBubblePart.Image -> {
-                            val audioCtx = remember(callbacks.conversationId, part.key) {
-                                AudioSourceContext(
-                                    conversationId = callbacks.conversationId,
-                                    itemKey = part.key,
-                                )
-                            }
-                            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
-                                MarkdownImageCard(
-                                    url = part.url,
-                                    alt = part.alt,
-                                    isStreaming = part.isStreaming,
-                                    referer = part.referer,
-                                )
-                            }
-                        }
-
-                        is AgentBubblePart.Latex -> LatexBlockCard(
-                            code = part.code,
-                            languageLabel = part.languageLabel,
-                            isStreaming = part.isStreaming,
-                            headerColor = callbacks.codeHeaderBg,
-                            bodyColor = callbacks.codeBg,
-                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                    val placeholder = item.placeholderText
+                    if (placeholder != null) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-
-                        is AgentBubblePart.Svg -> SvgCodeBlockCard(
-                            code = part.code,
-                            svgKey = item.key,
-                            isStreaming = part.isStreaming,
-                            headerColor = callbacks.codeHeaderBg,
-                            bodyColor = callbacks.codeBg,
-                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+                    } else if (item.chunk != null) {
+                        ChatContentChunkBody(
+                            itemKey = item.key,
+                            chunk = item.chunk,
+                            callbacks = callbacks,
                         )
-
-                        is AgentBubblePart.Widget -> RhoWidgetCard(
-                            widgetKey = item.key,
-                            code = part.code,
-                            title = part.title,
-                            heightHintDp = part.heightHintDp,
-                            isStreaming = part.isStreaming,
-                            headerColor = callbacks.codeHeaderBg,
-                            bodyColor = callbacks.codeBg,
-                            onPreviewFullscreen = callbacks.onPreviewWidget,
-                            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
-                        )
-
-                        is AgentBubblePart.Code -> CodeBlockCard(
-                            language = part.language,
-                            code = part.code,
-                            isStreaming = part.isStreaming,
-                            headerColor = callbacks.codeHeaderBg,
-                            bodyColor = callbacks.codeBg,
-                            onPreviewHtml = callbacks.onPreviewHtml,
-                            onOpenHtmlCode = callbacks.onOpenHtmlCode,
-                            onOpenCodeViewer = callbacks.onOpenCodeViewer,
-                        )
-
-                        is AgentBubblePart.Activity, null -> Unit
                     }
-                }
                 }
             }
         }

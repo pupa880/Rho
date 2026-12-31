@@ -5,6 +5,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.MessageRole
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.screens.chat.CHAT_MESSAGE_START_SPACING
+import app.rho.ui.screens.chat.ChatContentChunk
 import app.rho.ui.screens.chat.ChatListItem
 import app.rho.ui.screens.chat.ProseBlockKind
 import app.rho.ui.screens.chat.classifyProseEdges
@@ -44,7 +45,7 @@ class ChatItemSpacingTest {
         val h2 = prose("## 二级标题")
         val h3 = prose("### 三级标题")
         val list = prose("- 项目一\n- 项目二")
-        val code = ChatListItem.AssistantCode("c1", "a1", "kotlin", "val x = 1", isStreaming = false)
+        val code = ChatListItem.AssistantChunk("c1", "a1", ChatContentChunk.Code("kotlin", "val x = 1", isStreaming = false))
 
         val aboveH2 = computeChatItemTopSpacing(para, h2)
         val belowH2ToPara = computeChatItemTopSpacing(h2, para)
@@ -82,9 +83,9 @@ class ChatItemSpacingTest {
     @Test
     fun visualCardsAndTurnBoundaries_keepExpectedSpacing() {
         val para = prose("过渡段落")
-        val code = ChatListItem.AssistantCode("c1", "a1", "kotlin", "fun f() {}", isStreaming = false)
-        val widget1 = ChatListItem.AssistantWidget("w1", "a1", "<div/>", "W1", 140, isStreaming = false)
-        val widget2 = ChatListItem.AssistantWidget("w2", "a1", "<div/>", "W2", 120, isStreaming = false)
+        val code = ChatListItem.AssistantChunk("c1", "a1", ChatContentChunk.Code("kotlin", "fun f() {}", isStreaming = false))
+        val widget1 = ChatListItem.AssistantChunk("w1", "a1", ChatContentChunk.Widget("<div/>", "W1", 140, isStreaming = false))
+        val widget2 = ChatListItem.AssistantChunk("w2", "a1", ChatContentChunk.Widget("<div/>", "W2", 120, isStreaming = false))
         val footer = ChatListItem.AssistantFooter(
             key = "f1",
             messageId = "a1",
@@ -116,8 +117,8 @@ class ChatItemSpacingTest {
         assertEquals(2.dp, computeChatItemTopSpacing(para, footer))
         assertEquals(6.dp, computeChatItemTopSpacing(code, footer))
 
-        val img1 = ChatListItem.AssistantImage("i1", "a1", "https://example.com/1.png", "图一")
-        val img2 = ChatListItem.AssistantImage("i2", "a1", "https://example.com/2.png", "图二")
+        val img1 = ChatListItem.AssistantChunk("i1", "a1", ChatContentChunk.Image("https://example.com/1.png", "图一"))
+        val img2 = ChatListItem.AssistantChunk("i2", "a1", ChatContentChunk.Image("https://example.com/2.png", "图二"))
         val h2 = prose("## 小节")
         assertEquals(12.dp, computeChatItemTopSpacing(para, img1))
         assertEquals(12.dp, computeChatItemTopSpacing(img1, img2))
@@ -127,13 +128,15 @@ class ChatItemSpacingTest {
         assertEquals(6.dp, computeChatItemTopSpacing(img2, footer))
     }
 
-    private fun prose(markdown: String): ChatListItem.AssistantProse {
+    private fun prose(markdown: String): ChatListItem.AssistantChunk {
         val (lead, trail) = classifyProseEdges(markdown)
-        return ChatListItem.AssistantProse(
+        return ChatListItem.AssistantChunk(
             key = "p:${markdown.hashCode()}",
             messageId = "a1",
-            markdown = markdown,
-            isStreaming = false,
+            chunk = ChatContentChunk.Prose(
+                markdown = markdown,
+                isStreaming = false,
+            ),
             leadingKind = lead,
             trailingKind = trail,
         )

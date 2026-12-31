@@ -14,10 +14,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
@@ -144,9 +146,8 @@ class WidgetWebViewPool(
     var activeWidgetKeys by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    /** Incremented whenever a snapshot is written so inactive cards re-read their cached image. */
-    var snapshotVersion by mutableIntStateOf(0)
-        private set
+    /** Incremented whenever a snapshot is written so inactive cards observing updates re-read it. */
+    private var snapshotVersion by mutableIntStateOf(0)
 
     /** Incremented when candidate cards mount/unmount so viewport sync re-evaluates immediately. */
     var candidateVersion by mutableIntStateOf(0)
@@ -321,6 +322,27 @@ class WidgetWebViewPool(
             ?.heightDp?.takeIf { it > 0 } ?: getSnapshot(snapshotKey)?.contentHeightDp
 
     fun getSnapshot(snapshotKey: String): CachedWidgetSnapshot? = snapshotCache.get(snapshotKey)
+
+    /**
+     * Reads the cached snapshot for [snapshotKey], subscribing to pool snapshot updates ONLY when
+     * [observeUpdates] is true (e.g. inactive placeholder or source-overlay transition).
+     * Passing `observeUpdates = false` while a live WebView is active guarantees background
+     * snapshot captures never recompose active cards during user interaction.
+     */
+    @Composable
+    fun rememberSnapshot(
+        snapshotKey: String,
+        observeUpdates: Boolean,
+        diskFallback: CachedWidgetSnapshot? = null,
+    ): CachedWidgetSnapshot? = if (observeUpdates) {
+        remember(snapshotVersion, snapshotKey, diskFallback) {
+            if (snapshotKey.isNotEmpty()) getSnapshot(snapshotKey) ?: diskFallback else diskFallback
+        }
+    } else {
+        remember(snapshotKey, diskFallback) {
+            if (snapshotKey.isNotEmpty()) getSnapshot(snapshotKey) ?: diskFallback else diskFallback
+        }
+    }
 
     suspend fun loadDiskSnapshotIfMissing(snapshotKey: String): CachedWidgetSnapshot? {
         snapshotCache.get(snapshotKey)?.let { return it }

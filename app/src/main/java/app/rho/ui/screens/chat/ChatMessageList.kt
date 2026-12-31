@@ -224,79 +224,10 @@ internal fun ChatListItemContent(
             onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
         )
 
-        is ChatListItem.AssistantProse -> {
-            val audioCtx = remember(callbacks.conversationId, item.key) {
-                AudioSourceContext(
-                    conversationId = callbacks.conversationId,
-                    itemKey = item.key,
-                )
-            }
-            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
-                SelectionContainer {
-                    MarkdownProseChunk(
-                        markdown = item.markdown,
-                        isStreaming = item.isStreaming,
-                    )
-                }
-            }
-        }
-
-        is ChatListItem.AssistantImage -> {
-            val audioCtx = remember(callbacks.conversationId, item.key) {
-                AudioSourceContext(
-                    conversationId = callbacks.conversationId,
-                    itemKey = item.key,
-                )
-            }
-            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
-                MarkdownImageCard(
-                    url = item.url,
-                    alt = item.alt,
-                    isStreaming = item.isStreaming,
-                    referer = item.referer,
-                )
-            }
-        }
-
-        is ChatListItem.AssistantLatex -> LatexBlockCard(
-            code = item.code,
-            languageLabel = item.languageLabel,
-            isStreaming = item.isStreaming,
-            headerColor = callbacks.codeHeaderBg,
-            bodyColor = callbacks.codeBg,
-            onOpenCodeViewer = callbacks.onOpenCodeViewer,
-        )
-
-        is ChatListItem.AssistantSvg -> SvgCodeBlockCard(
-            code = item.code,
-            svgKey = item.key,
-            isStreaming = item.isStreaming,
-            headerColor = callbacks.codeHeaderBg,
-            bodyColor = callbacks.codeBg,
-            onOpenCodeViewer = callbacks.onOpenCodeViewer,
-        )
-
-        is ChatListItem.AssistantWidget -> RhoWidgetCard(
-            widgetKey = item.key,
-            code = item.code,
-            title = item.title,
-            heightHintDp = item.heightHintDp,
-            isStreaming = item.isStreaming,
-            headerColor = callbacks.codeHeaderBg,
-            bodyColor = callbacks.codeBg,
-            onPreviewFullscreen = callbacks.onPreviewWidget,
-            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
-        )
-
-        is ChatListItem.AssistantCode -> CodeBlockCard(
-            language = item.language,
-            code = item.code,
-            isStreaming = item.isStreaming,
-            headerColor = callbacks.codeHeaderBg,
-            bodyColor = callbacks.codeBg,
-            onPreviewHtml = callbacks.onPreviewHtml,
-            onOpenHtmlCode = callbacks.onOpenHtmlCode,
-            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+        is ChatListItem.AssistantChunk -> ChatContentChunkBody(
+            itemKey = item.key,
+            chunk = item.chunk,
+            callbacks = callbacks,
         )
 
         is ChatListItem.AssistantStatus -> Text(
@@ -403,6 +334,90 @@ internal fun ChatListItemContent(
             branchSwitchEnabled = !isStreaming,
             onSwitchBranch = callbacks.onSwitchBranch,
             onRegenerate = { callbacks.onRegenerateMessage(item.message.id) },
+        )
+    }
+}
+
+@Composable
+internal fun ChatContentChunkBody(
+    itemKey: String,
+    chunk: ChatContentChunk,
+    callbacks: ChatItemRenderCallbacks,
+) {
+    when (chunk) {
+        is ChatContentChunk.Prose -> {
+            val audioCtx = remember(callbacks.conversationId, itemKey) {
+                AudioSourceContext(
+                    conversationId = callbacks.conversationId,
+                    itemKey = itemKey,
+                )
+            }
+            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                SelectionContainer {
+                    MarkdownProseChunk(
+                        markdown = chunk.markdown,
+                        isStreaming = chunk.isStreaming,
+                    )
+                }
+            }
+        }
+
+        is ChatContentChunk.Image -> {
+            val audioCtx = remember(callbacks.conversationId, itemKey) {
+                AudioSourceContext(
+                    conversationId = callbacks.conversationId,
+                    itemKey = itemKey,
+                )
+            }
+            CompositionLocalProvider(LocalAudioSourceContext provides audioCtx) {
+                MarkdownImageCard(
+                    url = chunk.url,
+                    alt = chunk.alt,
+                    isStreaming = chunk.isStreaming,
+                    referer = chunk.referer,
+                )
+            }
+        }
+
+        is ChatContentChunk.Latex -> LatexBlockCard(
+            code = chunk.code,
+            languageLabel = chunk.languageLabel,
+            isStreaming = chunk.isStreaming,
+            headerColor = callbacks.codeHeaderBg,
+            bodyColor = callbacks.codeBg,
+            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+        )
+
+        is ChatContentChunk.Svg -> SvgCodeBlockCard(
+            code = chunk.code,
+            svgKey = itemKey,
+            isStreaming = chunk.isStreaming,
+            headerColor = callbacks.codeHeaderBg,
+            bodyColor = callbacks.codeBg,
+            onOpenCodeViewer = callbacks.onOpenCodeViewer,
+        )
+
+        is ChatContentChunk.Widget -> RhoWidgetCard(
+            widgetKey = itemKey,
+            code = chunk.code,
+            title = chunk.title,
+            heightHintDp = chunk.heightHintDp,
+            isStreaming = chunk.isStreaming,
+            headerColor = callbacks.codeHeaderBg,
+            bodyColor = callbacks.codeBg,
+            onPreviewFullscreen = callbacks.onPreviewWidget,
+            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
+        )
+
+        is ChatContentChunk.Code -> CodeBlockCard(
+            language = chunk.language,
+            code = chunk.code,
+            isStreaming = chunk.isStreaming,
+            headerColor = callbacks.codeHeaderBg,
+            bodyColor = callbacks.codeBg,
+            onPreviewHtml = callbacks.onPreviewHtml,
+            onOpenHtmlCode = callbacks.onOpenHtmlCode,
+            onOpenCodeViewer = callbacks.onOpenCodeViewer,
         )
     }
 }

@@ -171,19 +171,13 @@ private suspend fun prewarmFirstScreenProseAsts(prepared: PreparedChat) {
     }
     val chunks = ArrayList<String>(endIdx - startIdx)
     for (idx in startIdx until endIdx) {
-        when (val item = items[idx]) {
-            is ChatListItem.AssistantProse -> {
-                if (!item.isStreaming) chunks.add(item.markdown)
-            }
-
-            is ChatListItem.AgentImBubbleChunk -> {
-                val part = item.part
-                if (part is AgentBubblePart.Prose && !part.isStreaming) {
-                    chunks.add(part.markdown)
-                }
-            }
-
-            else -> Unit
+        val prose = when (val item = items[idx]) {
+            is ChatListItem.AssistantChunk -> item.chunk as? ChatContentChunk.Prose
+            is ChatListItem.AgentImBubbleChunk -> item.chunk as? ChatContentChunk.Prose
+            else -> null
+        }
+        if (prose != null && !prose.isStreaming) {
+            chunks.add(prose.markdown)
         }
     }
     if (chunks.isEmpty()) return

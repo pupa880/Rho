@@ -536,11 +536,13 @@ private fun PinnedStreamJitterHarnessScreen() {
                     )
                 )
                 add(
-                    ChatListItem.AssistantProse(
+                    ChatListItem.AssistantChunk(
                         key = "a:$aId:p",
                         messageId = aId,
-                        markdown = "这是第 $turn 轮历史回复，用于确保列表上方存在足够多的历史内容，从而在多轮对话场景下真正触发顶部置顶与底部留白计算。".repeat(3),
-                        isStreaming = false,
+                        chunk = app.rho.ui.screens.chat.ChatContentChunk.Prose(
+                            markdown = "这是第 $turn 轮历史回复，用于确保列表上方存在足够多的历史内容，从而在多轮对话场景下真正触发顶部置顶与底部留白计算。".repeat(3),
+                            isStreaming = false,
+                        ),
                     )
                 )
             }
@@ -706,11 +708,13 @@ private fun PinnedStreamJitterHarnessScreen() {
                         )
                     )
                     is MessageSegment.Text -> add(
-                        ChatListItem.AssistantProse(
+                        ChatListItem.AssistantChunk(
                             key = "a:latest:t:${seg.block.id}",
                             messageId = "latest",
-                            markdown = seg.block.text,
-                            isStreaming = isStreaming,
+                            chunk = app.rho.ui.screens.chat.ChatContentChunk.Prose(
+                                markdown = seg.block.text,
+                                isStreaming = isStreaming,
+                            ),
                         )
                     )
                 }
@@ -856,11 +860,16 @@ private fun PinnedStreamJitterHarnessScreen() {
                                     }
                                 },
                             )
-                            is ChatListItem.AssistantProse -> Text(
-                                text = item.markdown,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            is ChatListItem.AssistantChunk -> {
+                                val prose = item.chunk as? app.rho.ui.screens.chat.ChatContentChunk.Prose
+                                if (prose != null) {
+                                    Text(
+                                        text = prose.markdown,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
                             else -> Unit
                         }
                     }

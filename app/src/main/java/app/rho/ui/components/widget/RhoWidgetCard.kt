@@ -93,8 +93,7 @@ internal fun RhoWidgetCard(
 ) {
     val pool = LocalWidgetWebViewPool.current
     val clipboard = LocalClipboard.current
-    val inlineSurface = LocalInlineSurfaceColor.current
-    val chatSurface = if (inlineSurface != Color.Unspecified) inlineSurface else MaterialTheme.colorScheme.surface
+    val chatSurface = rememberInlineSurfaceColor()
     val themeTokens = rememberWidgetThemeTokens(bgOverride = chatSurface)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val snapshotKey = remember(code, themeTokens.isDark, themeTokens.bg, screenWidthDp) {
@@ -125,16 +124,16 @@ internal fun RhoWidgetCard(
         derivedStateOf { pool == null || pool.isWidgetActive(widgetKey) }
     }
     var keepSnapshotUnderlay by remember(widgetKey) { mutableStateOf(false) }
-    // Avoid reading pool.snapshotVersion while a live widget is already active so background
-    // snapshot captures never recompose active WebViews during user interaction.
-    val snapshot = if (!isActive || keepSnapshotUnderlay || showSource) {
-        remember(pool?.snapshotVersion, snapshotKey, diskSnapshot) {
-            pool?.getSnapshot(snapshotKey) ?: diskSnapshot
-        }
-    } else {
-        remember(snapshotKey, diskSnapshot) {
-            pool?.getSnapshot(snapshotKey) ?: diskSnapshot
-        }
+    val snapshot = pool?.rememberSnapshot(
+        snapshotKey = snapshotKey,
+        observeUpdates = !isActive || keepSnapshotUnderlay || showSource,
+        diskFallback = diskSnapshot,
+    ) ?: diskSnapshot
+    val reloadWidget: () -> Unit = {
+        pool?.clearState(widgetKey)
+        pool?.invalidateSnapshot(snapshotKey)
+        diskSnapshot = null
+        reloadNonce++
     }
 
     LaunchedEffect(snapshot) {
@@ -244,12 +243,7 @@ internal fun RhoWidgetCard(
             hasPreviewFullscreen = onPreviewFullscreen != null,
             toolbarBgColor = toolbarBgColor,
             toolbarIconTint = toolbarIconTint,
-            onReload = {
-                pool?.clearState(widgetKey)
-                pool?.invalidateSnapshot(snapshotKey)
-                diskSnapshot = null
-                reloadNonce++
-            },
+            onReload = reloadWidget,
             onFullscreen = {
                 if (showSource && onOpenCodeFullscreen != null) {
                     onOpenCodeFullscreen(code, displayTitle)
@@ -427,11 +421,7 @@ internal fun RhoWidgetCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = {
-                        pool?.invalidateSnapshot(snapshotKey)
-                        diskSnapshot = null
-                        reloadNonce++
-                    }) {
+                    TextButton(onClick = reloadWidget) {
                         Text("重试", style = MaterialTheme.typography.labelSmall)
                     }
                 }

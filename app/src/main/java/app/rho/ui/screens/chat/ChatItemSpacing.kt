@@ -13,7 +13,7 @@ import app.rho.ui.components.markdown.isHeading
 import app.rho.ui.components.markdown.isVisualCard
 
 /**
- * Coarse block classification for the top and bottom edges of a [ChatListItem.AssistantProse] chunk,
+ * Coarse block classification for the top and bottom edges of a prose [ChatListItem.AssistantChunk],
  * precomputed off the main thread in [buildChatListItems] so scrolling performs zero string parsing.
  */
 internal typealias ProseBlockKind = MarkdownBlockKind
@@ -105,8 +105,10 @@ internal fun computeChatItemTopSpacing(
         return 4.dp
     }
 
-    val currentLeading = (current as? ChatListItem.AssistantProse)?.leadingKind
-    val prevTrailing = (prev as? ChatListItem.AssistantProse)?.trailingKind
+    val currentProse = (current as? ChatListItem.AssistantChunk)?.takeIf { it.chunk is ChatContentChunk.Prose }
+    val prevProse = (prev as? ChatListItem.AssistantChunk)?.takeIf { it.chunk is ChatContentChunk.Prose }
+    val currentLeading = currentProse?.leadingKind
+    val prevTrailing = prevProse?.trailingKind
     val currentIsList = currentLeading == ProseBlockKind.LIST
 
     if (prev is ChatListItem.AssistantHeader) {
@@ -118,7 +120,7 @@ internal fun computeChatItemTopSpacing(
     }
 
     if (current is ChatListItem.AssistantFooter) {
-        return if (prev is ChatListItem.AssistantProse && !prev.isTrailingVisualCard()) {
+        return if (prevProse != null && !prevProse.isTrailingVisualCard()) {
             FOOTER_AFTER_PROSE_SPACING
         } else {
             FOOTER_AFTER_CARD_SPACING
@@ -138,8 +140,8 @@ internal fun computeChatItemTopSpacing(
         return compensateForListTopPadding(MD_DIVIDER_VERTICAL_SPACING, currentIsList)
     }
 
-    if (prev is ChatListItem.AssistantProse && current is ChatListItem.AssistantProse) {
-        return computeProseBlockSpacing(prev.trailingKind, current.leadingKind)
+    if (prevProse != null && currentProse != null) {
+        return computeProseBlockSpacing(prevProse.trailingKind, currentProse.leadingKind)
     }
 
     val prevEndedWithHeading = prevTrailing?.isHeading() == true
@@ -165,27 +167,11 @@ private fun compensateForList(desired: Dp, currentIsList: Boolean): Dp =
     compensateForListTopPadding(desired, currentIsList)
 
 private fun ChatListItem.isLeadingVisualCard(): Boolean = when (this) {
-    is ChatListItem.AssistantImage,
-    is ChatListItem.AssistantCode,
-    is ChatListItem.AssistantLatex,
-    is ChatListItem.AssistantSvg,
-    is ChatListItem.AssistantWidget,
-    -> true
-
-    is ChatListItem.AssistantProse -> leadingKind.isVisualCard()
-
+    is ChatListItem.AssistantChunk -> chunk.isVisualCard || leadingKind.isVisualCard()
     else -> false
 }
 
 private fun ChatListItem.isTrailingVisualCard(): Boolean = when (this) {
-    is ChatListItem.AssistantImage,
-    is ChatListItem.AssistantCode,
-    is ChatListItem.AssistantLatex,
-    is ChatListItem.AssistantSvg,
-    is ChatListItem.AssistantWidget,
-    -> true
-
-    is ChatListItem.AssistantProse -> trailingKind.isVisualCard()
-
+    is ChatListItem.AssistantChunk -> chunk.isVisualCard || trailingKind.isVisualCard()
     else -> false
 }

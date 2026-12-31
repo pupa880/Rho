@@ -55,11 +55,11 @@ import app.rho.ui.motion.RhoToolbarActionReveal
 import app.rho.ui.motion.rhoPreviewHeightTransition
 import app.rho.ui.components.widget.CachedWidgetSnapshot
 import app.rho.ui.components.widget.LiveWidgetWebViewHost
-import app.rho.ui.components.widget.LocalInlineSurfaceColor
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.WidgetThemeTokens
 import app.rho.ui.components.widget.WidgetWebViewPool
 import app.rho.ui.components.widget.buildWidgetSnapshotKey
+import app.rho.ui.components.widget.rememberInlineSurfaceColor
 import app.rho.ui.components.widget.rememberWidgetThemeTokens
 import kotlinx.coroutines.delay
 
@@ -134,8 +134,7 @@ internal fun SvgCodeBlockCard(
         label = "svg_icon_tint",
     )
 
-    val inlineSurface = LocalInlineSurfaceColor.current
-    val chatSurface = if (inlineSurface != Color.Unspecified) inlineSurface else MaterialTheme.colorScheme.surface
+    val chatSurface = rememberInlineSurfaceColor()
     val svgThemeTokens = rememberWidgetThemeTokens(bgOverride = chatSurface)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val svgWrappedHtml = remember(code, webViewFallback != null) {
@@ -153,10 +152,15 @@ internal fun SvgCodeBlockCard(
             ""
         }
     }
-    val webViewSnapshot = remember(pool?.snapshotVersion, svgSnapshotKey) {
-        if (pool != null && svgSnapshotKey.isNotEmpty()) pool.getSnapshot(svgSnapshotKey) else null
-    }
     var keepWebViewUnderlay by remember(svgKey) { mutableStateOf(false) }
+    val webViewSnapshot = if (webViewFallback != null && (showSource || keepWebViewUnderlay)) {
+        pool?.rememberSnapshot(
+            snapshotKey = svgSnapshotKey,
+            observeUpdates = true,
+        )
+    } else {
+        null
+    }
     LaunchedEffect(showSource, webViewFallback != null) {
         if (showSource && webViewFallback != null) {
             keepWebViewUnderlay = true
@@ -479,9 +483,11 @@ private fun SvgWebViewPreview(
     val isActive by remember(pool, svgKey) {
         derivedStateOf { pool.isWidgetActive(svgKey) }
     }
-    val snapshot = remember(pool.snapshotVersion, snapshotKey, diskSnapshot) {
-        pool.getSnapshot(snapshotKey) ?: diskSnapshot
-    }
+    val snapshot = pool.rememberSnapshot(
+        snapshotKey = snapshotKey,
+        observeUpdates = !isActive,
+        diskFallback = diskSnapshot,
+    )
 
     LaunchedEffect(snapshot) {
         val snap = snapshot ?: return@LaunchedEffect

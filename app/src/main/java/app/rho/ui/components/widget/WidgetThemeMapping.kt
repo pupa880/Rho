@@ -18,6 +18,13 @@ import java.util.Locale
  */
 val LocalInlineSurfaceColor = staticCompositionLocalOf { Color.Unspecified }
 
+/** Resolves the effective inline host surface color, falling back to `MaterialTheme.colorScheme.surface`. */
+@Composable
+fun rememberInlineSurfaceColor(): Color {
+    val inlineSurface = LocalInlineSurfaceColor.current
+    return if (inlineSurface != Color.Unspecified) inlineSurface else MaterialTheme.colorScheme.surface
+}
+
 @Composable
 fun rememberWidgetThemeTokens(
     bgOverride: Color? = null,
@@ -25,10 +32,7 @@ fun rememberWidgetThemeTokens(
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalRhoIsDark.current
     val semantic = LocalRhoColors.current
-    val inlineSurface = LocalInlineSurfaceColor.current
-    val effectiveBg = bgOverride
-        ?: inlineSurface.takeIf { it != Color.Unspecified }
-        ?: scheme.surface
+    val effectiveBg = bgOverride ?: rememberInlineSurfaceColor()
     return remember(scheme, isDark, semantic, effectiveBg) {
         scheme.toWidgetThemeTokens(isDark = isDark, semantic = semantic, bgOverride = effectiveBg)
     }
