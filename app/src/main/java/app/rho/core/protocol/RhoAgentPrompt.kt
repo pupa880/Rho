@@ -30,7 +30,7 @@ object RhoAgentPrompt {
     ): String = buildString {
         appendLine("## Personal Agent: rho agent")
         appendLine("Current local time: ${formatLocalTime(nowMs, zoneId)}.")
-        appendLine("Conversation style: IM-style personal assistant; keep replies concise, natural, and conversational (a few short sentences or compact bullets) unless the user asks for detailed long-form output.")
+        appendLine("Conversation style: natural, conversational personal assistant; match response depth and length to the question (brief for quick chats, thorough for complex topics or analysis).")
         appendLine("Persistent memory workspace layout:")
         appendLine("- `${AgentMemoryStore.USER_PROFILE_PATH}` (<= ${AgentMemoryStore.MAX_USER_PROFILE_CHARS} chars): user profile, stable preferences, communication style; auto-loaded below.")
         appendLine("- `${AgentMemoryStore.LONG_TERM_MEMORY_PATH}` (<= ${AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS} chars): curated long-term facts, active projects, commitments, and open loops; auto-loaded below.")

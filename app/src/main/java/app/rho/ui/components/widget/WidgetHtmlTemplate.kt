@@ -310,7 +310,7 @@ label.row {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 label.row > span { white-space: nowrap; }
 label.row > input[type="text"],
@@ -321,6 +321,7 @@ label.row > input[type="password"],
 label.row > select {
   width: auto;
   min-width: 64px;
+  max-width: 100%;
   flex: 0 1 auto;
 }
 button {
@@ -328,18 +329,22 @@ button {
   border: 1px solid var(--border);
   background: var(--secondary-container);
   color: var(--on-secondary-container);
-  border-radius: 999px;
+  border-radius: 18px;
   padding: 7px 14px;
   min-height: 36px;
+  max-width: 100%;
   font: inherit;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   transition: opacity 0.15s ease, transform 0.1s ease;
 }
 button:active { transform: scale(0.97); opacity: 0.9; }
@@ -425,13 +430,20 @@ table {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
+table[data-overflow-x] {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
 th, td {
   padding: 5px 6px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: middle;
 }
-th { color: var(--text-muted); font-weight: 500; font-size: 11.5px; }
+th { color: var(--text-muted); font-weight: 500; font-size: 11.5px; white-space: nowrap; }
 progress, meter {
   width: 100%;
   height: 8px;
@@ -454,19 +466,56 @@ progress, meter {
   display: flex;
   width: 100%;
   padding: 3px;
-  gap: 3px;
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
+.seg::-webkit-scrollbar { display: none; }
 .seg > button {
-  flex: 1;
+  flex: 1 0 auto;
+  max-width: none;
   border: none;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-muted);
   min-height: 32px;
   padding: 4px 10px;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
+.seg > button + button {
+  margin-left: 3px;
+}
+.seg[data-scrollable]::before,
+.seg[data-scrollable]::after {
+  content: "";
+  position: sticky;
+  top: 0;
+  flex: 0 0 24px;
+  width: 24px;
+  align-self: stretch;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.seg[data-scrollable]::before {
+  left: -3px;
+  margin-right: -24px;
+  background: linear-gradient(to right, var(--surface-2) 38%, transparent);
+}
+.seg[data-scrollable]::after {
+  right: -3px;
+  margin-left: -24px;
+  background: linear-gradient(to left, var(--surface-2) 38%, transparent);
+}
+.seg[data-fade-left]::before { opacity: 1; }
+.seg[data-fade-right]::after { opacity: 1; }
 .seg > button.primary, .seg > button.active {
   background: var(--primary);
   color: var(--on-primary);
@@ -583,8 +632,68 @@ if (window.preact && window.preactHooks && window.htm) {
     setTimeout(function() { isRestoringState = false; }, 50);
   }
 
+  function updateSegFade(seg) {
+    if (!seg) return;
+    var maxScroll = seg.scrollWidth - seg.clientWidth;
+    if (maxScroll > 2) {
+      if (!seg.hasAttribute('data-scrollable')) seg.setAttribute('data-scrollable', '1');
+      if (seg.scrollLeft > 2) {
+        if (!seg.hasAttribute('data-fade-left')) seg.setAttribute('data-fade-left', '1');
+      } else if (seg.hasAttribute('data-fade-left')) {
+        seg.removeAttribute('data-fade-left');
+      }
+      if (seg.scrollLeft < maxScroll - 2) {
+        if (!seg.hasAttribute('data-fade-right')) seg.setAttribute('data-fade-right', '1');
+      } else if (seg.hasAttribute('data-fade-right')) {
+        seg.removeAttribute('data-fade-right');
+      }
+    } else {
+      if (seg.hasAttribute('data-scrollable')) seg.removeAttribute('data-scrollable');
+      if (seg.hasAttribute('data-fade-left')) seg.removeAttribute('data-fade-left');
+      if (seg.hasAttribute('data-fade-right')) seg.removeAttribute('data-fade-right');
+    }
+  }
+
+  function hasHorizontalScrollAncestor(el) {
+    var p = el.parentElement;
+    while (p && p !== document.body && p !== document.documentElement) {
+      var ox = getComputedStyle(p).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+      p = p.parentElement;
+    }
+    return false;
+  }
+
+  function updateTableOverflow(table) {
+    if (!table || hasHorizontalScrollAncestor(table)) {
+      if (table && table.hasAttribute('data-overflow-x')) table.removeAttribute('data-overflow-x');
+      return;
+    }
+    var parent = table.parentElement;
+    var pcs = parent ? getComputedStyle(parent) : null;
+    var padX = pcs ? ((parseFloat(pcs.paddingLeft) || 0) + (parseFloat(pcs.paddingRight) || 0)) : 0;
+    var avail = parent ? Math.max(0, parent.clientWidth - padX) : (document.documentElement ? document.documentElement.clientWidth : 0);
+    if (!avail) return;
+    var overflowing = table.hasAttribute('data-overflow-x')
+      ? (table.scrollWidth > table.clientWidth + 2)
+      : (table.scrollWidth > avail + 2);
+    if (overflowing) {
+      if (!table.hasAttribute('data-overflow-x')) table.setAttribute('data-overflow-x', '1');
+    } else if (table.hasAttribute('data-overflow-x')) {
+      table.removeAttribute('data-overflow-x');
+    }
+  }
+
+  function updateOverflowHints() {
+    var segs = document.querySelectorAll('.seg');
+    for (var i = 0; i < segs.length; i++) updateSegFade(segs[i]);
+    var tables = document.querySelectorAll('table');
+    for (var j = 0; j < tables.length; j++) updateTableOverflow(tables[j]);
+  }
+
   function reportHeight() {
     rafId = 0;
+    updateOverflowHints();
     if (!bridge || !bridge.onHeight) return;
     var root = document.documentElement;
     var body = document.body;
@@ -737,6 +846,26 @@ if (window.preact && window.preactHooks && window.htm) {
   }, true);
   document.addEventListener('input', scheduleSaveState, { passive: true, capture: true });
   document.addEventListener('change', scheduleSaveState, { passive: true, capture: true });
+  document.addEventListener('scroll', function(e) {
+    var target = e.target;
+    if (target && target.classList && target.classList.contains('seg')) {
+      updateSegFade(target);
+    }
+  }, { passive: true, capture: true });
+  document.addEventListener('click', function(e) {
+    var btn = e.target && e.target.closest ? e.target.closest('.seg > button') : null;
+    if (!btn) return;
+    var seg = btn.parentElement;
+    if (!seg || seg.scrollWidth <= seg.clientWidth + 2) return;
+    var br = btn.getBoundingClientRect();
+    var sr = seg.getBoundingClientRect();
+    if (br.right > sr.right - 16) {
+      seg.scrollTo({ left: seg.scrollLeft + (br.right - sr.right) + 16, behavior: 'smooth' });
+    } else if (br.left < sr.left + 16) {
+      seg.scrollTo({ left: Math.max(0, seg.scrollLeft - (sr.left - br.left) - 16), behavior: 'smooth' });
+    }
+  }, true);
+  window.addEventListener('resize', updateOverflowHints);
 
   window.addEventListener('load', function() {
     setTimeout(restoreControlState, 30);

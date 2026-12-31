@@ -2,6 +2,8 @@ package app.rho.ui.screens.agent
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -388,6 +390,7 @@ private fun AgentTaskCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentTaskEditorDialog(
     initial: AgentTask?,
@@ -430,7 +433,10 @@ private fun AgentTaskEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     FilterChip(
                         selected = kind == AgentTaskKind.SCHEDULED_PROMPT,
                         onClick = { kind = AgentTaskKind.SCHEDULED_PROMPT },
@@ -442,7 +448,10 @@ private fun AgentTaskEditorDialog(
                         label = { Text("条件监控") },
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     FilterChip(
                         selected = !useDaily,
                         onClick = { useDaily = false },
@@ -506,7 +515,10 @@ private fun AgentTaskEditorDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         for (scope in AgentBackgroundScope.entries) {
                             val selected = scope in allowedScopes
                             FilterChip(
