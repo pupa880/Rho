@@ -56,11 +56,16 @@ import app.rho.platform.AttachmentImportResult
 import app.rho.ui.screens.chat.BottomOverlayMetricsState
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatComposerHost
+import app.rho.ui.screens.chat.ChatComposerHostActions
 import app.rho.ui.screens.chat.ChatComposerHostState
 import app.rho.ui.screens.chat.ChatComposerState
 import app.rho.ui.screens.chat.ChatDrawerActions
 import app.rho.ui.screens.chat.ChatDrawerSheetContent
+import app.rho.ui.screens.chat.ChatOverlayDialogActions
+import app.rho.ui.screens.chat.ChatOverlayDialogState
 import app.rho.ui.screens.chat.ChatOverlayDialogs
+import app.rho.ui.screens.chat.ChatTimelineCallbacks
+import app.rho.ui.screens.chat.ChatTimelineLayoutMetrics
 import app.rho.ui.screens.chat.ChatTimelinePane
 import app.rho.ui.screens.chat.ChatTopBar
 import app.rho.ui.screens.chat.ChatUiState
@@ -104,6 +109,12 @@ fun ChatScreen(
     val composerState = remember { ChatComposerState() }
     val bottomOverlayMetrics = remember { BottomOverlayMetricsState() }
     val viewportHeightState = remember { ViewportHeightState() }
+    val timelineLayoutMetrics = remember(viewportHeightState, bottomOverlayMetrics) {
+        ChatTimelineLayoutMetrics(
+            viewportHeightState = viewportHeightState,
+            bottomOverlayMetrics = bottomOverlayMetrics,
+        )
+    }
     var showModelSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
@@ -322,47 +333,48 @@ fun ChatScreen(
                     state = state,
                     actions = actions,
                     preparation = preparation,
-                    viewportHeightState = viewportHeightState,
+                    layoutMetrics = timelineLayoutMetrics,
                     hasProviders = hasProviders,
-                    bottomOverlayMetrics = bottomOverlayMetrics,
-                    onBackgroundTap = {
-                        composerState.showAttachmentPanel = false
-                        if (composerFocused || view.findFocus() is WidgetTouchWebView) {
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                        }
-                    },
-                    onQuoteText = { quoted ->
-                        composerState.insertQuote(quoted)
-                        scope.launch {
-                            withFrameNanos { }
-                            try {
-                                inputFocusRequester.requestFocus()
-                            } catch (_: Throwable) {
+                    callbacks = ChatTimelineCallbacks(
+                        onBackgroundTap = {
+                            composerState.showAttachmentPanel = false
+                            if (composerFocused || view.findFocus() is WidgetTouchWebView) {
+                                keyboard?.hide()
+                                focusManager.clearFocus()
                             }
-                            keyboard?.show()
-                        }
-                    },
-                    onEditUserMessage = { msg ->
-                        composerState.startEditing(msg)
-                        scope.launch {
-                            withFrameNanos { }
-                            try {
-                                inputFocusRequester.requestFocus()
-                            } catch (_: Throwable) {
+                        },
+                        onQuoteText = { quoted ->
+                            composerState.insertQuote(quoted)
+                            scope.launch {
+                                withFrameNanos { }
+                                try {
+                                    inputFocusRequester.requestFocus()
+                                } catch (_: Throwable) {
+                                }
+                                keyboard?.show()
                             }
-                            keyboard?.show()
-                        }
-                    },
-                    onOpenImageViewer = { images, initialIndex ->
-                        imageViewerRequest = ImageViewerRequest(
-                            items = images.map { att ->
-                                ImageViewerItem(uri = att.uri, title = att.displayName)
-                            },
-                            initialIndex = initialIndex,
-                        )
-                    },
-                    onClearEditing = { composerState.clearEditing() },
+                        },
+                        onEditUserMessage = { msg ->
+                            composerState.startEditing(msg)
+                            scope.launch {
+                                withFrameNanos { }
+                                try {
+                                    inputFocusRequester.requestFocus()
+                                } catch (_: Throwable) {
+                                }
+                                keyboard?.show()
+                            }
+                        },
+                        onOpenImageViewer = { images, initialIndex ->
+                            imageViewerRequest = ImageViewerRequest(
+                                items = images.map { att ->
+                                    ImageViewerItem(uri = att.uri, title = att.displayName)
+                                },
+                                initialIndex = initialIndex,
+                            )
+                        },
+                        onClearEditing = { composerState.clearEditing() },
+                    ),
                 )
 
                 val composerHostState = ChatComposerHostState(
@@ -374,6 +386,9 @@ fun ChatScreen(
                     queuedMessages = state.queuedMessages,
                     pendingQuotedText = state.pendingQuotedText,
                     pendingComposerRestore = state.pendingComposerRestore,
+                    hasProviders = hasProviders,
+                    drawerClosed = isDrawerClosed,
+                    activeToolCount = activeToolCount,
                 )
                 val isMessagesEmptyProvider = remember(preparation, activeConvId) {
                     {
@@ -381,19 +396,21 @@ fun ChatScreen(
                         if (activeConvId == null) true else (preparedNow != null && !preparedNow.hasMessages)
                     }
                 }
+                val composerHostActions = remember(isMessagesEmptyProvider, bottomOverlayMetrics) {
+                    ChatComposerHostActions(
+                        isMessagesEmptyProvider = isMessagesEmptyProvider,
+                        onOpenToolsSheet = { showToolsSheet = true },
+                        onUnsupportedAttachment = { unsupportedAttachmentDialog = it },
+                        onOverlayHeightChanged = { bottomOverlayMetrics.heightPx = it },
+                    )
+                }
                 ChatComposerHost(
                     hostState = composerHostState,
                     actions = actions,
+                    hostActions = composerHostActions,
                     composerState = composerState,
                     inputFocusRequester = inputFocusRequester,
                     inputInteractionSource = inputInteractionSource,
-                    isMessagesEmptyProvider = isMessagesEmptyProvider,
-                    hasProviders = hasProviders,
-                    drawerClosed = isDrawerClosed,
-                    activeToolCount = activeToolCount,
-                    onOpenToolsSheet = { showToolsSheet = true },
-                    onUnsupportedAttachment = { unsupportedAttachmentDialog = it },
-                    onOverlayHeightChanged = { bottomOverlayMetrics.heightPx = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
                 ChatUpdatePrompt(
@@ -412,30 +429,37 @@ fun ChatScreen(
         }
     }
 
+    val overlayDialogActions = remember {
+        ChatOverlayDialogActions(
+            onDismissModelSheet = { showModelSheet = false },
+            onDismissToolsSheet = { showToolsSheet = false },
+            onOpenWorkspaceSheet = { showWorkspaceSheet = true },
+            onDismissWorkspaceSheet = { showWorkspaceSheet = false },
+            onWorkspaceImportError = { unsupportedAttachmentDialog = it },
+            onDismissRename = { renameTarget = null },
+            onDismissImageViewer = { imageViewerRequest = null },
+            onDismissUnsupportedAttachment = { unsupportedAttachmentDialog = null },
+        )
+    }
     ChatOverlayDialogs(
-        providers = state.providers,
-        selectedPair = state.selectedPair,
-        connectorConfigs = state.connectorConfigs,
-        isRhoAgent = activeConversation?.isRhoAgent == true,
-        activeWorkspaceDir = state.activeWorkspaceDir,
+        state = ChatOverlayDialogState(
+            providers = state.providers,
+            selectedPair = state.selectedPair,
+            connectorConfigs = state.connectorConfigs,
+            isRhoAgent = activeConversation?.isRhoAgent == true,
+            activeWorkspaceDir = state.activeWorkspaceDir,
+            showModelSheet = showModelSheet,
+            showToolsSheet = showToolsSheet,
+            showWorkspaceSheet = showWorkspaceSheet,
+            currentEnabledTools = currentEnabledTools,
+            configuredWebProviders = configuredWebProviders,
+            activeWebProvider = activeWebProvider,
+            currentEnabledConnectors = currentEnabledConnectors,
+            renameTarget = renameTarget,
+            imageViewerRequest = imageViewerRequest,
+            unsupportedAttachmentDialog = unsupportedAttachmentDialog,
+        ),
         actions = actions,
-        showModelSheet = showModelSheet,
-        onDismissModelSheet = { showModelSheet = false },
-        showToolsSheet = showToolsSheet,
-        onDismissToolsSheet = { showToolsSheet = false },
-        showWorkspaceSheet = showWorkspaceSheet,
-        onOpenWorkspaceSheet = { showWorkspaceSheet = true },
-        onDismissWorkspaceSheet = { showWorkspaceSheet = false },
-        onWorkspaceImportError = { unsupportedAttachmentDialog = it },
-        currentEnabledTools = currentEnabledTools,
-        configuredWebProviders = configuredWebProviders,
-        activeWebProvider = activeWebProvider,
-        currentEnabledConnectors = currentEnabledConnectors,
-        renameTarget = renameTarget,
-        onDismissRename = { renameTarget = null },
-        imageViewerRequest = imageViewerRequest,
-        onDismissImageViewer = { imageViewerRequest = null },
-        unsupportedAttachmentDialog = unsupportedAttachmentDialog,
-        onDismissUnsupportedAttachment = { unsupportedAttachmentDialog = null },
+        dialogActions = overlayDialogActions,
     )
 }

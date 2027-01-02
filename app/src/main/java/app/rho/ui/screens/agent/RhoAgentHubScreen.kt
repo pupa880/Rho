@@ -169,35 +169,39 @@ fun RhoAgentHubScreen(
                 when (tab) {
                     AgentHubTab.MEMORY -> AgentMemoryTab(
                         innerBottomPadding = innerPadding.calculateBottomPadding(),
-                        loading = memoryLoading,
-                        userProfile = draftUserProfile,
-                        longTermMemory = draftLongTermMemory,
-                        dailyLogs = dailyLogs,
-                        isDirty = isMemoryDirty,
-                        isSaving = isSavingMemory,
-                        uncompactedMessageCount = state.uncompactedMessageCount,
-                        latestContextTokens = state.latestContextTokens,
-                        effectiveSuggestTokens = state.effectiveSuggestTokens,
-                        isCompacting = state.isCompacting,
-                        onUserProfileChange = { draftUserProfile = it },
-                        onLongTermMemoryChange = { draftLongTermMemory = it },
-                        onSaveMemory = { saveCoreMemory(exitAfterSave = false) },
-                        onResetDraft = {
-                            draftUserProfile = loadedUserProfile
-                            draftLongTermMemory = loadedLongTermMemory
-                        },
-                        onCompactNow = actions.onCompactNow,
-                        onFoldContextOnly = actions.onFoldContextOnly,
-                        onReadDailyLog = actions.onReadDailyLog,
-                        onDeleteDailyLog = { fileName ->
-                            scope.launch {
-                                val deleted = actions.onDeleteDailyLog(fileName)
-                                if (deleted) {
-                                    dailyLogs = dailyLogs.filterNot { it.fileName == fileName }
-                                    snackbarHostState.showSnackbar("已删除日志 $fileName")
+                        state = AgentMemoryUiState(
+                            loading = memoryLoading,
+                            userProfile = draftUserProfile,
+                            longTermMemory = draftLongTermMemory,
+                            dailyLogs = dailyLogs,
+                            isDirty = isMemoryDirty,
+                            isSaving = isSavingMemory,
+                            uncompactedMessageCount = state.uncompactedMessageCount,
+                            latestContextTokens = state.latestContextTokens,
+                            effectiveSuggestTokens = state.effectiveSuggestTokens,
+                            isCompacting = state.isCompacting,
+                        ),
+                        actions = AgentMemoryActions(
+                            onUserProfileChange = { draftUserProfile = it },
+                            onLongTermMemoryChange = { draftLongTermMemory = it },
+                            onSaveMemory = { saveCoreMemory(exitAfterSave = false) },
+                            onResetDraft = {
+                                draftUserProfile = loadedUserProfile
+                                draftLongTermMemory = loadedLongTermMemory
+                            },
+                            onCompactNow = actions.onCompactNow,
+                            onFoldContextOnly = actions.onFoldContextOnly,
+                            onReadDailyLog = actions.onReadDailyLog,
+                            onDeleteDailyLog = { fileName ->
+                                scope.launch {
+                                    val deleted = actions.onDeleteDailyLog(fileName)
+                                    if (deleted) {
+                                        dailyLogs = dailyLogs.filterNot { it.fileName == fileName }
+                                        snackbarHostState.showSnackbar("已删除日志 $fileName")
+                                    }
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
 
                     AgentHubTab.TASKS -> AgentTasksTab(

@@ -29,7 +29,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -54,6 +56,8 @@ import app.rho.ui.motion.RhoMotion
 import app.rho.ui.motion.RhoToolbarActionReveal
 import app.rho.ui.motion.rhoPreviewHeightTransition
 import app.rho.ui.components.widget.CachedWidgetSnapshot
+import app.rho.ui.components.widget.LiveWidgetHostActions
+import app.rho.ui.components.widget.LiveWidgetHostState
 import app.rho.ui.components.widget.LiveWidgetWebViewHost
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.WidgetThemeTokens
@@ -178,32 +182,36 @@ internal fun SvgCodeBlockCard(
             .drawBehind { drawRect(containerColor.value) },
     ) {
         SvgToolbarHeader(
-            modeState = modeState,
-            isStreaming = isStreaming,
-            isNativePreview = isNativePreview,
-            isDarkSource = isDarkSource,
-            showSource = showSource,
-            copied = copyFeedback.copied,
-            lineCount = lineCount,
-            canToggleSource = code.isNotBlank(),
-            hasOpenCodeViewer = onOpenCodeViewer != null,
-            toolbarColor = toolbarColor,
-            iconTint = iconTint,
-            onToggleSource = {
-                val nextShowSource = !showSource
-                if (nextShowSource && webViewFallback != null) {
-                    // Enable snapshot underlay synchronously so frame 0 has no blank flash.
-                    keepWebViewUnderlay = true
-                } else if (!nextShowSource && webViewFallback != null && webViewFallback.animated) {
-                    pool?.requestActivate(svgKey)
-                }
-                showSource = nextShowSource
-            },
-            onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "svg") },
-            onCopy = {
-                clipboard.copyPlainText(code)
-                copyFeedback.markCopied()
-            },
+            state = SvgToolbarState(
+                modeState = modeState,
+                isStreaming = isStreaming,
+                isNativePreview = isNativePreview,
+                isDarkSource = isDarkSource,
+                showSource = showSource,
+                copied = copyFeedback.copied,
+                lineCount = lineCount,
+                canToggleSource = code.isNotBlank(),
+                hasOpenCodeViewer = onOpenCodeViewer != null,
+                toolbarColor = toolbarColor,
+                iconTint = iconTint,
+            ),
+            actions = SvgToolbarActions(
+                onToggleSource = {
+                    val nextShowSource = !showSource
+                    if (nextShowSource && webViewFallback != null) {
+                        // Enable snapshot underlay synchronously so frame 0 has no blank flash.
+                        keepWebViewUnderlay = true
+                    } else if (!nextShowSource && webViewFallback != null && webViewFallback.animated) {
+                        pool?.requestActivate(svgKey)
+                    }
+                    showSource = nextShowSource
+                },
+                onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "svg") },
+                onCopy = {
+                    clipboard.copyPlainText(code)
+                    copyFeedback.markCopied()
+                },
+            ),
         )
 
             if (webViewFallback != null && pool != null) {
@@ -331,104 +339,114 @@ internal fun SvgCodeBlockCard(
         }
     }
 
+@Stable
+private data class SvgToolbarState(
+    val modeState: String,
+    val isStreaming: Boolean,
+    val isNativePreview: Boolean,
+    val isDarkSource: Boolean,
+    val showSource: Boolean,
+    val copied: Boolean,
+    val lineCount: Int,
+    val canToggleSource: Boolean,
+    val hasOpenCodeViewer: Boolean,
+    val toolbarColor: State<Color>,
+    val iconTint: State<Color>,
+)
+
+@Immutable
+private data class SvgToolbarActions(
+    val onToggleSource: () -> Unit,
+    val onOpenCodeViewer: () -> Unit,
+    val onCopy: () -> Unit,
+)
+
 @Composable
 private fun SvgToolbarHeader(
-    modeState: String,
-    isStreaming: Boolean,
-    isNativePreview: Boolean,
-    isDarkSource: Boolean,
-    showSource: Boolean,
-    copied: Boolean,
-    lineCount: Int,
-    canToggleSource: Boolean,
-    hasOpenCodeViewer: Boolean,
-    toolbarColor: State<Color>,
-    iconTint: State<Color>,
-    onToggleSource: () -> Unit,
-    onOpenCodeViewer: () -> Unit,
-    onCopy: () -> Unit,
+    state: SvgToolbarState,
+    actions: SvgToolbarActions,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
-            .drawBehind { drawRect(toolbarColor.value) }
+            .heightIn(min = if (state.isNativePreview) 28.dp else 36.dp)
+            .drawBehind { drawRect(state.toolbarColor.value) }
             .padding(
-                start = if (isNativePreview) 2.dp else 12.dp,
-                end = if (isNativePreview) 0.dp else 4.dp,
-                top = if (isNativePreview) 0.dp else 2.dp,
+                start = if (state.isNativePreview) 2.dp else 12.dp,
+                end = if (state.isNativePreview) 0.dp else 4.dp,
+                top = if (state.isNativePreview) 0.dp else 2.dp,
                 bottom = 2.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         SvgTintedLabel(
-            text = if (isStreaming) {
+            text = if (state.isStreaming) {
                 "svg"
             } else {
-                when (modeState) {
+                when (state.modeState) {
                     "preview", "webview", "failed" -> "SVG"
                     "rendering" -> "svg · 绘制中"
                     else -> "svg · 源码"
                 }
             },
-            tintState = iconTint,
+            tintState = state.iconTint,
         )
-        if (isStreaming) {
-            CodeStreamingBadge(lineCount = lineCount)
+        if (state.isStreaming) {
+            CodeStreamingBadge(lineCount = state.lineCount)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (canToggleSource) {
+                if (state.canToggleSource) {
                     IconButton(
-                        onClick = onToggleSource,
-                        modifier = Modifier.size(if (isNativePreview) 28.dp else 32.dp),
+                        onClick = actions.onToggleSource,
+                        modifier = Modifier.size(if (state.isNativePreview) 28.dp else 32.dp),
                     ) {
                         RhoIconCrossfade(
-                            targetState = showSource,
+                            targetState = state.showSource,
                             label = "svg_toggle_icon",
                         ) { inSource ->
                             SvgTintedIcon(
                                 imageVector = if (inSource) RhoIcons.Image else RhoIcons.Code,
                                 contentDescription = if (inSource) "返回绘图" else "查看源码",
                                 size = 15.dp,
-                                tintState = iconTint,
+                                tintState = state.iconTint,
                             )
                         }
                     }
                 }
                 RhoToolbarActionReveal(
-                    visible = showSource && hasOpenCodeViewer,
+                    visible = state.showSource && state.hasOpenCodeViewer,
                     label = "svg_open_viewer_action",
                 ) {
                     IconButton(
-                        onClick = onOpenCodeViewer,
+                        onClick = actions.onOpenCodeViewer,
                         modifier = Modifier.size(32.dp),
                     ) {
                         SvgTintedIcon(
                             imageVector = RhoIcons.OpenInNew,
                             contentDescription = "在新页面打开",
                             size = 16.dp,
-                            tintState = iconTint,
+                            tintState = state.iconTint,
                         )
                     }
                 }
                 RhoToolbarActionReveal(
-                    visible = isDarkSource,
+                    visible = state.isDarkSource,
                     label = "svg_copy_action",
                 ) {
                     IconButton(
-                        onClick = onCopy,
+                        onClick = actions.onCopy,
                         modifier = Modifier.size(32.dp),
                     ) {
                         RhoIconCrossfade(
-                            targetState = copied,
+                            targetState = state.copied,
                             label = "svg_copy_icon",
                         ) { isCopied ->
                             SvgTintedIcon(
                                 imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                                 contentDescription = if (isCopied) "已复制" else "复制 SVG",
                                 size = 15.dp,
-                                tintState = iconTint,
+                                tintState = state.iconTint,
                             )
                         }
                     }
@@ -522,21 +540,25 @@ private fun SvgWebViewPreview(
     Box(modifier = Modifier.fillMaxWidth()) {
         when {
             isActive -> LiveWidgetWebViewHost(
-                widgetKey = svgKey,
-                widgetTitle = "SVG 图像",
-                snapshotKey = snapshotKey,
-                code = wrappedHtml,
-                reloadNonce = 0,
-                themeTokens = themeTokens,
-                bodyColor = chatSurface,
-                heightDp = contentHeightDp,
-                fallbackSnapshot = snapshot,
+                state = LiveWidgetHostState(
+                    widgetKey = svgKey,
+                    widgetTitle = "SVG 图像",
+                    snapshotKey = snapshotKey,
+                    code = wrappedHtml,
+                    reloadNonce = 0,
+                    themeTokens = themeTokens,
+                    bodyColor = chatSurface,
+                    heightDp = contentHeightDp,
+                    fallbackSnapshot = snapshot,
+                ),
                 pool = pool,
-                onHeightDpChanged = { nextDp ->
-                    val clamped = nextDp.coerceIn(80, MAX_SVG_WEBVIEW_HEIGHT_DP)
-                    if (clamped != contentHeightDp) contentHeightDp = clamped
-                },
-                onScriptError = { loadFailed = true },
+                actions = LiveWidgetHostActions(
+                    onHeightDpChanged = { nextDp ->
+                        val clamped = nextDp.coerceIn(80, MAX_SVG_WEBVIEW_HEIGHT_DP)
+                        if (clamped != contentHeightDp) contentHeightDp = clamped
+                    },
+                    onScriptError = { loadFailed = true },
+                ),
             )
 
             snapshot != null -> {

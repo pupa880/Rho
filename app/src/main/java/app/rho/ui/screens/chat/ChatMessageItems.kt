@@ -310,25 +310,7 @@ internal suspend fun buildChatListItems(
                     null
                 }
 
-                if (isRhoAgentImStyle) {
-                    appendAgentImAssistantItems(
-                        result = result,
-                        msg = msg,
-                        segments = segments,
-                        lastActivityIndex = lastActivityIndex,
-                        lastTextIndex = lastTextIndex,
-                        isMsgStreaming = isMsgStreaming,
-                        isLastAssistant = index == lastAssistantIndex,
-                        hasCompletedToolRounds = hasCompletedToolRounds,
-                        contextWindow = contextWindow,
-                        estimatedCostText = estimatedCostText,
-                        branchInfo = branchInfoMap[msg.id],
-                    )
-                    return@forEachIndexed
-                }
-
-                appendStandardAssistantItems(
-                    result = result,
+                val renderContext = AssistantItemsRenderContext(
                     msg = msg,
                     providerName = matchedProvider?.name,
                     segments = segments,
@@ -341,6 +323,12 @@ internal suspend fun buildChatListItems(
                     estimatedCostText = estimatedCostText,
                     branchInfo = branchInfoMap[msg.id],
                 )
+                if (isRhoAgentImStyle) {
+                    appendAgentImAssistantItems(result, renderContext)
+                    return@forEachIndexed
+                }
+
+                appendStandardAssistantItems(result, renderContext)
             }
 
             MessageRole.SYSTEM -> {
@@ -360,19 +348,30 @@ internal suspend fun buildChatListItems(
     return result
 }
 
+@Immutable
+private data class AssistantItemsRenderContext(
+    val msg: ChatMessage,
+    val providerName: String?,
+    val segments: List<MessageSegment>,
+    val lastActivityIndex: Int,
+    val lastTextIndex: Int,
+    val isMsgStreaming: Boolean,
+    val isLastAssistant: Boolean,
+    val hasCompletedToolRounds: Boolean,
+    val contextWindow: Int?,
+    val estimatedCostText: String?,
+    val branchInfo: BranchInfo?,
+)
+
 private fun appendAgentImAssistantItems(
     result: MutableList<ChatListItem>,
-    msg: ChatMessage,
-    segments: List<MessageSegment>,
-    lastActivityIndex: Int,
-    lastTextIndex: Int,
-    isMsgStreaming: Boolean,
-    isLastAssistant: Boolean,
-    hasCompletedToolRounds: Boolean,
-    contextWindow: Int?,
-    estimatedCostText: String?,
-    branchInfo: BranchInfo?,
+    context: AssistantItemsRenderContext,
 ) {
+    val msg = context.msg
+    val segments = context.segments
+    val lastActivityIndex = context.lastActivityIndex
+    val lastTextIndex = context.lastTextIndex
+    val isMsgStreaming = context.isMsgStreaming
     val proactiveLabel = msg.proactiveMeta?.label
     var emittedFirst = false
     fun claimMessageStart(): Boolean {
@@ -482,11 +481,11 @@ private fun appendAgentImAssistantItems(
                 proactiveLabel = proactiveLabel,
                 message = msg,
                 isMsgStreaming = isMsgStreaming,
-                isLastAssistant = isLastAssistant,
-                hasCompletedToolRounds = hasCompletedToolRounds,
-                contextWindow = contextWindow,
-                estimatedCostText = estimatedCostText,
-                branchInfo = branchInfo,
+                isLastAssistant = context.isLastAssistant,
+                hasCompletedToolRounds = context.hasCompletedToolRounds,
+                contextWindow = context.contextWindow,
+                estimatedCostText = context.estimatedCostText,
+                branchInfo = context.branchInfo,
             )
         )
     }
@@ -494,29 +493,22 @@ private fun appendAgentImAssistantItems(
 
 private fun appendStandardAssistantItems(
     result: MutableList<ChatListItem>,
-    msg: ChatMessage,
-    providerName: String?,
-    segments: List<MessageSegment>,
-    lastActivityIndex: Int,
-    lastTextIndex: Int,
-    isMsgStreaming: Boolean,
-    isLastAssistant: Boolean,
-    hasCompletedToolRounds: Boolean,
-    contextWindow: Int?,
-    estimatedCostText: String?,
-    branchInfo: BranchInfo?,
+    context: AssistantItemsRenderContext,
 ) {
+    val msg = context.msg
+    val isMsgStreaming = context.isMsgStreaming
+    val hasCompletedToolRounds = context.hasCompletedToolRounds
     result.add(
         ChatListItem.AssistantHeader(
             key = "a:${msg.id}:hdr",
             messageId = msg.id,
             modelId = msg.modelId,
-            providerName = providerName,
+            providerName = context.providerName,
             proactiveLabel = msg.proactiveMeta?.label,
         )
     )
 
-    segments.forEachIndexed { segIndex, segment ->
+    context.segments.forEachIndexed { segIndex, segment ->
         when (segment) {
             is MessageSegment.ActivityGroup -> {
                 result.add(
@@ -524,7 +516,7 @@ private fun appendStandardAssistantItems(
                         key = "a:${msg.id}:act:${segment.id}",
                         messageId = msg.id,
                         group = segment,
-                        isInterrupted = msg.isInterrupted && !isMsgStreaming && segIndex == lastActivityIndex,
+                        isInterrupted = msg.isInterrupted && !isMsgStreaming && segIndex == context.lastActivityIndex,
                     )
                 )
             }
@@ -534,7 +526,7 @@ private fun appendStandardAssistantItems(
                     msgId = msg.id,
                     segment = segment,
                     isMsgStreaming = isMsgStreaming,
-                    isTrailingTextSegment = isMsgStreaming && segIndex == lastTextIndex,
+                    isTrailingTextSegment = isMsgStreaming && segIndex == context.lastTextIndex,
                 )
                 chunks.forEach { (itemKey, chunk) ->
                     val (leadingKind, trailingKind) = if (chunk is ChatContentChunk.Prose) {
@@ -599,10 +591,10 @@ private fun appendStandardAssistantItems(
                 key = "a:${msg.id}:ftr",
                 messageId = msg.id,
                 message = msg,
-                isLastAssistant = isLastAssistant,
-                contextWindow = contextWindow,
-                estimatedCostText = estimatedCostText,
-                branchInfo = branchInfo,
+                isLastAssistant = context.isLastAssistant,
+                contextWindow = context.contextWindow,
+                estimatedCostText = context.estimatedCostText,
+                branchInfo = context.branchInfo,
             )
         )
     }

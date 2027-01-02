@@ -279,22 +279,24 @@ class RhoRepository(
         conversationTitle: String? = null,
         onProgress: ((String) -> Unit)? = null,
     ): ExecutedToolResult = toolExecutor.execute(
-        invocation = invocation,
-        activeWebProvider = activeWebProvider(),
-        defaultUserAgent = settings.value.defaultUserAgent,
-        enabledTools = enabledTools,
-        enabledConnectors = enabledConnectors,
-        connectorContextFor = ::connectorContextFor,
-        quickJsConfig = settings.value.quickJsConfig,
-        curlConfig = settings.value.curlConfig,
-        conversationId = conversationId,
-        workspaceFs = if (BuiltInToolId.WORKSPACE in enabledTools) workspaceStorage.workspaceFsFor(conversationId) else null,
-        agentCliRuntime = if (conversationId == Conversation.RHO_AGENT_ID) agentCoordinator.agentCliRuntime else null,
-        secretResolver = if (conversationId == Conversation.RHO_AGENT_ID) ::resolveAgentSecret else null,
-        onProgress = onProgress,
-        onWebUsageRecorded = { kind, webProvider, source ->
-            recordWebUsage(kind, webProvider, conversationId, conversationTitle, source)
-        },
+        ToolExecutionRequest(
+            invocation = invocation,
+            activeWebProvider = activeWebProvider(),
+            defaultUserAgent = settings.value.defaultUserAgent,
+            enabledTools = enabledTools,
+            enabledConnectors = enabledConnectors,
+            connectorContextFor = ::connectorContextFor,
+            quickJsConfig = settings.value.quickJsConfig,
+            curlConfig = settings.value.curlConfig,
+            conversationId = conversationId,
+            workspaceFs = if (BuiltInToolId.WORKSPACE in enabledTools) workspaceStorage.workspaceFsFor(conversationId) else null,
+            agentCliRuntime = if (conversationId == Conversation.RHO_AGENT_ID) agentCoordinator.agentCliRuntime else null,
+            secretResolver = if (conversationId == Conversation.RHO_AGENT_ID) ::resolveAgentSecret else null,
+            onProgress = onProgress,
+            onWebUsageRecorded = { kind, webProvider, source ->
+                recordWebUsage(kind, webProvider, conversationId, conversationTitle, source)
+            },
+        ),
     )
 
     fun streamReply(

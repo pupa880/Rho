@@ -28,8 +28,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -108,21 +110,51 @@ private class QuoteMenuHideHolder {
     var hide: () -> Unit = {}
 }
 
+@Immutable
+internal data class ChatTimelineLayoutMetrics(
+    val viewportHeightState: ViewportHeightState,
+    val bottomOverlayMetrics: BottomOverlayMetricsState,
+)
+
+@Immutable
+internal data class ChatTimelineCallbacks(
+    val onBackgroundTap: () -> Unit,
+    val onQuoteText: (String) -> Unit,
+    val onEditUserMessage: (ChatMessage) -> Unit,
+    val onOpenImageViewer: (images: List<Attachment>, initialIndex: Int) -> Unit,
+    val onClearEditing: () -> Unit,
+)
+
+@Immutable
+private data class ChatTimelineUiState(
+    val chatItems: List<ChatListItem>,
+    val lastUserItemIndex: Int,
+    val lastTurnItemKeys: Set<String>,
+    val lastUserTopSpacingDp: Dp,
+    val isStreaming: Boolean,
+    val expandedActivityGroupIds: Set<String>,
+)
+
+@Immutable
+private data class ChatTimelineViewport(
+    val viewportHeightState: ViewportHeightState,
+    val bottomOverlayHeightDpProvider: () -> Dp,
+    val listAlpha: State<Float>,
+    val onViewportTopChanged: (Float) -> Unit,
+)
+
 @Composable
 internal fun ChatTimelinePane(
     state: ChatUiState,
     actions: ChatActions,
     preparation: ChatPreparation,
-    viewportHeightState: ViewportHeightState,
+    layoutMetrics: ChatTimelineLayoutMetrics,
     hasProviders: Boolean,
-    bottomOverlayMetrics: BottomOverlayMetricsState,
-    onBackgroundTap: () -> Unit,
-    onQuoteText: (String) -> Unit,
-    onEditUserMessage: (ChatMessage) -> Unit,
-    onOpenImageViewer: (images: List<Attachment>, initialIndex: Int) -> Unit,
-    onClearEditing: () -> Unit,
+    callbacks: ChatTimelineCallbacks,
     modifier: Modifier = Modifier,
 ) {
+    val viewportHeightState = layoutMetrics.viewportHeightState
+    val bottomOverlayMetrics = layoutMetrics.bottomOverlayMetrics
     val activeConvId = state.activeConversation?.id
     var initialChat by remember { mutableStateOf(activeConvId != null) }
     val prepared = preparation.content
@@ -148,23 +180,27 @@ internal fun ChatTimelinePane(
     }
 
     val scrollController = rememberChatScrollController(
-        activeConvId = activeConvId,
-        waitingForChat = waitingForChat,
-        chatItems = chatItems,
-        lastUserItemIndex = lastUserItemIndex,
-        lastUserTopSpacingDp = lastUserTopSpacingDp,
-        lastTurnItemKeys = lastTurnItemKeys,
-        isStreaming = isStreaming,
-        bottomOverlayHeightPxProvider = { bottomOverlayMetrics.heightPx },
-        hasMessages = hasMessages,
-        pendingJumpToLastUserTurn = state.pendingJumpToLastUserTurn,
-        scrollToUserMessageId = state.scrollToUserMessageId,
-        scrollToItemKey = state.scrollToItemKey,
-        savedScrollPosition = state.savedScrollPosition,
-        onSaveScrollPosition = actions.onSaveScrollPosition,
-        onAcknowledgeJumpToLastUserTurn = actions.onAcknowledgeJumpToLastUserTurn,
-        onAcknowledgeUserScroll = actions.onAcknowledgeUserScroll,
-        onAcknowledgeItemScroll = actions.onAcknowledgeItemScroll,
+        config = ChatScrollConfig(
+            activeConvId = activeConvId,
+            waitingForChat = waitingForChat,
+            chatItems = chatItems,
+            lastUserItemIndex = lastUserItemIndex,
+            lastUserTopSpacingDp = lastUserTopSpacingDp,
+            lastTurnItemKeys = lastTurnItemKeys,
+            isStreaming = isStreaming,
+            hasMessages = hasMessages,
+            pendingJumpToLastUserTurn = state.pendingJumpToLastUserTurn,
+            scrollToUserMessageId = state.scrollToUserMessageId,
+            scrollToItemKey = state.scrollToItemKey,
+            savedScrollPosition = state.savedScrollPosition,
+        ),
+        callbacks = ChatScrollCallbacks(
+            bottomOverlayHeightPxProvider = { bottomOverlayMetrics.heightPx },
+            onSaveScrollPosition = actions.onSaveScrollPosition,
+            onAcknowledgeJumpToLastUserTurn = actions.onAcknowledgeJumpToLastUserTurn,
+            onAcknowledgeUserScroll = actions.onAcknowledgeUserScroll,
+            onAcknowledgeItemScroll = actions.onAcknowledgeItemScroll,
+        ),
     )
     val listState = scrollController.listState
 
@@ -250,7 +286,7 @@ internal fun ChatTimelinePane(
     var expandedActivityGroupIds by remember(activeConvId) { mutableStateOf(emptySet<String>()) }
 
     val realClipboard = LocalClipboard.current
-    val currentOnQuoteText by rememberUpdatedState(onQuoteText)
+    val currentOnQuoteText by rememberUpdatedState(callbacks.onQuoteText)
     val interceptingClipboard = remember(realClipboard) {
         QuoteInterceptingClipboard(realClipboard) { currentOnQuoteText(it) }
     }
@@ -264,10 +300,10 @@ internal fun ChatTimelinePane(
         onDispose { quoteToolbar.hide() }
     }
 
-    val currentOnBackgroundTap by rememberUpdatedState(onBackgroundTap)
-    val currentOnEditUserMessage by rememberUpdatedState(onEditUserMessage)
-    val currentOnOpenImageViewer by rememberUpdatedState(onOpenImageViewer)
-    val currentOnClearEditing by rememberUpdatedState(onClearEditing)
+    val currentOnBackgroundTap by rememberUpdatedState(callbacks.onBackgroundTap)
+    val currentOnEditUserMessage by rememberUpdatedState(callbacks.onEditUserMessage)
+    val currentOnOpenImageViewer by rememberUpdatedState(callbacks.onOpenImageViewer)
+    val currentOnClearEditing by rememberUpdatedState(callbacks.onClearEditing)
     val currentListState by rememberUpdatedState(listState)
     val chatBackground = remember {
         Modifier.fillMaxSize().onChatBackgroundTap { currentOnBackgroundTap() }
@@ -416,21 +452,33 @@ internal fun ChatTimelinePane(
                         LocalTextToolbar provides quoteToolbar,
                         LocalWidgetWebViewPool provides widgetWebViewPool,
                     ) {
-                        ChatTimelineLazyColumn(
-                            listState = listState,
+                        val timelineUiState = ChatTimelineUiState(
                             chatItems = chatItems,
                             lastUserItemIndex = lastUserItemIndex,
                             lastTurnItemKeys = lastTurnItemKeys,
                             lastUserTopSpacingDp = lastUserTopSpacingDp,
-                            viewportHeightState = viewportHeightState,
-                            bottomOverlayHeightDpProvider = resolveBottomOverlayHeightDp,
-                            listAlpha = listAlpha,
                             isStreaming = isStreaming,
                             expandedActivityGroupIds = expandedActivityGroupIds,
-                            itemCallbacks = itemCallbacks,
+                        )
+                        val timelineViewport = remember(
+                            viewportHeightState,
+                            resolveBottomOverlayHeightDp,
+                            listAlpha,
+                            viewportMetrics,
+                        ) {
+                            ChatTimelineViewport(
+                                viewportHeightState = viewportHeightState,
+                                bottomOverlayHeightDpProvider = resolveBottomOverlayHeightDp,
+                                listAlpha = listAlpha,
+                                onViewportTopChanged = { viewportMetrics.topInWindowY = it },
+                            )
+                        }
+                        ChatTimelineLazyColumn(
+                            uiState = timelineUiState,
                             scrollController = scrollController,
-                            chatBackground = chatBackground,
-                            onViewportTopChanged = { viewportMetrics.topInWindowY = it },
+                            viewport = timelineViewport,
+                            itemCallbacks = itemCallbacks,
+                            modifier = chatBackground,
                         )
                     }
                 }
@@ -470,32 +518,29 @@ internal fun ChatTimelinePane(
 }
 
 /**
- * Isolated scope for [bottomOverlayHeightDpProvider] reads so frame-by-frame IME and composer
- * banner height animations only re-measure the LazyColumn padding & bottom spacer without
- * recomposing [ChatTimelinePane]'s CompositionLocals, WebView pool setup, or overlays.
+ * Isolated scope for [ChatTimelineViewport.bottomOverlayHeightDpProvider] reads so frame-by-frame
+ * IME and composer banner height animations only re-measure the LazyColumn padding & bottom spacer
+ * without recomposing [ChatTimelinePane]'s CompositionLocals, WebView pool setup, or overlays.
  */
 @Composable
 private fun ChatTimelineLazyColumn(
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    chatItems: List<ChatListItem>,
-    lastUserItemIndex: Int,
-    lastTurnItemKeys: Set<String>,
-    lastUserTopSpacingDp: Dp,
-    viewportHeightState: ViewportHeightState,
-    bottomOverlayHeightDpProvider: () -> Dp,
-    listAlpha: androidx.compose.runtime.State<Float>,
-    isStreaming: Boolean,
-    expandedActivityGroupIds: Set<String>,
-    itemCallbacks: ChatItemRenderCallbacks,
+    uiState: ChatTimelineUiState,
     scrollController: ChatScrollController,
-    chatBackground: Modifier,
-    onViewportTopChanged: (Float) -> Unit,
+    viewport: ChatTimelineViewport,
+    itemCallbacks: ChatItemRenderCallbacks,
+    modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val bottomOverlayHeightDp = bottomOverlayHeightDpProvider()
+    val chatItems = uiState.chatItems
+    val lastUserItemIndex = uiState.lastUserItemIndex
+    val lastTurnItemKeys = uiState.lastTurnItemKeys
+    val lastUserTopSpacingDp = uiState.lastUserTopSpacingDp
+    val isStreaming = uiState.isStreaming
+    val expandedActivityGroupIds = uiState.expandedActivityGroupIds
+    val bottomOverlayHeightDp = viewport.bottomOverlayHeightDpProvider()
     val lastUserItemKey = chatItems.getOrNull(lastUserItemIndex)?.key
     LazyColumn(
-        state = listState,
+        state = scrollController.listState,
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -503,10 +548,10 @@ private fun ChatTimelineLazyColumn(
             bottom = bottomOverlayHeightDp + CHAT_LIST_BOTTOM_EXTRA_PADDING,
         ),
         verticalArrangement = Arrangement.Top,
-        modifier = chatBackground
-            .graphicsLayer { alpha = listAlpha.value }
+        modifier = modifier
+            .graphicsLayer { alpha = viewport.listAlpha.value }
             .onGloballyPositioned { coords ->
-                onViewportTopChanged(coords.positionInWindow().y)
+                viewport.onViewportTopChanged(coords.positionInWindow().y)
             },
     ) {
         itemsIndexed(
@@ -571,7 +616,7 @@ private fun ChatTimelineLazyColumn(
             }
         }
         item(key = "__bottom_spacer__") {
-            val viewportHeight = with(density) { viewportHeightState.heightPx.toDp() }
+            val viewportHeight = with(density) { viewport.viewportHeightState.heightPx.toDp() }
             val spacerDp = scrollController.computeBottomSpacerDp(
                 viewportHeight = viewportHeight,
                 bottomOverlayHeightDp = bottomOverlayHeightDp,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -236,26 +237,49 @@ internal class ChatScrollController(
     }
 }
 
+@Immutable
+internal data class ChatScrollConfig(
+    val activeConvId: String?,
+    val waitingForChat: Boolean,
+    val chatItems: List<ChatListItem>,
+    val lastUserItemIndex: Int,
+    val lastUserTopSpacingDp: Dp,
+    val lastTurnItemKeys: Set<String>,
+    val isStreaming: Boolean,
+    val hasMessages: Boolean,
+    val pendingJumpToLastUserTurn: Boolean,
+    val scrollToUserMessageId: String? = null,
+    val scrollToItemKey: String? = null,
+    val savedScrollPosition: Pair<Int, Int>? = null,
+)
+
+@Immutable
+internal data class ChatScrollCallbacks(
+    val bottomOverlayHeightPxProvider: () -> Int,
+    val onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit = { _, _, _ -> },
+    val onAcknowledgeJumpToLastUserTurn: () -> Unit = {},
+    val onAcknowledgeUserScroll: (String) -> Unit = {},
+    val onAcknowledgeItemScroll: (String) -> Unit = {},
+)
+
 @Composable
 internal fun rememberChatScrollController(
-    activeConvId: String?,
-    waitingForChat: Boolean,
-    chatItems: List<ChatListItem>,
-    lastUserItemIndex: Int,
-    lastUserTopSpacingDp: Dp,
-    lastTurnItemKeys: Set<String>,
-    isStreaming: Boolean,
-    bottomOverlayHeightPxProvider: () -> Int,
-    hasMessages: Boolean,
-    pendingJumpToLastUserTurn: Boolean,
-    scrollToUserMessageId: String?,
-    scrollToItemKey: String? = null,
-    savedScrollPosition: Pair<Int, Int>?,
-    onSaveScrollPosition: (conversationId: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
-    onAcknowledgeJumpToLastUserTurn: () -> Unit,
-    onAcknowledgeUserScroll: (String) -> Unit,
-    onAcknowledgeItemScroll: (String) -> Unit = {},
+    config: ChatScrollConfig,
+    callbacks: ChatScrollCallbacks,
 ): ChatScrollController {
+    val activeConvId = config.activeConvId
+    val waitingForChat = config.waitingForChat
+    val chatItems = config.chatItems
+    val lastUserItemIndex = config.lastUserItemIndex
+    val lastUserTopSpacingDp = config.lastUserTopSpacingDp
+    val lastTurnItemKeys = config.lastTurnItemKeys
+    val isStreaming = config.isStreaming
+    val hasMessages = config.hasMessages
+    val pendingJumpToLastUserTurn = config.pendingJumpToLastUserTurn
+    val scrollToUserMessageId = config.scrollToUserMessageId
+    val scrollToItemKey = config.scrollToItemKey
+    val savedScrollPosition = config.savedScrollPosition
+
     val density = LocalDensity.current
     val lastUserTopSpacingPx = with(density) { lastUserTopSpacingDp.roundToPx() }
 
@@ -285,14 +309,14 @@ internal fun rememberChatScrollController(
         )
     }
 
-    val currentOnSaveScroll by rememberUpdatedState(onSaveScrollPosition)
-    val currentOnAckJump by rememberUpdatedState(onAcknowledgeJumpToLastUserTurn)
-    val currentOnAckScroll by rememberUpdatedState(onAcknowledgeUserScroll)
-    val currentOnAckItemScroll by rememberUpdatedState(onAcknowledgeItemScroll)
+    val currentOnSaveScroll by rememberUpdatedState(callbacks.onSaveScrollPosition)
+    val currentOnAckJump by rememberUpdatedState(callbacks.onAcknowledgeJumpToLastUserTurn)
+    val currentOnAckScroll by rememberUpdatedState(callbacks.onAcknowledgeUserScroll)
+    val currentOnAckItemScroll by rememberUpdatedState(callbacks.onAcknowledgeItemScroll)
     val currentChatItems by rememberUpdatedState(chatItems)
     val currentLastTurnItemKeys by rememberUpdatedState(lastTurnItemKeys)
     val currentIsStreaming by rememberUpdatedState(isStreaming)
-    val currentBottomOverlayHeightPx by rememberUpdatedState(bottomOverlayHeightPxProvider)
+    val currentBottomOverlayHeightPx by rememberUpdatedState(callbacks.bottomOverlayHeightPxProvider)
     val currentPendingScroll by rememberUpdatedState(
         scrollToUserMessageId != null || scrollToItemKey != null || pendingJumpToLastUserTurn,
     )

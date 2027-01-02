@@ -4,6 +4,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ConnectorConfig
@@ -16,136 +17,146 @@ import app.rho.ui.components.ImageViewerRequest
 import app.rho.platform.AttachmentImportResult
 import java.io.File
 
+@Immutable
+internal data class ChatOverlayDialogState(
+    val providers: List<ProviderConfig>,
+    val selectedPair: Pair<ProviderConfig, ModelConfig>?,
+    val connectorConfigs: Map<ConnectorId, ConnectorConfig>,
+    val isRhoAgent: Boolean,
+    val activeWorkspaceDir: File?,
+    val showModelSheet: Boolean,
+    val showToolsSheet: Boolean,
+    val showWorkspaceSheet: Boolean,
+    val currentEnabledTools: Set<BuiltInToolId>,
+    val configuredWebProviders: List<WebProviderConfig>,
+    val activeWebProvider: WebProviderConfig?,
+    val currentEnabledConnectors: Set<ConnectorId>,
+    val renameTarget: DrawerConversationItem?,
+    val imageViewerRequest: ImageViewerRequest?,
+    val unsupportedAttachmentDialog: AttachmentImportResult.Unsupported?,
+)
+
+@Immutable
+internal data class ChatOverlayDialogActions(
+    val onDismissModelSheet: () -> Unit,
+    val onDismissToolsSheet: () -> Unit,
+    val onOpenWorkspaceSheet: () -> Unit,
+    val onDismissWorkspaceSheet: () -> Unit,
+    val onWorkspaceImportError: (AttachmentImportResult.Unsupported) -> Unit,
+    val onDismissRename: () -> Unit,
+    val onDismissImageViewer: () -> Unit,
+    val onDismissUnsupportedAttachment: () -> Unit,
+)
+
 @Composable
 internal fun ChatOverlayDialogs(
-    providers: List<ProviderConfig>,
-    selectedPair: Pair<ProviderConfig, ModelConfig>?,
-    connectorConfigs: Map<ConnectorId, ConnectorConfig>,
-    isRhoAgent: Boolean,
-    activeWorkspaceDir: File?,
+    state: ChatOverlayDialogState,
     actions: ChatActions,
-    showModelSheet: Boolean,
-    onDismissModelSheet: () -> Unit,
-    showToolsSheet: Boolean,
-    onDismissToolsSheet: () -> Unit,
-    showWorkspaceSheet: Boolean,
-    onOpenWorkspaceSheet: () -> Unit,
-    onDismissWorkspaceSheet: () -> Unit,
-    onWorkspaceImportError: (AttachmentImportResult.Unsupported) -> Unit,
-    currentEnabledTools: Set<BuiltInToolId>,
-    configuredWebProviders: List<WebProviderConfig>,
-    activeWebProvider: WebProviderConfig?,
-    currentEnabledConnectors: Set<ConnectorId>,
-    renameTarget: DrawerConversationItem?,
-    onDismissRename: () -> Unit,
-    imageViewerRequest: ImageViewerRequest?,
-    onDismissImageViewer: () -> Unit,
-    unsupportedAttachmentDialog: AttachmentImportResult.Unsupported?,
-    onDismissUnsupportedAttachment: () -> Unit,
+    dialogActions: ChatOverlayDialogActions,
 ) {
-    if (showModelSheet) {
-        val enabledProviders = remember(providers) {
-            providers.filter { it.enabled && it.models.isNotEmpty() }
+    if (state.showModelSheet) {
+        val enabledProviders = remember(state.providers) {
+            state.providers.filter { it.enabled && it.models.isNotEmpty() }
         }
         ModelSwitchBottomSheet(
             providers = enabledProviders,
-            selectedPair = selectedPair,
+            selectedPair = state.selectedPair,
             effectiveSupportsTools = actions.effectiveSupportsTools,
-            onDismiss = onDismissModelSheet,
+            onDismiss = dialogActions.onDismissModelSheet,
             onSelect = { p, m ->
                 actions.onSelectModel(p, m)
-                onDismissModelSheet()
+                dialogActions.onDismissModelSheet()
             },
             onOpenProviders = {
-                onDismissModelSheet()
+                dialogActions.onDismissModelSheet()
                 actions.onOpenProviders()
             },
         )
     }
 
-    if (showToolsSheet) {
-        val modelSupportsTools = selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true
+    if (state.showToolsSheet) {
+        val modelSupportsTools = state.selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true
         ToolsQuickSheet(
             state = ToolsSheetState(
-                enabledTools = currentEnabledTools,
-                configuredProviders = configuredWebProviders,
-                activeProvider = activeWebProvider,
-                enabledConnectors = currentEnabledConnectors,
-                connectorConfigs = connectorConfigs,
+                enabledTools = state.currentEnabledTools,
+                configuredProviders = state.configuredWebProviders,
+                activeProvider = state.activeWebProvider,
+                enabledConnectors = state.currentEnabledConnectors,
+                connectorConfigs = state.connectorConfigs,
                 supportsTools = modelSupportsTools,
-                isRhoAgent = isRhoAgent,
+                isRhoAgent = state.isRhoAgent,
             ),
             actions = ToolsSheetActions(
                 onToggleTool = actions.onToggleTool,
                 onSelectProvider = actions.onSelectWebProvider,
                 onManageProviders = {
-                    onDismissToolsSheet()
+                    dialogActions.onDismissToolsSheet()
                     actions.onOpenWebToolsSettings()
                 },
                 onToggleConnector = actions.onToggleConnector,
                 onManageConnectors = {
-                    onDismissToolsSheet()
+                    dialogActions.onDismissToolsSheet()
                     actions.onOpenConnectorsSettings()
                 },
                 onOpenConnectorDetail = { id ->
-                    onDismissToolsSheet()
+                    dialogActions.onDismissToolsSheet()
                     actions.onOpenConnectorDetail(id)
                 },
                 onManageQuickJs = {
-                    onDismissToolsSheet()
+                    dialogActions.onDismissToolsSheet()
                     actions.onOpenQuickJsSettings()
                 },
                 onManageCurl = {
-                    onDismissToolsSheet()
+                    dialogActions.onDismissToolsSheet()
                     actions.onOpenCurlSettings()
                 },
                 onOpenWorkspaceFiles = {
-                    onDismissToolsSheet()
-                    onOpenWorkspaceSheet()
+                    dialogActions.onDismissToolsSheet()
+                    dialogActions.onOpenWorkspaceSheet()
                 },
-                onDismiss = onDismissToolsSheet,
+                onDismiss = dialogActions.onDismissToolsSheet,
             ),
         )
     }
 
-    if (showWorkspaceSheet) {
+    if (state.showWorkspaceSheet) {
         WorkspaceFilesSheet(
-            workspaceRoot = activeWorkspaceDir,
+            workspaceRoot = state.activeWorkspaceDir,
             onListFiles = actions.onListWorkspaceFiles,
             onImportFile = actions.onImportWorkspaceFile,
             onDeleteFile = actions.onDeleteWorkspaceFile,
             onOpenCodeViewer = actions.onOpenCodeViewer,
-            onImportError = onWorkspaceImportError,
+            onImportError = dialogActions.onWorkspaceImportError,
             onOpenWorkspaceSettings = actions.onOpenWorkspaceSettings,
-            onDismiss = onDismissWorkspaceSheet,
+            onDismiss = dialogActions.onDismissWorkspaceSheet,
         )
     }
 
-    renameTarget?.let { target ->
+    state.renameTarget?.let { target ->
         RenameConversationDialog(
             target = target,
             onConfirm = { newTitle ->
                 actions.onRenameConversation(target.id, newTitle)
-                onDismissRename()
+                dialogActions.onDismissRename()
             },
-            onDismiss = onDismissRename,
+            onDismiss = dialogActions.onDismissRename,
         )
     }
 
-    imageViewerRequest?.let { request ->
+    state.imageViewerRequest?.let { request ->
         ImageViewerDialog(
             request = request,
-            onDismiss = onDismissImageViewer,
+            onDismiss = dialogActions.onDismissImageViewer,
         )
     }
 
-    unsupportedAttachmentDialog?.let { info ->
+    state.unsupportedAttachmentDialog?.let { info ->
         AlertDialog(
-            onDismissRequest = onDismissUnsupportedAttachment,
+            onDismissRequest = dialogActions.onDismissUnsupportedAttachment,
             title = { Text(info.title) },
             text = { Text(info.message) },
             confirmButton = {
-                TextButton(onClick = onDismissUnsupportedAttachment) {
+                TextButton(onClick = dialogActions.onDismissUnsupportedAttachment) {
                     Text("知道了")
                 }
             },

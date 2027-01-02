@@ -1,6 +1,7 @@
 package app.rho.core
 
 import app.rho.core.data.BuiltInToolExecutor
+import app.rho.core.data.ToolExecutionRequest
 import app.rho.core.data.ToolImageStorage
 import app.rho.core.model.BuiltInToolDefinitions
 import app.rho.core.model.ChatMessage
@@ -225,11 +226,13 @@ class LongImageAndMagickTest {
         )
 
         val execRes = executor.execute(
-            invocation = ToolCallInvocation("call_1", "read_image", """{"url":"kpl/sched.jpg"}"""),
-            activeWebProvider = null,
-            defaultUserAgent = "TestUA",
-            conversationId = "conv-1",
-            workspaceFs = ws,
+            ToolExecutionRequest(
+                invocation = ToolCallInvocation("call_1", "read_image", """{"url":"kpl/sched.jpg"}"""),
+                activeWebProvider = null,
+                defaultUserAgent = "TestUA",
+                conversationId = "conv-1",
+                workspaceFs = ws,
+            ),
         )
         assertFalse(execRes.displayResult, execRes.isError)
         assertEquals(4, execRes.protocolResult.images.size)

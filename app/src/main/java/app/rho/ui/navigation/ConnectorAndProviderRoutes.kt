@@ -12,7 +12,9 @@ import app.rho.ui.RhoViewModel
 import app.rho.ui.screens.BiliLoginActions
 import app.rho.ui.screens.BiliLoginScreen
 import app.rho.ui.screens.ConnectorCacheUiState
+import app.rho.ui.screens.ConnectorDetailActions
 import app.rho.ui.screens.ConnectorDetailScreen
+import app.rho.ui.screens.ConnectorDetailUiState
 import app.rho.ui.screens.ConnectorWebViewLoginConfigs
 import app.rho.ui.screens.ConnectorWebViewLoginScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen
@@ -105,25 +107,29 @@ internal fun ConnectorDetailRoute(
         }
     }
     ConnectorDetailScreen(
-        connectorId = screen.connectorId,
-        config = cfg,
-        isEnabled = screen.connectorId in enabledConnectors,
-        onToggleEnabled = { enabled ->
-            viewModel.setConnectorEnabled(screen.connectorId, enabled)
-        },
-        permissions = permissions,
-        howItWorksText = howItWorksText,
-        autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && biliAutoRefresh,
-        devicePermissionsActions = deviceActions,
-        onTogglePermission = { permId ->
-            viewModel.toggleConnectorPermission(screen.connectorId, permId)
-        },
-        onSetPermissions = { permIds, enabled ->
-            viewModel.setConnectorPermissions(screen.connectorId, permIds, enabled)
-        },
-        onLogin = { viewModel.navigateTo(RhoScreen.ConnectorLogin(screen.connectorId)) },
-        onLogout = { viewModel.logoutConnector(screen.connectorId) },
-        onBack = { viewModel.navigateBack() },
+        state = ConnectorDetailUiState(
+            connectorId = screen.connectorId,
+            config = cfg,
+            isEnabled = screen.connectorId in enabledConnectors,
+            permissions = permissions,
+            howItWorksText = howItWorksText,
+            autoRefreshEnabled = screen.connectorId == ConnectorId.BILIBILI && biliAutoRefresh,
+        ),
+        actions = ConnectorDetailActions(
+            onToggleEnabled = { enabled ->
+                viewModel.setConnectorEnabled(screen.connectorId, enabled)
+            },
+            onTogglePermission = { permId ->
+                viewModel.toggleConnectorPermission(screen.connectorId, permId)
+            },
+            onSetPermissions = { permIds, enabled ->
+                viewModel.setConnectorPermissions(screen.connectorId, permIds, enabled)
+            },
+            onLogin = { viewModel.navigateTo(RhoScreen.ConnectorLogin(screen.connectorId)) },
+            onLogout = { viewModel.logoutConnector(screen.connectorId) },
+            onBack = { viewModel.navigateBack() },
+            devicePermissionsActions = deviceActions,
+        ),
     )
 }
 

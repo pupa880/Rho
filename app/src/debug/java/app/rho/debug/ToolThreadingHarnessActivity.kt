@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.rho.core.data.BuiltInToolExecutor
+import app.rho.core.data.ToolExecutionRequest
 import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
@@ -251,16 +252,18 @@ class ToolThreadingHarnessActivity : ComponentActivity() {
                 val t0 = System.currentTimeMillis()
                 // Called directly on Main thread — BuiltInToolExecutor/VirtualCliRouter must dispatch off Main!
                 val res = executor.execute(
-                    invocation = ToolCallInvocation(
-                        id = title,
-                        name = VirtualCliToolDefinition.RUN_COMMAND_NAME,
-                        arguments = """{"command":"$command"}""",
+                    ToolExecutionRequest(
+                        invocation = ToolCallInvocation(
+                            id = title,
+                            name = VirtualCliToolDefinition.RUN_COMMAND_NAME,
+                            arguments = """{"command":"$command"}""",
+                        ),
+                        activeWebProvider = null,
+                        defaultUserAgent = "RhoHarness/1.0",
+                        enabledTools = setOf(BuiltInToolId.WORKSPACE),
+                        connectorContextFor = { error("no connector") },
+                        workspaceFs = ws,
                     ),
-                    activeWebProvider = null,
-                    defaultUserAgent = "RhoHarness/1.0",
-                    enabledTools = setOf(BuiltInToolId.WORKSPACE),
-                    connectorContextFor = { error("no connector") },
-                    workspaceFs = ws,
                 )
                 val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                 measuringWindow = false
@@ -350,12 +353,14 @@ class ToolThreadingHarnessActivity : ComponentActivity() {
                 ).mapIndexed { idx, cmd ->
                     async {
                         executor.execute(
-                            invocation = ToolCallInvocation("par_$idx", VirtualCliToolDefinition.RUN_COMMAND_NAME, """{"command":"$cmd"}"""),
-                            activeWebProvider = null,
-                            defaultUserAgent = "RhoHarness/1.0",
-                            enabledTools = setOf(BuiltInToolId.WORKSPACE),
-                            connectorContextFor = { error("no connector") },
-                            workspaceFs = ws,
+                            ToolExecutionRequest(
+                                invocation = ToolCallInvocation("par_$idx", VirtualCliToolDefinition.RUN_COMMAND_NAME, """{"command":"$cmd"}"""),
+                                activeWebProvider = null,
+                                defaultUserAgent = "RhoHarness/1.0",
+                                enabledTools = setOf(BuiltInToolId.WORKSPACE),
+                                connectorContextFor = { error("no connector") },
+                                workspaceFs = ws,
+                            ),
                         )
                     }
                 }.awaitAll()

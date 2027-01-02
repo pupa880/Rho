@@ -46,22 +46,27 @@ internal data class ChatComposerHostState(
     val queuedMessages: List<QueuedChatMessage>,
     val pendingQuotedText: String?,
     val pendingComposerRestore: ComposerRestoreRequest?,
+    val hasProviders: Boolean,
+    val drawerClosed: Boolean,
+    val activeToolCount: Int,
+)
+
+@Immutable
+internal data class ChatComposerHostActions(
+    val isMessagesEmptyProvider: () -> Boolean,
+    val onOpenToolsSheet: () -> Unit,
+    val onUnsupportedAttachment: (AttachmentImportResult.Unsupported) -> Unit,
+    val onOverlayHeightChanged: (Int) -> Unit,
 )
 
 @Composable
 internal fun ChatComposerHost(
     hostState: ChatComposerHostState,
     actions: ChatActions,
+    hostActions: ChatComposerHostActions,
     composerState: ChatComposerState,
     inputFocusRequester: FocusRequester,
     inputInteractionSource: MutableInteractionSource,
-    isMessagesEmptyProvider: () -> Boolean,
-    hasProviders: Boolean,
-    drawerClosed: Boolean,
-    activeToolCount: Int,
-    onOpenToolsSheet: () -> Unit,
-    onUnsupportedAttachment: (AttachmentImportResult.Unsupported) -> Unit,
-    onOverlayHeightChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -118,7 +123,7 @@ internal fun ChatComposerHost(
         }
     }
 
-    val currentOnUnsupported by rememberUpdatedState(onUnsupportedAttachment)
+    val currentOnUnsupported by rememberUpdatedState(hostActions.onUnsupportedAttachment)
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     suspend fun importAttachment(uri: Uri, fromCamera: Boolean = false, recent: Boolean = false) {
         val source = uri.toString()
@@ -165,8 +170,8 @@ internal fun ChatComposerHost(
     }
 
     val currentOnDismissEmptyState by rememberUpdatedState(actions.onDismissEmptyState)
-    val currentIsMessagesEmptyProvider by rememberUpdatedState(isMessagesEmptyProvider)
-    val currentHasProviders by rememberUpdatedState(hasProviders)
+    val currentIsMessagesEmptyProvider by rememberUpdatedState(hostActions.isMessagesEmptyProvider)
+    val currentHasProviders by rememberUpdatedState(hostState.hasProviders)
     LaunchedEffect(inputInteractionSource) {
         inputInteractionSource.interactions.collect { interaction ->
             if (interaction is FocusInteraction.Focus || interaction is PressInteraction.Press) {
@@ -176,8 +181,8 @@ internal fun ChatComposerHost(
         }
     }
 
-    val currentOnOpenToolsSheet by rememberUpdatedState(onOpenToolsSheet)
-    val currentOnOverlayHeightChanged by rememberUpdatedState(onOverlayHeightChanged)
+    val currentOnOpenToolsSheet by rememberUpdatedState(hostActions.onOpenToolsSheet)
+    val currentOnOverlayHeightChanged by rememberUpdatedState(hostActions.onOverlayHeightChanged)
     val inputActions = remember(
         actions,
         composerState,
@@ -237,10 +242,10 @@ internal fun ChatComposerHost(
         } == true,
         currentEffort = hostState.currentReasoningEffort,
         supportsTools = selectedPair?.let { (p, m) -> actions.effectiveSupportsTools(p, m) } == true,
-        activeToolCount = activeToolCount,
+        activeToolCount = hostState.activeToolCount,
         isStreaming = isStreaming,
         queuedMessages = hostState.queuedMessages,
-        applyImePadding = drawerClosed,
+        applyImePadding = hostState.drawerClosed,
         isRhoAgent = hostState.isRhoAgent,
     )
 

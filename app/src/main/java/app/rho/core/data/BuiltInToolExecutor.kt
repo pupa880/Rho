@@ -33,6 +33,26 @@ import kotlinx.serialization.json.JsonObject
 import java.util.Base64
 
 /**
+ * Immutable request bundle describing a built-in tool invocation and its runtime execution context.
+ */
+internal data class ToolExecutionRequest(
+    val invocation: ToolCallInvocation,
+    val activeWebProvider: WebProviderConfig? = null,
+    val defaultUserAgent: String,
+    val enabledTools: Set<BuiltInToolId> = emptySet(),
+    val enabledConnectors: Set<ConnectorId> = emptySet(),
+    val connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
+    val quickJsConfig: QuickJsConfig = QuickJsConfig(),
+    val curlConfig: CurlConfig = CurlConfig(),
+    val conversationId: String? = null,
+    val workspaceFs: WorkspaceFs? = null,
+    val agentCliRuntime: AgentCliRuntime? = null,
+    val secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
+    val onProgress: ((String) -> Unit)? = null,
+    val onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
+)
+
+/**
  * Executes built-in tool invocations (`run_command`, `read_image`, `run_js`) and formats both
  * protocol outputs (for the LLM) and concise display summaries (for the UI).
  */
@@ -45,40 +65,14 @@ internal class BuiltInToolExecutor(
     private val imageCompressor: ImageCompressor? = null,
 ) {
     suspend fun execute(
-        invocation: ToolCallInvocation,
-        activeWebProvider: WebProviderConfig?,
-        defaultUserAgent: String,
-        enabledTools: Set<BuiltInToolId> = emptySet(),
-        enabledConnectors: Set<ConnectorId> = emptySet(),
-        connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)? = null,
-        quickJsConfig: QuickJsConfig = QuickJsConfig(),
-        curlConfig: CurlConfig = CurlConfig(),
-        conversationId: String? = null,
-        workspaceFs: WorkspaceFs? = null,
-        agentCliRuntime: AgentCliRuntime? = null,
-        secretResolver: ((secretName: String, targetHost: String) -> String?)? = null,
-        onProgress: ((String) -> Unit)? = null,
-        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)? = null,
+        request: ToolExecutionRequest,
     ): ExecutedToolResult = withContext(Dispatchers.IO) {
+        val invocation = request.invocation
         val argsObj = CoreJson.parseObjectOrNull(invocation.arguments.ifBlank { "{}" })
             ?: JsonObject(emptyMap())
 
         if (invocation.name.equals(VirtualCliToolDefinition.RUN_COMMAND_NAME, ignoreCase = true)) {
-            return@withContext executeRunCommand(
-                invocation = invocation,
-                argsObj = argsObj,
-                activeWebProvider = activeWebProvider,
-                defaultUserAgent = defaultUserAgent,
-                enabledTools = enabledTools,
-                enabledConnectors = enabledConnectors,
-                connectorContextFor = connectorContextFor,
-                curlConfig = curlConfig,
-                conversationId = conversationId,
-                workspaceFs = workspaceFs,
-                agentCliRuntime = agentCliRuntime,
-                secretResolver = secretResolver,
-                onWebUsageRecorded = onWebUsageRecorded,
-            )
+            return@withContext executeRunCommand(request, argsObj)
         }
 
         val toolId = BuiltInToolId.fromApiName(invocation.name)
@@ -93,29 +87,8 @@ internal class BuiltInToolExecutor(
             )
 
         when (toolId) {
-            BuiltInToolId.READ_IMAGE -> executeReadImage(
-                invocation = invocation,
-                argsObj = argsObj,
-                defaultUserAgent = defaultUserAgent,
-                conversationId = conversationId,
-                workspaceFs = workspaceFs,
-            )
-            BuiltInToolId.RUN_JS -> executeRunJs(
-                invocation = invocation,
-                argsObj = argsObj,
-                activeWebProvider = activeWebProvider,
-                defaultUserAgent = defaultUserAgent,
-                enabledTools = enabledTools,
-                enabledConnectors = enabledConnectors,
-                connectorContextFor = connectorContextFor,
-                quickJsConfig = quickJsConfig,
-                curlConfig = curlConfig,
-                workspaceFs = workspaceFs,
-                agentCliRuntime = agentCliRuntime,
-                secretResolver = secretResolver,
-                onProgress = onProgress,
-                onWebUsageRecorded = onWebUsageRecorded,
-            )
+            BuiltInToolId.READ_IMAGE -> executeReadImage(request, argsObj)
+            BuiltInToolId.RUN_JS -> executeRunJs(request, argsObj)
             BuiltInToolId.WORKSPACE,
             BuiltInToolId.CURL,
             BuiltInToolId.WEB_SEARCH,
@@ -133,32 +106,42 @@ internal class BuiltInToolExecutor(
     }
 
     private fun buildWebRuntime(
-        activeWebProvider: WebProviderConfig?,
-        defaultUserAgent: String,
-        enabledTools: Set<BuiltInToolId>,
-        workspaceFs: WorkspaceFs?,
+        request: ToolExecutionRequest,
         usageSource: String,
-        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): WebCliRuntime = WebCliRuntime(
         webToolClient = webToolClient,
-        activeProvider = activeWebProvider,
-        defaultUserAgent = defaultUserAgent,
-        searchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools,
-        fetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools,
-        imageSearchEnabled = BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools,
-        workspaceFs = workspaceFs,
+        activeProvider = request.activeWebProvider,
+        defaultUserAgent = request.defaultUserAgent,
+        searchEnabled = BuiltInToolId.WEB_SEARCH in request.enabledTools,
+        fetchEnabled = BuiltInToolId.WEB_FETCH in request.enabledTools,
+        imageSearchEnabled = BuiltInToolId.WEB_IMAGE_SEARCH in request.enabledTools,
+        workspaceFs = request.workspaceFs,
         imageCompressor = imageCompressor,
         usageSource = usageSource,
-        onWebUsageRecorded = onWebUsageRecorded,
+        onWebUsageRecorded = request.onWebUsageRecorded,
+    )
+
+    private fun buildCliExecutionEnv(
+        request: ToolExecutionRequest,
+        contextFor: (ConnectorId) -> ConnectorExecutionContext,
+        webRuntime: WebCliRuntime,
+    ): CliExecutionEnv = CliExecutionEnv(
+        enabledConnectors = request.enabledConnectors,
+        contextFor = contextFor,
+        workspaceFs = request.workspaceFs,
+        httpEnabled = BuiltInToolId.CURL in request.enabledTools,
+        httpConfig = request.curlConfig,
+        defaultUserAgent = request.defaultUserAgent,
+        webRuntime = webRuntime,
+        agentCliRuntime = request.agentCliRuntime,
+        secretResolver = request.secretResolver,
     )
 
     private suspend fun executeReadImage(
-        invocation: ToolCallInvocation,
+        request: ToolExecutionRequest,
         argsObj: JsonObject,
-        defaultUserAgent: String,
-        conversationId: String?,
-        workspaceFs: WorkspaceFs?,
     ): ExecutedToolResult {
+        val invocation = request.invocation
         val reader = imageReader ?: return ExecutedToolResult(
             protocolResult = ToolCallExecutionResult(
                 callId = invocation.id,
@@ -174,17 +157,17 @@ internal class BuiltInToolExecutor(
         val slices = argsObj.str("slices")?.trim()
         val result = reader.read(
             rawSource = url,
-            defaultUserAgent = defaultUserAgent,
+            defaultUserAgent = request.defaultUserAgent,
             referer = referer,
             detail = detail,
-            workspaceFs = workspaceFs,
+            workspaceFs = request.workspaceFs,
             slices = slices,
         )
         return result.fold(
             onSuccess = { loaded ->
                 val savedRefs = loaded.items.mapNotNull { item ->
                     toolImageStorage?.save(
-                        conversationId = conversationId,
+                        conversationId = request.conversationId,
                         attachment = item.image,
                         width = item.width,
                         height = item.height,
@@ -229,65 +212,42 @@ internal class BuiltInToolExecutor(
     }
 
     private suspend fun executeRunJs(
-        invocation: ToolCallInvocation,
+        request: ToolExecutionRequest,
         argsObj: JsonObject,
-        activeWebProvider: WebProviderConfig?,
-        defaultUserAgent: String,
-        enabledTools: Set<BuiltInToolId>,
-        enabledConnectors: Set<ConnectorId>,
-        connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
-        quickJsConfig: QuickJsConfig,
-        curlConfig: CurlConfig,
-        workspaceFs: WorkspaceFs?,
-        agentCliRuntime: AgentCliRuntime?,
-        secretResolver: ((secretName: String, targetHost: String) -> String?)?,
-        onProgress: ((String) -> Unit)?,
-        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
+        val invocation = request.invocation
         val code = argsObj.str("code").orEmpty()
         val timeoutSeconds = argsObj.int("timeout_seconds")
-        val httpEnabled = BuiltInToolId.CURL in enabledTools
-        val webRuntime = buildWebRuntime(
-            activeWebProvider = activeWebProvider,
-            defaultUserAgent = defaultUserAgent,
-            enabledTools = enabledTools,
-            workspaceFs = workspaceFs,
-            usageSource = UsageEvent.SOURCE_RUN_JS,
-            onWebUsageRecorded = onWebUsageRecorded,
-        )
-        val hasCliCapabilities = workspaceFs != null || httpEnabled || webRuntime.hasAnyEnabled || enabledConnectors.isNotEmpty() || agentCliRuntime != null
+        val httpEnabled = BuiltInToolId.CURL in request.enabledTools
+        val webRuntime = buildWebRuntime(request, UsageEvent.SOURCE_RUN_JS)
+        val hasCliCapabilities = request.workspaceFs != null ||
+            httpEnabled ||
+            webRuntime.hasAnyEnabled ||
+            request.enabledConnectors.isNotEmpty() ||
+            request.agentCliRuntime != null
+        val connectorContextFor = request.connectorContextFor
 
         val bridge = QuickJsBridgeContext(
             cliExecutor = if (cliRouter != null && connectorContextFor != null && hasCliCapabilities) {
                 { cmd ->
                     cliRouter.execute(
                         rawCommand = cmd,
-                        env = CliExecutionEnv(
-                            enabledConnectors = enabledConnectors,
-                            contextFor = connectorContextFor,
-                            workspaceFs = workspaceFs,
-                            httpEnabled = httpEnabled,
-                            httpConfig = curlConfig,
-                            defaultUserAgent = defaultUserAgent,
-                            webRuntime = webRuntime,
-                            agentCliRuntime = agentCliRuntime,
-                            secretResolver = secretResolver,
-                        ),
+                        env = buildCliExecutionEnv(request, connectorContextFor, webRuntime),
                     )
                 }
             } else {
                 null
             },
-            workspaceFs = workspaceFs,
+            workspaceFs = request.workspaceFs,
             cliEnabled = cliRouter != null && connectorContextFor != null && hasCliCapabilities,
         )
 
         val result = quickJsRunner.execute(
             code = code,
-            config = quickJsConfig,
+            config = request.quickJsConfig,
             requestedTimeoutSeconds = timeoutSeconds,
             bridge = bridge,
-            onProgress = onProgress,
+            onProgress = request.onProgress,
         )
         val header = if (result.externalCalls > 0) {
             "（共调用 ${result.externalCalls} 次外部接口）\n"
@@ -311,22 +271,12 @@ internal class BuiltInToolExecutor(
     }
 
     private suspend fun executeRunCommand(
-        invocation: ToolCallInvocation,
+        request: ToolExecutionRequest,
         argsObj: JsonObject,
-        activeWebProvider: WebProviderConfig?,
-        defaultUserAgent: String,
-        enabledTools: Set<BuiltInToolId>,
-        enabledConnectors: Set<ConnectorId>,
-        connectorContextFor: ((ConnectorId) -> ConnectorExecutionContext)?,
-        curlConfig: CurlConfig,
-        conversationId: String?,
-        workspaceFs: WorkspaceFs?,
-        agentCliRuntime: AgentCliRuntime?,
-        secretResolver: ((secretName: String, targetHost: String) -> String?)?,
-        onWebUsageRecorded: ((UsageEventKind, WebProviderConfig, String) -> Unit)?,
     ): ExecutedToolResult {
+        val invocation = request.invocation
         val router = cliRouter
-        val ctxProvider = connectorContextFor
+        val ctxProvider = request.connectorContextFor
         if (router == null || ctxProvider == null) {
             return ExecutedToolResult(
                 protocolResult = ToolCallExecutionResult(
@@ -339,30 +289,12 @@ internal class BuiltInToolExecutor(
             )
         }
         val command = argsObj.str("command")?.trim().orEmpty()
-        val httpEnabled = BuiltInToolId.CURL in enabledTools
-        val webRuntime = buildWebRuntime(
-            activeWebProvider = activeWebProvider,
-            defaultUserAgent = defaultUserAgent,
-            enabledTools = enabledTools,
-            workspaceFs = workspaceFs,
-            usageSource = UsageEvent.SOURCE_CHAT,
-            onWebUsageRecorded = onWebUsageRecorded,
-        )
+        val webRuntime = buildWebRuntime(request, UsageEvent.SOURCE_CHAT)
         val result = router.execute(
             rawCommand = command,
-            env = CliExecutionEnv(
-                enabledConnectors = enabledConnectors,
-                contextFor = ctxProvider,
-                workspaceFs = workspaceFs,
-                httpEnabled = httpEnabled,
-                httpConfig = curlConfig,
-                defaultUserAgent = defaultUserAgent,
-                webRuntime = webRuntime,
-                agentCliRuntime = agentCliRuntime,
-                secretResolver = secretResolver,
-            ),
+            env = buildCliExecutionEnv(request, ctxProvider, webRuntime),
         )
-        val (attachments, savedRefs) = prepareCliImages(result.images, conversationId)
+        val (attachments, savedRefs) = prepareCliImages(result.images, request.conversationId)
         val preview = if (result.output.length > 1600) {
             result.output.take(1600) + "\n…"
         } else {

@@ -1,6 +1,5 @@
 package app.rho.ui.components.widget
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
@@ -233,38 +232,42 @@ internal fun RhoWidgetCard(
             .drawBehind { drawRect(outerContainerColor.value) },
     ) {
         WidgetToolbarHeader(
-            displayTitle = displayTitle,
-            isStreaming = isStreaming,
-            isNativeFlow = isNativeFlow,
-            isActive = isActive,
-            showSource = showSource,
-            copied = copyFeedback.copied,
-            lineCount = lineCount,
-            hasPreviewFullscreen = onPreviewFullscreen != null,
-            toolbarBgColor = toolbarBgColor,
-            toolbarIconTint = toolbarIconTint,
-            onReload = reloadWidget,
-            onFullscreen = {
-                if (showSource && onOpenCodeFullscreen != null) {
-                    onOpenCodeFullscreen(code, displayTitle)
-                } else {
-                    onPreviewFullscreen?.invoke(code, displayTitle)
-                }
-            },
-            onToggleSource = {
-                val nextShowSource = !showSource
-                if (nextShowSource) {
-                    // Enable snapshot underlay synchronously so frame 0 has no blank flash.
-                    keepSnapshotUnderlay = true
-                } else {
-                    pool?.requestActivate(widgetKey)
-                }
-                showSource = nextShowSource
-            },
-            onCopy = {
-                clipboard.copyPlainText(code)
-                copyFeedback.markCopied()
-            },
+            state = WidgetToolbarState(
+                displayTitle = displayTitle,
+                isStreaming = isStreaming,
+                isNativeFlow = isNativeFlow,
+                isActive = isActive,
+                showSource = showSource,
+                copied = copyFeedback.copied,
+                lineCount = lineCount,
+                hasPreviewFullscreen = onPreviewFullscreen != null,
+                toolbarBgColor = toolbarBgColor,
+                toolbarIconTint = toolbarIconTint,
+            ),
+            actions = WidgetToolbarActions(
+                onReload = reloadWidget,
+                onFullscreen = {
+                    if (showSource && onOpenCodeFullscreen != null) {
+                        onOpenCodeFullscreen(code, displayTitle)
+                    } else {
+                        onPreviewFullscreen?.invoke(code, displayTitle)
+                    }
+                },
+                onToggleSource = {
+                    val nextShowSource = !showSource
+                    if (nextShowSource) {
+                        // Enable snapshot underlay synchronously so frame 0 has no blank flash.
+                        keepSnapshotUnderlay = true
+                    } else {
+                        pool?.requestActivate(widgetKey)
+                    }
+                    showSource = nextShowSource
+                },
+                onCopy = {
+                    clipboard.copyPlainText(code)
+                    copyFeedback.markCopied()
+                },
+            ),
         )
 
             // Keep AndroidView out of Crossfade/AnimatedContent to avoid Compose "LayoutNode should be attached"
@@ -283,24 +286,28 @@ internal fun RhoWidgetCard(
                     )
 
                     !showSource && isActive && pool != null -> LiveWidgetWebViewHost(
-                        widgetKey = widgetKey,
-                        widgetTitle = displayTitle,
-                        snapshotKey = snapshotKey,
-                        code = code,
-                        reloadNonce = reloadNonce,
-                        themeTokens = themeTokens,
-                        bodyColor = chatSurface,
-                        heightDp = contentHeightDp,
-                        fallbackSnapshot = snapshot,
+                        state = LiveWidgetHostState(
+                            widgetKey = widgetKey,
+                            widgetTitle = displayTitle,
+                            snapshotKey = snapshotKey,
+                            code = code,
+                            reloadNonce = reloadNonce,
+                            themeTokens = themeTokens,
+                            bodyColor = chatSurface,
+                            heightDp = contentHeightDp,
+                            fallbackSnapshot = snapshot,
+                        ),
                         pool = pool,
-                        onHeightDpChanged = { nextDp ->
-                            isHeightClipped = nextDp > MAX_WIDGET_HEIGHT_DP
-                            val clamped = nextDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
-                            if (clamped != contentHeightDp) {
-                                contentHeightDp = clamped
-                            }
-                        },
-                        onScriptError = { err -> scriptError = err },
+                        actions = LiveWidgetHostActions(
+                            onHeightDpChanged = { nextDp ->
+                                isHeightClipped = nextDp > MAX_WIDGET_HEIGHT_DP
+                                val clamped = nextDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
+                                if (clamped != contentHeightDp) {
+                                    contentHeightDp = clamped
+                                }
+                            },
+                            onScriptError = { err -> scriptError = err },
+                        ),
                     )
 
                     !showSource && snapshot != null -> {
@@ -431,30 +438,18 @@ internal fun RhoWidgetCard(
 
 @Composable
 private fun WidgetToolbarHeader(
-    displayTitle: String,
-    isStreaming: Boolean,
-    isNativeFlow: Boolean,
-    isActive: Boolean,
-    showSource: Boolean,
-    copied: Boolean,
-    lineCount: Int,
-    hasPreviewFullscreen: Boolean,
-    toolbarBgColor: State<Color>,
-    toolbarIconTint: State<Color>,
-    onReload: () -> Unit,
-    onFullscreen: () -> Unit,
-    onToggleSource: () -> Unit,
-    onCopy: () -> Unit,
+    state: WidgetToolbarState,
+    actions: WidgetToolbarActions,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isNativeFlow) 28.dp else 36.dp)
-            .drawBehind { drawRect(toolbarBgColor.value) }
+            .heightIn(min = if (state.isNativeFlow) 28.dp else 36.dp)
+            .drawBehind { drawRect(state.toolbarBgColor.value) }
             .padding(
-                start = if (isNativeFlow) 2.dp else 12.dp,
-                end = if (isNativeFlow) 0.dp else 4.dp,
-                top = if (isNativeFlow) 0.dp else 2.dp,
+                start = if (state.isNativeFlow) 2.dp else 12.dp,
+                end = if (state.isNativeFlow) 0.dp else 4.dp,
+                top = if (state.isNativeFlow) 0.dp else 2.dp,
                 bottom = 2.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -469,82 +464,82 @@ private fun WidgetToolbarHeader(
                 imageVector = RhoIcons.Widget,
                 contentDescription = null,
                 size = 13.dp,
-                tintState = toolbarIconTint,
+                tintState = state.toolbarIconTint,
             )
             WidgetTintedTitle(
-                text = displayTitle,
-                tintState = toolbarIconTint,
+                text = state.displayTitle,
+                tintState = state.toolbarIconTint,
             )
         }
 
-        if (isStreaming) {
-            CodeStreamingBadge(lineCount = lineCount)
+        if (state.isStreaming) {
+            CodeStreamingBadge(lineCount = state.lineCount)
         } else {
-            val btnSize = if (isNativeFlow) 28.dp else 32.dp
-            val iconSize = if (isNativeFlow) 15.dp else 16.dp
+            val btnSize = if (state.isNativeFlow) 28.dp else 32.dp
+            val iconSize = if (state.isNativeFlow) 15.dp else 16.dp
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RhoToolbarActionReveal(
-                    visible = isActive && !showSource,
+                    visible = state.isActive && !state.showSource,
                     label = "widget_reload_action",
                 ) {
                     IconButton(
-                        onClick = onReload,
+                        onClick = actions.onReload,
                         modifier = Modifier.size(btnSize),
                     ) {
                         WidgetTintedIcon(
                             imageVector = RhoIcons.Refresh,
                             contentDescription = "重新加载",
                             size = iconSize,
-                            tintState = toolbarIconTint,
+                            tintState = state.toolbarIconTint,
                         )
                     }
                 }
-                if (hasPreviewFullscreen) {
+                if (state.hasPreviewFullscreen) {
                     IconButton(
-                        onClick = onFullscreen,
+                        onClick = actions.onFullscreen,
                         modifier = Modifier.size(btnSize),
                     ) {
                         WidgetTintedIcon(
                             imageVector = RhoIcons.Fullscreen,
-                            contentDescription = if (showSource) "全屏查看源码" else "全屏交互",
+                            contentDescription = if (state.showSource) "全屏查看源码" else "全屏交互",
                             size = iconSize + 1.dp,
-                            tintState = toolbarIconTint,
+                            tintState = state.toolbarIconTint,
                         )
                     }
                 }
                 IconButton(
-                    onClick = onToggleSource,
+                    onClick = actions.onToggleSource,
                     modifier = Modifier.size(btnSize),
                 ) {
                     RhoIconCrossfade(
-                        targetState = showSource,
+                        targetState = state.showSource,
                         label = "widget_toggle_icon",
                     ) { inSource ->
                         WidgetTintedIcon(
                             imageVector = if (inSource) RhoIcons.Widget else RhoIcons.Code,
                             contentDescription = if (inSource) "返回视图" else "查看源码",
                             size = iconSize,
-                            tintState = toolbarIconTint,
+                            tintState = state.toolbarIconTint,
                         )
                     }
                 }
                 RhoToolbarActionReveal(
-                    visible = showSource,
+                    visible = state.showSource,
                     label = "widget_copy_action",
                 ) {
                     IconButton(
-                        onClick = onCopy,
+                        onClick = actions.onCopy,
                         modifier = Modifier.size(btnSize),
                     ) {
                         RhoIconCrossfade(
-                            targetState = copied,
+                            targetState = state.copied,
                             label = "widget_copy_icon",
                         ) { isCopied ->
                             WidgetTintedIcon(
                                 imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                                 contentDescription = if (isCopied) "已复制" else "复制源码",
                                 size = iconSize,
-                                tintState = toolbarIconTint,
+                                tintState = state.toolbarIconTint,
                             )
                         }
                     }
@@ -582,42 +577,33 @@ private fun WidgetTintedIcon(
 
 @Composable
 internal fun LiveWidgetWebViewHost(
-    widgetKey: String,
-    widgetTitle: String = "",
-    snapshotKey: String,
-    code: String,
-    reloadNonce: Int,
-    themeTokens: WidgetThemeTokens,
-    bodyColor: Color,
-    heightDp: Int,
-    fallbackSnapshot: CachedWidgetSnapshot?,
+    state: LiveWidgetHostState,
     pool: WidgetWebViewPool,
-    onHeightDpChanged: (Int) -> Unit,
-    onScriptError: (String) -> Unit,
+    actions: LiveWidgetHostActions,
 ) {
     val networkPolicy = pool.networkPolicy
     val networkDecisionVer = pool.networkDecisionVersion
-    val networkDecision = remember(widgetKey, networkPolicy, networkDecisionVer) {
-        pool.networkDecisionFor(widgetKey)
+    val networkDecision = remember(state.widgetKey, networkPolicy, networkDecisionVer) {
+        pool.networkDecisionFor(state.widgetKey)
     }
     val allowExternalInCsp = networkPolicy != WebPreviewNetworkPolicy.BLOCK
-    val page = remember(widgetKey, code, reloadNonce, themeTokens, allowExternalInCsp) {
+    val page = remember(state.widgetKey, state.code, state.reloadNonce, state.themeTokens, allowExternalInCsp) {
         WidgetPage(
-            code = code,
-            theme = themeTokens,
-            state = if (reloadNonce == 0) pool.getState(widgetKey) else null,
+            code = state.code,
+            theme = state.themeTokens,
+            state = if (state.reloadNonce == 0) pool.getState(state.widgetKey) else null,
             allowExternalNetworkInCsp = allowExternalInCsp,
         )
     }
-    val loadKey = "$reloadNonce|${code.hashCode()}|${networkPolicy.name}|${networkDecision == true}"
-    val surfaceArgb = bodyColor.toArgb()
-    val currentOnHeightDpChanged by rememberUpdatedState(onHeightDpChanged)
-    val currentOnScriptError by rememberUpdatedState(onScriptError)
-    val currentWidgetKey by rememberUpdatedState(widgetKey)
-    val holder = remember(widgetKey) { BoundWebViewHolder() }
-    var pageReady by remember(widgetKey) { mutableStateOf(false) }
+    val loadKey = "${state.reloadNonce}|${state.code.hashCode()}|${networkPolicy.name}|${networkDecision == true}"
+    val surfaceArgb = state.bodyColor.toArgb()
+    val currentOnHeightDpChanged by rememberUpdatedState(actions.onHeightDpChanged)
+    val currentOnScriptError by rememberUpdatedState(actions.onScriptError)
+    val currentWidgetKey by rememberUpdatedState(state.widgetKey)
+    val holder = remember(state.widgetKey) { BoundWebViewHolder() }
+    var pageReady by remember(state.widgetKey) { mutableStateOf(false) }
 
-    val callbacks = remember(widgetKey, pool) {
+    val callbacks = remember(state.widgetKey, pool) {
         object : WidgetWebViewCallbacks {
             override fun onHeightCssPx(heightCssPx: Int) {
                 currentOnHeightDpChanged(heightCssPx)
@@ -638,14 +624,14 @@ internal fun LiveWidgetWebViewHost(
     }
 
     // Apply live theme changes in-place without reloading the WebView (including after warm re-attach).
-    LaunchedEffect(themeTokens, pageReady) {
+    LaunchedEffect(state.themeTokens, pageReady) {
         if (!pageReady) return@LaunchedEffect
         val wv = holder.webView ?: return@LaunchedEffect
         wv.setBackgroundColor(surfaceArgb)
-        wv.evaluateJavascript(buildThemeUpdateScript(themeTokens), null)
+        wv.evaluateJavascript(buildThemeUpdateScript(state.themeTokens), null)
     }
 
-    DisposableEffect(widgetKey) {
+    DisposableEffect(state.widgetKey) {
         onDispose {
             holder.webView?.let { wv ->
                 pool.detachWebView(holder.slotId, holder.bindGeneration, wv)
@@ -659,22 +645,22 @@ internal fun LiveWidgetWebViewHost(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(heightDp.dp),
+            .height(state.heightDp.dp),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 val acquired = pool.acquireWebView(
                     context = ctx,
-                    widgetKey = widgetKey,
-                    widgetTitle = widgetTitle,
-                    snapshotKey = snapshotKey,
-                    heightDp = heightDp,
+                    widgetKey = state.widgetKey,
+                    widgetTitle = state.widgetTitle,
+                    snapshotKey = state.snapshotKey,
+                    heightDp = state.heightDp,
                     surfaceArgb = surfaceArgb,
                     page = page,
                     loadKey = loadKey,
                     callbacks = callbacks,
-                    warmThemeScript = buildThemeUpdateScript(themeTokens),
+                    warmThemeScript = buildThemeUpdateScript(state.themeTokens),
                 )
                 holder.webView = acquired.webView
                 holder.slotId = acquired.slotId
@@ -685,11 +671,11 @@ internal fun LiveWidgetWebViewHost(
                 pool.updateBoundState(
                     slotId = holder.slotId,
                     bindGeneration = holder.bindGeneration,
-                    snapshotKey = snapshotKey,
-                    heightDp = heightDp,
+                    snapshotKey = state.snapshotKey,
+                    heightDp = state.heightDp,
                     surfaceArgb = surfaceArgb,
                     loadKey = loadKey,
-                    widgetKey = widgetKey,
+                    widgetKey = state.widgetKey,
                     page = page,
                     callbacks = callbacks,
                     onReloadStarted = { pageReady = false },
@@ -710,19 +696,20 @@ internal fun LiveWidgetWebViewHost(
             enter = EnterTransition.None,
             exit = fadeOut(tween(100)),
         ) {
-            if (reloadNonce == 0 && fallbackSnapshot != null) {
+            val fallbackSnapshot = state.fallbackSnapshot
+            if (state.reloadNonce == 0 && fallbackSnapshot != null) {
                 Image(
                     bitmap = fallbackSnapshot.imageBitmap,
                     contentDescription = null,
                     contentScale = ContentScale.FillWidth,
                     alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize().background(bodyColor),
+                    modifier = Modifier.fillMaxSize().background(state.bodyColor),
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(bodyColor),
+                        .background(state.bodyColor),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(

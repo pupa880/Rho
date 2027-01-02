@@ -45,7 +45,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -66,7 +65,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ConnectorCacheStats
@@ -79,7 +77,6 @@ import app.rho.ui.motion.RhoExpandChevron
 import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.rememberOverlayTransitionSettled
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class CacheRead { LOADING, READY, FAILED }
@@ -389,20 +386,12 @@ private fun ConnectorCacheSettingsSection(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectorDetailScreen(
-    connectorId: ConnectorId,
-    config: ConnectorConfig,
-    isEnabled: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
-    permissions: List<ConnectorPermission>,
-    howItWorksText: String,
-    autoRefreshEnabled: Boolean = false,
-    devicePermissionsActions: DeviceOsPermissionsActions? = null,
-    onTogglePermission: (String) -> Unit,
-    onSetPermissions: (Collection<String>, Boolean) -> Unit,
-    onLogin: () -> Unit,
-    onLogout: () -> Unit,
-    onBack: () -> Unit,
+    state: ConnectorDetailUiState,
+    actions: ConnectorDetailActions,
 ) {
+    val connectorId = state.connectorId
+    val config = state.config
+    val permissions = state.permissions
     val effectivePermissions = remember(config, permissions) { config.effectivePermissions(permissions) }
     val groups = remember(permissions) { groupConnectorPermissions(permissions) }
     var expandedGroupIds by remember(connectorId) { mutableStateOf(emptySet<String>()) }
@@ -421,7 +410,7 @@ fun ConnectorDetailScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = actions.onBack) {
                         Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
@@ -444,14 +433,14 @@ fun ConnectorDetailScreen(
                 Spacer(modifier = Modifier.height(2.dp))
                 ConnectorEnableCard(
                     connectorId = connectorId,
-                    enabled = isEnabled,
-                    onToggle = onToggleEnabled,
+                    enabled = state.isEnabled,
+                    onToggle = actions.onToggleEnabled,
                 )
             }
 
             item {
-                if (connectorId == ConnectorId.DEVICE && devicePermissionsActions != null) {
-                    DevicePermissionsAccessCard(actions = devicePermissionsActions)
+                if (connectorId == ConnectorId.DEVICE && actions.devicePermissionsActions != null) {
+                    DevicePermissionsAccessCard(actions = actions.devicePermissionsActions)
                 } else if (!connectorId.supportsAccountLogin) PublicConnectorAccessCard() else Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(16.dp),
@@ -504,7 +493,7 @@ fun ConnectorDetailScreen(
                             )
                         } else if (connectorId == ConnectorId.BILIBILI) {
                             Text(
-                                text = if (autoRefreshEnabled) {
+                                text = if (state.autoRefreshEnabled) {
                                     "已开启 Cookie 自动续期，启动应用或调用命令时按需静默刷新"
                                 } else {
                                     "已加密保存 B 站登录凭证，若遇风控失效可随时重新登录"
@@ -521,13 +510,13 @@ fun ConnectorDetailScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onLogin) {
+                            Button(onClick = actions.onLogin) {
                                 Icon(RhoIcons.Login, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (connectorId == ConnectorId.COOLAPK) "账号与访问验证" else if (config.isLoggedIn) "重新登录" else "登录${connectorId.label}")
                             }
                             if (config.isLoggedIn) {
-                                OutlinedButton(onClick = onLogout) {
+                                OutlinedButton(onClick = actions.onLogout) {
                                     Icon(RhoIcons.Logout, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("退出登录")
@@ -600,7 +589,7 @@ fun ConnectorDetailScreen(
                             )
                             Switch(
                                 checked = anyEnabled,
-                                onCheckedChange = { checked -> onSetPermissions(groupPermIds, checked) },
+                                onCheckedChange = { checked -> actions.onSetPermissions(groupPermIds, checked) },
                             )
                         }
 
@@ -648,7 +637,7 @@ fun ConnectorDetailScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable { onTogglePermission(perm.id) }
+                                                    .clickable { actions.onTogglePermission(perm.id) }
                                                     .padding(vertical = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -677,7 +666,7 @@ fun ConnectorDetailScreen(
                                                 }
                                                 Checkbox(
                                                     checked = checked,
-                                                    onCheckedChange = { onTogglePermission(perm.id) },
+                                                    onCheckedChange = { actions.onTogglePermission(perm.id) },
                                                 )
                                             }
                                         }
@@ -701,7 +690,7 @@ fun ConnectorDetailScreen(
             title = { Text("${connectorId.label} · 运行原理") },
             text = {
                 Text(
-                    text = howItWorksText,
+                    text = state.howItWorksText,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },

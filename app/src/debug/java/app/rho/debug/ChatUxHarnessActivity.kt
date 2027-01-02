@@ -63,6 +63,8 @@ import app.rho.ui.screens.chat.ChatComposerState
 import app.rho.ui.screens.chat.ChatInputActions
 import app.rho.ui.screens.chat.ChatInputCapabilities
 import app.rho.ui.screens.chat.ChatListItem
+import app.rho.ui.screens.chat.ChatScrollCallbacks
+import app.rho.ui.screens.chat.ChatScrollConfig
 import app.rho.ui.screens.chat.QueuedChatMessage
 import app.rho.ui.screens.chat.UserBubbleItem
 import app.rho.ui.screens.chat.computeChatItemTopSpacing
@@ -733,21 +735,21 @@ private fun PinnedStreamJitterHarnessScreen() {
     val bottomOverlayPx = with(density) { bottomOverlayDp.roundToPx() }
 
     val scrollController = rememberChatScrollController(
-        activeConvId = "pinned_harness",
-        waitingForChat = false,
-        chatItems = chatItems,
-        lastUserItemIndex = lastUserItemIndex,
-        lastUserTopSpacingDp = lastUserTopSpacingDp,
-        lastTurnItemKeys = lastTurnItemKeys,
-        isStreaming = isStreaming,
-        bottomOverlayHeightPxProvider = { bottomOverlayPx },
-        hasMessages = true,
-        pendingJumpToLastUserTurn = pendingJump,
-        scrollToUserMessageId = null,
-        savedScrollPosition = null,
-        onSaveScrollPosition = { _, _, _ -> },
-        onAcknowledgeJumpToLastUserTurn = { pendingJump = false },
-        onAcknowledgeUserScroll = {},
+        config = ChatScrollConfig(
+            activeConvId = "pinned_harness",
+            waitingForChat = false,
+            chatItems = chatItems,
+            lastUserItemIndex = lastUserItemIndex,
+            lastUserTopSpacingDp = lastUserTopSpacingDp,
+            lastTurnItemKeys = lastTurnItemKeys,
+            isStreaming = isStreaming,
+            hasMessages = true,
+            pendingJumpToLastUserTurn = pendingJump,
+        ),
+        callbacks = ChatScrollCallbacks(
+            bottomOverlayHeightPxProvider = { bottomOverlayPx },
+            onAcknowledgeJumpToLastUserTurn = { pendingJump = false },
+        ),
     )
 
     Scaffold(

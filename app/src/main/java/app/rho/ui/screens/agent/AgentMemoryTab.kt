@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,28 +52,38 @@ import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
 
+@Immutable
+internal data class AgentMemoryUiState(
+    val loading: Boolean,
+    val userProfile: String,
+    val longTermMemory: String,
+    val dailyLogs: List<DailyMemoryLogEntry>,
+    val isDirty: Boolean,
+    val isSaving: Boolean,
+    val uncompactedMessageCount: Int,
+    val latestContextTokens: Int?,
+    val effectiveSuggestTokens: Int,
+    val isCompacting: Boolean,
+)
+
+@Immutable
+internal data class AgentMemoryActions(
+    val onUserProfileChange: (String) -> Unit,
+    val onLongTermMemoryChange: (String) -> Unit,
+    val onSaveMemory: () -> Unit,
+    val onResetDraft: () -> Unit,
+    val onCompactNow: () -> Unit,
+    val onFoldContextOnly: () -> Unit,
+    val onReadDailyLog: suspend (String) -> String,
+    val onDeleteDailyLog: (String) -> Unit,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentMemoryTab(
     innerBottomPadding: Dp,
-    loading: Boolean,
-    userProfile: String,
-    longTermMemory: String,
-    dailyLogs: List<DailyMemoryLogEntry>,
-    isDirty: Boolean,
-    isSaving: Boolean,
-    uncompactedMessageCount: Int,
-    latestContextTokens: Int?,
-    effectiveSuggestTokens: Int,
-    isCompacting: Boolean,
-    onUserProfileChange: (String) -> Unit,
-    onLongTermMemoryChange: (String) -> Unit,
-    onSaveMemory: () -> Unit,
-    onResetDraft: () -> Unit,
-    onCompactNow: () -> Unit,
-    onFoldContextOnly: () -> Unit,
-    onReadDailyLog: suspend (String) -> String,
-    onDeleteDailyLog: (String) -> Unit,
+    state: AgentMemoryUiState,
+    actions: AgentMemoryActions,
 ) {
     val scope = rememberCoroutineScope()
     var viewingLogTitle by remember { mutableStateOf<String?>(null) }
@@ -80,7 +91,7 @@ internal fun AgentMemoryTab(
     var deleteConfirmLog by remember { mutableStateOf<DailyMemoryLogEntry?>(null) }
 
     Crossfade(
-        targetState = loading,
+        targetState = state.loading,
         animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "agent_memory_loading",
     ) { isLoading ->
@@ -120,14 +131,14 @@ internal fun AgentMemoryTab(
                     )
                     Text("上下文压缩与记忆整理", style = MaterialTheme.typography.titleSmall)
                 }
-                val tokenHint = latestContextTokens?.let { tok ->
+                val tokenHint = state.latestContextTokens?.let { tok ->
                     val tokLabel = if (tok >= 1000) "${tok / 1000}k" else tok.toString()
-                    val thresholdLabel = "${effectiveSuggestTokens / 1000}k"
+                    val thresholdLabel = "${state.effectiveSuggestTokens / 1000}k"
                     "当前上下文约 $tokLabel / 建议阈值 $thresholdLabel tokens · "
                 }.orEmpty()
                 Text(
-                    text = if (uncompactedMessageCount > 0) {
-                        "${tokenHint}共 $uncompactedMessageCount 条未归档消息。可选择「整理记忆」同步更新下方记忆文件，或「仅折叠上下文」只压缩对话不改长期记忆。"
+                    text = if (state.uncompactedMessageCount > 0) {
+                        "${tokenHint}共 ${state.uncompactedMessageCount} 条未归档消息。可选择「整理记忆」同步更新下方记忆文件，或「仅折叠上下文」只压缩对话不改长期记忆。"
                     } else {
                         "当前上下文已处于最新状态，暂无待整理的新对话内容。"
                     },
@@ -139,10 +150,10 @@ internal fun AgentMemoryTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(
-                        onClick = onCompactNow,
-                        enabled = uncompactedMessageCount > 0 && !isCompacting,
+                        onClick = actions.onCompactNow,
+                        enabled = state.uncompactedMessageCount > 0 && !state.isCompacting,
                     ) {
-                        if (isCompacting) {
+                        if (state.isCompacting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
@@ -154,8 +165,8 @@ internal fun AgentMemoryTab(
                         }
                     }
                     OutlinedButton(
-                        onClick = onFoldContextOnly,
-                        enabled = uncompactedMessageCount > 0 && !isCompacting,
+                        onClick = actions.onFoldContextOnly,
+                        enabled = state.uncompactedMessageCount > 0 && !state.isCompacting,
                     ) {
                         Text("仅折叠上下文")
                     }
@@ -171,15 +182,15 @@ internal fun AgentMemoryTab(
                 color = MaterialTheme.colorScheme.primary,
             )
             OutlinedTextField(
-                value = userProfile,
+                value = state.userProfile,
                 onValueChange = { next ->
                     if (next.length <= AgentMemoryStore.MAX_USER_PROFILE_CHARS) {
-                        onUserProfileChange(next)
+                        actions.onUserProfileChange(next)
                     }
                 },
                 placeholder = { Text("例如：称呼、职业背景、回答风格偏好、作息习惯等") },
                 supportingText = {
-                    Text("${userProfile.length} / ${AgentMemoryStore.MAX_USER_PROFILE_CHARS} 字符 · 每次请求自动注入")
+                    Text("${state.userProfile.length} / ${AgentMemoryStore.MAX_USER_PROFILE_CHARS} 字符 · 每次请求自动注入")
                 },
                 minLines = 4,
                 maxLines = 10,
@@ -195,15 +206,15 @@ internal fun AgentMemoryTab(
                 color = MaterialTheme.colorScheme.primary,
             )
             OutlinedTextField(
-                value = longTermMemory,
+                value = state.longTermMemory,
                 onValueChange = { next ->
                     if (next.length <= AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS) {
-                        onLongTermMemoryChange(next)
+                        actions.onLongTermMemoryChange(next)
                     }
                 },
                 placeholder = { Text("例如：进行中的项目、关注列表、重要决定与待办线索") },
                 supportingText = {
-                    Text("${longTermMemory.length} / ${AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS} 字符 · 每次请求自动注入")
+                    Text("${state.longTermMemory.length} / ${AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS} 字符 · 每次请求自动注入")
                 },
                 minLines = 5,
                 maxLines = 12,
@@ -216,19 +227,19 @@ internal fun AgentMemoryTab(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
-                onClick = onSaveMemory,
-                enabled = isDirty && !isSaving,
+                onClick = actions.onSaveMemory,
+                enabled = state.isDirty && !state.isSaving,
                 modifier = Modifier.weight(1f),
             ) {
-                if (isSaving) {
+                if (state.isSaving) {
                     CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.sm), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                 }
-                Text(if (isSaving) "保存中…" else "保存记忆")
+                Text(if (state.isSaving) "保存中…" else "保存记忆")
             }
             OutlinedButton(
-                onClick = onResetDraft,
-                enabled = isDirty && !isSaving,
+                onClick = actions.onResetDraft,
+                enabled = state.isDirty && !state.isSaving,
             ) {
                 Text("撤销")
             }
@@ -241,20 +252,20 @@ internal fun AgentMemoryTab(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
-            if (dailyLogs.isEmpty()) {
+            if (state.dailyLogs.isEmpty()) {
                 Text(
                     text = "暂无每日归档日志。整理上下文或由 rho agent 写入后将显示在此处。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                for (entry in dailyLogs) {
+                for (entry in state.dailyLogs) {
                     Surface(
                         onClick = {
                             viewingLogTitle = entry.fileName
                             viewingLogContent = null
                             scope.launch {
-                                viewingLogContent = onReadDailyLog(entry.fileName)
+                                viewingLogContent = actions.onReadDailyLog(entry.fileName)
                             }
                         },
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -332,7 +343,7 @@ internal fun AgentMemoryTab(
                 TextButton(
                     onClick = {
                         deleteConfirmLog = null
-                        onDeleteDailyLog(entry.fileName)
+                        actions.onDeleteDailyLog(entry.fileName)
                     },
                 ) { Text("删除") }
             },

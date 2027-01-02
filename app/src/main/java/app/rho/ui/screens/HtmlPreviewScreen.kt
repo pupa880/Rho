@@ -500,17 +500,19 @@ fun HtmlPreviewScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             FullCodeViewerBody(
-                code = html,
-                language = codeLanguage,
-                softWrap = softWrap,
-                mountCode = mountContent,
-                prepared = preparedCode,
-                contentReady = codeReady,
-                onContentReady = { codeReady = true },
-                interceptingClipboard = interceptingClipboard,
-                quoteToolbar = quoteToolbar,
-                vScroll = vScroll,
-                hScroll = hScroll,
+                state = CodeViewerBodyState(
+                    softWrap = softWrap,
+                    mountCode = mountContent,
+                    prepared = preparedCode,
+                    contentReady = codeReady,
+                    vScroll = vScroll,
+                    hScroll = hScroll,
+                ),
+                actions = CodeViewerBodyActions(
+                    onContentReady = { codeReady = true },
+                    interceptingClipboard = interceptingClipboard,
+                    quoteToolbar = quoteToolbar,
+                ),
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {

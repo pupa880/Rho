@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -242,17 +244,19 @@ fun CodeViewerScreen(
         val vScroll = rememberScrollState()
         val hScroll = rememberScrollState()
         FullCodeViewerBody(
-            code = code,
-            language = language,
-            softWrap = softWrap,
-            mountCode = mountCode,
-            prepared = prepared,
-            contentReady = contentReady,
-            onContentReady = { contentReady = true },
-            interceptingClipboard = interceptingClipboard,
-            quoteToolbar = quoteToolbar,
-            vScroll = vScroll,
-            hScroll = hScroll,
+            state = CodeViewerBodyState(
+                softWrap = softWrap,
+                mountCode = mountCode,
+                prepared = prepared,
+                contentReady = contentReady,
+                vScroll = vScroll,
+                hScroll = hScroll,
+            ),
+            actions = CodeViewerBodyActions(
+                onContentReady = { contentReady = true },
+                interceptingClipboard = interceptingClipboard,
+                quoteToolbar = quoteToolbar,
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -260,19 +264,27 @@ fun CodeViewerScreen(
     }
 }
 
+@Stable
+internal data class CodeViewerBodyState(
+    val softWrap: Boolean,
+    val mountCode: Boolean,
+    val prepared: PreparedCode?,
+    val contentReady: Boolean,
+    val vScroll: ScrollState,
+    val hScroll: ScrollState,
+)
+
+@Stable
+internal data class CodeViewerBodyActions(
+    val onContentReady: () -> Unit,
+    val interceptingClipboard: QuoteInterceptingClipboard,
+    val quoteToolbar: QuoteTextToolbar,
+)
+
 @Composable
 internal fun FullCodeViewerBody(
-    code: String,
-    language: String,
-    softWrap: Boolean,
-    mountCode: Boolean,
-    prepared: PreparedCode?,
-    contentReady: Boolean,
-    onContentReady: () -> Unit,
-    interceptingClipboard: QuoteInterceptingClipboard,
-    quoteToolbar: QuoteTextToolbar,
-    vScroll: androidx.compose.foundation.ScrollState,
-    hScroll: androidx.compose.foundation.ScrollState,
+    state: CodeViewerBodyState,
+    actions: CodeViewerBodyActions,
     modifier: Modifier = Modifier,
 ) {
         val density = LocalDensity.current
@@ -295,8 +307,8 @@ internal fun FullCodeViewerBody(
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .onSizeChanged { viewportHolder.heightPx = it.height.toFloat() },
         ) {
-            val currentPrepared = prepared
-            if (mountCode && currentPrepared != null) {
+            val currentPrepared = state.prepared
+            if (state.mountCode && currentPrepared != null) {
                 val logicalLineStarts = currentPrepared.logicalLineStarts
                 val lineCount = logicalLineStarts.size
                 val gutterWidthDp = remember(lineCount, lineNumberStyle, density) {
@@ -307,7 +319,7 @@ internal fun FullCodeViewerBody(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(vScroll)
+                        .verticalScroll(state.vScroll)
                         .padding(vertical = 14.dp),
                 ) {
                     // Non-selectable line number gutter pinned on the left even during horizontal scroll.
@@ -331,8 +343,8 @@ internal fun FullCodeViewerBody(
                                     val rightPad = 8.dp.toPx()
                                     val viewportHeight = viewportHolder.heightPx.takeIf { it > 0f } ?: 2400f
                                     val overscanPx = 240f
-                                    val viewportTop = (vScroll.value - overscanPx).coerceAtLeast(0f)
-                                    val viewportBottom = vScroll.value + viewportHeight + overscanPx
+                                    val viewportTop = (state.vScroll.value - overscanPx).coerceAtLeast(0f)
+                                    val viewportBottom = state.vScroll.value + viewportHeight + overscanPx
                                     val visibleRange = findVisibleLogicalLineRange(
                                         lineCount = logicalLineStarts.size,
                                         viewportTopPx = viewportTop,
@@ -369,13 +381,13 @@ internal fun FullCodeViewerBody(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .then(if (softWrap) Modifier else Modifier.horizontalScroll(hScroll))
+                            .then(if (state.softWrap) Modifier else Modifier.horizontalScroll(state.hScroll))
                             .padding(start = 12.dp, end = 16.dp),
                     ) {
                         ProvideQuoteTextContextMenu(
-                            interceptingClipboard = interceptingClipboard,
+                            interceptingClipboard = actions.interceptingClipboard,
                         ) {
-                            CompositionLocalProvider(LocalTextToolbar provides quoteToolbar) {
+                            CompositionLocalProvider(LocalTextToolbar provides actions.quoteToolbar) {
                             SelectionContainer {
                                 Text(
                                     text = currentPrepared.highlighted,
@@ -384,13 +396,13 @@ internal fun FullCodeViewerBody(
                                         fontSize = 13.sp,
                                         lineHeight = 20.sp,
                                     ),
-                                    softWrap = softWrap,
+                                    softWrap = state.softWrap,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     onTextLayout = {
                                         codeLayoutResult = it
-                                        onContentReady()
+                                        actions.onContentReady()
                                     },
-                                    modifier = if (softWrap) Modifier.fillMaxWidth() else Modifier,
+                                    modifier = if (state.softWrap) Modifier.fillMaxWidth() else Modifier,
                                 )
                             }
                             }
@@ -400,7 +412,7 @@ internal fun FullCodeViewerBody(
             }
 
             AnimatedVisibility(
-                visible = !contentReady,
+                visible = !state.contentReady,
                 enter = fadeIn(tween(140)),
                 exit = fadeOut(tween(160)),
                 modifier = Modifier.fillMaxSize(),

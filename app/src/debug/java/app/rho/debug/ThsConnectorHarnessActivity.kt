@@ -22,7 +22,9 @@ import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.platform.AndroidKeystoreCredentialStore
 import app.rho.ui.screens.ConnectorCacheUiState
+import app.rho.ui.screens.ConnectorDetailActions
 import app.rho.ui.screens.ConnectorDetailScreen
+import app.rho.ui.screens.ConnectorDetailUiState
 import app.rho.ui.screens.ConnectorsSettingsScreen
 import app.rho.ui.theme.RhoTheme
 import java.io.File
@@ -63,21 +65,29 @@ class ThsConnectorHarnessActivity : ComponentActivity() {
                         var config by remember { mutableStateOf(ConnectorConfig(id)) }
                         var isEnabled by remember { mutableStateOf(true) }
                         ConnectorDetailScreen(
-                            connectorId = id,
-                            config = config,
-                            isEnabled = isEnabled,
-                            onToggleEnabled = { isEnabled = it },
-                            permissions = perms,
-                            howItWorksText = repo.connectorHowItWorksText(id),
-                            onTogglePermission = { permission ->
-                                val enabled = config.effectivePermissions(perms).toMutableSet()
-                                if (!enabled.add(permission)) enabled.remove(permission)
-                                config = config.copy(enabledPermissions = enabled)
-                            },
-                            onSetPermissions = { permissions, enabled ->
-                                val selected = config.effectivePermissions(perms)
-                                config = config.copy(enabledPermissions = if (enabled) selected + permissions else selected - permissions.toSet())
-                            }, onLogin = {}, onLogout = {}, onBack = { page = "list" })
+                            state = ConnectorDetailUiState(
+                                connectorId = id,
+                                config = config,
+                                isEnabled = isEnabled,
+                                permissions = perms,
+                                howItWorksText = repo.connectorHowItWorksText(id),
+                            ),
+                            actions = ConnectorDetailActions(
+                                onToggleEnabled = { isEnabled = it },
+                                onTogglePermission = { permission ->
+                                    val enabled = config.effectivePermissions(perms).toMutableSet()
+                                    if (!enabled.add(permission)) enabled.remove(permission)
+                                    config = config.copy(enabledPermissions = enabled)
+                                },
+                                onSetPermissions = { permissions, enabled ->
+                                    val selected = config.effectivePermissions(perms)
+                                    config = config.copy(enabledPermissions = if (enabled) selected + permissions else selected - permissions.toSet())
+                                },
+                                onLogin = {},
+                                onLogout = {},
+                                onBack = { page = "list" },
+                            ),
+                        )
                     }
                 }
             }

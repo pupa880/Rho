@@ -1,6 +1,7 @@
 package app.rho.core
 
 import app.rho.core.data.BuiltInToolExecutor
+import app.rho.core.data.ToolExecutionRequest
 import app.rho.core.data.ToolImageStorage
 import app.rho.core.model.BuiltInToolDefinitions
 import app.rho.core.model.BuiltInToolId
@@ -298,17 +299,19 @@ class ImageReaderAndMcpTest {
                     toolImageStorage = ToolImageStorage(tempToolImgDir),
                 )
                 val executed = executor.execute(
-                    invocation = ToolCallInvocation(
-                        id = "call-1",
-                        name = "run_command",
-                        arguments = """{"command":"mcp chrome call screenshot '{\"url\":\"https://example.com\"}'"}""",
+                    ToolExecutionRequest(
+                        invocation = ToolCallInvocation(
+                            id = "call-1",
+                            name = "run_command",
+                            arguments = """{"command":"mcp chrome call screenshot '{\"url\":\"https://example.com\"}'"}""",
+                        ),
+                        activeWebProvider = null,
+                        defaultUserAgent = "TestUA",
+                        enabledConnectors = setOf(ConnectorId.MCP),
+                        connectorContextFor = { ctx },
+                        conversationId = "conv-mcp",
+                        workspaceFs = workspaceFs,
                     ),
-                    activeWebProvider = null,
-                    defaultUserAgent = "TestUA",
-                    enabledConnectors = setOf(ConnectorId.MCP),
-                    connectorContextFor = { ctx },
-                    conversationId = "conv-mcp",
-                    workspaceFs = workspaceFs,
                 )
                 assertFalse(executed.isError)
                 assertTrue(executed.protocolResult.output.contains("captured ok"))

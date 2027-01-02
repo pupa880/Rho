@@ -27,7 +27,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -237,22 +239,26 @@ internal fun LatexBlockCard(
             .drawBehind { drawRect(containerColor.value) },
     ) {
         LatexToolbarHeader(
-            languageLabel = languageLabel,
-            modeState = modeState,
-            isStreaming = isStreaming,
-            isNativePreview = isNativePreview,
-            showSource = showSource,
-            copied = copyFeedback.copied,
-            lineCount = lineCount,
-            toolbarBgColor = toolbarBgColor,
-            toolbarTint = toolbarTint,
-            hasOpenCodeViewer = onOpenCodeViewer != null,
-            onToggleSource = { showSource = !showSource },
-            onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "latex") },
-            onCopy = {
-                clipboard.copyPlainText(code)
-                copyFeedback.markCopied()
-            },
+            state = LatexToolbarState(
+                languageLabel = languageLabel,
+                modeState = modeState,
+                isStreaming = isStreaming,
+                isNativePreview = isNativePreview,
+                showSource = showSource,
+                copied = copyFeedback.copied,
+                lineCount = lineCount,
+                toolbarBgColor = toolbarBgColor,
+                toolbarTint = toolbarTint,
+                hasOpenCodeViewer = onOpenCodeViewer != null,
+            ),
+            actions = LatexToolbarActions(
+                onToggleSource = { showSource = !showSource },
+                onOpenCodeViewer = { onOpenCodeViewer?.invoke(code, "latex") },
+                onCopy = {
+                    clipboard.copyPlainText(code)
+                    copyFeedback.markCopied()
+                },
+            ),
         )
 
             val lastRenderedHolder = remember(code) { arrayOfNulls<CachedLatexImage>(1) }
@@ -341,99 +347,109 @@ internal fun LatexBlockCard(
         }
     }
 
+@Stable
+private data class LatexToolbarState(
+    val languageLabel: String,
+    val modeState: String,
+    val isStreaming: Boolean,
+    val isNativePreview: Boolean,
+    val showSource: Boolean,
+    val copied: Boolean,
+    val lineCount: Int,
+    val toolbarBgColor: State<Color>,
+    val toolbarTint: State<Color>,
+    val hasOpenCodeViewer: Boolean,
+)
+
+@Immutable
+private data class LatexToolbarActions(
+    val onToggleSource: () -> Unit,
+    val onOpenCodeViewer: () -> Unit,
+    val onCopy: () -> Unit,
+)
+
 @Composable
 private fun LatexToolbarHeader(
-    languageLabel: String,
-    modeState: String,
-    isStreaming: Boolean,
-    isNativePreview: Boolean,
-    showSource: Boolean,
-    copied: Boolean,
-    lineCount: Int,
-    toolbarBgColor: State<Color>,
-    toolbarTint: State<Color>,
-    hasOpenCodeViewer: Boolean,
-    onToggleSource: () -> Unit,
-    onOpenCodeViewer: () -> Unit,
-    onCopy: () -> Unit,
+    state: LatexToolbarState,
+    actions: LatexToolbarActions,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isNativePreview) 28.dp else 36.dp)
-            .drawBehind { drawRect(toolbarBgColor.value) }
+            .heightIn(min = if (state.isNativePreview) 28.dp else 36.dp)
+            .drawBehind { drawRect(state.toolbarBgColor.value) }
             .padding(
-                start = if (isNativePreview) 2.dp else 12.dp,
-                end = if (isNativePreview) 0.dp else 4.dp,
-                top = if (isNativePreview) 0.dp else 2.dp,
+                start = if (state.isNativePreview) 2.dp else 12.dp,
+                end = if (state.isNativePreview) 0.dp else 4.dp,
+                top = if (state.isNativePreview) 0.dp else 2.dp,
                 bottom = 2.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         LatexTintedLabel(
-            text = if (isStreaming) {
-                languageLabel
+            text = if (state.isStreaming) {
+                state.languageLabel
             } else {
-                when (modeState) {
-                    "preview", "fallback" -> languageLabel
-                    "rendering" -> "$languageLabel · 渲染中"
-                    else -> "$languageLabel · 源码"
+                when (state.modeState) {
+                    "preview", "fallback" -> state.languageLabel
+                    "rendering" -> "${state.languageLabel} · 渲染中"
+                    else -> "${state.languageLabel} · 源码"
                 }
             },
-            tintState = toolbarTint,
+            tintState = state.toolbarTint,
         )
-        if (isStreaming) {
-            LatexStreamingBadge(lineCount = lineCount, tintState = toolbarTint)
+        if (state.isStreaming) {
+            LatexStreamingBadge(lineCount = state.lineCount, tintState = state.toolbarTint)
         } else {
-            val btnSize = if (isNativePreview) 28.dp else 32.dp
-            val iconSize = if (isNativePreview) 15.dp else 16.dp
+            val btnSize = if (state.isNativePreview) 28.dp else 32.dp
+            val iconSize = if (state.isNativePreview) 15.dp else 16.dp
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = onToggleSource,
+                    onClick = actions.onToggleSource,
                     modifier = Modifier.size(btnSize),
                 ) {
                     RhoIconCrossfade(
-                        targetState = showSource,
+                        targetState = state.showSource,
                         label = "latex_toggle_icon",
                     ) { inSource ->
                         LatexTintedIcon(
                             imageVector = if (inSource) RhoIcons.Formula else RhoIcons.Code,
                             contentDescription = if (inSource) "返回公式预览" else "查看源码",
                             size = iconSize,
-                            tintState = toolbarTint,
+                            tintState = state.toolbarTint,
                         )
                     }
                 }
                 RhoToolbarActionReveal(
-                    visible = showSource && hasOpenCodeViewer,
+                    visible = state.showSource && state.hasOpenCodeViewer,
                     label = "latex_open_viewer_action",
                 ) {
                     IconButton(
-                        onClick = onOpenCodeViewer,
+                        onClick = actions.onOpenCodeViewer,
                         modifier = Modifier.size(32.dp),
                     ) {
                         LatexTintedIcon(
                             imageVector = RhoIcons.OpenInNew,
                             contentDescription = "在新页面打开",
                             size = 16.dp,
-                            tintState = toolbarTint,
+                            tintState = state.toolbarTint,
                         )
                     }
                 }
                 IconButton(
-                    onClick = onCopy,
+                    onClick = actions.onCopy,
                     modifier = Modifier.size(btnSize),
                 ) {
                     RhoIconCrossfade(
-                        targetState = copied,
+                        targetState = state.copied,
                         label = "latex_copy_icon",
                     ) { isCopied ->
                         LatexTintedIcon(
                             imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                             contentDescription = if (isCopied) "已复制" else "复制公式源码",
                             size = iconSize,
-                            tintState = toolbarTint,
+                            tintState = state.toolbarTint,
                         )
                     }
                 }
