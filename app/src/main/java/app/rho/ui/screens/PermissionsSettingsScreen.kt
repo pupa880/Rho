@@ -22,7 +22,6 @@ import app.rho.ui.components.RhoInfoBanner
 import app.rho.ui.components.RhoStatusPill
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoRadius
 import app.rho.ui.theme.RhoThemeTokens
 import app.rho.ui.theme.RhoTone
 import androidx.compose.material3.AlertDialog

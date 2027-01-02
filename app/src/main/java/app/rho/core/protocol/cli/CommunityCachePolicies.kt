@@ -1,6 +1,7 @@
 package app.rho.core.protocol.cli
 
 import app.rho.core.protocol.connectors.douban.DoubanConnector
+import app.rho.core.protocol.connectors.douban.DoubanConnector.Companion.resolveTypeAndId as resolveDoubanTypeAndId
 import app.rho.core.protocol.connectors.hupu.HupuConnector
 import app.rho.core.protocol.connectors.weibo.WeiboConnector
 import app.rho.core.protocol.connectors.weibo.WeiboIdParser
@@ -479,19 +480,5 @@ internal object CommunityCachePolicies {
             }
             else -> null
         }
-    }
-
-    private fun resolveDoubanTypeAndId(positionals: List<String>): Pair<String, String>? {
-        if (positionals.isEmpty()) return null
-        if (positionals.size == 1) {
-            val raw = positionals[0].trim()
-            if (raw.contains(':')) {
-                val type = raw.substringBefore(':').lowercase()
-                val id = raw.substringAfter(':').trim()
-                if (id.isNotBlank()) return type to id
-            }
-            return "movie" to raw
-        }
-        return positionals[0].trim().lowercase() to positionals[1].trim()
     }
 }

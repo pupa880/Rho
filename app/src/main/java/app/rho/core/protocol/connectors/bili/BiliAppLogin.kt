@@ -201,7 +201,7 @@ class BiliAppLoginClient(
                     ),
                 )
             }
-            val credential = extractCredentialFromAppPayload(payload)
+            val credential = BiliAppLoginParsers.extractCredentialFromAppPayload(payload, clockEpochMs())
                 ?: return@withContext BiliPasswordLoginOutcome.Error(
                     "登录异常，未返回有效身份信息，可能触发风控，请尝试短信或扫码登录",
                 )
@@ -209,7 +209,7 @@ class BiliAppLoginClient(
         }
 
         if (code == -105) {
-            val challenge = parseGeetestFromUrl(payload?.str("url"))
+            val challenge = BiliAppLoginParsers.parseGeetestFromUrl(payload?.str("url"))
                 ?: return@withContext BiliPasswordLoginOutcome.Error("需要人机验证，但未返回有效的极验参数，请重试")
             return@withContext BiliPasswordLoginOutcome.NeedCaptcha(challenge)
         }
@@ -271,7 +271,7 @@ class BiliAppLoginClient(
         }
 
         if (code == 0 || code == -105) {
-            val fromUrl = parseGeetestFromUrl(recaptchaUrl)
+            val fromUrl = BiliAppLoginParsers.parseGeetestFromUrl(recaptchaUrl)
             val challenge = fromUrl ?: preCapture().getOrElse { err ->
                 return@withContext BiliSendSmsOutcome.Error(
                     "获取人机验证参数失败，请尝试其他登录方式（${err.message}）",
@@ -343,7 +343,7 @@ class BiliAppLoginClient(
         }
         val payload = root.asObjectOrNull("data")
             ?: return@withContext BiliSmsLoginOutcome.Error("短信登录响应缺少 data")
-        val credential = extractCredentialFromAppPayload(payload)
+        val credential = BiliAppLoginParsers.extractCredentialFromAppPayload(payload, clockEpochMs())
             ?: return@withContext BiliSmsLoginOutcome.Error("短信登录未返回有效凭证，请重试")
         BiliSmsLoginOutcome.Success(credential)
     }
@@ -456,7 +456,7 @@ class BiliAppLoginClient(
             }
             val payload = tokenRoot.asObjectOrNull("data")
                 ?: throw BiliApiException(null, message = "换取登录凭证缺少 data")
-            extractCredentialFromAppPayload(payload)
+            BiliAppLoginParsers.extractCredentialFromAppPayload(payload, clockEpochMs())
                 ?: throw BiliApiException(null, message = "接口未返回有效 Cookie/Token，请尝试其他登录方式")
         }
     }
@@ -488,12 +488,6 @@ class BiliAppLoginClient(
             telVerifySupported = acct.bool("tel_verify") == true,
         )
     }
-
-    internal fun extractCredentialFromAppPayload(payload: JsonObject): BiliCredential? =
-        BiliAppLoginParsers.extractCredentialFromAppPayload(payload, clockEpochMs())
-
-    internal fun parseGeetestFromUrl(url: String?): BiliGeetestChallenge? =
-        BiliAppLoginParsers.parseGeetestFromUrl(url)
 
     private suspend fun postAppForm(url: String, params: Map<String, String>): JsonObject =
         postForm(

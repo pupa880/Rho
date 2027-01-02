@@ -1,7 +1,6 @@
 package app.rho.ui.components
 
 import app.rho.core.protocol.workspace.WorkspaceFs
-import kotlinx.coroutines.Dispatchers
 import java.io.File
 
 private const val MAX_WORKSPACE_MEDIA_CACHE_ENTRIES = 256

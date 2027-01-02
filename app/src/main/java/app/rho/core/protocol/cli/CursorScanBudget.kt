@@ -1,7 +1,6 @@
 package app.rho.core.protocol.cli
 
 import kotlinx.coroutines.delay
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -243,6 +242,3 @@ internal fun formatScanSummaryLine(pagesScanned: Int, scannedCount: Int, matched
 
 internal const val MAX_SCAN_PAGES = 10
 internal const val DEFAULT_FILTERED_SCAN_PAGES = 5
-
-@Suppress("unused")
-private fun nowEpochSec(): Long = Instant.now().epochSecond

@@ -8,8 +8,6 @@ import java.io.File
 import java.util.Base64
 import java.util.UUID
 
-private val UNSAFE_PATH_CHARS_RE = Regex("""[^a-zA-Z0-9._-]""")
-
 /**
  * Persists compressed images returned by built-in tool calls (e.g. `read_image`) under app-private
  * storage so conversation JSON stays compact while thumbnails and retry vision context survive restarts.
@@ -93,8 +91,7 @@ internal class ToolImageStorage(
             else -> "jpg"
         }
 
-    private fun sanitizeSegment(raw: String): String =
-        raw.replace(UNSAFE_PATH_CHARS_RE, "_").take(80).ifBlank { UNSCOPED_DIR }
+    private fun sanitizeSegment(raw: String): String = sanitizeStorageSegment(raw, UNSCOPED_DIR)
 
     companion object {
         private const val UNSCOPED_DIR = "_unscoped"

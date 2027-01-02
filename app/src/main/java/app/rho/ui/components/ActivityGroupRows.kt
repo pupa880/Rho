@@ -36,6 +36,7 @@ import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
 import app.rho.ui.components.activity.ACTIVITY_WHITESPACE_RE
 import app.rho.ui.components.activity.LiveDurationText
+import app.rho.ui.components.activity.buildActiveSummaryText
 import app.rho.ui.components.activity.formatToolCompactLabel
 import app.rho.ui.components.activity.rememberLiveDurationMs
 import app.rho.ui.icons.RhoIcons

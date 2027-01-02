@@ -5,10 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,14 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.rho.ui.icons.RhoIcons
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -102,15 +97,6 @@ private fun ensureJLatexMathInitialized(context: Context) {
     }
 }
 
-private fun countLatexLines(code: String): Int {
-    if (code.isEmpty()) return 0
-    var count = 1
-    for (ch in code) {
-        if (ch == '\n') count++
-    }
-    return count
-}
-
 private fun stripOuterMathDelimiters(raw: String): String {
     val t = raw.trim()
     return when {
@@ -150,7 +136,7 @@ internal fun LatexBlockCard(
 
     val copyFeedback = rememberCopyFeedback()
     var showSource by remember { mutableStateOf(false) }
-    val lineCount = remember(code, isStreaming) { if (isStreaming) countLatexLines(code) else 0 }
+    val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
 
     val cleanedLatex = remember(code) { stripOuterMathDelimiters(code) }
     val cacheKey = remember(cleanedLatex, textColorArgb, textSizePx, paddingPx) {
@@ -389,7 +375,7 @@ private fun LatexToolbarHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        LatexTintedLabel(
+        CodeCardTintedLabel(
             text = if (state.isStreaming) {
                 state.languageLabel
             } else {
@@ -415,7 +401,7 @@ private fun LatexToolbarHeader(
                         targetState = state.showSource,
                         label = "latex_toggle_icon",
                     ) { inSource ->
-                        LatexTintedIcon(
+                        CodeCardTintedIcon(
                             imageVector = if (inSource) RhoIcons.Formula else RhoIcons.Code,
                             contentDescription = if (inSource) "返回公式预览" else "查看源码",
                             size = iconSize,
@@ -431,7 +417,7 @@ private fun LatexToolbarHeader(
                         onClick = actions.onOpenCodeViewer,
                         modifier = Modifier.size(32.dp),
                     ) {
-                        LatexTintedIcon(
+                        CodeCardTintedIcon(
                             imageVector = RhoIcons.OpenInNew,
                             contentDescription = "在新页面打开",
                             size = 16.dp,
@@ -447,7 +433,7 @@ private fun LatexToolbarHeader(
                         targetState = state.copied,
                         label = "latex_copy_icon",
                     ) { isCopied ->
-                        LatexTintedIcon(
+                        CodeCardTintedIcon(
                             imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                             contentDescription = if (isCopied) "已复制" else "复制公式源码",
                             size = iconSize,
@@ -461,32 +447,8 @@ private fun LatexToolbarHeader(
 }
 
 @Composable
-private fun LatexTintedLabel(text: String, tintState: State<Color>) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = tintState.value,
-    )
-}
-
-@Composable
 private fun LatexStreamingBadge(lineCount: Int, tintState: State<Color>) {
     CodeStreamingBadge(lineCount = lineCount, tint = tintState.value)
-}
-
-@Composable
-private fun LatexTintedIcon(
-    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String?,
-    size: androidx.compose.ui.unit.Dp,
-    tintState: State<Color>,
-) {
-    Icon(
-        imageVector = imageVector,
-        contentDescription = contentDescription,
-        modifier = Modifier.size(size),
-        tint = tintState.value,
-    )
 }
 
 private fun renderLatexToCachedImage(

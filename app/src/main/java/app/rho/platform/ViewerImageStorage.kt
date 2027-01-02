@@ -7,7 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
-import app.rho.core.protocol.tools.ImageReader
+import app.rho.core.protocol.tools.ImageReaderSupport
 import coil3.SingletonImageLoader
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
@@ -32,7 +32,7 @@ internal enum class SavedImageFormat(val mime: String, val extension: String) {
 }
 
 internal fun savedImageFormat(header: ByteArray, mimeType: String?): SavedImageFormat? {
-    val detected = ImageReader.sniffImageMime(header)
+    val detected = ImageReaderSupport.sniffImageMime(header)
     if (detected != null) return SavedImageFormat.entries.firstOrNull { it.mime == detected }
     val prefix = header.toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n', '\t')
     if (prefix.startsWith("BM")) return SavedImageFormat.BMP

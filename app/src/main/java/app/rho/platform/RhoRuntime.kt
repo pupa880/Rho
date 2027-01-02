@@ -42,6 +42,4 @@ object RhoRuntime {
             repo
         }
     }
-
-    fun peekOrNull(): RhoRepository? = repository
 }

@@ -173,7 +173,7 @@ class ImageReader(
         normalizedDetail: String,
         cleanSlicesSpec: String?,
     ): ReadImageResult {
-        val sniffedMime = sniffImageMime(rawBytes)
+        val sniffedMime = ImageReaderSupport.sniffImageMime(rawBytes)
             ?: declaredMime.takeIf { it.startsWith("image/", ignoreCase = true) }
             ?: throw IllegalArgumentException("Payload did not contain a recognized image (content-type: $declaredMime).")
 
@@ -191,7 +191,7 @@ class ImageReader(
             else -> DEFAULT_TILE_MAX_LONG_EDGE_PX
         }
 
-        val isLong = shouldAutoSlice(origW, origH, singleMaxEdge)
+        val isLong = ImageReaderSupport.shouldAutoSlice(origW, origH, singleMaxEdge)
         return if (isLong && normalizedDetail != "low" && imageDriver != null) {
             readLongImageSlices(
                 rawBytes = rawBytes,
@@ -205,7 +205,7 @@ class ImageReader(
         } else {
             // Validate slices syntax even on non-long images so malformed arguments fail clearly.
             if (cleanSlicesSpec != null) {
-                parseSliceIndices(cleanSlicesSpec, totalSlices = 1).exceptionOrNull()?.let { throw it }
+                ImageReaderSupport.parseSliceIndices(cleanSlicesSpec, totalSlices = 1).exceptionOrNull()?.let { throw it }
             }
             readSingleImage(
                 rawBytes = rawBytes,
@@ -230,13 +230,13 @@ class ImageReader(
         slicesSpec: String?,
     ): ReadImageResult {
         val driver = requireNotNull(imageDriver)
-        val plan = planLongImageSlices(origW, origH, tileMaxEdge)
+        val plan = ImageReaderSupport.planLongImageSlices(origW, origH, tileMaxEdge)
         val total = plan.rects.size
 
         val requestedIndices: List<Int> = if (slicesSpec == null) {
             (1..min(DEFAULT_AUTO_SLICE_BATCH, total)).toList()
         } else {
-            parseSliceIndices(slicesSpec, total).getOrThrow()
+            ImageReaderSupport.parseSliceIndices(slicesSpec, total).getOrThrow()
         }
         val cap = if (slicesSpec == null) DEFAULT_AUTO_SLICE_BATCH else MAX_SLICES_PER_CALL
         val selectedIndices = requestedIndices.take(cap)
@@ -285,16 +285,16 @@ class ImageReader(
         }
 
         val first = items.first()
-        val returnedRange = formatSliceList(selectedIndices)
+        val returnedRange = ImageReaderSupport.formatSliceList(selectedIndices)
         val summary = buildString {
             appendLine(
                 "Loaded slices $returnedRange of $total (orig ${origW}x${origH}, ${plan.axis.label}, ${plan.overlapPx}px overlap):",
             )
             for (line in lineDescriptions) appendLine(line)
             if (remainingRequested.isNotEmpty()) {
-                val nextRange = formatSliceList(remainingRequested.take(MAX_SLICES_PER_CALL))
+                val nextRange = ImageReaderSupport.formatSliceList(remainingRequested.take(MAX_SLICES_PER_CALL))
                 append(
-                    "Truncated request to $MAX_SLICES_PER_CALL slices/call. Remaining requested: ${formatSliceList(remainingRequested)}. Continue with slices=\"$nextRange\".",
+                    "Truncated request to $MAX_SLICES_PER_CALL slices/call. Remaining requested: ${ImageReaderSupport.formatSliceList(remainingRequested)}. Continue with slices=\"$nextRange\".",
                 )
             } else {
                 val lastReturned = selectedIndices.max()
@@ -525,23 +525,5 @@ class ImageReader(
         private const val RAW_CACHE_MAX_BYTES = 30L * 1024L * 1024L
         private const val RAW_CACHE_TTL_MS = 10L * 60L * 1000L
         private const val TIMEOUT_SECONDS = 20L
-
-        internal fun shouldAutoSlice(origW: Int, origH: Int, singleMaxEdge: Int): Boolean =
-            ImageReaderSupport.shouldAutoSlice(origW, origH, singleMaxEdge)
-
-        internal fun planLongImageSlices(
-            origW: Int,
-            origH: Int,
-            tileMaxEdge: Int = DEFAULT_TILE_MAX_LONG_EDGE_PX,
-        ): LongImageSlicePlan = ImageReaderSupport.planLongImageSlices(origW, origH, tileMaxEdge)
-
-        internal fun parseSliceIndices(spec: String, totalSlices: Int): Result<List<Int>> =
-            ImageReaderSupport.parseSliceIndices(spec, totalSlices)
-
-        internal fun formatSliceList(indices: List<Int>): String =
-            ImageReaderSupport.formatSliceList(indices)
-
-        internal fun sniffImageMime(bytes: ByteArray): String? =
-            ImageReaderSupport.sniffImageMime(bytes)
     }
 }

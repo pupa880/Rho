@@ -47,6 +47,7 @@ import app.rho.ui.components.markdown.CODE_BLOCK_DARK_BG
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_MUTED
 import app.rho.ui.components.markdown.CodeBodyOptions
 import app.rho.ui.components.markdown.ScrollableCodeBody
+import app.rho.ui.components.markdown.countCodeLines
 import app.rho.ui.components.rememberCopyFeedback
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoMotion
@@ -98,7 +99,7 @@ internal fun RhoWidgetCard(
         )
     }
     val displayTitle = remember(code, title) { extractWidgetTitle(code, fenceTitle = title) }
-    val lineCount = remember(code, isStreaming) { if (isStreaming) countLines(code) else 0 }
+    val lineCount = remember(code, isStreaming) { if (isStreaming) countCodeLines(code) else 0 }
 
     val copyFeedback = rememberCopyFeedback()
     var showSource by remember { mutableStateOf(false) }
@@ -430,13 +431,4 @@ internal fun RhoWidgetCard(
             }
         }
     }
-}
-
-private fun countLines(text: String): Int {
-    if (text.isEmpty()) return 0
-    var count = 1
-    for (ch in text) {
-        if (ch == '\n') count++
-    }
-    return count
 }

@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -384,7 +383,7 @@ private fun SvgToolbarHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        SvgTintedLabel(
+        CodeCardTintedLabel(
             text = if (state.isStreaming) {
                 "svg"
             } else {
@@ -409,7 +408,7 @@ private fun SvgToolbarHeader(
                             targetState = state.showSource,
                             label = "svg_toggle_icon",
                         ) { inSource ->
-                            SvgTintedIcon(
+                            CodeCardTintedIcon(
                                 imageVector = if (inSource) RhoIcons.Image else RhoIcons.Code,
                                 contentDescription = if (inSource) "返回绘图" else "查看源码",
                                 size = 15.dp,
@@ -426,7 +425,7 @@ private fun SvgToolbarHeader(
                         onClick = actions.onOpenCodeViewer,
                         modifier = Modifier.size(32.dp),
                     ) {
-                        SvgTintedIcon(
+                        CodeCardTintedIcon(
                             imageVector = RhoIcons.OpenInNew,
                             contentDescription = "在新页面打开",
                             size = 16.dp,
@@ -446,7 +445,7 @@ private fun SvgToolbarHeader(
                             targetState = state.copied,
                             label = "svg_copy_icon",
                         ) { isCopied ->
-                            SvgTintedIcon(
+                            CodeCardTintedIcon(
                                 imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
                                 contentDescription = if (isCopied) "已复制" else "复制 SVG",
                                 size = 15.dp,
@@ -458,30 +457,6 @@ private fun SvgToolbarHeader(
             }
         }
     }
-}
-
-@Composable
-private fun SvgTintedLabel(text: String, tintState: State<Color>) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = tintState.value,
-    )
-}
-
-@Composable
-private fun SvgTintedIcon(
-    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String?,
-    size: androidx.compose.ui.unit.Dp,
-    tintState: State<Color>,
-) {
-    Icon(
-        imageVector = imageVector,
-        contentDescription = contentDescription,
-        modifier = Modifier.size(size),
-        tint = tintState.value,
-    )
 }
 
 @Composable

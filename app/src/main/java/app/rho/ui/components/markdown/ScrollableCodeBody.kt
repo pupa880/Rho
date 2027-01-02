@@ -19,11 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -372,5 +375,29 @@ private fun CodeBodyText(
             }
             onMeasuredPeekHeightPx(targetPx)
         },
+    )
+}
+
+@Composable
+internal fun CodeCardTintedLabel(text: String, tintState: State<Color>) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = tintState.value,
+    )
+}
+
+@Composable
+internal fun CodeCardTintedIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    size: Dp,
+    tintState: State<Color>,
+) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        modifier = Modifier.size(size),
+        tint = tintState.value,
     )
 }

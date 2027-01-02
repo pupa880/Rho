@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import app.rho.core.model.Attachment
 import app.rho.core.model.Modality
 import app.rho.ui.components.markdown.cacheImageAspectRatio

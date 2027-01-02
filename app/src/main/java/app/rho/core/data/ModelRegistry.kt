@@ -195,9 +195,6 @@ class ModelRegistry(
         }
     }
 
-    internal fun parseModelsDevJson(raw: String): Map<String, ModelCapabilities> =
-        parseModelsDevData(raw).entries
-
     internal fun parseModelsDevData(raw: String): ParsedModelsDev {
         val root = CoreJson.parseObjectOrNull(raw, json)
             ?: return ParsedModelsDev(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())

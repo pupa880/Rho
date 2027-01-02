@@ -15,8 +15,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-private val UNSAFE_ARCHIVE_SEGMENT_RE = Regex("""[^a-zA-Z0-9._-]""")
-
 /**
  * Handles portable ZIP backup archives bundling `backup.json` together with local user attachments
  * (`attachments/...`) and tool-returned images (`tool_images/...`), while remaining backward-compatible
@@ -420,6 +418,5 @@ internal object BackupArchiveSupport {
         return total
     }
 
-    private fun sanitizeSegment(raw: String): String =
-        raw.replace(UNSAFE_ARCHIVE_SEGMENT_RE, "_").take(80).ifBlank { "item" }
+    private fun sanitizeSegment(raw: String): String = sanitizeStorageSegment(raw, "item")
 }

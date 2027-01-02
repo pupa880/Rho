@@ -169,10 +169,6 @@ internal class ConnectorCoordinator(
         connectorCommandCache.clear()
     }
 
-    suspend fun invalidateConnectorCache(id: ConnectorId) {
-        connectorCommandCache.invalidateConnector(id)
-    }
-
     fun mcpSecretFor(serverId: String): McpServerSecret? =
         McpSecretsBundle.decode(credentialStore.getSecret(ConnectorId.MCP)).servers[serverId]
 

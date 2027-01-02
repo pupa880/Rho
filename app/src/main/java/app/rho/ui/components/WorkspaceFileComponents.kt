@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoRadius
 import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton

@@ -8,9 +8,10 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderKind
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.WebSearchResultItem
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.str
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -229,7 +230,7 @@ internal object WebSearchParsers {
             val o = elem as? JsonObject ?: return@mapNotNull null
             val pageUrl = o.str("url") ?: return@mapNotNull null
             val title = o.str("title").orEmpty().ifBlank { pageUrl }
-            val imgObj = o["image"]?.asObj()
+            val imgObj = o["image"]?.asObjectOrNull()
             val imageUrl = imgObj?.str("url").orEmpty()
             val thumbUrl = imgObj?.str("thumbnail_url").orEmpty()
             val originUrl = imgObj?.str("originurl").orEmpty()
@@ -295,7 +296,7 @@ internal object WebSearchParsers {
             WebProviderKind.BOCHA -> error("Bocha does not support web fetch")
 
             WebProviderKind.ZHIPU -> {
-                val rr = root["reader_result"]?.asObj() ?: root
+                val rr = root["reader_result"]?.asObjectOrNull() ?: root
                 Triple(
                     rr.str("title").orEmpty(),
                     rr.str("content").orEmpty(),
@@ -304,10 +305,10 @@ internal object WebSearchParsers {
             }
 
             WebProviderKind.TAVILY -> {
-                val first = (root["results"] as? JsonArray)?.firstOrNull()?.asObj()
+                val first = (root["results"] as? JsonArray)?.firstOrNull()?.asObjectOrNull()
                 if (first == null) {
                     val failErr = (root["failed_results"] as? JsonArray)
-                        ?.firstOrNull()?.asObj()?.str("error")
+                        ?.firstOrNull()?.asObjectOrNull()?.str("error")
                     error(failErr ?: "Tavily failed to extract content from this page")
                 }
                 Triple(
@@ -318,7 +319,7 @@ internal object WebSearchParsers {
             }
 
             WebProviderKind.EXA -> {
-                val first = (root["results"] as? JsonArray)?.firstOrNull()?.asObj()
+                val first = (root["results"] as? JsonArray)?.firstOrNull()?.asObjectOrNull()
                     ?: error("Exa failed to read content from this page")
                 Triple(
                     first.str("title").orEmpty(),
@@ -328,8 +329,8 @@ internal object WebSearchParsers {
             }
 
             WebProviderKind.FIRECRAWL -> {
-                val data = root["data"]?.asObj() ?: root
-                val meta = data["metadata"]?.asObj()
+                val data = root["data"]?.asObjectOrNull() ?: root
+                val meta = data["metadata"]?.asObjectOrNull()
                 val title = meta?.str("title").orEmpty().ifBlank { data.str("title").orEmpty() }
                 val md = data.str("markdown").orEmpty().ifBlank { data.str("content").orEmpty() }
                 val url = meta?.str("sourceURL")?.takeIf { it.isNotBlank() } ?: requestedUrl
@@ -499,7 +500,7 @@ internal object WebSearchParsers {
         }
 
     private fun parseBochaSearch(root: JsonObject): List<WebSearchResultItem> {
-        val pages = root["data"]?.asObj()?.get("webPages")?.asObj()?.get("value") as? JsonArray
+        val pages = root["data"]?.asObjectOrNull()?.get("webPages")?.asObjectOrNull()?.get("value") as? JsonArray
         return pages.orEmpty().mapNotNull { elem ->
             val o = elem as? JsonObject ?: return@mapNotNull null
             val url = o.str("url") ?: return@mapNotNull null
@@ -584,11 +585,6 @@ internal object WebSearchParsers {
             )
         }
     }
-
-    private fun JsonElement.asObj(): JsonObject? = this as? JsonObject
-
-    private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.contentOrNull
 
     private fun encode(json: Json, obj: JsonObject): String =
         json.encodeToString(JsonObject.serializer(), obj)

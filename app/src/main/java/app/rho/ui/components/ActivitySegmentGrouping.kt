@@ -4,8 +4,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ContentBlock
-import app.rho.ui.components.activity.buildActiveSummaryText as buildActiveSummaryInternal
-import app.rho.ui.components.activity.buildSummaryText as buildSummaryInternal
 
 @Immutable
 sealed interface MessageSegment {
@@ -146,30 +144,6 @@ fun groupContentBlocks(
     }
     return result
 }
-
-internal fun buildActiveSummaryText(
-    isCurrentlyThinking: Boolean,
-    runningToolCount: Int,
-    elapsedMs: Long,
-): String = buildActiveSummaryInternal(isCurrentlyThinking, runningToolCount, elapsedMs)
-
-internal fun buildSummaryText(
-    hasThinking: Boolean,
-    thinkingMs: Long,
-    toolCount: Int,
-    groupDurationMs: Long? = null,
-    errorToolCount: Int = 0,
-    cancelledToolCount: Int = 0,
-    isInterrupted: Boolean = false,
-): String = buildSummaryInternal(
-    hasThinking = hasThinking,
-    thinkingMs = thinkingMs,
-    toolCount = toolCount,
-    groupDurationMs = groupDurationMs,
-    errorToolCount = errorToolCount,
-    cancelledToolCount = cancelledToolCount,
-    isInterrupted = isInterrupted,
-)
 
 /**
  * Computes the fixed vertical height of the live thinking/tool preview slot so switching between

@@ -144,14 +144,14 @@ class VirtualFs(
 
     fun readText(rawPath: String, cwdRelative: String, maxBytes: Long = maxFileBytes): String {
         val bytes = readBytes(rawPath, cwdRelative, maxBytes)
-        if (isLikelyBinary(bytes)) {
-            throw BinaryFileException("'$rawPath' appears to be a binary file")
-        }
         return decodeUtf8OrThrow(bytes, rawPath)
     }
 
     fun writeBytes(rawPath: String, bytes: ByteArray, cwdRelative: String, append: Boolean = false): File {
         val target = resolve(rawPath, cwdRelative)
+        if (target.canonicalFile.path == canonicalRootPath) {
+            throw IllegalArgumentException("Cannot write to workspace root directory.")
+        }
         if (target.isDirectory) throw IllegalArgumentException("Cannot write to directory: '$rawPath'")
         val existingLen = if (target.isFile) target.length() else 0L
         val finalSize = if (append && target.isFile) existingLen + bytes.size.toLong() else bytes.size.toLong()
@@ -173,22 +173,47 @@ class VirtualFs(
         if (append && target.exists()) {
             target.appendBytes(bytes)
         } else {
-            target.writeBytes(bytes)
+            val tmp = File(target.parentFile ?: canonicalRoot, ".${target.name}.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         }
         return target
     }
 
-    private fun computeUsage(): Pair<Int, Long> {
-        if (!canonicalRoot.exists()) return 0 to 0L
+    fun computeUsage(excludeHidden: Boolean = true): Pair<Int, Long> {
+        if (!rootDir.exists() || !canonicalRoot.exists()) return 0 to 0L
         var count = 0
         var total = 0L
         canonicalRoot.walkTopDown().forEach { f ->
-            if (f.isFile) {
+            if (f.isFile && (!excludeHidden || !f.name.startsWith('.'))) {
                 count++
                 total += f.length()
             }
         }
         return count to total
+    }
+
+    fun listAllFiles(includeHidden: Boolean = false): List<VirtualFileInfo> {
+        if (!rootDir.exists()) return emptyList()
+        ensureRoot()
+        val out = ArrayList<VirtualFileInfo>()
+        fun walk(dir: File) {
+            val children = dir.listFiles().orEmpty()
+                .filter { includeHidden || !it.name.startsWith('.') }
+                .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
+            for (child in children) {
+                if (child.isDirectory) {
+                    walk(child)
+                } else if (child.isFile) {
+                    out.add(statFile(child))
+                }
+            }
+        }
+        walk(canonicalRoot)
+        return out
     }
 
     fun writeText(rawPath: String, text: String, cwdRelative: String, append: Boolean = false): File =
@@ -248,10 +273,10 @@ class VirtualFs(
         return dst
     }
 
-    fun delete(rawPath: String, cwdRelative: String, recursive: Boolean, force: Boolean) {
+    fun delete(rawPath: String, cwdRelative: String, recursive: Boolean, force: Boolean): Boolean {
         val target = resolve(rawPath, cwdRelative)
         if (!target.exists()) {
-            if (force) return
+            if (force) return false
             throw NoSuchFileException(target, reason = "No such file or directory: '$rawPath'")
         }
         if (target.canonicalFile.path == canonicalRootPath) {
@@ -263,6 +288,7 @@ class VirtualFs(
         } else {
             if (!target.delete()) throw IllegalStateException("Failed to remove file '$rawPath'")
         }
+        return true
     }
 
     /** Expands a simple glob pattern containing `*`, `?`, or `[...]` inside the sandbox. */
@@ -414,57 +440,100 @@ class VirtualFs(
                 if (b == 0) return true
                 if (b < 0x09 || (b in 0x0E..0x1F && b != 0x1B)) control++
             }
-            return control > sample * 0.1
+            return control > maxOf(4, sample / 10)
         }
 
-        fun decodeUtf8OrThrow(bytes: ByteArray, label: String): String {
+        fun decodeUtf8OrNull(bytes: ByteArray): String? {
+            if (isLikelyBinary(bytes)) return null
             val decoder = Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
             return try {
-                decoder.decode(ByteBuffer.wrap(bytes)).toString()
+                decoder.decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
             } catch (_: CharacterCodingException) {
-                throw BinaryFileException("'$label' is not valid UTF-8 text")
+                null
             }
+        }
+
+        fun decodeUtf8OrThrow(bytes: ByteArray, label: String): String {
+            if (isLikelyBinary(bytes)) {
+                throw BinaryFileException("'$label' appears to be a binary file")
+            }
+            return decodeUtf8OrNull(bytes)
+                ?: throw BinaryFileException("'$label' is not valid UTF-8 text")
         }
 
         fun sniffMimeFromBytes(bytes: ByteArray, fileName: String = ""): String {
             val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            if (ext.isNotEmpty()) EXT_MIME[ext]?.let { return it }
-            return when {
-                bytes.size >= 4 && bytes[0] == 0x25.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x44.toByte() && bytes[3] == 0x46.toByte() -> "application/pdf"
-                bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "image/png"
-                bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"
-                bytes.size >= 3 && bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() -> "image/gif"
-                bytes.size >= 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
-                    bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() && bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte() -> "image/webp"
-                bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() && bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte() -> "application/zip"
-                bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte() -> "application/gzip"
-                bytes.isNotEmpty() && !isLikelyBinary(bytes) -> "text/plain"
-                else -> "application/octet-stream"
+            if (bytes.size >= 5 &&
+                bytes[0] == 0x25.toByte() && bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x44.toByte() && bytes[3] == 0x46.toByte() && bytes[4] == 0x2D.toByte()
+            ) return "application/pdf"
+            if (bytes.size >= 4 &&
+                bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+            ) return "image/png"
+            if (bytes.size >= 3 &&
+                bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+            ) return "image/jpeg"
+            if (bytes.size >= 6 &&
+                bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() &&
+                bytes[2] == 0x46.toByte() && bytes[3] == 0x38.toByte()
+            ) return "image/gif"
+            if (bytes.size >= 12 &&
+                bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() &&
+                bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte() &&
+                bytes[8] == 0x57.toByte() && bytes[9] == 0x45.toByte() &&
+                bytes[10] == 0x42.toByte() && bytes[11] == 0x50.toByte()
+            ) return "image/webp"
+            if (bytes.size >= 12 &&
+                bytes[4] == 0x66.toByte() && bytes[5] == 0x74.toByte() &&
+                bytes[6] == 0x79.toByte() && bytes[7] == 0x70.toByte()
+            ) {
+                val brand = String(bytes, 8, 4, Charsets.US_ASCII).lowercase(Locale.ROOT)
+                return when {
+                    brand.startsWith("avif") -> "image/avif"
+                    brand.startsWith("heic") || brand.startsWith("mif1") -> "image/heic"
+                    brand.startsWith("qt") -> "video/quicktime"
+                    else -> "video/mp4"
+                }
             }
+            if (bytes.size >= 4 &&
+                bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
+                bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()
+            ) {
+                return if (ext == "mkv") "video/x-matroska" else "video/webm"
+            }
+            if (bytes.size >= 4 &&
+                bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+                bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()
+            ) {
+                return when (ext) {
+                    "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    "epub" -> "application/epub+zip"
+                    "apk" -> "application/vnd.android.package-archive"
+                    else -> "application/zip"
+                }
+            }
+            if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
+                return "application/gzip"
+            }
+            if (ext.isNotEmpty()) EXT_MIME[ext]?.let { return it }
+            return if (bytes.isNotEmpty() && !isLikelyBinary(bytes)) "text/plain" else "application/octet-stream"
         }
 
         fun sniffMime(file: File): String {
-            val ext = file.extension.lowercase(Locale.ROOT)
-            EXT_MIME[ext]?.let { return it }
+            if (!file.isFile) return "application/octet-stream"
             val header = runCatching {
-                val n = minOf(file.length(), 16L).toInt()
+                val n = minOf(file.length(), 4096L).toInt()
                 if (n <= 0) return@runCatching ByteArray(0)
                 val buf = ByteArray(n)
                 file.inputStream().use { it.read(buf) }
                 buf
             }.getOrDefault(ByteArray(0))
-            return when {
-                header.size >= 4 && header[0] == 0x25.toByte() && header[1] == 0x50.toByte() && header[2] == 0x44.toByte() && header[3] == 0x46.toByte() -> "application/pdf"
-                header.size >= 4 && header[0] == 0x89.toByte() && header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte() -> "image/png"
-                header.size >= 3 && header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte() -> "image/jpeg"
-                header.size >= 3 && header[0] == 0x47.toByte() && header[1] == 0x49.toByte() && header[2] == 0x46.toByte() -> "image/gif"
-                header.size >= 4 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte() -> "application/zip"
-                header.size >= 2 && header[0] == 0x1F.toByte() && header[1] == 0x8B.toByte() -> "application/gzip"
-                header.isNotEmpty() && !isLikelyBinary(header) -> "text/plain"
-                else -> "application/octet-stream"
-            }
+            return sniffMimeFromBytes(header, file.name)
         }
 
         private val EXT_MIME = mapOf(
@@ -477,8 +546,12 @@ class VirtualFs(
             "py" to "text/x-python",
             "js" to "application/javascript",
             "mjs" to "application/javascript",
+            "cjs" to "application/javascript",
             "ts" to "application/typescript",
+            "tsx" to "application/typescript",
             "json" to "application/json",
+            "jsonl" to "application/json",
+            "ndjson" to "application/json",
             "yaml" to "application/yaml",
             "yml" to "application/yaml",
             "toml" to "application/toml",
@@ -492,7 +565,13 @@ class VirtualFs(
             "log" to "text/plain",
             "sql" to "application/sql",
             "ini" to "text/plain",
+            "cfg" to "text/plain",
             "properties" to "text/plain",
+            "c" to "text/plain",
+            "cpp" to "text/plain",
+            "h" to "text/plain",
+            "rs" to "text/plain",
+            "go" to "text/plain",
             "pdf" to "application/pdf",
             "png" to "image/png",
             "jpg" to "image/jpeg",
@@ -500,6 +579,20 @@ class VirtualFs(
             "gif" to "image/gif",
             "webp" to "image/webp",
             "svg" to "image/svg+xml",
+            "bmp" to "image/bmp",
+            "mp4" to "video/mp4",
+            "m4v" to "video/mp4",
+            "webm" to "video/webm",
+            "mov" to "video/quicktime",
+            "mkv" to "video/x-matroska",
+            "3gp" to "video/3gpp",
+            "mp3" to "audio/mpeg",
+            "wav" to "audio/wav",
+            "ogg" to "audio/ogg",
+            "opus" to "audio/ogg",
+            "m4a" to "audio/mp4",
+            "aac" to "audio/aac",
+            "flac" to "audio/flac",
             "zip" to "application/zip",
             "gz" to "application/gzip",
             "tar" to "application/x-tar",

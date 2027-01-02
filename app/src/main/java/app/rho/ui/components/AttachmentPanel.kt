@@ -65,7 +65,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.rho.core.model.Attachment
-import app.rho.core.model.Modality
 import app.rho.ui.motion.RhoMotion
 import app.rho.ui.motion.RhoStateContent
 import kotlinx.coroutines.Dispatchers
@@ -410,10 +409,3 @@ private suspend fun loadRecentPhotos(context: Context, limit: Int = 20): List<Re
             out
         }.getOrDefault(emptyList())
     }
-
-fun RecentPhoto.toAttachment(): Attachment = Attachment(
-    modality = Modality.IMAGE,
-    displayName = displayName,
-    mimeType = mimeType,
-    uri = uri.toString(),
-)

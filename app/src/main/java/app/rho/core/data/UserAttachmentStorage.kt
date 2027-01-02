@@ -7,8 +7,6 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 
-private val UNSAFE_SEGMENT_RE = Regex("""[^a-zA-Z0-9._-]""")
-
 private val NON_TEXT_EXTENSIONS = setOf(
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf",
     "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "jar", "war", "aar",
@@ -356,8 +354,7 @@ class UserAttachmentStorage(
         }
     }
 
-    private fun sanitizeSegment(raw: String): String =
-        raw.replace(UNSAFE_SEGMENT_RE, "_").take(80).ifBlank { DRAFT_DIR }
+    private fun sanitizeSegment(raw: String): String = sanitizeStorageSegment(raw, DRAFT_DIR)
 
     companion object {
         const val DRAFT_DIR = "_draft"

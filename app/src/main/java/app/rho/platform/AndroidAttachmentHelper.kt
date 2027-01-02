@@ -15,6 +15,7 @@ import app.rho.core.model.Modality
 import app.rho.core.model.WorkspaceUploadMetadata
 import app.rho.core.protocol.tools.ImageOutputFormat
 import app.rho.core.protocol.tools.ImageReader
+import app.rho.core.protocol.tools.ImageReaderSupport
 import app.rho.core.protocol.tools.ImageTransformRequest
 import app.rho.core.protocol.workspace.WorkspaceFs
 import kotlinx.coroutines.Dispatchers
@@ -154,7 +155,7 @@ internal class AndroidAttachmentHelper(
             )
         }
 
-        val cleanMime = ImageReader.sniffImageMime(rawBytes)
+        val cleanMime = ImageReaderSupport.sniffImageMime(rawBytes)
             ?: rawMime.lowercase().substringBefore(';').trim().ifBlank { "image/jpeg" }
         val keepRawGif = cleanMime == "image/gif" && rawBytes.size <= MAX_RAW_GIF_BYTES
         val rawBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

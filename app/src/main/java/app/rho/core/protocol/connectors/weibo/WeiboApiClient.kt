@@ -1,23 +1,21 @@
 package app.rho.core.protocol.connectors.weibo
 
 import app.rho.core.model.CoreJson
+import app.rho.core.model.asArrayOrNull
+import app.rho.core.model.asObjectOrNull
+import app.rho.core.model.bool
+import app.rho.core.model.int
+import app.rho.core.model.long
+import app.rho.core.model.str
+import app.rho.core.protocol.llm.ProtocolJson
 import app.rho.core.protocol.llm.ProtocolJson.cancellableRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
-import app.rho.core.protocol.llm.ProtocolJson
 
 /**
  * Pure Kotlin HTTP client for Weibo public hot-search (`weibo.com/ajax/...`)
@@ -34,14 +32,14 @@ class WeiboApiClient(
             val clamped = limit.coerceIn(1, 50)
             val primary = cancellableRunCatching {
                 val root = getJson("$pcBaseUrl/ajax/statuses/hot_band", cookie = null, mobile = false)
-                val list = root.obj("data")?.arr("band_list") ?: JsonArray(emptyList())
+                val list = root.asObjectOrNull("data")?.arr("band_list") ?: JsonArray(emptyList())
                 parseHotItems(list, clamped)
             }.getOrNull().orEmpty()
 
             if (primary.isNotEmpty()) return@cancellableRunCatching primary
 
             val fallbackRoot = getJson("$pcBaseUrl/ajax/side/hotSearch", cookie = null, mobile = false)
-            val fallbackList = fallbackRoot.obj("data")?.arr("realtime") ?: JsonArray(emptyList())
+            val fallbackList = fallbackRoot.asObjectOrNull("data")?.arr("realtime") ?: JsonArray(emptyList())
             parseHotItems(fallbackList, clamped)
         }
     }
@@ -53,7 +51,7 @@ class WeiboApiClient(
                 throw WeiboApiException("auth_required", message = "未检测到微博登录态（SUB），请先登录。")
             }
             val root = getJson("$mobileBaseUrl/api/config", cookie = cleaned, mobile = true)
-            val data = root.obj("data")
+            val data = root.asObjectOrNull("data")
                 ?: throw WeiboApiException("auth_required", message = "微博登录态校验失败，请重新登录。")
             val loggedIn = data.bool("login") == true
             val uid = data.str("uid").orEmpty().trim()
@@ -76,9 +74,9 @@ class WeiboApiClient(
             val url = "$mobileBaseUrl/api/container/getIndex?containerid=102803&openApp=0&since_id=$p"
             val root = getJson(url, cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data") ?: JsonObject(emptyMap())
+            val data = root.asObjectOrNull("data") ?: JsonObject(emptyMap())
             val statuses = extractStatusesFromCards(data.arr("cards")).take(limit.coerceIn(1, 30))
-            val nextSince = data.obj("cardlistInfo")?.str("since_id")?.takeIf { it.isNotBlank() }
+            val nextSince = data.asObjectOrNull("cardlistInfo")?.str("since_id")?.takeIf { it.isNotBlank() }
             WeiboStatusPage(
                 title = "微博热门流（第 $p 页）",
                 page = p,
@@ -98,7 +96,7 @@ class WeiboApiClient(
             val maxParam = cursor?.trim()?.takeIf { it.isNotEmpty() && it != "0" }?.let { "?max_id=${urlEncode(it)}" }.orEmpty()
             val root = getJson("$mobileBaseUrl/feed/friends$maxParam", cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data") ?: JsonObject(emptyMap())
+            val data = root.asObjectOrNull("data") ?: JsonObject(emptyMap())
             val rawList = data.arr("statuses")
             val statuses = rawList.mapNotNull { (it as? JsonObject)?.let(::parseStatus) }.take(limit.coerceIn(1, 30))
             val nextCursor = data.str("max_id")?.takeIf { it.isNotBlank() && it != "0" }
@@ -132,7 +130,7 @@ class WeiboApiClient(
             val url = "$mobileBaseUrl/api/container/getIndex?containerid=$containerId&page_type=searchall&page=$p"
             val root = getJson(url, cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data") ?: JsonObject(emptyMap())
+            val data = root.asObjectOrNull("data") ?: JsonObject(emptyMap())
             val statuses = extractStatusesFromCards(data.arr("cards")).take(limit.coerceIn(1, 30))
             val label = when (searchTypeCode) {
                 "61" -> "实时"
@@ -162,7 +160,7 @@ class WeiboApiClient(
             val url = "$mobileBaseUrl/api/container/getIndex?containerid=$containerId&page_type=searchall&page=$p"
             val root = getJson(url, cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data") ?: JsonObject(emptyMap())
+            val data = root.asObjectOrNull("data") ?: JsonObject(emptyMap())
             val users = extractUsersFromCards(data.arr("cards")).take(limit.coerceIn(1, 30))
             WeiboUserSearchPage(
                 query = q,
@@ -182,7 +180,7 @@ class WeiboApiClient(
                 ?: throw WeiboApiException("invalid_args", message = "无法识别的微博 ID 或链接：$ref")
             val root = getJson("$mobileBaseUrl/statuses/show?id=${urlEncode(cleanRef)}", cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data")
+            val data = root.asObjectOrNull("data")
                 ?: throw WeiboApiException("not_found", message = "未找到该微博（$cleanRef）")
             var status = parseStatus(data)
             if (status.isLongText && status.id.isNotBlank()) {
@@ -193,7 +191,7 @@ class WeiboApiClient(
                         mobile = true,
                     )
                     if (extRoot.int("ok") == 1) {
-                        extRoot.obj("data")?.str("longTextContent")?.let(::cleanWeiboHtml)
+                        extRoot.asObjectOrNull("data")?.str("longTextContent")?.let(::cleanWeiboHtml)
                     } else {
                         null
                     }
@@ -227,11 +225,11 @@ class WeiboApiClient(
                 if (cursor > 0L) append("&max_id=$cursor")
             }
             val root = getJson(url, cookie = cookie, mobile = true)
-            if (root.int("ok") == 0 && root.obj("data") == null) {
+            if (root.int("ok") == 0 && root.asObjectOrNull("data") == null) {
                 return@cancellableRunCatching WeiboCommentPage(targetId = numericId, comments = emptyList())
             }
             checkMobileOk(root)
-            val data = root.obj("data") ?: JsonObject(emptyMap())
+            val data = root.asObjectOrNull("data") ?: JsonObject(emptyMap())
             val list = data.arr("data").mapNotNull { (it as? JsonObject)?.let { o -> parseComment(o, full = full) } }.take(limit.coerceIn(1, 50))
             WeiboCommentPage(
                 targetId = numericId,
@@ -285,11 +283,11 @@ class WeiboApiClient(
             val url = "$mobileBaseUrl/api/container/getIndex?type=uid&value=$uid"
             val root = getJson(url, cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data")
+            val data = root.asObjectOrNull("data")
                 ?: throw WeiboApiException("not_found", message = "未找到用户 uid:$uid")
-            val userObj = data.obj("userInfo")
+            val userObj = data.asObjectOrNull("userInfo")
                 ?: throw WeiboApiException("not_found", message = "未找到用户 uid:$uid")
-            val weiboTabContainerId = data.obj("tabsInfo")?.arr("tabs")
+            val weiboTabContainerId = data.asObjectOrNull("tabsInfo")?.arr("tabs")
                 ?.mapNotNull { it as? JsonObject }
                 ?.firstOrNull { it.str("tabKey") == "weibo" || it.str("tab_type") == "weibo" }
                 ?.str("containerid")
@@ -313,10 +311,10 @@ class WeiboApiClient(
             val url = "$mobileBaseUrl/api/container/getIndex?type=uid&value=$uid&containerid=$containerId&page=$p"
             val root = getJson(url, cookie = cookie, mobile = true)
             checkMobileOk(root)
-            val data = root.obj("data") ?: JsonObject(emptyMap())
+            val data = root.asObjectOrNull("data") ?: JsonObject(emptyMap())
             val statuses = extractStatusesFromCards(data.arr("cards")).take(limit.coerceIn(1, 30))
             val authorName = statuses.firstOrNull()?.authorName?.takeIf { it.isNotBlank() } ?: "uid:$uid"
-            val nextSince = data.obj("cardlistInfo")?.str("since_id")?.takeIf { it.isNotBlank() }
+            val nextSince = data.asObjectOrNull("cardlistInfo")?.str("since_id")?.takeIf { it.isNotBlank() }
             WeiboStatusPage(
                 title = "微博用户 $authorName 的微博（第 $p 页）",
                 page = p,
@@ -420,7 +418,7 @@ class WeiboApiClient(
         fun collect(list: JsonArray) {
             for (elem in list) {
                 val card = elem as? JsonObject ?: continue
-                val mblog = card.obj("mblog")
+                val mblog = card.asObjectOrNull("mblog")
                 if (mblog != null) {
                     out.add(parseStatus(mblog))
                 }
@@ -438,7 +436,7 @@ class WeiboApiClient(
         fun collect(list: JsonArray) {
             for (elem in list) {
                 val card = elem as? JsonObject ?: continue
-                val userObj = card.obj("user")
+                val userObj = card.asObjectOrNull("user")
                 if (userObj != null) {
                     val parsed = parseUser(userObj)
                     if (parsed.id.isNotBlank() && seen.add(parsed.id)) {
@@ -454,19 +452,19 @@ class WeiboApiClient(
     }
 
     private fun parseStatus(obj: JsonObject): WeiboStatus {
-        val user = obj.obj("user")
+        val user = obj.asObjectOrNull("user")
         val rawText = obj.str("raw_text")?.takeIf { it.isNotBlank() }
-            ?: obj.obj("longText")?.str("longTextContent")?.takeIf { it.isNotBlank() }
+            ?: obj.asObjectOrNull("longText")?.str("longTextContent")?.takeIf { it.isNotBlank() }
             ?: obj.str("text").orEmpty()
         val pics = obj.arr("pics").mapNotNull { elem ->
             val p = elem as? JsonObject ?: return@mapNotNull null
-            p.obj("large")?.str("url") ?: p.str("url")
+            p.asObjectOrNull("large")?.str("url") ?: p.str("url")
         }
         val picCount = maxOf(pics.size, obj.int("pic_num") ?: 0)
-        val pageInfo = obj.obj("page_info")
+        val pageInfo = obj.asObjectOrNull("page_info")
         val pageTitle = pageInfo?.str("page_title").orEmpty().ifBlank { pageInfo?.str("title").orEmpty() }
         val pageUrl = pageInfo?.str("page_url").orEmpty()
-        val retweeted = obj.obj("retweeted_status")?.let { parseStatus(it) }
+        val retweeted = obj.asObjectOrNull("retweeted_status")?.let { parseStatus(it) }
         val verifiedReason = user?.str("verified_reason").orEmpty()
         val rawSource = cleanWeiboHtml(obj.str("source").orEmpty())
         return WeiboStatus(
@@ -492,8 +490,8 @@ class WeiboApiClient(
     }
 
     private fun parseComment(obj: JsonObject, full: Boolean = false): WeiboComment {
-        val user = obj.obj("user")
-        val replyTo = obj.obj("reply_comment")?.obj("user")?.str("screen_name").orEmpty()
+        val user = obj.asObjectOrNull("user")
+        val replyTo = obj.asObjectOrNull("reply_comment")?.asObjectOrNull("user")?.str("screen_name").orEmpty()
         val cleanedComment = cleanWeiboHtml(obj.str("text").orEmpty())
         val truncated = !full && cleanedComment.length > 280
         val trimmedComment = if (truncated) cleanedComment.take(280).trimEnd() + "…" else cleanedComment
@@ -535,23 +533,7 @@ class WeiboApiClient(
 
     private fun urlEncode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    private fun JsonObject.obj(key: String): JsonObject? =
-        (this[key] as? JsonObject)
-
-    private fun JsonObject.arr(key: String): JsonArray =
-        (this[key] as? JsonArray) ?: JsonArray(emptyList())
-
-    private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.contentOrNull
-
-    private fun JsonObject.int(key: String): Int? =
-        (this[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
-
-    private fun JsonObject.long(key: String): Long? =
-        (this[key] as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() }
-
-    private fun JsonObject.bool(key: String): Boolean? =
-        (this[key] as? JsonPrimitive)?.booleanOrNull
+    private fun JsonObject.arr(key: String): JsonArray = asArrayOrNull(key) ?: JsonArray(emptyList())
 
     companion object {
         private const val PC_USER_AGENT =

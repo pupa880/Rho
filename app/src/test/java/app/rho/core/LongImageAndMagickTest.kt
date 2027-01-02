@@ -17,6 +17,7 @@ import app.rho.core.protocol.tools.EncodedImageResult
 import app.rho.core.protocol.tools.ImageBounds
 import app.rho.core.protocol.tools.ImageOutputFormat
 import app.rho.core.protocol.tools.ImageReader
+import app.rho.core.protocol.tools.ImageReaderSupport
 import app.rho.core.protocol.tools.ImageRect
 import app.rho.core.protocol.tools.ImageToolDriver
 import app.rho.core.protocol.tools.ImageTransformRequest
@@ -111,17 +112,17 @@ class LongImageAndMagickTest {
 
     @Test
     fun `shouldAutoSlice triggers only for long or wide images that would lose legibility`() {
-        assertTrue(ImageReader.shouldAutoSlice(750, 7994, 1280))
-        assertTrue(ImageReader.shouldAutoSlice(750, 7994, 2048))
-        assertTrue(ImageReader.shouldAutoSlice(6000, 800, 1280)) // wide panorama
-        assertFalse(ImageReader.shouldAutoSlice(1080, 2400, 1280)) // normal phone screenshot (aspect 2.22)
-        assertFalse(ImageReader.shouldAutoSlice(300, 900, 1280)) // small tall banner fits unscaled
-        assertFalse(ImageReader.shouldAutoSlice(1920, 1080, 1280))
+        assertTrue(ImageReaderSupport.shouldAutoSlice(750, 7994, 1280))
+        assertTrue(ImageReaderSupport.shouldAutoSlice(750, 7994, 2048))
+        assertTrue(ImageReaderSupport.shouldAutoSlice(6000, 800, 1280)) // wide panorama
+        assertFalse(ImageReaderSupport.shouldAutoSlice(1080, 2400, 1280)) // normal phone screenshot (aspect 2.22)
+        assertFalse(ImageReaderSupport.shouldAutoSlice(300, 900, 1280)) // small tall banner fits unscaled
+        assertFalse(ImageReaderSupport.shouldAutoSlice(1920, 1080, 1280))
     }
 
     @Test
     fun `planLongImageSlices covers full 750x7994 KPL schedule with overlap and caps pathological ratios`() {
-        val plan = ImageReader.planLongImageSlices(750, 7994, tileMaxEdge = 1280)
+        val plan = ImageReaderSupport.planLongImageSlices(750, 7994, tileMaxEdge = 1280)
         assertEquals(SliceAxis.VERTICAL, plan.axis)
         assertEquals(8, plan.rects.size)
         assertTrue("Expected >=100px overlap, got ${plan.overlapPx}", plan.overlapPx in 100..200)
@@ -135,13 +136,13 @@ class LongImageAndMagickTest {
         }
 
         // Horizontal panorama
-        val horiz = ImageReader.planLongImageSlices(6400, 800, tileMaxEdge = 1280)
+        val horiz = ImageReaderSupport.planLongImageSlices(6400, 800, tileMaxEdge = 1280)
         assertEquals(SliceAxis.HORIZONTAL, horiz.axis)
         assertEquals(0, horiz.rects.first().x)
         assertEquals(6400, horiz.rects.last().let { it.x + it.width })
 
         // Pathological 100:1 image capped at MAX_TOTAL_SLICES
-        val extreme = ImageReader.planLongImageSlices(200, 40_000, tileMaxEdge = 1280)
+        val extreme = ImageReaderSupport.planLongImageSlices(200, 40_000, tileMaxEdge = 1280)
         assertTrue(extreme.rects.size <= ImageReader.MAX_TOTAL_SLICES)
         assertEquals(40_000, extreme.rects.last().let { it.y + it.height })
     }

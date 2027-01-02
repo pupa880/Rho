@@ -1,7 +1,6 @@
 package app.rho.core.model
 
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
+import app.rho.shell.core.VirtualFs
 import java.util.Locale
 
 sealed interface AttachmentImportResult {
@@ -273,26 +272,6 @@ fun formatHumanSize(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
 }
 
-fun isLikelyBinaryBytes(bytes: ByteArray): Boolean {
-    if (bytes.isEmpty()) return false
-    val sample = minOf(bytes.size, 8192)
-    var controlCount = 0
-    for (i in 0 until sample) {
-        val b = bytes[i].toInt() and 0xFF
-        if (b == 0) return true
-        if (b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D && b != 0x0C) {
-            controlCount++
-        }
-    }
-    return controlCount.toDouble() / sample > 0.15
-}
+fun isLikelyBinaryBytes(bytes: ByteArray): Boolean = VirtualFs.isLikelyBinary(bytes)
 
-fun decodeStrictUtf8OrNull(bytes: ByteArray): String? {
-    if (isLikelyBinaryBytes(bytes)) return null
-    return runCatching {
-        val decoder = Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-        decoder.decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
-    }.getOrNull()
-}
+fun decodeStrictUtf8OrNull(bytes: ByteArray): String? = VirtualFs.decodeUtf8OrNull(bytes)

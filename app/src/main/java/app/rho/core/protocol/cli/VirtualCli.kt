@@ -47,8 +47,6 @@ class VirtualCliRouter(
     private val connectorByName = connectors.associateBy { it.commandName.lowercase() }
     private val connectorById = connectors.associateBy { it.id }
 
-    fun allConnectors(): List<VirtualCliConnector> = connectorById.values.toList()
-
     fun connectorFor(id: ConnectorId): VirtualCliConnector? = connectorById[id]
 
     suspend fun execute(

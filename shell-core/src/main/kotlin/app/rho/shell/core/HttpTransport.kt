@@ -333,34 +333,6 @@ class OkHttpTransport(
             error("Unreachable")
         }
 
-    private suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        val finished = AtomicBoolean(false)
-        val cancelWatcher = CoroutineScope(ctx).launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            try {
-                awaitCancellation()
-            } finally {
-                if (!finished.get()) {
-                    try {
-                        call.cancel()
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-        }
-        return try {
-            call.execute().use(block)
-        } catch (t: Throwable) {
-            if (t is CancellationException) throw t
-            ctx.ensureActive()
-            throw t
-        } finally {
-            finished.set(true)
-            cancelWatcher.cancel()
-        }
-    }
-
     companion object {
         private val SECRET_PLACEHOLDER_RE = Regex("""\$\{secret:([A-Z][A-Z0-9_]{0,47})\}""")
     }
@@ -393,5 +365,37 @@ class OkHttpTransport(
                 else -> false
             }
         }
+    }
+}
+
+/**
+ * Binds an OkHttp [Call] to the current coroutine's cancellation lifecycle while executing [block].
+ * Prevents blocked streaming/non-streaming reads from leaking IO threads after coroutine cancellation.
+ */
+suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
+    val ctx = currentCoroutineContext()
+    ctx.ensureActive()
+    val finished = AtomicBoolean(false)
+    val cancelWatcher = CoroutineScope(ctx).launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            if (!finished.get()) {
+                try {
+                    call.cancel()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+    return try {
+        call.execute().use(block)
+    } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        ctx.ensureActive()
+        throw t
+    } finally {
+        finished.set(true)
+        cancelWatcher.cancel()
     }
 }

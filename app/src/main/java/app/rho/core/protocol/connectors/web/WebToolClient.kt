@@ -192,20 +192,5 @@ class WebToolClient(
         const val MAX_FETCH_CONTENT_CHARS = 12_000
         const val IMAGE_SEARCH_TYPE_T2I = "text_to_image"
         const val IMAGE_SEARCH_TYPE_I2I = "image_to_image"
-
-        internal fun joinBaseAndPath(baseUrl: String, path: String): String =
-            WebSearchParsers.joinBaseAndPath(baseUrl, path)
-
-        internal fun deepSeekEndpoint(baseUrl: String, path: String): String =
-            WebSearchParsers.deepSeekEndpoint(baseUrl, path)
-
-        fun formatSearchForModel(response: WebSearchResponse): String =
-            WebSearchParsers.formatSearchForModel(response)
-
-        fun formatImageSearchForModel(response: WebImageSearchResponse): String =
-            WebSearchParsers.formatImageSearchForModel(response)
-
-        fun formatFetchForModel(response: WebFetchResponse): String =
-            WebSearchParsers.formatFetchForModel(response)
     }
 }

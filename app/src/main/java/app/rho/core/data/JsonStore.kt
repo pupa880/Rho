@@ -163,3 +163,12 @@ class JsonStore(
         }
     }
 }
+
+private val SAFE_STORAGE_SEGMENT_RE = Regex("""[^a-zA-Z0-9._-]""")
+
+/** Sanitizes an arbitrary scope/file segment into a safe directory/filename component. */
+internal fun sanitizeStorageSegment(raw: String?, fallback: String): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return fallback
+    return trimmed.replace(SAFE_STORAGE_SEGMENT_RE, "_").take(80).ifBlank { fallback }
+}

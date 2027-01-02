@@ -2,6 +2,7 @@ package app.rho.core.protocol.connectors.bili
 
 import java.util.Locale
 import app.rho.core.protocol.cli.ConnectorTimeFormat
+import app.rho.core.protocol.cli.formatCompactCount
 import app.rho.core.protocol.cli.formatScanSummaryLine
 
 internal object BiliCliFormatters {
@@ -331,11 +332,7 @@ internal object BiliCliFormatters {
         append("互动：${formatCount(d.forwardCount)}转发 · ${formatCount(d.commentCount)}评论 · ${formatCount(d.likeCount)}点赞")
     }
 
-    fun formatCount(n: Long): String = when {
-        n >= 100_000_000L -> String.format(Locale.US, "%.1f亿", n / 100_000_000.0)
-        n >= 10_000L -> String.format(Locale.US, "%.1f万", n / 10_000.0)
-        else -> n.toString()
-    }
+    fun formatCount(n: Long): String = formatCompactCount(n)
 
     fun formatDurationSec(totalSec: Int): String {
         val s = totalSec.coerceAtLeast(0)

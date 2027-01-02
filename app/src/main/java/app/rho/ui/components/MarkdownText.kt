@@ -15,14 +15,10 @@ import androidx.compose.ui.unit.dp
 import app.rho.ui.components.markdown.LocalWorkspaceRoot
 import app.rho.ui.components.markdown.MarkdownBlockKind
 import app.rho.ui.components.markdown.RHO_MARKDOWN_PARSER
-import app.rho.ui.components.markdown.TableColumnAlign as MarkdownTableColumnAlign
 import app.rho.ui.components.markdown.classifyMarkdownAstNodeKind
 import app.rho.ui.components.markdown.computeProseBlockSpacing
 import app.rho.ui.components.markdown.markdownReferenceLinks
-import app.rho.ui.components.markdown.parseTableSeparator as parseTableSeparatorImpl
 import app.rho.ui.components.markdown.preprocessLatexForMarkdown
-import app.rho.ui.components.markdown.renderLatexToUnicode as renderLatexToUnicodeImpl
-import app.rho.ui.components.markdown.splitTableRow as splitTableRowImpl
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
 import com.mikepenz.markdown.compose.LocalMarkdownPadding
 import com.mikepenz.markdown.compose.LocalReferenceLinkHandler
@@ -259,11 +255,3 @@ fun MarkdownText(
         MarkdownProseChunk(markdown, modifier, isStreaming)
     }
 }
-
-internal typealias TableColumnAlign = MarkdownTableColumnAlign
-
-internal fun splitTableRow(line: String): List<String> = splitTableRowImpl(line)
-
-internal fun parseTableSeparator(line: String): List<TableColumnAlign>? = parseTableSeparatorImpl(line)
-
-internal fun renderLatexToUnicode(raw: String): String = renderLatexToUnicodeImpl(raw)

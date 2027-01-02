@@ -130,7 +130,7 @@ class AgentTaskExecutor(
             if (script.isNotEmpty()) {
                 val probe = dryRunProbe(script, task.stateJson)
                 if (!probe.ok) {
-                    val transient = looksLikeNetworkFailure(probe.error)
+                    val transient = AgentHeadlessLoopRunner.looksLikeNetworkFailure(probe.error)
                     return@withContext recordTaskFailure(task, startedAt, zone, probe.error ?: "探测脚本执行失败", isTransientNetwork = transient)
                 }
                 val nextState = probe.nextStateJson ?: task.stateJson
@@ -259,7 +259,7 @@ class AgentTaskExecutor(
                     }
                 },
                 onFailure = { err ->
-                    val transient = err is IOException || looksLikeNetworkFailure(err.message)
+                    val transient = err is IOException || AgentHeadlessLoopRunner.looksLikeNetworkFailure(err.message)
                     recordTaskFailure(workingTask, startedAt, zone, err.message ?: "后台任务执行失败", isTransientNetwork = transient)
                 },
             )
@@ -504,21 +504,5 @@ class AgentTaskExecutor(
 
     companion object {
         const val CHECK_IN_LOG_TASK_ID: String = "__checkin__"
-
-        internal fun looksLikeNetworkFailure(message: String?): Boolean =
-            AgentHeadlessLoopRunner.looksLikeNetworkFailure(message)
-
-        internal fun isNoActionReply(raw: String): Boolean =
-            AgentHeadlessLoopRunner.isNoActionReply(raw)
-
-        internal fun parseProbeOutput(
-            rawOutput: String,
-            durationMs: Long,
-            externalCalls: Int,
-        ): ProbeDryRunResult = AgentProbeRunner.parseProbeOutput(
-            rawOutput = rawOutput,
-            durationMs = durationMs,
-            externalCalls = externalCalls,
-        )
     }
 }

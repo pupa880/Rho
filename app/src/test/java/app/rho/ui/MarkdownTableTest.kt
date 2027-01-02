@@ -1,8 +1,8 @@
 package app.rho.ui
 
-import app.rho.ui.components.TableColumnAlign
-import app.rho.ui.components.parseTableSeparator
-import app.rho.ui.components.splitTableRow
+import app.rho.ui.components.markdown.TableColumnAlign
+import app.rho.ui.components.markdown.parseTableSeparator
+import app.rho.ui.components.markdown.splitTableRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

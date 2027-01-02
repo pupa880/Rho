@@ -42,6 +42,7 @@ import app.rho.ui.components.activity.ProcessNoteDetailBottomSheet
 import app.rho.ui.components.activity.ThinkingDetailBottomSheet
 import app.rho.ui.components.activity.ToolCallDetailBottomSheet
 import app.rho.ui.components.activity.activityBlockId
+import app.rho.ui.components.activity.buildSummaryText
 import app.rho.ui.components.activity.extractNewlyFoldedBlocks
 import app.rho.ui.motion.RhoMotion
 

@@ -69,9 +69,6 @@ object DefaultShellFactory {
         addAll(glueCommands().filter { it.name !in setOf("clear", "history") })
     }
 
-    /** Modern HTTP client command (`xh`). */
-    fun httpCommand(): CommandSpec = xhCommand()
-
     fun createRegistry(
         includeWorkspace: Boolean = true,
         includeHttp: Boolean = true,

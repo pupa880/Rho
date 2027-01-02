@@ -100,8 +100,6 @@ data class BiliBuvidCookies(
         "buvid4" to buvid4,
         "b_nut" to bNut,
     ).filterValues { it.isNotBlank() }
-
-    fun toCookieHeader(): String = asMap().entries.joinToString("; ") { "${it.key}=${it.value}" }
 }
 
 /**

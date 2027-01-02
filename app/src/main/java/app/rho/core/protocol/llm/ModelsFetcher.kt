@@ -2,11 +2,9 @@ package app.rho.core.protocol.llm
 import app.rho.core.model.DiscoveredModel
 
 import app.rho.core.model.AppSettings
-import app.rho.core.model.CapabilitySource
 import app.rho.core.model.CoreJson
 import app.rho.core.model.Modality
 import app.rho.core.model.ModelCapabilities
-import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.asArrayOrNull
 import app.rho.core.model.asObjectOrNull

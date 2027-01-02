@@ -2,8 +2,6 @@ package app.rho.core.protocol.llm
 
 import app.rho.core.model.CoreJson
 import app.rho.core.model.MessageRole
-import app.rho.core.model.ModelCapabilities
-import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolCallStatus
 import app.rho.core.model.asArrayOrNull
@@ -458,10 +456,5 @@ class OpenAiChatAdapter(
         }
 
         return out
-    }
-
-    companion object {
-        internal fun resolveEffortValue(effort: ReasoningEffort, capabilities: ModelCapabilities): String? =
-            ProtocolJson.resolveEffortValue(effort, capabilities)
     }
 }

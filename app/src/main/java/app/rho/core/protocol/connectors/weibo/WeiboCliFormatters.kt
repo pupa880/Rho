@@ -1,6 +1,6 @@
 package app.rho.core.protocol.connectors.weibo
 
-import java.util.Locale
+import app.rho.core.protocol.cli.formatCompactCount
 import app.rho.core.protocol.cli.formatScanSummaryLine
 
 internal object WeiboCliFormatters {
@@ -193,9 +193,5 @@ internal object WeiboCliFormatters {
         return if (flat.length <= maxLen) flat else flat.take(maxLen).trimEnd() + "…"
     }
 
-    private fun formatCount(v: Long): String = when {
-        v >= 100_000_000L -> String.format(Locale.US, "%.1f亿", v / 100_000_000.0)
-        v >= 10_000L -> String.format(Locale.US, "%.1f万", v / 10_000.0)
-        else -> v.toString()
-    }
+    private fun formatCount(v: Long): String = formatCompactCount(v)
 }

@@ -153,15 +153,7 @@ data class ProviderPreset(
     val protocol: LlmProtocolType,
     val baseUrl: String,
     val hint: String = "",
-) {
-    fun toProviderConfig(apiKey: String = ""): ProviderConfig = ProviderConfig(
-        name = name,
-        protocol = protocol,
-        baseUrl = baseUrl,
-        apiKey = apiKey,
-        statefulResponses = protocol == LlmProtocolType.OPENAI_RESPONSES,
-    )
-}
+)
 
 object BuiltInProviderPresets {
     val ALL: List<ProviderPreset> = listOf(

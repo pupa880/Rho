@@ -5,8 +5,6 @@ import app.rho.core.model.ConversationStorageItem
 import app.rho.core.model.OrphanPruneResult
 import app.rho.core.model.StorageUsageSnapshot
 import java.io.File
-
-private val STORAGE_SAFE_SEGMENT_RE = Regex("""[^a-zA-Z0-9._-]""")
 private val RESERVED_SCOPE_DIRS = setOf(
     SessionWorkspaceStorage.DRAFT_DIR,
     UserAttachmentStorage.DRAFT_DIR,
@@ -274,5 +272,5 @@ object StorageUsageScanner {
         runCatching { file.canonicalPath }.getOrNull()
 
     internal fun sanitizeScope(raw: String): String =
-        raw.trim().replace(STORAGE_SAFE_SEGMENT_RE, "_").take(80).ifBlank { SessionWorkspaceStorage.DRAFT_DIR }
+        sanitizeStorageSegment(raw, SessionWorkspaceStorage.DRAFT_DIR)
 }

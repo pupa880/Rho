@@ -9,7 +9,6 @@ import app.rho.core.model.WorkspaceUploadMetadata
 import app.rho.core.model.WorkspaceUsageStats
 import java.io.File
 
-private val WORKSPACE_SAFE_SCOPE_RE = Regex("""[^a-zA-Z0-9._-]""")
 private val WORKSPACE_SAFE_FILENAME_RE = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
 
 /**
@@ -32,12 +31,6 @@ class SessionWorkspaceStorage(
             maxFileCount = cfg.maxFileCount,
             maxSingleWriteBytes = cfg.maxSingleWriteBytes,
         )
-    }
-
-    fun hasWorkspaceFiles(conversationId: String?): Boolean {
-        val dir = workspaceDirFor(conversationId)
-        if (!dir.isDirectory) return false
-        return workspaceFsFor(conversationId).listAllFiles().isNotEmpty()
     }
 
     fun listFiles(conversationId: String?): List<WorkspaceFileInfo> =
@@ -158,13 +151,6 @@ class SessionWorkspaceStorage(
         }
     }
 
-    fun clearDraftWorkspace() {
-        runCatching {
-            val draftDir = File(rootDir, DRAFT_DIR)
-            if (draftDir.exists()) draftDir.deleteRecursively()
-        }
-    }
-
     private fun cleanEmptyDirs(dir: File) {
         val children = dir.listFiles().orEmpty()
         for (c in children) {
@@ -226,11 +212,7 @@ class SessionWorkspaceStorage(
         }
     }
 
-    private fun sanitizeScope(raw: String?): String {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return DRAFT_DIR
-        return trimmed.replace(WORKSPACE_SAFE_SCOPE_RE, "_").take(80).ifBlank { DRAFT_DIR }
-    }
+    private fun sanitizeScope(raw: String?): String = sanitizeStorageSegment(raw, DRAFT_DIR)
 
     companion object {
         const val DRAFT_DIR: String = "_draft"

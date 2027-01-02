@@ -290,8 +290,4 @@ class DeviceConnector(
             onFailure = { err -> CliResult.error(CliErrorCode.UPSTREAM_ERROR, err.message ?: "Failed to list installed apps.") },
         )
     }
-
-    companion object {
-        internal fun validateOpenUri(rawUri: String): Result<String> = validateDeviceOpenUri(rawUri)
-    }
 }

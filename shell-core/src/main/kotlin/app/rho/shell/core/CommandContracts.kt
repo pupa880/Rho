@@ -64,8 +64,6 @@ data class CommandResult(
 ) {
     val isSuccess: Boolean get() = exitCode == 0
 
-    fun outputBytes(): ByteArray = stdoutBytes ?: stdout.toByteArray(Charsets.UTF_8)
-
     /** Combined human/LLM-facing text output. */
     fun combinedText(): String = buildString {
         if (stdout.isNotEmpty()) append(stdout)
@@ -149,8 +147,6 @@ class ShellSession(
     }
 
     fun formattedPwd(): String = fs.formatVirtualPwd(cwdRelative)
-
-    fun snapshotEnv(): Map<String, String> = LinkedHashMap(env)
 }
 
 /**

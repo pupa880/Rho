@@ -142,7 +142,7 @@ private suspend fun execWebSearch(args: List<String>, runtime: WebCliRuntime): C
             val body = if (parsed.wantsJson) {
                 CoreJson.Default.encodeToString(resp)
             } else {
-                WebToolClient.formatSearchForModel(resp)
+                WebSearchParsers.formatSearchForModel(resp)
             }
             CommandResult.ok(if (body.endsWith('\n')) body else "$body\n")
         },
@@ -194,7 +194,7 @@ private suspend fun execWebFetch(args: List<String>, runtime: WebCliRuntime): Co
             val body = if (parsed.wantsJson) {
                 CoreJson.Default.encodeToString(resp)
             } else {
-                WebToolClient.formatFetchForModel(resp)
+                WebSearchParsers.formatFetchForModel(resp)
             }
             CommandResult.ok(if (body.endsWith('\n')) body else "$body\n")
         },
@@ -270,7 +270,7 @@ private suspend fun execWebImageSearch(args: List<String>, runtime: WebCliRuntim
             val body = if (parsed.wantsJson) {
                 CoreJson.Default.encodeToString(resp)
             } else {
-                WebToolClient.formatImageSearchForModel(resp)
+                WebSearchParsers.formatImageSearchForModel(resp)
             }
             CommandResult.ok(if (body.endsWith('\n')) body else "$body\n")
         },

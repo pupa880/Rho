@@ -15,6 +15,7 @@ import app.rho.core.protocol.llm.LlmChatRequest
 import app.rho.core.protocol.llm.LlmStreamEvent
 import app.rho.core.protocol.llm.OpenAiChatAdapter
 import app.rho.core.protocol.llm.OpenAiResponsesAdapter
+import app.rho.core.protocol.llm.ProtocolJson
 import app.rho.core.protocol.llm.SseEvent
 import app.rho.core.protocol.llm.SseReader
 import app.rho.core.protocol.llm.UrlNormalizer
@@ -300,21 +301,21 @@ class ProtocolAdaptersTest {
             reasoningEfforts = listOf("low", "high", "max"),
             supportsReasoningToggle = true,
         )
-        assertNull(OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.AUTO, dsCaps))
-        assertEquals("none", OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.NONE, dsCaps))
-        assertEquals("low", OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.LOW, dsCaps))
-        assertNull(OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.MEDIUM, dsCaps))
-        assertEquals("high", OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.HIGH, dsCaps))
-        assertNull(OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.XHIGH, dsCaps))
-        assertEquals("max", OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.MAX, dsCaps))
+        assertNull(ProtocolJson.resolveEffortValue(ReasoningEffort.AUTO, dsCaps))
+        assertEquals("none", ProtocolJson.resolveEffortValue(ReasoningEffort.NONE, dsCaps))
+        assertEquals("low", ProtocolJson.resolveEffortValue(ReasoningEffort.LOW, dsCaps))
+        assertNull(ProtocolJson.resolveEffortValue(ReasoningEffort.MEDIUM, dsCaps))
+        assertEquals("high", ProtocolJson.resolveEffortValue(ReasoningEffort.HIGH, dsCaps))
+        assertNull(ProtocolJson.resolveEffortValue(ReasoningEffort.XHIGH, dsCaps))
+        assertEquals("max", ProtocolJson.resolveEffortValue(ReasoningEffort.MAX, dsCaps))
 
         val xhighOnlyCaps = ModelCapabilities(
             supportsReasoning = true,
             reasoningEfforts = listOf("low", "xhigh"),
         )
-        assertEquals("xhigh", OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.XHIGH, xhighOnlyCaps))
-        assertNull(OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.MAX, xhighOnlyCaps))
-        assertNull(OpenAiChatAdapter.resolveEffortValue(ReasoningEffort.NONE, xhighOnlyCaps))
+        assertEquals("xhigh", ProtocolJson.resolveEffortValue(ReasoningEffort.XHIGH, xhighOnlyCaps))
+        assertNull(ProtocolJson.resolveEffortValue(ReasoningEffort.MAX, xhighOnlyCaps))
+        assertNull(ProtocolJson.resolveEffortValue(ReasoningEffort.NONE, xhighOnlyCaps))
     }
 
     @Test

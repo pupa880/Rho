@@ -442,20 +442,6 @@ class DoubanConnector(
         }
     }
 
-    private fun resolveTypeAndId(positionals: List<String>): Pair<String, String>? {
-        if (positionals.isEmpty()) return null
-        if (positionals.size == 1) {
-            val raw = positionals[0].trim()
-            if (raw.contains(':')) {
-                val type = raw.substringBefore(':').lowercase()
-                val id = raw.substringAfter(':').trim()
-                if (id.isNotBlank()) return type to id
-            }
-            return "movie" to raw
-        }
-        return positionals[0].trim().lowercase() to positionals[1].trim()
-    }
-
     private fun denied(permId: String): CliResult =
         CliResult.error(
             CliErrorCode.PERMISSION_DENIED,
@@ -549,5 +535,19 @@ class DoubanConnector(
         private const val HELP_USER_REVIEWS = "Usage: douban user reviews <userId> [--type movie|tv|book|music] [--start 0] [--count 10] [--json]\nFlags:\n  --type, -t   movie (default) | tv | book | music\n  --start      Offset (0-5000, default 0)\n  --count, -n  Items (1-50, default 10)\n  --json       Return {scope, start, total, items}\n$NO_CACHE"
         private const val HELP_ME_INFO = "Usage: douban me info [--json]\nFlags:\n  --json       Return {id, uid, name, locName, intro, regTime, followersCount, followingCount, url}"
         private const val HELP_ME_INTEREST = "Usage: douban me interest [movie|tv|book|music] <id>"
+
+        internal fun resolveTypeAndId(positionals: List<String>): Pair<String, String>? {
+            if (positionals.isEmpty()) return null
+            if (positionals.size == 1) {
+                val raw = positionals[0].trim()
+                if (raw.contains(':')) {
+                    val type = raw.substringBefore(':').lowercase()
+                    val id = raw.substringAfter(':').trim()
+                    if (id.isNotBlank()) return type to id
+                }
+                return "movie" to raw
+            }
+            return positionals[0].trim().lowercase() to positionals[1].trim()
+        }
     }
 }

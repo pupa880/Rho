@@ -36,11 +36,12 @@ import app.rho.ui.components.markdown.MarkdownTableStyle
 import app.rho.ui.components.markdown.RhoMarkdownParagraph
 import app.rho.ui.components.markdown.SafeMarkdownImageTransformer
 import app.rho.ui.components.markdown.SvgCodeBlockCard
+import app.rho.ui.components.markdown.TableColumnAlign
 import app.rho.ui.components.markdown.extractMarkdownImageTarget
 import app.rho.ui.components.markdown.inlineKey
-import app.rho.ui.components.markdown.parseTableSeparator as parseTableSeparatorImpl
+import app.rho.ui.components.markdown.parseTableSeparator
 import app.rho.ui.components.markdown.promotedImageSpacing
-import app.rho.ui.components.markdown.splitTableRow as splitTableRowImpl
+import app.rho.ui.components.markdown.splitTableRow
 import app.rho.ui.theme.RhoThemeTokens
 import com.mikepenz.markdown.compose.LocalImageTransformer
 import com.mikepenz.markdown.compose.LocalMarkdownAnimations
@@ -531,11 +532,11 @@ private fun parseRawTableForCard(rawTable: String): Pair<List<List<String>>, Lis
     } else {
         "|${lines[1].trim('|')}|"
     }
-    val alignments = parseTableSeparatorImpl(sepLine) ?: return null
+    val alignments = parseTableSeparator(sepLine) ?: return null
     val rows = ArrayList<List<String>>(lines.size - 1)
-    rows.add(splitTableRowImpl(lines[0]))
+    rows.add(splitTableRow(lines[0]))
     for (idx in 2 until lines.size) {
-        rows.add(splitTableRowImpl(lines[idx]))
+        rows.add(splitTableRow(lines[idx]))
     }
     val colCount = maxOf(alignments.size, rows.maxOfOrNull { it.size } ?: 0)
     if (colCount == 0) return null

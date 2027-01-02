@@ -4,7 +4,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.MessageRole
 import app.rho.core.model.TokenUsage
 import app.rho.ui.components.UsageFormatter
-import app.rho.ui.components.buildSummaryText
+import app.rho.ui.components.activity.buildSummaryText
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

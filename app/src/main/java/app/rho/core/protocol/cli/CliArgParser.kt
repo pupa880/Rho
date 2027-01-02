@@ -1,78 +1,5 @@
 package app.rho.core.protocol.cli
 
-/**
- * Pure Kotlin argv tokenizer supporting single/double quotes and backslash escapes.
- * Does NOT spawn or invoke any system shell.
- */
-object CliArgvTokenizer {
-    fun tokenize(command: String): Result<List<String>> {
-        val tokens = ArrayList<String>()
-        val current = StringBuilder()
-        var inSingleQuote = false
-        var inDoubleQuote = false
-        var escaping = false
-        var tokenStarted = false
-
-        for (ch in command) {
-            if (escaping) {
-                current.append(ch)
-                escaping = false
-                tokenStarted = true
-                continue
-            }
-            when {
-                inSingleQuote -> {
-                    if (ch == '\'') {
-                        inSingleQuote = false
-                    } else {
-                        current.append(ch)
-                    }
-                    tokenStarted = true
-                }
-                inDoubleQuote -> when (ch) {
-                    '"' -> inDoubleQuote = false
-                    '\\' -> escaping = true
-                    else -> current.append(ch)
-                }.also { tokenStarted = true }
-                ch == '\\' -> {
-                    escaping = true
-                    tokenStarted = true
-                }
-                ch == '\'' -> {
-                    inSingleQuote = true
-                    tokenStarted = true
-                }
-                ch == '"' -> {
-                    inDoubleQuote = true
-                    tokenStarted = true
-                }
-                ch.isWhitespace() -> {
-                    if (tokenStarted) {
-                        tokens.add(current.toString())
-                        current.setLength(0)
-                        tokenStarted = false
-                    }
-                }
-                else -> {
-                    current.append(ch)
-                    tokenStarted = true
-                }
-            }
-        }
-
-        if (escaping) {
-            return Result.failure(IllegalArgumentException("Unclosed trailing backslash escape in command"))
-        }
-        if (inSingleQuote || inDoubleQuote) {
-            return Result.failure(IllegalArgumentException("Unclosed quote in command"))
-        }
-        if (tokenStarted) {
-            tokens.add(current.toString())
-        }
-        return Result.success(tokens)
-    }
-}
-
 data class ParsedCliArgs(
     val positionals: List<String>,
     val flags: Map<String, String>,
@@ -189,4 +116,11 @@ data class ParsedCliArgs(
             return Result.success(ParsedCliArgs(positionals, values, bools))
         }
     }
+}
+
+/** Formats large Chinese social counts (`1.2万`, `3.4亿`). */
+internal fun formatCompactCount(count: Long): String = when {
+    count >= 100_000_000L -> String.format(java.util.Locale.US, "%.1f亿", count / 100_000_000.0)
+    count >= 10_000L -> String.format(java.util.Locale.US, "%.1f万", count / 10_000.0)
+    else -> count.toString()
 }

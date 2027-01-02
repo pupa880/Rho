@@ -24,9 +24,10 @@ import app.rho.core.protocol.llm.OpenAiResponsesAdapter
 import app.rho.core.protocol.llm.ToolCallExecutionResult
 import app.rho.core.protocol.llm.ToolCallInvocation
 import app.rho.core.protocol.llm.ToolLoopExchange
+import app.rho.core.protocol.connectors.web.WebSearchParsers
 import app.rho.core.protocol.connectors.web.WebToolClient
-import app.rho.ui.components.buildActiveSummaryText
-import app.rho.ui.components.buildSummaryText
+import app.rho.ui.components.activity.buildActiveSummaryText
+import app.rho.ui.components.activity.buildSummaryText
 import app.rho.ui.components.groupContentBlocks
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
@@ -399,7 +400,7 @@ class WebToolsTest {
             assertTrue(capturedBodies[0].contains(""""type":"text_to_image""""))
             assertTrue(capturedBodies[0].contains(""""count":3"""))
             assertFalse(capturedBodies[0].contains(""""image":"""))
-            val formatted = WebToolClient.formatImageSearchForModel(t2i)
+            val formatted = WebSearchParsers.formatImageSearchForModel(t2i)
             assertTrue(formatted.contains("Image: https://img.deepseek.com/tmp/full-token"))
             assertTrue(formatted.contains("Thumbnail: https://img.deepseek.com/tmp/thumb-token"))
             assertTrue(formatted.contains("Official poster for DeepSeek V4 release."))

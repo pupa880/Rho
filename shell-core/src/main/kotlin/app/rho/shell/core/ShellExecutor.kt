@@ -130,17 +130,6 @@ class ShellExecutor(
         }.getOrNull()
     }
 
-    /** Generates a concise, token-efficient system prompt section listing available commands. */
-    fun buildSystemPromptSummary(): String = buildString {
-        appendLine("## Virtual Shell (`run_command`)")
-        appendLine("Sandboxed directory rooted at `/`. Syntax: `;`, `&&`, `||`, `|`, quotes, `\$VAR`, `\$(...)`, globs (`*`, `?`), redirections (`>`, `>>`, `<`, `<<<`, `<<EOF`, `2>&1`).")
-        for ((cat, specs) in registry.byCategory()) {
-            val names = specs.joinToString(" ") { it.name }
-            appendLine("- ${cat.title}: $names")
-        }
-        append("Run `<cmd> -h` for flags and usage.")
-    }
-
     private suspend fun executeScript(script: ShellScript, state: RuntimeState, substDepth: Int): CommandResult {
         val outBuf = StringBuilder()
         val errBuf = StringBuilder()

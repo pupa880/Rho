@@ -1,6 +1,5 @@
 package app.rho.core.protocol.update
 
-import app.rho.core.model.APP_RELEASES_PAGE_URL
 import app.rho.core.model.AppReleaseInfo
 import app.rho.core.model.AppUpdateCheckResult
 import app.rho.core.model.AppVersion
@@ -171,6 +170,5 @@ class GitHubReleaseClient(
         const val DEFAULT_API_BASE_URL = "https://api.github.com"
         const val GITHUB_API_VERSION = "2022-11-28"
         const val DEFAULT_AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
-        const val RELEASES_PAGE_URL = APP_RELEASES_PAGE_URL
     }
 }

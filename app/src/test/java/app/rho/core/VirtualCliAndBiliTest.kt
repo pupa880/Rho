@@ -16,7 +16,6 @@ import app.rho.core.protocol.connectors.bili.BiliSubtitleResult
 import app.rho.core.protocol.connectors.bili.BiliUserIdParser
 import app.rho.core.protocol.connectors.bili.BiliVideoIdParser
 import app.rho.core.protocol.connectors.bili.BiliVideoRef
-import app.rho.core.protocol.cli.CliArgvTokenizer
 import app.rho.core.protocol.cli.CliErrorCode
 import app.rho.core.protocol.cli.ConnectorCachePolicies
 import app.rho.core.protocol.cli.ConnectorExecutionContext
@@ -46,15 +45,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VirtualCliAndBiliTest {
-
-    @Test
-    fun tokenizerHandlesQuotesAndEscapes() {
-        val res = CliArgvTokenizer.tokenize("""bili search "Kotlin 协程" --limit=5 --sort 'pubdate'""").getOrThrow()
-        assertEquals(listOf("bili", "search", "Kotlin 协程", "--limit=5", "--sort", "pubdate"), res)
-
-        val err = CliArgvTokenizer.tokenize("""bili search "unterminated""")
-        assertTrue(err.isFailure)
-    }
 
     @Test
     fun parsedCliArgsSupportsShortAndLongFlags() {
