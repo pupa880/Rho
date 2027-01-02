@@ -1,53 +1,24 @@
 package app.rho.core.data
 
 import app.rho.core.model.AgentScheduleCalculator
-import app.rho.core.model.AgentSettings
 import app.rho.core.model.AgentTask
 import app.rho.core.model.AgentTaskKind
 import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AgentTaskRunStatus
-import app.rho.core.model.BuiltInToolDefinitions
-import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.AgentTaskSchedule
 import app.rho.core.model.ChatMessage
-import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
-import app.rho.core.model.CoreJson
 import app.rho.core.model.MessageRole
-import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProactiveMessageMeta
-import app.rho.core.model.ProviderConfig
-import app.rho.core.model.TokenUsage
-import app.rho.core.model.ToolCallStatus
-import app.rho.core.model.UsageEvent
-import app.rho.core.model.bool
-import app.rho.core.model.str
-import app.rho.core.protocol.cli.CliExecutionEnv
-import app.rho.core.protocol.cli.HeadlessBackgroundExecution
-import app.rho.core.protocol.llm.LlmStreamEvent
 import app.rho.core.protocol.agent.ProbeDryRunResult
-import app.rho.core.protocol.tools.QuickJsBridgeContext
-import app.rho.core.protocol.tools.QuickJsRunner
 import app.rho.core.protocol.agent.RhoAgentPrompt
-import app.rho.core.protocol.llm.ToolCallInvocation
-import app.rho.core.protocol.llm.ToolLoopExchange
-import app.rho.core.protocol.llm.TransientStreamRetryPolicy
-import app.rho.core.protocol.cli.VirtualCliToolDefinition
-import app.rho.core.protocol.connectors.web.WebCliRuntime
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import app.rho.core.protocol.cli.HeadlessBackgroundExecution
+import app.rho.core.protocol.tools.QuickJsRunner
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.IOException
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.time.ZoneId
-import java.util.UUID
 
 data class ProactiveNotificationEvent(
     val title: String,
@@ -78,84 +49,20 @@ class AgentTaskExecutor(
     private val zoneId: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
     private val executionMutex = Mutex()
+    private val probeRunner = AgentProbeRunner(
+        repository = repository,
+        quickJsRunner = quickJsRunner,
+        nowProvider = nowProvider,
+    )
+    private val headlessLoopRunner = AgentHeadlessLoopRunner(
+        repository = repository,
+        nowProvider = nowProvider,
+    )
 
     suspend fun dryRunProbe(
         script: String,
         stateJson: String?,
-    ): ProbeDryRunResult = withContext(HeadlessBackgroundExecution.ReadOnly) {
-        val conv = repository.ensureRhoAgentConversation()
-        val enabledTools = conv.enabledTools + BuiltInToolId.WORKSPACE
-        val enabledConnectors = conv.enabledConnectors
-        val workspaceFs = repository.workspaceFsFor(Conversation.RHO_AGENT_ID)
-        val activeWeb = repository.activeWebProvider()
-        val httpEnabled = BuiltInToolId.CURL in enabledTools
-        val webRuntime = WebCliRuntime(
-            webToolClient = repository.webToolClientForAgent(),
-            activeProvider = activeWeb,
-            defaultUserAgent = repository.settings.value.defaultUserAgent,
-            searchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools,
-            fetchEnabled = BuiltInToolId.WEB_FETCH in enabledTools,
-            imageSearchEnabled = BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools,
-            workspaceFs = workspaceFs,
-            usageSource = UsageEvent.SOURCE_AGENT_TASK,
-            onWebUsageRecorded = { kind, wp, source ->
-                repository.recordWebUsage(
-                    kind = kind,
-                    provider = wp,
-                    conversationId = Conversation.RHO_AGENT_ID,
-                    conversationTitle = Conversation.RHO_AGENT_TITLE,
-                    source = source,
-                )
-            },
-        )
-        val bridge = QuickJsBridgeContext(
-            cliExecutor = { cmd ->
-                repository.cliRouter.execute(
-                    rawCommand = cmd,
-                    env = CliExecutionEnv(
-                        enabledConnectors = enabledConnectors,
-                        contextFor = repository::connectorContextFor,
-                        workspaceFs = workspaceFs,
-                        httpEnabled = httpEnabled,
-                        httpConfig = repository.settings.value.curlConfig,
-                        defaultUserAgent = repository.settings.value.defaultUserAgent,
-                        webRuntime = webRuntime,
-                        secretResolver = repository::resolveAgentSecret,
-                    ),
-                )
-            },
-            workspaceFs = workspaceFs,
-            cliEnabled = true,
-        )
-
-        val safeStateLiteral = stateJson?.trim()
-            ?.takeIf { it.isNotEmpty() && CoreJson.parseElementOrNull(it) != null }
-            ?: "null"
-        val nowMs = nowProvider()
-        val wrapped = buildString {
-            appendLine("const STATE = $safeStateLiteral;")
-            appendLine("const NOW_MS = $nowMs;")
-            appendLine(script)
-        }
-
-        val probeTimeoutSec = repository.agentSettings.value.normalized().probeTimeoutSeconds
-        val res = quickJsRunner.execute(
-            code = wrapped,
-            config = repository.settings.value.quickJsConfig.normalized(),
-            requestedTimeoutSeconds = probeTimeoutSec,
-            bridge = bridge,
-        )
-        if (res.isError) {
-            return@withContext ProbeDryRunResult(
-                ok = false,
-                durationMs = res.durationMs,
-                externalCalls = res.externalCalls,
-                error = res.output.take(1000),
-                rawOutput = res.output,
-            )
-        }
-        parseProbeOutput(res.output, res.durationMs, res.externalCalls)
-    }
+    ): ProbeDryRunResult = probeRunner.dryRunProbe(script = script, stateJson = stateJson)
 
     suspend fun executeTask(
         taskId: String,
@@ -182,7 +89,7 @@ class AgentTaskExecutor(
                 AgentScheduleCalculator.isMissedScheduleExpired(task.schedule, task.nextRunAtMs, startedAt)
             ) {
                 val isOneShot = task.kind == AgentTaskKind.ONE_SHOT ||
-                    task.schedule is app.rho.core.model.AgentTaskSchedule.Once
+                    task.schedule is AgentTaskSchedule.Once
                 val nextRun = if (isOneShot) null else {
                     AgentScheduleCalculator.computeNextRunAfterCompletion(task.schedule, startedAt, zone)
                 }
@@ -230,7 +137,7 @@ class AgentTaskExecutor(
                 if (!probe.triggered) {
                     val finishedAt = nowProvider()
                     val isOneShot = task.kind == AgentTaskKind.ONE_SHOT ||
-                        task.schedule is app.rho.core.model.AgentTaskSchedule.Once
+                        task.schedule is AgentTaskSchedule.Once
                     val nextRun = if (isOneShot) null else {
                         AgentScheduleCalculator.computeNextRunAfterCompletion(task.schedule, finishedAt, zone)
                     }
@@ -277,7 +184,7 @@ class AgentTaskExecutor(
                 zoneId = zone,
             )
 
-            val loopResult = runHeadlessAgentLoop(
+            val loopResult = headlessLoopRunner.runHeadlessAgentLoop(
                 provider = modelPair.first,
                 model = modelPair.second,
                 triggerPrompt = userPrompt,
@@ -307,7 +214,7 @@ class AgentTaskExecutor(
                         val replyMsg = loopOutcome.message
                         val finishedAt = nowProvider()
                         val isOneShot = workingTask.kind == AgentTaskKind.ONE_SHOT ||
-                            workingTask.schedule is app.rho.core.model.AgentTaskSchedule.Once
+                            workingTask.schedule is AgentTaskSchedule.Once
                         val nextRun = if (isOneShot) {
                             null
                         } else {
@@ -387,7 +294,7 @@ class AgentTaskExecutor(
                 recentContextSummary = recentSummary,
             )
 
-            val loopResult = runHeadlessAgentLoop(
+            val loopResult = headlessLoopRunner.runHeadlessAgentLoop(
                 provider = modelPair.first,
                 model = modelPair.second,
                 triggerPrompt = prompt,
@@ -576,280 +483,6 @@ class AgentTaskExecutor(
         )
     }
 
-    private data class HeadlessLoopOutcome(
-        val message: ChatMessage?,
-        val hitToolRoundLimit: Boolean = false,
-        val maxToolRounds: Int = 0,
-    )
-
-    private suspend fun runHeadlessAgentLoop(
-        provider: ProviderConfig,
-        model: ModelConfig,
-        triggerPrompt: String,
-        proactiveMeta: ProactiveMessageMeta,
-        suppressIfNoAction: Boolean = false,
-    ): Result<HeadlessLoopOutcome> = runCatching {
-        val agentCfg = repository.agentSettings.value.normalized()
-        withContext(Dispatchers.IO) {
-            withTimeout(agentCfg.taskTimeoutSeconds * 1_000L) {
-            val conv = repository.ensureRhoAgentConversation()
-            val activeWeb = repository.activeWebProvider()
-            val supportsTools = repository.effectiveSupportsTools(provider, model)
-            val enabledTools = if (supportsTools) (conv.enabledTools + BuiltInToolId.WORKSPACE) else emptySet()
-            val enabledConnectors = if (supportsTools) conv.enabledConnectors else emptySet()
-            val workspaceEnabled = supportsTools && BuiltInToolId.WORKSPACE in enabledTools
-            val httpEnabled = supportsTools && BuiltInToolId.CURL in enabledTools
-            val webEnabled = supportsTools && activeWeb != null && activeWeb.isConfigured && (
-                (BuiltInToolId.WEB_SEARCH in enabledTools && activeWeb.supportsSearch) ||
-                    (BuiltInToolId.WEB_FETCH in enabledTools && activeWeb.supportsFetch) ||
-                    (BuiltInToolId.WEB_IMAGE_SEARCH in enabledTools && activeWeb.supportsImageSearch)
-                )
-            val readImageEnabled = supportsTools && model.capabilities.supportsVision && BuiltInToolId.READ_IMAGE in enabledTools
-
-            val tools = if (supportsTools) {
-                buildList {
-                    addAll(
-                        BuiltInToolDefinitions.forEnabledTools(
-                            enabledTools = enabledTools,
-                            activeProvider = activeWeb,
-                            quickJsConfig = repository.settings.value.quickJsConfig,
-                            curlConfig = repository.settings.value.curlConfig,
-                            enabledConnectors = enabledConnectors,
-                            supportsVision = model.capabilities.supportsVision,
-                        )
-                    )
-                    if (workspaceEnabled || httpEnabled || webEnabled || enabledConnectors.isNotEmpty()) {
-                        add(
-                            VirtualCliToolDefinition.runCommand(
-                                workspaceEnabled = workspaceEnabled,
-                                httpEnabled = httpEnabled,
-                                webEnabled = webEnabled,
-                                enabledConnectors = enabledConnectors,
-                            )
-                        )
-                    }
-                }
-            } else {
-                emptyList()
-            }
-
-            val systemPrompt = repository.composeEffectiveSystemPrompt(
-                conversationSystemPrompt = conv.systemPrompt,
-                enabledTools = enabledTools,
-                enabledConnectors = enabledConnectors,
-                includeToolsPrompts = supportsTools,
-                isRhoAgent = true,
-            )
-
-            val requestMessages = listOf(ChatMessage.user(triggerPrompt))
-            val blocks = mutableListOf<ContentBlock>()
-            val toolExchanges = mutableListOf<ToolLoopExchange>()
-            var totalUsage: TokenUsage? = null
-            val allowedToolNames = tools.map { it.name }.toSet()
-            val startMs = nowProvider()
-            var finishedNaturally = false
-
-            for (round in 0 until agentCfg.maxTaskToolRounds) {
-                val roundText = StringBuilder()
-                val roundReasoning = StringBuilder()
-                val toolOrder = mutableListOf<String>()
-                val toolNames = mutableMapOf<String, String>()
-                val toolArgs = mutableMapOf<String, StringBuilder>()
-                var roundError: String? = null
-                var roundUsage: TokenUsage? = null
-
-                TransientStreamRetryPolicy.streamWithRetry {
-                    repository.streamReply(
-                        conversation = conv,
-                        provider = provider,
-                        model = model,
-                        messages = requestMessages,
-                        options = StreamReplyOptions(
-                            tools = tools,
-                            toolExchanges = toolExchanges.toList(),
-                            systemPromptOverride = systemPrompt,
-                            forceStateless = true,
-                            workspaceEnabled = workspaceEnabled,
-                            readImageEnabled = readImageEnabled,
-                        ),
-                    )
-                }.collect { event ->
-                    when (event) {
-                        is LlmStreamEvent.TextDelta -> roundText.append(event.text)
-                        is LlmStreamEvent.ReasoningDelta -> roundReasoning.append(event.text)
-                        is LlmStreamEvent.ToolCallDelta -> {
-                            val id = event.id
-                            if (id !in toolNames) {
-                                toolOrder.add(id)
-                                toolNames[id] = event.name.orEmpty()
-                                toolArgs[id] = StringBuilder()
-                            } else if (!event.name.isNullOrBlank()) {
-                                toolNames[id] = event.name
-                            }
-                            toolArgs[id]?.append(event.argumentsDelta)
-                        }
-                        is LlmStreamEvent.UsageReported -> {
-                            roundUsage = event.usage
-                        }
-                        is LlmStreamEvent.Error -> {
-                            roundError = event.message
-                        }
-                        else -> Unit
-                    }
-                }
-
-                roundUsage?.let {
-                    totalUsage = TokenUsage.merge(totalUsage, it)
-                    repository.recordLlmUsage(
-                        conversationId = Conversation.RHO_AGENT_ID,
-                        conversationTitle = Conversation.RHO_AGENT_TITLE,
-                        provider = provider,
-                        model = model,
-                        usage = it,
-                        source = UsageEvent.SOURCE_AGENT_TASK,
-                    )
-                }
-
-                if (roundError != null && roundText.isEmpty() && toolOrder.isEmpty()) {
-                    error(roundError)
-                }
-
-                if (roundReasoning.isNotEmpty()) {
-                    blocks.add(ContentBlock.ThinkingBlock(text = roundReasoning.toString(), isStreaming = false))
-                }
-                if (roundText.isNotEmpty()) {
-                    blocks.add(ContentBlock.TextBlock(text = roundText.toString()))
-                }
-
-                if (toolOrder.isEmpty()) {
-                    finishedNaturally = true
-                    break
-                }
-
-                val invocations = toolOrder.map { callId ->
-                    ToolCallInvocation(
-                        id = callId,
-                        name = toolNames[callId].orEmpty(),
-                        arguments = toolArgs[callId]?.toString().orEmpty(),
-                    )
-                }
-
-                val executed = coroutineScope {
-                    invocations.map { inv ->
-                        async {
-                            val t0 = nowProvider()
-                            val res = if (inv.name !in allowedToolNames) {
-                                ExecutedToolResult(
-                                    protocolResult = app.rho.core.protocol.llm.ToolCallExecutionResult(
-                                        callId = inv.id,
-                                        name = inv.name,
-                                        output = "ERR [PERMISSION_DENIED]: Tool \"${inv.name}\" is not enabled.",
-                                    ),
-                                    isError = true,
-                                    displayResult = "工具未启用：${inv.name}",
-                                )
-                            } else {
-                                repository.executeBuiltInTool(
-                                    invocation = inv,
-                                    enabledTools = enabledTools,
-                                    enabledConnectors = enabledConnectors,
-                                    conversationId = Conversation.RHO_AGENT_ID,
-                                    conversationTitle = Conversation.RHO_AGENT_TITLE,
-                                )
-                            }
-                            val elapsed = (nowProvider() - t0).coerceAtLeast(1L)
-                            Triple(inv, res, elapsed)
-                        }
-                    }.awaitAll()
-                }
-
-                for ((inv, res, elapsed) in executed) {
-                    blocks.add(
-                        ContentBlock.ToolCallBlock(
-                            id = inv.id,
-                            name = inv.name,
-                            arguments = inv.arguments,
-                            result = res.displayResult,
-                            protocolOutput = res.protocolResult.output,
-                            images = res.persistedImages,
-                            durationMs = elapsed,
-                            status = if (res.isError) ToolCallStatus.ERROR else ToolCallStatus.DONE,
-                        )
-                    )
-                }
-
-                toolExchanges.add(
-                    ToolLoopExchange(
-                        assistantText = roundText.toString(),
-                        reasoningContent = roundReasoning.toString().takeIf { it.isNotEmpty() },
-                        calls = invocations,
-                        results = executed.map { it.second.protocolResult },
-                    )
-                )
-            }
-
-            val hitToolRoundLimit = !finishedNaturally
-            if (hitToolRoundLimit) {
-                val limitErr = "已达到后台任务最大工具调用轮次上限（${agentCfg.maxTaskToolRounds} 轮），任务未完成"
-                val latestConv = repository.ensureRhoAgentConversation()
-                val parentId = latestConv.activeMessages().lastOrNull()?.id
-                val now = nowProvider()
-                val message = ChatMessage(
-                    id = UUID.randomUUID().toString(),
-                    parentId = parentId,
-                    role = MessageRole.ASSISTANT,
-                    blocks = blocks.toList(),
-                    providerId = provider.id,
-                    modelId = model.id,
-                    proactiveMeta = proactiveMeta,
-                    usage = totalUsage,
-                    durationMs = (now - startMs).coerceAtLeast(1L),
-                    errorMessage = limitErr,
-                    createdAt = now,
-                )
-                repository.appendProactiveAgentMessage(message)
-                return@withTimeout HeadlessLoopOutcome(
-                    message = message,
-                    hitToolRoundLimit = true,
-                    maxToolRounds = agentCfg.maxTaskToolRounds,
-                )
-            }
-
-            val finalText = blocks.filterIsInstance<ContentBlock.TextBlock>()
-                .lastOrNull { it.text.isNotBlank() }
-                ?.text
-                ?.trim()
-                .orEmpty()
-
-            if (finalText.isEmpty()) {
-                error("模型未返回有效内容")
-            }
-
-            if (suppressIfNoAction && isNoActionReply(finalText)) {
-                return@withTimeout HeadlessLoopOutcome(message = null)
-            }
-
-            val latestConv = repository.ensureRhoAgentConversation()
-            val parentId = latestConv.activeMessages().lastOrNull()?.id
-            val now = nowProvider()
-            val message = ChatMessage(
-                id = UUID.randomUUID().toString(),
-                parentId = parentId,
-                role = MessageRole.ASSISTANT,
-                blocks = blocks.toList(),
-                providerId = provider.id,
-                modelId = model.id,
-                proactiveMeta = proactiveMeta,
-                usage = totalUsage,
-                durationMs = (now - startMs).coerceAtLeast(1L),
-                createdAt = now,
-            )
-            repository.appendProactiveAgentMessage(message)
-            HeadlessLoopOutcome(message = message)
-        }
-        }
-    }
-
     private fun buildRecentContextExcerpt(conv: Conversation): String {
         val active = Conversation.contextMessagesForRequest(conv.activeMessages())
         val recent = active.takeLast(6)
@@ -872,78 +505,20 @@ class AgentTaskExecutor(
     companion object {
         const val CHECK_IN_LOG_TASK_ID: String = "__checkin__"
 
-        internal fun looksLikeNetworkFailure(message: String?): Boolean {
-            if (message.isNullOrBlank()) return false
-            val lower = message.lowercase()
-            return "unable to resolve host" in lower ||
-                "unknownhost" in lower ||
-                "failed to connect" in lower ||
-                "network is unreachable" in lower ||
-                "no route to host" in lower ||
-                "connection reset" in lower ||
-                "sockettimeout" in lower ||
-                "网络请求失败" in lower
-        }
+        internal fun looksLikeNetworkFailure(message: String?): Boolean =
+            AgentHeadlessLoopRunner.looksLikeNetworkFailure(message)
 
-        internal fun isNoActionReply(raw: String): Boolean {
-            val cleaned = raw.trim().trim('`', '"', '\'', '.', '!', '。', '！')
-            return cleaned.equals(RhoAgentPrompt.NO_ACTION_SENTINEL, ignoreCase = true)
-        }
+        internal fun isNoActionReply(raw: String): Boolean =
+            AgentHeadlessLoopRunner.isNoActionReply(raw)
 
         internal fun parseProbeOutput(
             rawOutput: String,
             durationMs: Long,
             externalCalls: Int,
-        ): ProbeDryRunResult {
-            val trimmed = rawOutput.trim()
-            val jsonCandidate = extractTrailingJsonObject(trimmed)
-            val obj = jsonCandidate?.let { CoreJson.parseObjectOrNull(it) }
-                ?: return ProbeDryRunResult(
-                    ok = false,
-                    durationMs = durationMs,
-                    externalCalls = externalCalls,
-                    error = "Probe script must return a JSON object `{ triggered: boolean, payload?, state? }`. Got: ${trimmed.take(240)}",
-                    rawOutput = rawOutput,
-                )
-            val triggered = obj.bool("triggered")
-                ?: return ProbeDryRunResult(
-                    ok = false,
-                    durationMs = durationMs,
-                    externalCalls = externalCalls,
-                    error = "Probe result is missing boolean `triggered` field.",
-                    rawOutput = rawOutput,
-                )
-            val payload = when (val p = obj["payload"]) {
-                null, is JsonNull -> null
-                is JsonPrimitive -> p.content
-                else -> p.toString()
-            }
-            val nextStateJson = when (val s = obj["state"]) {
-                null, is JsonNull -> null
-                else -> s.toString()
-            }
-            return ProbeDryRunResult(
-                ok = true,
-                triggered = triggered,
-                payload = payload,
-                nextStateJson = nextStateJson,
-                durationMs = durationMs,
-                externalCalls = externalCalls,
-                rawOutput = rawOutput,
-            )
-        }
-
-        private fun extractTrailingJsonObject(raw: String): String? {
-            if (raw.startsWith("{") && raw.endsWith("}")) return raw
-            // When console.log precedes return value, QuickJsRunner separates them by "\n\n".
-            val lastSection = raw.substringAfterLast("\n\n").trim()
-            if (lastSection.startsWith("{") && lastSection.endsWith("}")) return lastSection
-            val firstBrace = raw.indexOf('{')
-            val lastBrace = raw.lastIndexOf('}')
-            if (firstBrace >= 0 && lastBrace > firstBrace) {
-                return raw.substring(firstBrace, lastBrace + 1)
-            }
-            return null
-        }
+        ): ProbeDryRunResult = AgentProbeRunner.parseProbeOutput(
+            rawOutput = rawOutput,
+            durationMs = durationMs,
+            externalCalls = externalCalls,
+        )
     }
 }
