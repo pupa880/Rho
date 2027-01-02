@@ -21,18 +21,18 @@ import app.rho.core.model.ToolCallStatus
 import app.rho.core.model.UsageEvent
 import app.rho.core.model.bool
 import app.rho.core.model.str
-import app.rho.core.protocol.CliExecutionEnv
-import app.rho.core.protocol.HeadlessBackgroundExecution
-import app.rho.core.protocol.LlmStreamEvent
-import app.rho.core.protocol.ProbeDryRunResult
-import app.rho.core.protocol.QuickJsBridgeContext
-import app.rho.core.protocol.QuickJsRunner
-import app.rho.core.protocol.RhoAgentPrompt
-import app.rho.core.protocol.ToolCallInvocation
-import app.rho.core.protocol.ToolLoopExchange
-import app.rho.core.protocol.TransientStreamRetryPolicy
-import app.rho.core.protocol.VirtualCliToolDefinition
-import app.rho.core.protocol.WebCliRuntime
+import app.rho.core.protocol.cli.CliExecutionEnv
+import app.rho.core.protocol.cli.HeadlessBackgroundExecution
+import app.rho.core.protocol.llm.LlmStreamEvent
+import app.rho.core.protocol.agent.ProbeDryRunResult
+import app.rho.core.protocol.tools.QuickJsBridgeContext
+import app.rho.core.protocol.tools.QuickJsRunner
+import app.rho.core.protocol.agent.RhoAgentPrompt
+import app.rho.core.protocol.llm.ToolCallInvocation
+import app.rho.core.protocol.llm.ToolLoopExchange
+import app.rho.core.protocol.llm.TransientStreamRetryPolicy
+import app.rho.core.protocol.cli.VirtualCliToolDefinition
+import app.rho.core.protocol.connectors.web.WebCliRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -740,7 +740,7 @@ class AgentTaskExecutor(
                             val t0 = nowProvider()
                             val res = if (inv.name !in allowedToolNames) {
                                 ExecutedToolResult(
-                                    protocolResult = app.rho.core.protocol.ToolCallExecutionResult(
+                                    protocolResult = app.rho.core.protocol.llm.ToolCallExecutionResult(
                                         callId = inv.id,
                                         name = inv.name,
                                         output = "ERR [PERMISSION_DENIED]: Tool \"${inv.name}\" is not enabled.",

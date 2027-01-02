@@ -1,7 +1,7 @@
 package app.rho.core
 
-import app.rho.core.protocol.ScriptExecutionTimeout
-import app.rho.core.protocol.VerificationWaitBudget
+import app.rho.core.protocol.cli.ScriptExecutionTimeout
+import app.rho.core.protocol.cli.VerificationWaitBudget
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay

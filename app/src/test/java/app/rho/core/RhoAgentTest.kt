@@ -26,9 +26,9 @@ import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProactiveMessageMeta
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.TokenUsage
-import app.rho.core.protocol.DeviceInteractionGate
-import app.rho.core.protocol.HeadlessBackgroundExecution
-import app.rho.core.protocol.ToolCallInvocation
+import app.rho.core.protocol.connectors.device.DeviceInteractionGate
+import app.rho.core.protocol.cli.HeadlessBackgroundExecution
+import app.rho.core.protocol.llm.ToolCallInvocation
 import app.rho.shell.core.HttpPolicy
 import app.rho.shell.core.OkHttpTransport
 import app.rho.shell.core.ShellHttpRequest
@@ -809,7 +809,7 @@ class RhoAgentTest {
 
     @Test
     fun `agentPrompt omits hard char caps and honors customBasePrompt`() {
-        val defaultSection = app.rho.core.protocol.RhoAgentPrompt.buildAgentSystemPromptSection(
+        val defaultSection = app.rho.core.protocol.agent.RhoAgentPrompt.buildAgentSystemPromptSection(
             userProfile = "u",
             longTermMemory = "m",
             tasks = emptyList(),
@@ -817,7 +817,7 @@ class RhoAgentTest {
         assertFalse(defaultSection.contains("4000 chars"))
         assertFalse(defaultSection.contains("6000 chars"))
 
-        val customSection = app.rho.core.protocol.RhoAgentPrompt.buildAgentSystemPromptSection(
+        val customSection = app.rho.core.protocol.agent.RhoAgentPrompt.buildAgentSystemPromptSection(
             userProfile = "u",
             longTermMemory = "m",
             tasks = emptyList(),
@@ -829,47 +829,47 @@ class RhoAgentTest {
     @Test
     fun `transientStreamRetry retries zero-output transient errors and never retries client or partial errors`() = runTest {
         val attempts = AtomicInteger(0)
-        val collected = mutableListOf<app.rho.core.protocol.LlmStreamEvent>()
-        app.rho.core.protocol.TransientStreamRetryPolicy.streamWithRetry(
+        val collected = mutableListOf<app.rho.core.protocol.llm.LlmStreamEvent>()
+        app.rho.core.protocol.llm.TransientStreamRetryPolicy.streamWithRetry(
             maxRetries = 2,
             backoffDelaysMs = listOf(0L, 0L),
         ) {
             kotlinx.coroutines.flow.flow {
                 val n = attempts.incrementAndGet()
                 if (n <= 2) {
-                    emit(app.rho.core.protocol.LlmStreamEvent.Error("HTTP 502 Bad Gateway", statusCode = 502))
+                    emit(app.rho.core.protocol.llm.LlmStreamEvent.Error("HTTP 502 Bad Gateway", statusCode = 502))
                 } else {
-                    emit(app.rho.core.protocol.LlmStreamEvent.TextDelta("recovered"))
-                    emit(app.rho.core.protocol.LlmStreamEvent.Completed())
+                    emit(app.rho.core.protocol.llm.LlmStreamEvent.TextDelta("recovered"))
+                    emit(app.rho.core.protocol.llm.LlmStreamEvent.Completed())
                 }
             }
         }.collect { collected.add(it) }
         assertEquals(3, attempts.get())
-        assertTrue(collected.any { it is app.rho.core.protocol.LlmStreamEvent.TextDelta && it.text == "recovered" })
+        assertTrue(collected.any { it is app.rho.core.protocol.llm.LlmStreamEvent.TextDelta && it.text == "recovered" })
 
         // 400 error must NOT retry
         val badReqAttempts = AtomicInteger(0)
-        app.rho.core.protocol.TransientStreamRetryPolicy.streamWithRetry(
+        app.rho.core.protocol.llm.TransientStreamRetryPolicy.streamWithRetry(
             maxRetries = 2,
             backoffDelaysMs = listOf(0L, 0L),
         ) {
             kotlinx.coroutines.flow.flow {
                 badReqAttempts.incrementAndGet()
-                emit(app.rho.core.protocol.LlmStreamEvent.Error("Invalid request", statusCode = 400))
+                emit(app.rho.core.protocol.llm.LlmStreamEvent.Error("Invalid request", statusCode = 400))
             }
         }.collect {}
         assertEquals(1, badReqAttempts.get())
 
         // Error after partial text emitted must NOT retry
         val partialAttempts = AtomicInteger(0)
-        app.rho.core.protocol.TransientStreamRetryPolicy.streamWithRetry(
+        app.rho.core.protocol.llm.TransientStreamRetryPolicy.streamWithRetry(
             maxRetries = 2,
             backoffDelaysMs = listOf(0L, 0L),
         ) {
             kotlinx.coroutines.flow.flow {
                 partialAttempts.incrementAndGet()
-                emit(app.rho.core.protocol.LlmStreamEvent.TextDelta("partial"))
-                emit(app.rho.core.protocol.LlmStreamEvent.Error("Connection reset"))
+                emit(app.rho.core.protocol.llm.LlmStreamEvent.TextDelta("partial"))
+                emit(app.rho.core.protocol.llm.LlmStreamEvent.Error("Connection reset"))
             }
         }.collect {}
         assertEquals(1, partialAttempts.get())

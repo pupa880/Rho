@@ -8,6 +8,20 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
 
+/**
+ * Shared workspace path and character-budget constants for `rho agent` tiered Markdown memory.
+ * Lives in `core/model` so both `core/protocol` prompts and `core/data` storage share a single SSOT.
+ */
+object AgentMemoryLimits {
+    const val MEMORY_DIR_PATH: String = "memory"
+    const val USER_PROFILE_PATH: String = "memory/USER.md"
+    const val LONG_TERM_MEMORY_PATH: String = "memory/MEMORY.md"
+    const val DAILY_DIR_PATH: String = "memory/daily"
+
+    const val MAX_USER_PROFILE_CHARS: Int = 4_000
+    const val MAX_LONG_TERM_MEMORY_CHARS: Int = 6_000
+}
+
 @Serializable
 enum class AgentTaskKind(val cliName: String, val label: String) {
     WATCHER("watcher", "条件监控"),

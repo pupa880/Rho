@@ -51,23 +51,23 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WorkspaceConfig
 import app.rho.core.model.WebSearchResponse
-import app.rho.core.protocol.BiliCredential
-import app.rho.core.protocol.BiliGeetestChallenge
-import app.rho.core.protocol.BiliGeetestResult
-import app.rho.core.protocol.BiliNavInfo
-import app.rho.core.protocol.BiliPasswordLoginOutcome
-import app.rho.core.protocol.BiliQrLoginSession
-import app.rho.core.protocol.BiliQrPollResult
-import app.rho.core.protocol.BiliRiskVerifySession
-import app.rho.core.protocol.BiliSendSmsOutcome
-import app.rho.core.protocol.BiliSmsLoginOutcome
-import app.rho.core.protocol.DiscoveredModel
-import app.rho.core.protocol.WorkspaceFileInfo
-import app.rho.core.protocol.WorkspaceUsageStats
+import app.rho.core.protocol.connectors.bili.BiliCredential
+import app.rho.core.protocol.connectors.bili.BiliGeetestChallenge
+import app.rho.core.protocol.connectors.bili.BiliGeetestResult
+import app.rho.core.protocol.connectors.bili.BiliNavInfo
+import app.rho.core.protocol.connectors.bili.BiliPasswordLoginOutcome
+import app.rho.core.protocol.connectors.bili.BiliQrLoginSession
+import app.rho.core.protocol.connectors.bili.BiliQrPollResult
+import app.rho.core.protocol.connectors.bili.BiliRiskVerifySession
+import app.rho.core.protocol.connectors.bili.BiliSendSmsOutcome
+import app.rho.core.protocol.connectors.bili.BiliSmsLoginOutcome
+import app.rho.core.protocol.llm.DiscoveredModel
+import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.protocol.workspace.WorkspaceUsageStats
 import coil3.SingletonImageLoader
-import app.rho.ui.data.AgentWorkScheduler
-import app.rho.ui.data.AndroidAttachmentHelper
-import app.rho.ui.data.AttachmentImportResult
+import app.rho.platform.AgentWorkScheduler
+import app.rho.platform.AndroidAttachmentHelper
+import app.rho.platform.AttachmentImportResult
 import app.rho.ui.screens.chat.ComposerRestoreRequest
 import app.rho.ui.screens.chat.DrawerConversationItem
 import app.rho.ui.screens.chat.PinnedAgentDrawerState
@@ -113,13 +113,13 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun clearAutoApprovedDeviceScopes() = repository.clearAutoApprovedDeviceScopes()
 
-    suspend fun loadDeviceReminders(): List<app.rho.core.protocol.ScheduledReminder> =
+    suspend fun loadDeviceReminders(): List<app.rho.core.protocol.connectors.device.ScheduledReminder> =
         withContext(Dispatchers.IO) { repository.listDeviceReminders() }
 
     suspend fun cancelDeviceReminder(id: String): Result<Boolean> =
         withContext(Dispatchers.IO) { repository.cancelDeviceReminder(id) }
     fun devicePermissionStatuses() = repository.devicePermissionStatuses()
-    fun isDevicePermissionGranted(permission: app.rho.core.protocol.DeviceOsPermission) = repository.isDevicePermissionGranted(permission)
+    fun isDevicePermissionGranted(permission: app.rho.core.protocol.connectors.device.DeviceOsPermission) = repository.isDevicePermissionGranted(permission)
     fun openExactAlarmSettings() = repository.openExactAlarmSettings()
     fun openAppPermissionSettings() = repository.openAppPermissionSettings()
     val mcpServers: StateFlow<List<McpServerConfig>> = repository.mcpServers
@@ -682,8 +682,8 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     suspend fun saveCoolapkCookie(cookie: String): Result<String> =
         saveConnectorLogin(ConnectorId.COOLAPK) { repository.saveCoolapkCookie(cookie) }
 
-    suspend fun prepareCoolapkVerification(): Result<app.rho.core.protocol.CoolapkAccessChallenge?> = repository.prepareCoolapkVerification()
-    suspend fun completeCoolapkVerification(challenge: app.rho.core.protocol.CoolapkAccessChallenge, validate: String): Result<Unit> =
+    suspend fun prepareCoolapkVerification(): Result<app.rho.core.protocol.connectors.coolapk.CoolapkAccessChallenge?> = repository.prepareCoolapkVerification()
+    suspend fun completeCoolapkVerification(challenge: app.rho.core.protocol.connectors.coolapk.CoolapkAccessChallenge, validate: String): Result<Unit> =
         repository.completeCoolapkVerification(challenge, validate)
 
     suspend fun loadMcpSecret(serverId: String): McpServerSecret? =
@@ -1714,7 +1714,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun workspaceDirFor(conversationId: String?): java.io.File =
         repository.workspaceDirFor(conversationId)
 
-    suspend fun listActiveWorkspaceFiles(): Pair<List<app.rho.core.protocol.WorkspaceFileInfo>, app.rho.core.protocol.WorkspaceUsageStats> =
+    suspend fun listActiveWorkspaceFiles(): Pair<List<app.rho.core.protocol.workspace.WorkspaceFileInfo>, app.rho.core.protocol.workspace.WorkspaceUsageStats> =
         withContext(Dispatchers.IO) {
             val convId = _activeConversationId.value
             repository.listWorkspaceFiles(convId) to repository.workspaceUsage(convId)

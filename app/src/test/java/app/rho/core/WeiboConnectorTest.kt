@@ -1,11 +1,11 @@
 package app.rho.core
 
 import app.rho.core.model.ConnectorId
-import app.rho.core.protocol.CliErrorCode
-import app.rho.core.protocol.ConnectorExecutionContext
-import app.rho.core.protocol.WeiboApiClient
-import app.rho.core.protocol.WeiboConnector
-import app.rho.core.protocol.WeiboIdParser
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.connectors.weibo.WeiboApiClient
+import app.rho.core.protocol.connectors.weibo.WeiboConnector
+import app.rho.core.protocol.connectors.weibo.WeiboIdParser
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest

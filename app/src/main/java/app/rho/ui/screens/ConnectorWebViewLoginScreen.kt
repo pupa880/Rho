@@ -52,10 +52,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import app.rho.core.protocol.ConnectorWebSession
-import app.rho.core.protocol.ReadApiException
-import app.rho.core.protocol.DoubanApiException
-import app.rho.core.protocol.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorWebSession
+import app.rho.core.protocol.cli.ReadApiException
+import app.rho.core.protocol.connectors.douban.DoubanApiException
+import app.rho.core.protocol.cli.CliErrorCode
 import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RetryFeedback

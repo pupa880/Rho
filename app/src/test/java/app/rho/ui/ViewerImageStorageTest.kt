@@ -2,8 +2,8 @@ package app.rho.ui
 
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.copyableImageLink
-import app.rho.ui.data.SavedImageFormat
-import app.rho.ui.data.savedImageFormat
+import app.rho.platform.SavedImageFormat
+import app.rho.platform.savedImageFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

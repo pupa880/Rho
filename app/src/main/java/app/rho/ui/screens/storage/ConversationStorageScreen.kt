@@ -59,9 +59,9 @@ import app.rho.core.data.WorkspaceBrowserEntry
 import app.rho.core.data.WorkspaceBrowserSort
 import app.rho.core.data.WorkspaceBrowserSupport
 import app.rho.core.model.WorkspaceConfig
-import app.rho.core.protocol.WorkspaceFileInfo
-import app.rho.core.protocol.WorkspaceFs
-import app.rho.core.protocol.WorkspaceUsageStats
+import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.protocol.workspace.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceUsageStats
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
@@ -77,7 +77,7 @@ import app.rho.ui.components.WorkspaceUsageHintBanner
 import app.rho.ui.components.isPreviewableWorkspaceText
 import app.rho.ui.components.resolveWorkspaceLocalFile
 import app.rho.ui.components.shareWorkspaceFile
-import app.rho.ui.data.AttachmentImportResult
+import app.rho.platform.AttachmentImportResult
 import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.rememberOverlayTransitionSettled
 import app.rho.ui.motion.rhoListItemModifier

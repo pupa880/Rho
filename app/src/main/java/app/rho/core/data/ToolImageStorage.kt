@@ -1,7 +1,7 @@
 package app.rho.core.data
 
 import app.rho.core.model.ToolImageRef
-import app.rho.core.protocol.ToolImageAttachment
+import app.rho.core.protocol.llm.ToolImageAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File

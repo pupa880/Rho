@@ -36,8 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import app.rho.core.protocol.BiliGeetestChallenge
-import app.rho.core.protocol.BiliGeetestResult
+import app.rho.core.protocol.connectors.bili.BiliGeetestChallenge
+import app.rho.core.protocol.connectors.bili.BiliGeetestResult
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val GEETEST_MOBILE_UA =

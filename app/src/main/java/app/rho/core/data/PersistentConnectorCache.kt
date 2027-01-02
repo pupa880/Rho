@@ -5,8 +5,8 @@ import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.DEFAULT_CONNECTOR_CACHE_MAX_BYTES
 import app.rho.core.model.writeTextAtomically
-import app.rho.core.protocol.CachedCliEntry
-import app.rho.core.protocol.ConnectorCommandCache
+import app.rho.core.protocol.cli.CachedCliEntry
+import app.rho.core.protocol.cli.ConnectorCommandCache
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

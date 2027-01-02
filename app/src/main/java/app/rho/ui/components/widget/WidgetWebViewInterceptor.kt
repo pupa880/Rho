@@ -6,7 +6,7 @@ import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import app.rho.core.model.WebPreviewNetworkPolicy
-import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceFs
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File

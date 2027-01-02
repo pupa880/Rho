@@ -1,6 +1,6 @@
 package app.rho.core
 
-import app.rho.core.protocol.ConnectorWebSession
+import app.rho.core.protocol.cli.ConnectorWebSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

@@ -3,7 +3,6 @@ package app.rho.core
 import app.rho.core.data.PersistentConnectorCache
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
-import app.rho.core.protocol.*
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
@@ -18,6 +17,11 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.cli.VirtualCliRouter
+import app.rho.core.protocol.connectors.bili.BiliApiClient
+import app.rho.core.protocol.connectors.bili.BiliConnector
 
 class BiliFollowingsTest {
     @get:Rule val temp = TemporaryFolder()

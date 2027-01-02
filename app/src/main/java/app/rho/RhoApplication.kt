@@ -1,7 +1,7 @@
 package app.rho
 
 import android.app.Application
-import app.rho.ui.RhoRuntime
+import app.rho.platform.RhoRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

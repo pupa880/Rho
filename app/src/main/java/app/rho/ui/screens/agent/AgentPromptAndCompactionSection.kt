@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.sp
 import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.Conversation
-import app.rho.core.protocol.RhoAgentPrompt
+import app.rho.core.protocol.agent.RhoAgentPrompt
 import app.rho.ui.components.FormDialog
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.icons.RhoIcons

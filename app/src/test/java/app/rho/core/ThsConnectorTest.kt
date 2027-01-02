@@ -4,7 +4,6 @@ import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.formatConnectorCategorySummary
-import app.rho.core.protocol.*
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -18,6 +17,18 @@ import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.cli.ReadApiException
+import app.rho.core.protocol.cli.VirtualCliConnector
+import app.rho.core.protocol.cli.VirtualCliRouter
+import app.rho.core.protocol.connectors.ths.ThsApiClient
+import app.rho.core.protocol.connectors.ths.ThsBoardParser
+import app.rho.core.protocol.connectors.ths.ThsBoardRef
+import app.rho.core.protocol.connectors.ths.ThsCliFormatters
+import app.rho.core.protocol.connectors.ths.ThsConnector
+import app.rho.core.protocol.connectors.ths.ThsIdParser
+import app.rho.core.protocol.connectors.ths.ThsResponseParser
 
 class ThsConnectorTest {
     private val client = OkHttpClient()

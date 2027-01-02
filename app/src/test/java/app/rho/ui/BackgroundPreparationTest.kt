@@ -6,7 +6,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
-import app.rho.core.protocol.CachedCliEntry
+import app.rho.core.protocol.cli.CachedCliEntry
 import app.rho.ui.screens.chat.StreamingPrefix
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals

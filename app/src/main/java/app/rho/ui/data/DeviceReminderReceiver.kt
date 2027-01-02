@@ -13,10 +13,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.rho.MainActivity
 import app.rho.R
-import app.rho.core.protocol.ReminderRepeat
-import app.rho.core.protocol.ScheduledReminder
+import app.rho.core.protocol.connectors.device.ReminderRepeat
+import app.rho.core.protocol.connectors.device.ScheduledReminder
 import java.time.Instant
 import java.time.ZoneId
+import app.rho.platform.ReminderStore
 
 /**
  * Private receiver that posts scheduled reminder notifications and advances repeating reminders.

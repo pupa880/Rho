@@ -40,8 +40,8 @@ import androidx.core.content.FileProvider
 import app.rho.core.data.WorkspaceBrowserEntry
 import app.rho.core.data.WorkspaceBrowserSupport
 import app.rho.core.model.WorkspaceConfig
-import app.rho.core.protocol.WorkspaceFileInfo
-import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.protocol.workspace.WorkspaceFs
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.io.File

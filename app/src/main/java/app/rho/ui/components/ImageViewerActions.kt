@@ -39,8 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import app.rho.ui.data.VIEWER_ALBUM
-import app.rho.ui.data.saveViewerImage
+import app.rho.platform.VIEWER_ALBUM
+import app.rho.platform.saveViewerImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

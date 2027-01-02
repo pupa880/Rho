@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.ConnectorId
-import app.rho.ui.data.AndroidKeystoreCredentialStore
+import app.rho.platform.AndroidKeystoreCredentialStore
 import app.rho.ui.screens.ConnectorWebViewLoginConfigs
 import app.rho.ui.theme.RhoTheme
 import java.io.File

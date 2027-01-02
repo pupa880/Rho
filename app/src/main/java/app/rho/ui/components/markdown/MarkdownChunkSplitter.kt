@@ -1,7 +1,7 @@
 package app.rho.ui.components.markdown
 
-import app.rho.core.protocol.WIDGET_FENCE_LANGUAGE
-import app.rho.core.protocol.parseWidgetFenceMeta
+import app.rho.core.protocol.widget.WIDGET_FENCE_LANGUAGE
+import app.rho.core.protocol.widget.parseWidgetFenceMeta
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 

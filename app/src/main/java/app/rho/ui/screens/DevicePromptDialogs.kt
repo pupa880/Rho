@@ -43,11 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import app.rho.core.protocol.DeviceApprovalScopes
-import app.rho.core.protocol.DeviceOsPermission
-import app.rho.core.protocol.DevicePendingPrompt
-import app.rho.core.protocol.DevicePermissionGrantState
-import app.rho.core.protocol.DevicePermissionStatus
+import app.rho.core.protocol.connectors.device.DeviceApprovalScopes
+import app.rho.core.protocol.connectors.device.DeviceOsPermission
+import app.rho.core.protocol.connectors.device.DevicePendingPrompt
+import app.rho.core.protocol.connectors.device.DevicePermissionGrantState
+import app.rho.core.protocol.connectors.device.DevicePermissionStatus
 
 internal fun DeviceOsPermission.toAndroidRuntimePermission(): String? = when (this) {
     DeviceOsPermission.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

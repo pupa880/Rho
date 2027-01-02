@@ -3,14 +3,14 @@ package app.rho.core
 import app.rho.core.model.ConnectorCacheStats
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
-import app.rho.core.protocol.CachedCliEntry
-import app.rho.core.protocol.CliErrorCode
-import app.rho.core.protocol.CliResult
-import app.rho.core.protocol.ConnectorCachePolicy
-import app.rho.core.protocol.ConnectorCommandCache
-import app.rho.core.protocol.ConnectorExecutionContext
-import app.rho.core.protocol.VirtualCliConnector
-import app.rho.core.protocol.VirtualCliRouter
+import app.rho.core.protocol.cli.CachedCliEntry
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.CliResult
+import app.rho.core.protocol.cli.ConnectorCachePolicy
+import app.rho.core.protocol.cli.ConnectorCommandCache
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.cli.VirtualCliConnector
+import app.rho.core.protocol.cli.VirtualCliRouter
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -381,7 +381,7 @@ class VirtualShellTest {
         server.start()
         try {
             val base = "http://127.0.0.1:${server.address.port}"
-            val biliClient = app.rho.core.protocol.BiliApiClient(
+            val biliClient = app.rho.core.protocol.connectors.bili.BiliApiClient(
                 httpClient = okhttp3.OkHttpClient(),
                 apiBaseUrl = base,
             )

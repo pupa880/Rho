@@ -10,7 +10,7 @@ import app.rho.core.model.ModelPricing
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.TokenUsage
 import app.rho.core.model.UsageCurrency
-import app.rho.core.protocol.extractToolLoopResumeState
+import app.rho.core.protocol.agent.extractToolLoopResumeState
 import app.rho.ui.components.MessageSegment
 import app.rho.ui.components.groupContentBlocks
 import app.rho.ui.components.markdown.MarkdownRenderChunk

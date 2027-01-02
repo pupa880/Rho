@@ -14,7 +14,7 @@ import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.CoreJson
 import app.rho.core.model.str
-import app.rho.core.protocol.VirtualCliToolDefinition
+import app.rho.core.protocol.cli.VirtualCliToolDefinition
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 

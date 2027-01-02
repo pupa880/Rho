@@ -1,6 +1,5 @@
 package app.rho.core
 
-import app.rho.core.protocol.*
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.async
@@ -14,6 +13,12 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.connectors.coolapk.CoolapkApiClient
+import app.rho.core.protocol.connectors.coolapk.CoolapkConnector
+import app.rho.core.protocol.connectors.coolapk.CoolapkCredential
+import app.rho.core.protocol.connectors.coolapk.CoolapkVerificationGate
 
 class CoolapkToolVerificationTest {
     private class Fixture {

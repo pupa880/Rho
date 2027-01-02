@@ -1,15 +1,15 @@
 package app.rho.core
 
 import app.rho.core.model.ConnectorId
-import app.rho.core.protocol.CliErrorCode
-import app.rho.core.protocol.ConnectorExecutionContext
-import app.rho.core.protocol.DoubanApiClient
-import app.rho.core.protocol.DoubanConnector
-import app.rho.core.protocol.DoubanCredential
-import app.rho.core.protocol.DoubanFrodoSigner
-import app.rho.core.protocol.HupuApiClient
-import app.rho.core.protocol.HupuConnector
-import app.rho.core.protocol.VirtualCliRouter
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.connectors.douban.DoubanApiClient
+import app.rho.core.protocol.connectors.douban.DoubanConnector
+import app.rho.core.protocol.connectors.douban.DoubanCredential
+import app.rho.core.protocol.connectors.douban.DoubanFrodoSigner
+import app.rho.core.protocol.connectors.hupu.HupuApiClient
+import app.rho.core.protocol.connectors.hupu.HupuConnector
+import app.rho.core.protocol.cli.VirtualCliRouter
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest

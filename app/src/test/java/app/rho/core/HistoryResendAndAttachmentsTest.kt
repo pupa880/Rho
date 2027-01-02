@@ -17,11 +17,11 @@ import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ToolCallStatus
-import app.rho.core.protocol.LlmChatRequest
-import app.rho.core.protocol.OpenAiChatAdapter
-import app.rho.core.protocol.OpenAiResponsesAdapter
-import app.rho.core.protocol.ToolImageAttachment
-import app.rho.core.protocol.decomposeAssistantMessageForProtocol
+import app.rho.core.protocol.llm.LlmChatRequest
+import app.rho.core.protocol.llm.OpenAiChatAdapter
+import app.rho.core.protocol.llm.OpenAiResponsesAdapter
+import app.rho.core.protocol.llm.ToolImageAttachment
+import app.rho.core.protocol.agent.decomposeAssistantMessageForProtocol
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals

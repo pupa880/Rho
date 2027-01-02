@@ -1,6 +1,6 @@
 package app.rho.core
 
-import app.rho.core.protocol.CoolapkVerificationGate
+import app.rho.core.protocol.connectors.coolapk.CoolapkVerificationGate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.advanceTimeBy

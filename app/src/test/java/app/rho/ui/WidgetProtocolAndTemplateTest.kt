@@ -1,8 +1,8 @@
 package app.rho.ui
 
-import app.rho.core.protocol.buildRhoInfoSystemPromptSection
-import app.rho.core.protocol.buildWidgetSystemPromptSection
-import app.rho.core.protocol.parseWidgetFenceMeta
+import app.rho.core.protocol.agent.buildRhoInfoSystemPromptSection
+import app.rho.core.protocol.widget.buildWidgetSystemPromptSection
+import app.rho.core.protocol.widget.parseWidgetFenceMeta
 import app.rho.ui.components.markdown.MarkdownRenderChunk
 import app.rho.ui.components.markdown.isAnimatedSvg
 import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks

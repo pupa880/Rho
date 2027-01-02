@@ -1,7 +1,8 @@
 package app.rho.core.data
 
+import app.rho.core.model.AgentMemoryLimits
 import app.rho.core.model.Conversation
-import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceFs
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -152,13 +153,13 @@ class AgentMemoryStore(
     }
 
     companion object {
-        const val MEMORY_DIR_PATH: String = "memory"
-        const val USER_PROFILE_PATH: String = "memory/USER.md"
-        const val LONG_TERM_MEMORY_PATH: String = "memory/MEMORY.md"
-        const val DAILY_DIR_PATH: String = "memory/daily"
+        const val MEMORY_DIR_PATH: String = AgentMemoryLimits.MEMORY_DIR_PATH
+        const val USER_PROFILE_PATH: String = AgentMemoryLimits.USER_PROFILE_PATH
+        const val LONG_TERM_MEMORY_PATH: String = AgentMemoryLimits.LONG_TERM_MEMORY_PATH
+        const val DAILY_DIR_PATH: String = AgentMemoryLimits.DAILY_DIR_PATH
 
-        const val MAX_USER_PROFILE_CHARS: Int = 4_000
-        const val MAX_LONG_TERM_MEMORY_CHARS: Int = 6_000
+        const val MAX_USER_PROFILE_CHARS: Int = AgentMemoryLimits.MAX_USER_PROFILE_CHARS
+        const val MAX_LONG_TERM_MEMORY_CHARS: Int = AgentMemoryLimits.MAX_LONG_TERM_MEMORY_CHARS
 
         private val SAFE_DAILY_NAME_RE = Regex("""^[a-zA-Z0-9._-]+$""")
         private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")

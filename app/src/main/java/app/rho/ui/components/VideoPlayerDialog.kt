@@ -38,7 +38,7 @@ import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceFs
 import app.rho.ui.motion.RhoFullscreenModal
 import app.rho.ui.motion.RhoMotion
 import java.io.File

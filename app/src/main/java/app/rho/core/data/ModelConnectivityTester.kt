@@ -4,9 +4,9 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.TokenUsage
-import app.rho.core.protocol.LlmChatRequest
-import app.rho.core.protocol.LlmProtocolAdapter
-import app.rho.core.protocol.LlmStreamEvent
+import app.rho.core.protocol.llm.LlmChatRequest
+import app.rho.core.protocol.llm.LlmProtocolAdapter
+import app.rho.core.protocol.llm.LlmStreamEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

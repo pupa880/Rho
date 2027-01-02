@@ -16,8 +16,8 @@ import app.rho.core.model.QuickJsConfig
 import app.rho.core.model.ToolCallStatus
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderKind
-import app.rho.core.protocol.ToolImageAttachment
-import app.rho.core.protocol.extractToolLoopResumeState
+import app.rho.core.protocol.llm.ToolImageAttachment
+import app.rho.core.protocol.agent.extractToolLoopResumeState
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import org.junit.Assert.assertEquals

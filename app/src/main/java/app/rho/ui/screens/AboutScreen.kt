@@ -56,7 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.rho.BuildConfig
 import app.rho.core.model.AppReleaseInfo
-import app.rho.core.protocol.GitHubReleaseClient
+import app.rho.core.protocol.update.GitHubReleaseClient
 import app.rho.ui.RhoMark
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.motion.RhoCollapsibleSection

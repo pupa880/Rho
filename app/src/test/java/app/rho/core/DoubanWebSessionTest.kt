@@ -1,7 +1,7 @@
 package app.rho.core
 
-import app.rho.core.protocol.DoubanApiClient
-import app.rho.core.protocol.DoubanApiException
+import app.rho.core.protocol.connectors.douban.DoubanApiClient
+import app.rho.core.protocol.connectors.douban.DoubanApiException
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.test.runTest

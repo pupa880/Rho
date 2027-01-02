@@ -30,6 +30,18 @@ import java.io.File
 import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import app.rho.core.protocol.cli.CliExecutionEnv
+import app.rho.core.protocol.cli.VirtualCliRouter
+import app.rho.core.protocol.llm.LlmChatRequest
+import app.rho.core.protocol.llm.ProtocolJson
+import app.rho.core.protocol.tools.ImageReader
+import app.rho.core.protocol.tools.PdfInfoResult
+import app.rho.core.protocol.tools.PdfRenderedPage
+import app.rho.core.protocol.tools.PdfToolDriver
+import app.rho.core.protocol.tools.QuickJsBridgeContext
+import app.rho.core.protocol.tools.QuickJsRunner
+import app.rho.core.protocol.workspace.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceSizeLimitException
 
 class SessionWorkspaceTest {
 

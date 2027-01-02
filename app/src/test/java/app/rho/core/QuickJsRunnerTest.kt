@@ -9,11 +9,11 @@ import app.rho.core.model.WebFetchResponse
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.WebSearchResultItem
 import app.rho.core.model.formatToolCategorySummary
-import app.rho.core.protocol.CliErrorCode
-import app.rho.core.protocol.CliResult
-import app.rho.core.protocol.QuickJsBridgeContext
-import app.rho.core.protocol.QuickJsRunner
-import app.rho.core.protocol.CoolapkVerificationGate
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.CliResult
+import app.rho.core.protocol.tools.QuickJsBridgeContext
+import app.rho.core.protocol.tools.QuickJsRunner
+import app.rho.core.protocol.connectors.coolapk.CoolapkVerificationGate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first

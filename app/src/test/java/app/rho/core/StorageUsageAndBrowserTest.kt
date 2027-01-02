@@ -9,7 +9,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
-import app.rho.core.protocol.WorkspaceFileInfo
+import app.rho.core.protocol.workspace.WorkspaceFileInfo
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals

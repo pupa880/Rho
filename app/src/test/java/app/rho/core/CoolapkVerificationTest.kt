@@ -1,12 +1,13 @@
 package app.rho.core
 
-import app.rho.core.protocol.*
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
+import app.rho.core.protocol.connectors.coolapk.CoolapkApiClient
+import app.rho.core.protocol.connectors.coolapk.CoolapkCredential
 
 class CoolapkVerificationTest {
     @Test fun acceptedProofSurvivesRestartAndIsBoundToSession() = runTest {

@@ -56,9 +56,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.WebPreviewNetworkPolicy
-import app.rho.core.protocol.DeviceApprovalCategory
-import app.rho.core.protocol.DeviceApprovalScopeDef
-import app.rho.core.protocol.DeviceApprovalScopes
+import app.rho.core.protocol.connectors.device.DeviceApprovalCategory
+import app.rho.core.protocol.connectors.device.DeviceApprovalScopeDef
+import app.rho.core.protocol.connectors.device.DeviceApprovalScopes
 import app.rho.ui.components.SettingsSectionHeader
 import app.rho.ui.motion.RhoExpandChevron
 import app.rho.ui.motion.RhoReveal

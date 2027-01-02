@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import app.rho.core.data.ConversationStorageItem
 import app.rho.core.data.OrphanPruneResult
 import app.rho.core.data.StorageUsageSnapshot
-import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceFs
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.RetryFeedback

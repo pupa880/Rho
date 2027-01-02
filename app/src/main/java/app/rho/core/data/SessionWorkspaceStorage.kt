@@ -3,9 +3,9 @@ package app.rho.core.data
 import app.rho.core.model.Attachment
 import app.rho.core.model.Modality
 import app.rho.core.model.WorkspaceConfig
-import app.rho.core.protocol.WorkspaceFileInfo
-import app.rho.core.protocol.WorkspaceFs
-import app.rho.core.protocol.WorkspaceUsageStats
+import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.protocol.workspace.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceUsageStats
 import java.io.File
 
 private val WORKSPACE_SAFE_SCOPE_RE = Regex("""[^a-zA-Z0-9._-]""")

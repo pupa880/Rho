@@ -3,7 +3,6 @@ package app.rho.core
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.ConnectorPermission
 import app.rho.core.model.CoreJson
-import app.rho.core.protocol.*
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -15,6 +14,24 @@ import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.CliResult
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.cli.VirtualCliConnector
+import app.rho.core.protocol.cli.VirtualCliRouter
+import app.rho.core.protocol.connectors.coolapk.CoolapkApiClient
+import app.rho.core.protocol.connectors.coolapk.CoolapkConnector
+import app.rho.core.protocol.connectors.coolapk.CoolapkCredential
+import app.rho.core.protocol.connectors.coolapk.CoolapkIdParser
+import app.rho.core.protocol.connectors.coolapk.CoolapkRequestIdentity
+import app.rho.core.protocol.connectors.coolapk.CoolapkVerificationGate
+import app.rho.core.protocol.connectors.tieba.TiebaApiClient
+import app.rho.core.protocol.connectors.tieba.TiebaConnector
+import app.rho.core.protocol.connectors.tieba.TiebaIdParser
+import app.rho.core.protocol.connectors.weibo.WeiboStatus
+import app.rho.core.protocol.connectors.zhihu.ZhihuApiClient
+import app.rho.core.protocol.connectors.zhihu.ZhihuConnector
+import app.rho.core.protocol.connectors.zhihu.ZhihuIdParser
 
 class CommunityConnectorsTest {
     private val client = OkHttpClient()

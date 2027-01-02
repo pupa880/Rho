@@ -5,7 +5,7 @@ import app.rho.core.model.AppReleaseInfo
 import app.rho.core.model.AppSettings
 import app.rho.core.model.AppVersion
 import app.rho.core.model.pendingUpdatePrompt
-import app.rho.core.protocol.GitHubReleaseClient
+import app.rho.core.protocol.update.GitHubReleaseClient
 import app.rho.ui.screens.formatByteSize
 import app.rho.ui.screens.formatPublishedDate
 import java.io.File

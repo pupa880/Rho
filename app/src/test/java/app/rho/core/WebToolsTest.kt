@@ -17,14 +17,14 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderKind
 import app.rho.core.model.findMatchingLlmProviderForWebPreset
 import app.rho.core.model.formatToolCategorySummary
-import app.rho.core.protocol.LlmChatRequest
-import app.rho.core.protocol.ModelsFetcher
-import app.rho.core.protocol.OpenAiChatAdapter
-import app.rho.core.protocol.OpenAiResponsesAdapter
-import app.rho.core.protocol.ToolCallExecutionResult
-import app.rho.core.protocol.ToolCallInvocation
-import app.rho.core.protocol.ToolLoopExchange
-import app.rho.core.protocol.WebToolClient
+import app.rho.core.protocol.llm.LlmChatRequest
+import app.rho.core.protocol.llm.ModelsFetcher
+import app.rho.core.protocol.llm.OpenAiChatAdapter
+import app.rho.core.protocol.llm.OpenAiResponsesAdapter
+import app.rho.core.protocol.llm.ToolCallExecutionResult
+import app.rho.core.protocol.llm.ToolCallInvocation
+import app.rho.core.protocol.llm.ToolLoopExchange
+import app.rho.core.protocol.connectors.web.WebToolClient
 import app.rho.ui.components.buildActiveSummaryText
 import app.rho.ui.components.buildSummaryText
 import app.rho.ui.components.groupContentBlocks
@@ -146,7 +146,7 @@ class WebToolsTest {
         val activeWeb = WebProviderConfig("ds", WebProviderKind.DEEPSEEK, "DeepSeek", "https://api.deepseek.com", "sk-ds")
         // Web capabilities are converged into run_command; BuiltInToolDefinitions only exposes read_image & run_js.
         assertTrue(BuiltInToolDefinitions.forEnabledTools(setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_FETCH), activeWeb).isEmpty())
-        val tools = listOf(app.rho.core.protocol.VirtualCliToolDefinition.runCommand(workspaceEnabled = false, webEnabled = true))
+        val tools = listOf(app.rho.core.protocol.cli.VirtualCliToolDefinition.runCommand(workspaceEnabled = false, webEnabled = true))
 
         val exchange = ToolLoopExchange(
             assistantText = "",
@@ -371,7 +371,7 @@ class WebToolsTest {
                 .copy(baseUrl = baseUrl, apiKey = "bocha-key")
 
             // Gating: only DeepSeek enables `web image` subcommand in WebCliRuntime.
-            val dsWeb = app.rho.core.protocol.WebCliRuntime(
+            val dsWeb = app.rho.core.protocol.connectors.web.WebCliRuntime(
                 webToolClient = WebToolClient(OkHttpClient()),
                 activeProvider = ds,
                 defaultUserAgent = "TestUA",
@@ -380,7 +380,7 @@ class WebToolsTest {
                 imageSearchEnabled = true,
             )
             assertTrue("image" in dsWeb.enabledSubcommands())
-            val bochaWeb = app.rho.core.protocol.WebCliRuntime(
+            val bochaWeb = app.rho.core.protocol.connectors.web.WebCliRuntime(
                 webToolClient = WebToolClient(OkHttpClient()),
                 activeProvider = bocha,
                 defaultUserAgent = "TestUA",

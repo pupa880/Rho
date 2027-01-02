@@ -23,13 +23,13 @@ import app.rho.core.model.CoreJson
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
-import app.rho.core.protocol.ZhihuRequestSigner
-import app.rho.core.protocol.CoolapkCredential
-import app.rho.core.protocol.ConnectorWebSession
+import app.rho.core.protocol.connectors.zhihu.ZhihuRequestSigner
+import app.rho.core.protocol.connectors.coolapk.CoolapkCredential
+import app.rho.core.protocol.cli.ConnectorWebSession
 import okhttp3.Cookie
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import app.rho.ui.data.AndroidKeystoreCredentialStore
+import app.rho.platform.AndroidKeystoreCredentialStore
 import app.rho.ui.screens.CoolapkAccessScreen
 import app.rho.ui.screens.CoolapkAccessActions
 import app.rho.ui.screens.CoolapkVerificationPrompt
@@ -194,7 +194,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                     val request = Request.Builder().url(url).header("Cookie", cookies.getValue(url)).header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/117.0.0.0 Mobile Safari/537.36")
                         .header("Referer", "https://m.douban.com/mine/").build()
                     client.newCall(request).execute().use { response ->
-                        val names = app.rho.core.protocol.ConnectorWebSession.parseCookies(cookies.getValue(url)).keys
+                        val names = app.rho.core.protocol.cli.ConnectorWebSession.parseCookies(cookies.getValue(url)).keys
                         val location = response.header("Location").orEmpty()
                         val root = runCatching { CoreJson.Default.parseToJsonElement(response.body.string()) as? JsonObject }.getOrNull()
                         lines += "${URI(url).host}${URI(url).path}: HTTP ${response.code}; cookieNames=$names; profileRedirect=${location.contains("/people/")}; loginRedirect=${location.contains("login")}; code=${root?.get("code")}; userIdPresent=${root?.containsKey("id")}; keys=${root?.keys}"

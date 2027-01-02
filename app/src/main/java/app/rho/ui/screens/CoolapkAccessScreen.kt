@@ -17,8 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.CoreJson
-import app.rho.core.protocol.CoolapkAccessChallenge
-import app.rho.core.protocol.ReadApiException
+import app.rho.core.protocol.connectors.coolapk.CoolapkAccessChallenge
+import app.rho.core.protocol.cli.ReadApiException
 import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.motion.RhoMotion
 import kotlinx.coroutines.delay

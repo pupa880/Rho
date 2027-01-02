@@ -3,8 +3,8 @@ package app.rho.debug
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
-import app.rho.core.protocol.BiliConnector
-import app.rho.core.protocol.ConnectorExecutionContext
+import app.rho.core.protocol.connectors.bili.BiliConnector
+import app.rho.core.protocol.cli.ConnectorExecutionContext
 import kotlinx.serialization.json.*
 
 /** Real API probes report statuses only; list contents and credentials never enter the report. */
@@ -18,7 +18,7 @@ internal suspend fun checkBiliFollowings(repository: RhoRepository): String {
     suspend fun check(label: String, target: String, page: Int = 1) {
         val result = query("bili user followings $target --page $page --limit 2 --json")
         if (result.isError) {
-            val privacy = result.output.contains("private") && result.errorCode == app.rho.core.protocol.CliErrorCode.PERMISSION_DENIED
+            val privacy = result.output.contains("private") && result.errorCode == app.rho.core.protocol.cli.CliErrorCode.PERMISSION_DENIED
             lines += "$label: ${if (privacy) "PASS (server privacy refusal preserved)" else "FAIL"} ${result.output}"
         } else {
             val data = CoreJson.Default.parseToJsonElement(result.output).jsonObject

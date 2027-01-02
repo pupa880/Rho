@@ -20,7 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.ConnectorConfig
 import app.rho.core.model.ConnectorId
-import app.rho.ui.data.AndroidKeystoreCredentialStore
+import app.rho.platform.AndroidKeystoreCredentialStore
 import app.rho.ui.screens.ConnectorCacheUiState
 import app.rho.ui.screens.ConnectorDetailScreen
 import app.rho.ui.screens.ConnectorsSettingsScreen

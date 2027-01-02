@@ -3,36 +3,36 @@ package app.rho.core
 import app.rho.core.model.ConnectorId
 import app.rho.core.model.CoreJson
 import app.rho.core.model.groupConnectorPermissions
-import app.rho.core.protocol.BiliApiClient
-import app.rho.core.protocol.BiliCliFormatters
-import app.rho.core.protocol.BiliConnector
-import app.rho.core.protocol.BiliDynamicFeedResult
-import app.rho.core.protocol.BiliDynamicIdParser
-import app.rho.core.protocol.BiliDynamicParser
-import app.rho.core.protocol.BiliFollowingTimelineResult
-import app.rho.core.protocol.BiliSubtitleJsonPage
-import app.rho.core.protocol.BiliSubtitleLine
-import app.rho.core.protocol.BiliSubtitleResult
-import app.rho.core.protocol.BiliUserIdParser
-import app.rho.core.protocol.BiliVideoIdParser
-import app.rho.core.protocol.BiliVideoRef
-import app.rho.core.protocol.CliArgvTokenizer
-import app.rho.core.protocol.CliErrorCode
-import app.rho.core.protocol.ConnectorCachePolicies
-import app.rho.core.protocol.ConnectorExecutionContext
-import app.rho.core.protocol.CursorScanBatch
-import app.rho.core.protocol.CursorScanParams
-import app.rho.core.protocol.DoubanApiClient
-import app.rho.core.protocol.DoubanConnector
-import app.rho.core.protocol.HupuApiClient
-import app.rho.core.protocol.HupuConnector
-import app.rho.core.protocol.ParsedCliArgs
-import app.rho.core.protocol.VirtualCliRouter
-import app.rho.core.protocol.VirtualCliToolDefinition
-import app.rho.core.protocol.WeiboApiClient
-import app.rho.core.protocol.WeiboConnector
-import app.rho.core.protocol.parseLooseTimestampSec
-import app.rho.core.protocol.scanCursorStream
+import app.rho.core.protocol.connectors.bili.BiliApiClient
+import app.rho.core.protocol.connectors.bili.BiliCliFormatters
+import app.rho.core.protocol.connectors.bili.BiliConnector
+import app.rho.core.protocol.connectors.bili.BiliDynamicFeedResult
+import app.rho.core.protocol.connectors.bili.BiliDynamicIdParser
+import app.rho.core.protocol.connectors.bili.BiliDynamicParser
+import app.rho.core.protocol.connectors.bili.BiliFollowingTimelineResult
+import app.rho.core.protocol.connectors.bili.BiliSubtitleJsonPage
+import app.rho.core.protocol.connectors.bili.BiliSubtitleLine
+import app.rho.core.protocol.connectors.bili.BiliSubtitleResult
+import app.rho.core.protocol.connectors.bili.BiliUserIdParser
+import app.rho.core.protocol.connectors.bili.BiliVideoIdParser
+import app.rho.core.protocol.connectors.bili.BiliVideoRef
+import app.rho.core.protocol.cli.CliArgvTokenizer
+import app.rho.core.protocol.cli.CliErrorCode
+import app.rho.core.protocol.cli.ConnectorCachePolicies
+import app.rho.core.protocol.cli.ConnectorExecutionContext
+import app.rho.core.protocol.cli.CursorScanBatch
+import app.rho.core.protocol.cli.CursorScanParams
+import app.rho.core.protocol.connectors.douban.DoubanApiClient
+import app.rho.core.protocol.connectors.douban.DoubanConnector
+import app.rho.core.protocol.connectors.hupu.HupuApiClient
+import app.rho.core.protocol.connectors.hupu.HupuConnector
+import app.rho.core.protocol.cli.ParsedCliArgs
+import app.rho.core.protocol.cli.VirtualCliRouter
+import app.rho.core.protocol.cli.VirtualCliToolDefinition
+import app.rho.core.protocol.connectors.weibo.WeiboApiClient
+import app.rho.core.protocol.connectors.weibo.WeiboConnector
+import app.rho.core.protocol.cli.parseLooseTimestampSec
+import app.rho.core.protocol.cli.scanCursorStream
 import java.time.ZoneId
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
@@ -519,7 +519,7 @@ class VirtualCliAndBiliTest {
         assertEquals("https://live.bilibili.com/21988162", parsedLive.origin?.articleUrl)
         assertEquals("手工绘画 · 965人看过", parsedLive.origin?.text)
         assertEquals("https://i0.hdslb.com/bfs/live/cover.jpg", parsedLive.origin?.images?.first()?.url)
-        val encodedDynamic = CoreJson.Default.encodeToString(app.rho.core.protocol.BiliDynamicItem.serializer(), parsedLive)
+        val encodedDynamic = CoreJson.Default.encodeToString(app.rho.core.protocol.connectors.bili.BiliDynamicItem.serializer(), parsedLive)
         assertFalse(encodedDynamic.contains("pubTs"))
         assertFalse(encodedDynamic.contains("\n"))
 

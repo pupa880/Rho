@@ -34,11 +34,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import app.rho.core.protocol.ImageReader
-import app.rho.core.protocol.VirtualCliRouter
-import app.rho.core.protocol.WorkspaceFs
-import app.rho.ui.data.AndroidImageCompressor
-import app.rho.ui.data.AndroidImageToolDriver
+import app.rho.core.protocol.tools.ImageReader
+import app.rho.core.protocol.cli.VirtualCliRouter
+import app.rho.core.protocol.workspace.WorkspaceFs
+import app.rho.platform.AndroidImageCompressor
+import app.rho.platform.AndroidImageToolDriver
 import app.rho.ui.theme.RhoTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

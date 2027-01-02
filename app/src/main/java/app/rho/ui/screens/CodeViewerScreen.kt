@@ -64,7 +64,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.rho.core.protocol.WIDGET_FENCE_LANGUAGE
+import app.rho.core.protocol.widget.WIDGET_FENCE_LANGUAGE
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.SyntaxHighlighter
 import app.rho.ui.components.extractHtmlTitle

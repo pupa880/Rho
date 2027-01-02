@@ -26,7 +26,7 @@ import app.rho.core.model.BuiltInToolId
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
-import app.rho.ui.data.AttachmentImportResult
+import app.rho.platform.AttachmentImportResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

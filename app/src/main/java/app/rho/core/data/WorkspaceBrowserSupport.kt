@@ -1,6 +1,6 @@
 package app.rho.core.data
 
-import app.rho.core.protocol.WorkspaceFileInfo
+import app.rho.core.protocol.workspace.WorkspaceFileInfo
 
 enum class WorkspaceBrowserSort(val label: String) {
     SIZE_DESC("按大小"),

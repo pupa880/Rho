@@ -3,7 +3,7 @@ package app.rho.ui.components
 import android.content.Context
 import android.os.Build
 import app.rho.core.model.AppSettings
-import app.rho.core.protocol.WorkspaceFs
+import app.rho.core.protocol.workspace.WorkspaceFs
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi

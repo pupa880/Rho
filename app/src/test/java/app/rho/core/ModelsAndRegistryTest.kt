@@ -4,7 +4,7 @@ import app.rho.core.data.ModelRegistry
 import app.rho.core.model.CapabilitySource
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ReasoningEffort
-import app.rho.core.protocol.ModelsFetcher
+import app.rho.core.protocol.llm.ModelsFetcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals

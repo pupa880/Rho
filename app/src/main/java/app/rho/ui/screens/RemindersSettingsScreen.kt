@@ -49,8 +49,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import app.rho.core.protocol.ReminderRepeat
-import app.rho.core.protocol.ScheduledReminder
+import app.rho.core.protocol.connectors.device.ReminderRepeat
+import app.rho.core.protocol.connectors.device.ScheduledReminder
 import app.rho.ui.motion.RhoIconCrossfade
 import app.rho.ui.motion.RhoStateContent
 import app.rho.ui.motion.rememberOverlayTransitionSettled
