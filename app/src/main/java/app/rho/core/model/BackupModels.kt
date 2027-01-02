@@ -1,6 +1,7 @@
 package app.rho.core.model
 
 import kotlinx.serialization.Serializable
+import java.io.File
 
 /**
  * Portable JSON snapshot of Rho user data (providers, web tools, connector permissions,
@@ -44,4 +45,11 @@ data class BackupExportStats(
     val conversationCount: Int,
     val mediaFileCount: Int,
     val skippedExternalCount: Int = 0,
+)
+
+data class StagedBackup(
+    val data: RhoBackupData,
+    val isArchive: Boolean,
+    val mediaFileCount: Int,
+    val stageDir: File? = null,
 )

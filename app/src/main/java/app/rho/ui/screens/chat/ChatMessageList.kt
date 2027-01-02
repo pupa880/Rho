@@ -50,6 +50,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.ui.audio.AudioSourceContext
 import app.rho.ui.audio.LocalAudioSourceContext
 import app.rho.ui.components.ActivityGroupCard
+import app.rho.ui.components.ActivityGroupStickyConfig
 import app.rho.ui.components.FormDialog
 import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.StickyThinkingHeader
@@ -58,6 +59,8 @@ import app.rho.ui.components.markdown.LatexBlockCard
 import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.SvgCodeBlockCard
 import app.rho.ui.components.widget.RhoWidgetCard
+import app.rho.ui.components.widget.RhoWidgetCardActions
+import app.rho.ui.components.widget.RhoWidgetCardColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -242,9 +245,11 @@ internal fun ChatListItemContent(
             onExpandedChange = { next -> callbacks.onToggleActivityGroup(item.group.id, next) },
             isInterrupted = item.isInterrupted,
             animateFoldTransitions = isInLastTurn && isStreaming,
-            stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
-            onStickyHeaderChange = callbacks.onStickyHeaderChange,
-            onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
+            stickyConfig = ActivityGroupStickyConfig(
+                thresholdProvider = callbacks.viewportTopInWindowProvider,
+                onStickyHeaderChange = callbacks.onStickyHeaderChange,
+                onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
+            ),
         )
 
         is ChatListItem.AssistantChunk -> ChatContentChunkBody(
@@ -423,13 +428,17 @@ internal fun ChatContentChunkBody(
         is ChatContentChunk.Widget -> RhoWidgetCard(
             widgetKey = itemKey,
             code = chunk.code,
+            colors = RhoWidgetCardColors(
+                header = callbacks.codeHeaderBg,
+                body = callbacks.codeBg,
+            ),
             title = chunk.title,
             heightHintDp = chunk.heightHintDp,
             isStreaming = chunk.isStreaming,
-            headerColor = callbacks.codeHeaderBg,
-            bodyColor = callbacks.codeBg,
-            onPreviewFullscreen = callbacks.onPreviewWidget,
-            onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
+            actions = RhoWidgetCardActions(
+                onPreviewFullscreen = callbacks.onPreviewWidget,
+                onOpenCodeFullscreen = callbacks.onOpenWidgetCode,
+            ),
         )
 
         is ChatContentChunk.Code -> CodeBlockCard(

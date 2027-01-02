@@ -25,7 +25,9 @@ import app.rho.ui.screens.ConnectorCacheUiState
 import app.rho.ui.screens.ConnectorDetailActions
 import app.rho.ui.screens.ConnectorDetailScreen
 import app.rho.ui.screens.ConnectorDetailUiState
+import app.rho.ui.screens.ConnectorsSettingsActions
 import app.rho.ui.screens.ConnectorsSettingsScreen
+import app.rho.ui.screens.ConnectorsSettingsUiState
 import app.rho.ui.theme.RhoTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -53,15 +55,23 @@ class ThsConnectorHarnessActivity : ComponentActivity() {
                         val configs by repo.connectorConfigs.collectAsState()
                         val stats by repo.connectorCacheStats.collectAsState()
                         ConnectorsSettingsScreen(
-                            connectorConfigs = configs,
-                            enabledConnectors = setOf(id),
-                            permissionsFor = repo::permissionsForConnector,
-                            cacheState = ConnectorCacheUiState(true, stats),
-                            onToggleCacheEnabled = {}, onRefreshCacheStats = {}, onClearCache = {},
-                            onOpenConnector = { if (it == id) page = "detail" }, onBack = { finish() })
+                            state = ConnectorsSettingsUiState(
+                                connectorConfigs = configs,
+                                enabledConnectors = setOf(id),
+                                permissionsFor = repo.connectorStore::permissionsForConnector,
+                                cacheState = ConnectorCacheUiState(true, stats),
+                            ),
+                            actions = ConnectorsSettingsActions(
+                                onToggleCacheEnabled = {},
+                                onRefreshCacheStats = {},
+                                onClearCache = {},
+                                onOpenConnector = { if (it == id) page = "detail" },
+                                onBack = { finish() },
+                            ),
+                        )
                     }
                     else -> {
-                        val perms = remember(repo) { repo.permissionsForConnector(id) }
+                        val perms = remember(repo) { repo.connectorStore.permissionsForConnector(id) }
                         var config by remember { mutableStateOf(ConnectorConfig(id)) }
                         var isEnabled by remember { mutableStateOf(true) }
                         ConnectorDetailScreen(
@@ -70,7 +80,7 @@ class ThsConnectorHarnessActivity : ComponentActivity() {
                                 config = config,
                                 isEnabled = isEnabled,
                                 permissions = perms,
-                                howItWorksText = repo.connectorHowItWorksText(id),
+                                howItWorksText = repo.connectorStore.connectorHowItWorksText(id),
                             ),
                             actions = ConnectorDetailActions(
                                 onToggleEnabled = { isEnabled = it },
@@ -113,7 +123,7 @@ class ThsConnectorHarnessActivity : ComponentActivity() {
         val lines = mutableListOf<String>()
         for ((index, command) in commands.withIndex()) {
             withContext(Dispatchers.Main) { report = "正在检查 ${index + 1}/${commands.size}：$command\n\n" + lines.joinToString("\n\n") }
-            val result = repo.cliRouter.execute("$command --json --no-cache", setOf(id), repo::connectorContextFor)
+            val result = repo.cliRouter.execute("$command --json --no-cache", setOf(id), repo.connectorStore::connectorContextFor)
             lines += "${if (result.isError) "FAIL" else "PASS"} $command\n${result.output}"
             File(filesDir, "ths-connector-check.txt").writeText(lines.joinToString("\n\n"))
         }

@@ -2,10 +2,10 @@ package app.rho.ui.vm
 
 import android.content.Context
 import app.rho.core.data.AgentCompactionService
-import app.rho.core.data.AgentMemorySnapshot
+import app.rho.core.model.AgentMemorySnapshot
 import app.rho.core.data.AutoCompactionReason
 import app.rho.core.data.CompactionMode
-import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.core.model.InjectedSystemPromptSection
 import app.rho.core.data.RhoRepository
 import app.rho.core.model.AgentScheduleCalculator
 import app.rho.core.model.AgentSecretMeta
@@ -87,8 +87,8 @@ internal class AgentUiController(
         .stateIn(scope, SharingStarted.Eagerly, PinnedAgentDrawerState())
 
     suspend fun agentPromptPreviewSections(): List<InjectedSystemPromptSection> = withContext(Dispatchers.IO) {
-        val conv = repository.ensureRhoAgentConversation()
-        repository.buildInjectedSystemPromptSections(
+        val conv = repository.agentStore.ensureRhoAgentConversation()
+        repository.promptComposer.buildInjectedSystemPromptSections(
             enabledTools = conv.enabledTools + BuiltInToolId.WORKSPACE,
             enabledConnectors = conv.enabledConnectors,
             includeToolsPrompts = true,
@@ -98,7 +98,7 @@ internal class AgentUiController(
 
     fun shouldSuggestAgentCompaction(conv: Conversation?, selectedModel: ModelConfig?): Boolean {
         val contextWindow = selectedModel?.capabilities?.contextWindow
-            ?: selectedModel?.id?.let { repository.lookupCapabilities(it)?.contextWindow }
+            ?: selectedModel?.id?.let { repository.providerStore.lookupCapabilities(it)?.contextWindow }
         return AgentCompactionService.shouldSuggestCompaction(
             conversation = conv,
             contextWindow = contextWindow,
@@ -113,7 +113,7 @@ internal class AgentUiController(
         onCompacted: (Conversation) -> Unit,
     ): Boolean {
         val contextWindow = model.capabilities.contextWindow
-            ?: repository.lookupCapabilities(model.id)?.contextWindow
+            ?: repository.providerStore.lookupCapabilities(model.id)?.contextWindow
         val autoReason = if (baseConv.isRhoAgent && !_isCompactingAgent.value) {
             AgentCompactionService.resolveAutoCompactBeforeSend(
                 conversation = baseConv,
@@ -134,7 +134,7 @@ internal class AgentUiController(
             )
             try {
                 withContext(Dispatchers.IO) {
-                    repository.compactRhoAgentConversation(
+                    repository.agentStore.compactRhoAgentConversation(
                         providerOverride = provider,
                         modelOverride = model,
                         mode = CompactionMode.CONTEXT_ONLY,
@@ -143,7 +143,7 @@ internal class AgentUiController(
             } finally {
                 _isCompactingAgent.value = false
             }
-            val refreshed = repository.ensureRhoAgentConversation().copy(
+            val refreshed = repository.agentStore.ensureRhoAgentConversation().copy(
                 selectedProviderId = provider.id,
                 selectedModelId = model.id,
             )
@@ -163,7 +163,7 @@ internal class AgentUiController(
             try {
                 val pair = selectedProviderAndModel()
                 val res = withContext(Dispatchers.IO) {
-                    repository.compactRhoAgentConversation(
+                    repository.agentStore.compactRhoAgentConversation(
                         providerOverride = pair?.first,
                         modelOverride = pair?.second,
                         mode = mode,
@@ -225,12 +225,12 @@ internal class AgentUiController(
     }
 
     fun updateAgentSettings(transform: (AgentSettings) -> AgentSettings) {
-        repository.updateAgentSettings(transform)
+        repository.agentStore.updateAgentSettings(transform)
     }
 
     fun completeRhoAgentSetup(result: RhoAgentSetupResult) {
-        val conv = repository.ensureRhoAgentConversation()
-        repository.upsertConversation(
+        val conv = repository.agentStore.ensureRhoAgentConversation()
+        repository.conversationStore.upsertConversation(
             conv.copy(
                 selectedProviderId = result.providerId,
                 selectedModelId = result.modelId,
@@ -241,7 +241,7 @@ internal class AgentUiController(
             ),
             persist = true,
         )
-        repository.updateAgentSettings {
+        repository.agentStore.updateAgentSettings {
             it.copy(
                 setupCompleted = true,
                 checkInEnabled = result.checkInEnabled,
@@ -250,11 +250,11 @@ internal class AgentUiController(
     }
 
     fun markRhoAgentSetupSkipped() {
-        repository.updateAgentSettings { it.copy(setupCompleted = true) }
+        repository.agentStore.updateAgentSettings { it.copy(setupCompleted = true) }
     }
 
     fun updateRhoAgentConversation(transform: (Conversation) -> Conversation) {
-        val conv = repository.ensureRhoAgentConversation()
+        val conv = repository.agentStore.ensureRhoAgentConversation()
         val next = transform(conv).let {
             it.copy(
                 id = Conversation.RHO_AGENT_ID,
@@ -264,18 +264,18 @@ internal class AgentUiController(
                 updatedAt = System.currentTimeMillis(),
             )
         }
-        repository.upsertConversation(next, persist = true)
+        repository.conversationStore.upsertConversation(next, persist = true)
     }
 
     fun saveAgentSecret(name: String, secretValue: String?, allowedHosts: List<String>): Result<AgentSecretMeta> =
-        repository.saveAgentSecret(name, secretValue, allowedHosts)
+        repository.agentStore.saveAgentSecret(name, secretValue, allowedHosts)
 
     fun deleteAgentSecret(name: String) {
-        repository.deleteAgentSecret(name)
+        repository.agentStore.deleteAgentSecret(name)
     }
 
     fun saveAgentTask(task: AgentTask) {
-        repository.upsertAgentTask(task)
+        repository.agentStore.upsertAgentTask(task)
     }
 
     fun toggleAgentTaskEnabled(taskId: String, enabled: Boolean) {
@@ -286,7 +286,7 @@ internal class AgentUiController(
         } else {
             null
         }
-        repository.upsertAgentTask(
+        repository.agentStore.upsertAgentTask(
             existing.copy(
                 enabled = enabled,
                 pausedReason = if (enabled) null else "已手动暂停",
@@ -298,7 +298,7 @@ internal class AgentUiController(
     }
 
     fun deleteAgentTask(taskId: String) {
-        repository.deleteAgentTask(taskId)
+        repository.agentStore.deleteAgentTask(taskId)
     }
 
     fun runAgentTaskNow(taskId: String) {

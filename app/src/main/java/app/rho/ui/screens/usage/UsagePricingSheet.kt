@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,21 +55,34 @@ import app.rho.ui.components.FormDialog
 import app.rho.ui.components.WebProviderIcon
 import app.rho.ui.components.rememberFormSheetState
 
+@Immutable
+internal data class UsagePricingSheetState(
+    val providers: List<ProviderConfig>,
+    val webProviders: List<WebProviderConfig>,
+    val usdToCnyRate: Double,
+)
+
+@Immutable
+internal data class UsagePricingSheetActions(
+    val resolveModelPricing: (ProviderConfig, ModelConfig) -> ModelPricing?,
+    val resolveWebPricing: (WebProviderConfig) -> WebProviderPricing?,
+    val onSaveModelPricing: (providerId: String, modelId: String, pricing: ModelPricing?) -> Unit,
+    val onSaveWebPricing: (webProviderId: String, pricing: WebProviderPricing?) -> Unit,
+    val onSaveExchangeRate: (Double) -> Unit,
+    val onOpenProviders: () -> Unit = {},
+    val onOpenWebToolsSettings: () -> Unit = {},
+    val onDismiss: () -> Unit,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UsagePricingBottomSheet(
-    providers: List<ProviderConfig>,
-    webProviders: List<WebProviderConfig>,
-    usdToCnyRate: Double,
-    resolveModelPricing: (ProviderConfig, ModelConfig) -> ModelPricing?,
-    resolveWebPricing: (WebProviderConfig) -> WebProviderPricing?,
-    onSaveModelPricing: (providerId: String, modelId: String, pricing: ModelPricing?) -> Unit,
-    onSaveWebPricing: (webProviderId: String, pricing: WebProviderPricing?) -> Unit,
-    onSaveExchangeRate: (Double) -> Unit,
-    onOpenProviders: () -> Unit = {},
-    onOpenWebToolsSettings: () -> Unit = {},
-    onDismiss: () -> Unit,
+    state: UsagePricingSheetState,
+    actions: UsagePricingSheetActions,
 ) {
+    val providers = state.providers
+    val webProviders = state.webProviders
+    val usdToCnyRate = state.usdToCnyRate
     var rateText by remember(usdToCnyRate) { mutableStateOf(UsageCostFormatter.formatRateNumber(usdToCnyRate)) }
     var editingModelTarget by remember { mutableStateOf<Pair<ProviderConfig, ModelConfig>?>(null) }
     var editingWebTarget by remember { mutableStateOf<WebProviderConfig?>(null) }
@@ -77,7 +91,7 @@ internal fun UsagePricingBottomSheet(
         providers.flatMap { p -> p.models.map { m -> p to m } }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFormSheetState()) {
+    ModalBottomSheet(onDismissRequest = actions.onDismiss, sheetState = rememberFormSheetState()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -107,7 +121,7 @@ internal fun UsagePricingBottomSheet(
                 )
                 TextButton(
                     onClick = {
-                        rateText.trim().toDoubleOrNull()?.takeIf { it > 0.0 }?.let(onSaveExchangeRate)
+                        rateText.trim().toDoubleOrNull()?.takeIf { it > 0.0 }?.let(actions.onSaveExchangeRate)
                     },
                 ) { Text("保存") }
             }
@@ -132,7 +146,7 @@ internal fun UsagePricingBottomSheet(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         TextButton(
-                            onClick = onOpenProviders,
+                            onClick = actions.onOpenProviders,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.heightIn(min = 32.dp),
                         ) {
@@ -150,7 +164,7 @@ internal fun UsagePricingBottomSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            FilledTonalButton(onClick = onOpenProviders) {
+                            FilledTonalButton(onClick = actions.onOpenProviders) {
                                 Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("去配置提供商")
@@ -159,8 +173,8 @@ internal fun UsagePricingBottomSheet(
                     }
                 } else {
                     items(modelPairs, key = { "${it.first.id}|${it.second.id}" }) { (prov, model) ->
-                        val resolved = remember(prov, model, resolveModelPricing) {
-                            resolveModelPricing(prov, model)
+                        val resolved = remember(prov, model, actions.resolveModelPricing) {
+                            actions.resolveModelPricing(prov, model)
                         }
                         val isManual = model.pricing?.source == CapabilitySource.MANUAL
                         val rateSummary = if (resolved == null) {
@@ -220,7 +234,7 @@ internal fun UsagePricingBottomSheet(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         TextButton(
-                            onClick = onOpenWebToolsSettings,
+                            onClick = actions.onOpenWebToolsSettings,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.heightIn(min = 32.dp),
                         ) {
@@ -238,7 +252,7 @@ internal fun UsagePricingBottomSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            FilledTonalButton(onClick = onOpenWebToolsSettings) {
+                            FilledTonalButton(onClick = actions.onOpenWebToolsSettings) {
                                 Icon(RhoIcons.Settings, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("去配置搜索提供商")
@@ -247,7 +261,7 @@ internal fun UsagePricingBottomSheet(
                     }
                 } else {
                     items(webProviders, key = { it.id }) { wp ->
-                        val resolved = resolveWebPricing(wp)
+                        val resolved = actions.resolveWebPricing(wp)
                         val isManual = wp.pricing?.isManual == true
                         val summary = if (resolved == null) {
                             "未定价"
@@ -305,14 +319,14 @@ internal fun UsagePricingBottomSheet(
     editingModelTarget?.let { (prov, model) ->
         EditModelPricingDialog(
             title = model.effectiveName,
-            current = resolveModelPricing(prov, model),
+            current = actions.resolveModelPricing(prov, model),
             hasManualOverride = model.pricing?.source == CapabilitySource.MANUAL,
             onSave = { pricing ->
-                onSaveModelPricing(prov.id, model.id, pricing)
+                actions.onSaveModelPricing(prov.id, model.id, pricing)
                 editingModelTarget = null
             },
             onResetAuto = {
-                onSaveModelPricing(prov.id, model.id, null)
+                actions.onSaveModelPricing(prov.id, model.id, null)
                 editingModelTarget = null
             },
             onDismiss = { editingModelTarget = null },
@@ -322,14 +336,14 @@ internal fun UsagePricingBottomSheet(
     editingWebTarget?.let { wp ->
         EditWebPricingDialog(
             provider = wp,
-            current = resolveWebPricing(wp),
+            current = actions.resolveWebPricing(wp),
             hasManualOverride = wp.pricing?.isManual == true,
             onSave = { pricing ->
-                onSaveWebPricing(wp.id, pricing)
+                actions.onSaveWebPricing(wp.id, pricing)
                 editingWebTarget = null
             },
             onResetDefault = {
-                onSaveWebPricing(wp.id, null)
+                actions.onSaveWebPricing(wp.id, null)
                 editingWebTarget = null
             },
             onDismiss = { editingWebTarget = null },

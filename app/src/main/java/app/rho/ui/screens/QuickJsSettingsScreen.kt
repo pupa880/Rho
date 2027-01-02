@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.QuickJsConfig
+import app.rho.ui.components.SettingsBarAction
 import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
@@ -129,35 +130,39 @@ fun QuickJsSettingsScreen(
         },
         bottomBar = {
             SettingsSaveBottomBar(
-                primaryLabel = "保存设置",
-                primaryEnabled = parsedConfig != null && isDirty,
-                onPrimaryClick = {
-                    val cfg = parsedConfig ?: return@SettingsSaveBottomBar
-                    defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
-                    maxTimeoutText = cfg.maxTimeoutSeconds.toString()
-                    maxCallsText = cfg.maxExternalCalls.toString()
-                    callIntervalText = cfg.callIntervalMs.toString()
-                    memoryLimitText = cfg.memoryLimitMb.toString()
-                    maxOutputText = cfg.maxOutputKb.toString()
-                    onSave(cfg)
-                    scope.launch { snackbarHostState.showSnackbar("已保存 QuickJS 配置") }
-                },
-                secondaryLabel = "恢复默认",
-                secondaryEnabled = hasNonDefaultDraft,
-                onSecondaryClick = {
-                    defaultTimeoutText = defaultConfig.defaultTimeoutSeconds.toString()
-                    maxTimeoutText = defaultConfig.maxTimeoutSeconds.toString()
-                    maxCallsText = defaultConfig.maxExternalCalls.toString()
-                    callIntervalText = defaultConfig.callIntervalMs.toString()
-                    memoryLimitText = defaultConfig.memoryLimitMb.toString()
-                    maxOutputText = defaultConfig.maxOutputKb.toString()
-                    scope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            if (norm == defaultConfig) "当前已是默认限制" else "已填回默认限制，点击「保存设置」生效"
-                        )
-                    }
-                },
+                primary = SettingsBarAction(
+                    label = "保存设置",
+                    enabled = parsedConfig != null && isDirty,
+                    onClick = {
+                        val cfg = parsedConfig ?: return@SettingsBarAction
+                        defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
+                        maxTimeoutText = cfg.maxTimeoutSeconds.toString()
+                        maxCallsText = cfg.maxExternalCalls.toString()
+                        callIntervalText = cfg.callIntervalMs.toString()
+                        memoryLimitText = cfg.memoryLimitMb.toString()
+                        maxOutputText = cfg.maxOutputKb.toString()
+                        onSave(cfg)
+                        scope.launch { snackbarHostState.showSnackbar("已保存 QuickJS 配置") }
+                    },
+                ),
+                secondary = SettingsBarAction(
+                    label = "恢复默认",
+                    enabled = hasNonDefaultDraft,
+                    onClick = {
+                        defaultTimeoutText = defaultConfig.defaultTimeoutSeconds.toString()
+                        maxTimeoutText = defaultConfig.maxTimeoutSeconds.toString()
+                        maxCallsText = defaultConfig.maxExternalCalls.toString()
+                        callIntervalText = defaultConfig.callIntervalMs.toString()
+                        memoryLimitText = defaultConfig.memoryLimitMb.toString()
+                        maxOutputText = defaultConfig.maxOutputKb.toString()
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                if (norm == defaultConfig) "当前已是默认限制" else "已填回默认限制，点击「保存设置」生效"
+                            )
+                        }
+                    },
+                ),
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },

@@ -74,7 +74,7 @@ internal class AgentHeadlessLoopRunner(
         withContext(Dispatchers.IO) {
             withTimeout(agentCfg.taskTimeoutSeconds * 1_000L) {
                 val loopCtx = prepareLoopContext(
-                    conv = repository.ensureRhoAgentConversation(),
+                    conv = repository.agentStore.ensureRhoAgentConversation(),
                     provider = provider,
                     model = model,
                 )
@@ -97,7 +97,7 @@ internal class AgentHeadlessLoopRunner(
 
                     streamed.usage?.let {
                         totalUsage = TokenUsage.merge(totalUsage, it)
-                        repository.recordLlmUsage(
+                        repository.usageStore.recordLlmUsage(
                             conversationId = Conversation.RHO_AGENT_ID,
                             conversationTitle = Conversation.RHO_AGENT_TITLE,
                             provider = provider,
@@ -205,8 +205,8 @@ internal class AgentHeadlessLoopRunner(
         provider: ProviderConfig,
         model: ModelConfig,
     ): HeadlessLoopContext {
-        val activeWeb = repository.activeWebProvider()
-        val supportsTools = repository.effectiveSupportsTools(provider, model)
+        val activeWeb = repository.providerStore.activeWebProvider()
+        val supportsTools = repository.providerStore.effectiveSupportsTools(provider, model)
         val enabledTools = if (supportsTools) (conv.enabledTools + BuiltInToolId.WORKSPACE) else emptySet()
         val enabledConnectors = if (supportsTools) conv.enabledConnectors else emptySet()
         val workspaceEnabled = supportsTools && BuiltInToolId.WORKSPACE in enabledTools
@@ -245,7 +245,7 @@ internal class AgentHeadlessLoopRunner(
             emptyList()
         }
 
-        val systemPrompt = repository.composeEffectiveSystemPrompt(
+        val systemPrompt = repository.promptComposer.composeEffectiveSystemPrompt(
             conversationSystemPrompt = conv.systemPrompt,
             enabledTools = enabledTools,
             enabledConnectors = enabledConnectors,
@@ -378,7 +378,7 @@ internal class AgentHeadlessLoopRunner(
         startMs: Long,
         errorMessage: String? = null,
     ): ChatMessage {
-        val latestConv = repository.ensureRhoAgentConversation()
+        val latestConv = repository.agentStore.ensureRhoAgentConversation()
         val parentId = latestConv.activeMessages().lastOrNull()?.id
         val now = nowProvider()
         val message = ChatMessage(
@@ -394,7 +394,7 @@ internal class AgentHeadlessLoopRunner(
             errorMessage = errorMessage,
             createdAt = now,
         )
-        repository.appendProactiveAgentMessage(message)
+        repository.agentStore.appendProactiveAgentMessage(message)
         return message
     }
 

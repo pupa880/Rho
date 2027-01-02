@@ -37,20 +37,22 @@ fun SettingsSectionHeader(
     )
 }
 
+@androidx.compose.runtime.Immutable
+data class SettingsBarAction(
+    val label: String,
+    val enabled: Boolean = true,
+    val icon: ImageVector? = null,
+    val onClick: () -> Unit,
+)
+
 /**
  * Fixed bottom action bar shared by settings form screens.
  */
 @Composable
 fun SettingsSaveBottomBar(
-    primaryLabel: String,
-    primaryEnabled: Boolean,
-    onPrimaryClick: () -> Unit,
+    primary: SettingsBarAction,
     modifier: Modifier = Modifier,
-    primaryIcon: ImageVector? = null,
-    secondaryLabel: String? = null,
-    secondaryEnabled: Boolean = true,
-    secondaryIcon: ImageVector? = null,
-    onSecondaryClick: (() -> Unit)? = null,
+    secondary: SettingsBarAction? = null,
 ) {
     Surface(
         tonalElevation = 2.dp,
@@ -64,29 +66,29 @@ fun SettingsSaveBottomBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (secondaryLabel != null && onSecondaryClick != null) {
+            if (secondary != null) {
                 OutlinedButton(
-                    onClick = onSecondaryClick,
-                    enabled = secondaryEnabled,
+                    onClick = secondary.onClick,
+                    enabled = secondary.enabled,
                     modifier = Modifier.weight(1f),
                 ) {
-                    if (secondaryIcon != null) {
-                        Icon(secondaryIcon, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
+                    if (secondary.icon != null) {
+                        Icon(secondary.icon, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                         Spacer(modifier = Modifier.width(6.dp))
                     }
-                    Text(secondaryLabel)
+                    Text(secondary.label)
                 }
             }
             Button(
-                onClick = onPrimaryClick,
-                enabled = primaryEnabled,
+                onClick = primary.onClick,
+                enabled = primary.enabled,
                 modifier = Modifier.weight(1f),
             ) {
-                if (primaryIcon != null) {
-                    Icon(primaryIcon, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
+                if (primary.icon != null) {
+                    Icon(primary.icon, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
                     Spacer(modifier = Modifier.width(6.dp))
                 }
-                Text(primaryLabel)
+                Text(primary.label)
             }
         }
     }

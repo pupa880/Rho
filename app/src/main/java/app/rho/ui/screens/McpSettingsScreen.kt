@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import app.rho.ui.icons.RhoIcons
-import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -38,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,25 +53,55 @@ import app.rho.core.model.McpServerSecret
 import app.rho.core.model.McpToolInfo
 import app.rho.core.model.McpTransport
 import app.rho.ui.components.FormDialog
+import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoExpandChevron
 import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.RhoToolbarActionReveal
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoThemeTokens
 import kotlinx.coroutines.launch
+
+@Immutable
+data class McpSettingsUiState(
+    val servers: List<McpServerConfig>,
+    val isConnectorEnabled: Boolean,
+    val howItWorksText: String,
+)
+
+@Immutable
+data class McpSettingsActions(
+    val onToggleConnectorEnabled: (Boolean) -> Unit,
+    val loadSecret: suspend (String) -> McpServerSecret?,
+    val onSaveServer: (McpServerConfig, McpServerSecret?) -> Unit,
+    val onDeleteServer: (String) -> Unit,
+    val onToggleServer: (String, Boolean) -> Unit,
+    val onToggleTool: (serverId: String, toolName: String, enabled: Boolean) -> Unit,
+    val onTestServer: suspend (McpServerConfig, McpServerSecret?) -> Result<List<McpToolInfo>>,
+    val onBack: () -> Unit,
+)
+
+private data class McpServerCardState(
+    val server: McpServerConfig,
+    val isTesting: Boolean,
+    val status: Pair<Boolean, String>?,
+    val tools: List<McpToolInfo>,
+    val isExpanded: Boolean,
+)
+
+private data class McpServerCardCallbacks(
+    val onToggleExpand: () -> Unit,
+    val onToggleEnabled: (Boolean) -> Unit,
+    val onTest: () -> Unit,
+    val onEdit: () -> Unit,
+    val onDelete: () -> Unit,
+    val onToggleTool: (toolName: String, enabled: Boolean) -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun McpSettingsScreen(
-    servers: List<McpServerConfig>,
-    isConnectorEnabled: Boolean,
-    onToggleConnectorEnabled: (Boolean) -> Unit,
-    loadSecret: suspend (String) -> McpServerSecret?,
-    howItWorksText: String,
-    onSaveServer: (McpServerConfig, McpServerSecret?) -> Unit,
-    onDeleteServer: (String) -> Unit,
-    onToggleServer: (String, Boolean) -> Unit,
-    onToggleTool: (serverId: String, toolName: String, enabled: Boolean) -> Unit,
-    onTestServer: suspend (McpServerConfig, McpServerSecret?) -> Result<List<McpToolInfo>>,
-    onBack: () -> Unit,
+    state: McpSettingsUiState,
+    actions: McpSettingsActions,
 ) {
     val scope = rememberCoroutineScope()
     var showHelpDialog by remember { mutableStateOf(false) }
@@ -92,7 +120,7 @@ fun McpSettingsScreen(
             TopAppBar(
                 title = { Text("MCP 服务器") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = actions.onBack) {
                         Icon(RhoIcons.Back, contentDescription = "返回")
                     }
                 },
@@ -126,211 +154,61 @@ fun McpSettingsScreen(
                 Spacer(modifier = Modifier.height(2.dp))
                 ConnectorEnableCard(
                     connectorId = ConnectorId.MCP,
-                    enabled = isConnectorEnabled,
-                    onToggle = onToggleConnectorEnabled,
+                    enabled = state.isConnectorEnabled,
+                    onToggle = actions.onToggleConnectorEnabled,
                 )
             }
-            if (servers.isEmpty()) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text("还没有自定义 MCP 服务器", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "点击右下角 + 添加远程 HTTP MCP 服务（优先 Streamable HTTP，自动兼容旧版 HTTP+SSE）。添加后可在对话中通过 `mcp list`、`mcp <alias> list`、`mcp <alias> call` 按需调用。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+            if (state.servers.isEmpty()) {
+                item { McpEmptyStateCard() }
             } else {
                 item { Spacer(modifier = Modifier.height(2.dp)) }
-                items(servers, key = { it.id }) { server ->
-                    val isTesting = testingIds[server.id] == true
-                    val status = statusMessages[server.id]
-                    val tools = discoveredTools[server.id].orEmpty()
+                items(state.servers, key = { it.id }) { server ->
                     val isExpanded = expandedServerId == server.id
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable {
-                                            expandedServerId = if (isExpanded) null else server.id
+                    McpServerCard(
+                        state = McpServerCardState(
+                            server = server,
+                            isTesting = testingIds[server.id] == true,
+                            status = statusMessages[server.id],
+                            tools = discoveredTools[server.id].orEmpty(),
+                            isExpanded = isExpanded,
+                        ),
+                        callbacks = McpServerCardCallbacks(
+                            onToggleExpand = {
+                                expandedServerId = if (isExpanded) null else server.id
+                            },
+                            onToggleEnabled = { actions.onToggleServer(server.id, it) },
+                            onTest = {
+                                testingIds[server.id] = true
+                                statusMessages.remove(server.id)
+                                scope.launch {
+                                    val res = actions.onTestServer(server, actions.loadSecret(server.id))
+                                    testingIds[server.id] = false
+                                    res.fold(
+                                        onSuccess = { list ->
+                                            discoveredTools[server.id] = list
+                                            expandedServerId = server.id
+                                            statusMessages[server.id] = true to "连接成功，共 ${list.size} 个工具"
                                         },
-                                ) {
-                                    Text(
-                                        text = "${server.name}  ·  ${server.alias}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = server.url,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = server.transport.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        onFailure = { err ->
+                                            statusMessages[server.id] = false to (err.message ?: "连接失败")
+                                        },
                                     )
                                 }
-                                RhoToolbarActionReveal(visible = tools.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { expandedServerId = if (isExpanded) null else server.id },
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        RhoExpandChevron(
-                                            expanded = isExpanded,
-                                            contentDescription = if (isExpanded) "收起工具列表" else "展开工具列表",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                            },
+                            onEdit = {
+                                scope.launch {
+                                    val loadedSecret = actions.loadSecret(server.id)
+                                    editingTarget = server
+                                    editingSecret = loadedSecret
+                                    showEditor = true
                                 }
-                                Switch(
-                                    checked = server.enabled,
-                                    onCheckedChange = { onToggleServer(server.id, it) },
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        testingIds[server.id] = true
-                                        statusMessages.remove(server.id)
-                                        scope.launch {
-                                            val res = onTestServer(server, loadSecret(server.id))
-                                            testingIds[server.id] = false
-                                            res.fold(
-                                                onSuccess = { list ->
-                                                    discoveredTools[server.id] = list
-                                                    expandedServerId = server.id
-                                                    statusMessages[server.id] = true to "连接成功，共 ${list.size} 个工具"
-                                                },
-                                                onFailure = { err ->
-                                                    statusMessages[server.id] = false to (err.message ?: "连接失败")
-                                                },
-                                            )
-                                        }
-                                    },
-                                    enabled = !isTesting,
-                                ) {
-                                    if (isTesting) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(RhoIconSize.sm),
-                                            strokeWidth = 2.dp,
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(if (isTesting) "测试中…" else "测试并拉取工具")
-                                }
-                                Spacer(modifier = Modifier.weight(1f))
-                                IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val loadedSecret = loadSecret(server.id)
-                                            editingTarget = server
-                                            editingSecret = loadedSecret
-                                            showEditor = true
-                                        }
-                                    },
-                                ) {
-                                    Icon(RhoIcons.Edit, contentDescription = "编辑", modifier = Modifier.size(RhoIconSize.md))
-                                }
-                                IconButton(onClick = { deletingServer = server }) {
-                                    Icon(
-                                        RhoIcons.Delete,
-                                        contentDescription = "删除",
-                                        tint = RhoThemeTokens.colors.danger,
-                                        modifier = Modifier.size(RhoIconSize.md),
-                                    )
-                                }
-                            }
-
-                            RhoReveal(
-                                value = status,
-                                resetKey = server.id,
-                                enterDurationMs = 180,
-                                exitDurationMs = 150,
-                            ) { shownStatus ->
-                                Text(
-                                    text = shownStatus.second,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (shownStatus.first) {
-                                        RhoThemeTokens.colors.success
-                                    } else {
-                                        RhoThemeTokens.colors.danger
-                                    },
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-
-                            RhoReveal(visible = isExpanded && tools.isNotEmpty()) {
-                                Column(modifier = Modifier.padding(top = 8.dp)) {
-                                    HorizontalDivider()
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "工具开关（共 ${tools.size} 个）",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    tools.forEach { tool ->
-                                        val enabled = tool.name !in server.disabledTools
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { onToggleTool(server.id, tool.name, !enabled) }
-                                                .padding(vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(tool.name, style = MaterialTheme.typography.bodyMedium)
-                                                if (tool.description.isNotBlank()) {
-                                                    Text(
-                                                        tool.description.take(100),
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                            Checkbox(
-                                                checked = enabled,
-                                                onCheckedChange = { onToggleTool(server.id, tool.name, it) },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                            },
+                            onDelete = { deletingServer = server },
+                            onToggleTool = { toolName, enabled ->
+                                actions.onToggleTool(server.id, toolName, enabled)
+                            },
+                        ),
+                    )
                 }
                 item { Spacer(modifier = Modifier.height(80.dp)) }
             }
@@ -341,21 +219,20 @@ fun McpSettingsScreen(
         McpServerEditorDialog(
             editing = editingTarget,
             existingSecret = editingSecret,
-            existingAliases = servers.filter { it.id != editingTarget?.id }.map { it.alias.lowercase() }.toSet(),
+            existingAliases = state.servers.filter { it.id != editingTarget?.id }.map { it.alias.lowercase() }.toSet(),
             onDismiss = {
                 showEditor = false
                 editingSecret = null
             },
             onSave = { config, secret ->
-                onSaveServer(config, secret)
+                actions.onSaveServer(config, secret)
                 showEditor = false
                 editingSecret = null
             },
         )
     }
 
-    if (deletingServer != null) {
-        val target = deletingServer!!
+    deletingServer?.let { target ->
         AlertDialog(
             onDismissRequest = { deletingServer = null },
             title = { Text("删除 MCP 服务器？") },
@@ -363,7 +240,7 @@ fun McpSettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeleteServer(target.id)
+                        actions.onDeleteServer(target.id)
                         discoveredTools.remove(target.id)
                         statusMessages.remove(target.id)
                         deletingServer = null
@@ -382,10 +259,209 @@ fun McpSettingsScreen(
         AlertDialog(
             onDismissRequest = { showHelpDialog = false },
             title = { Text("MCP · 运行原理") },
-            text = { Text(howItWorksText, style = MaterialTheme.typography.bodyMedium) },
+            text = { Text(state.howItWorksText, style = MaterialTheme.typography.bodyMedium) },
             confirmButton = {
                 TextButton(onClick = { showHelpDialog = false }) { Text("知道了") }
             },
+        )
+    }
+}
+
+@Composable
+private fun McpEmptyStateCard() {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("还没有自定义 MCP 服务器", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "点击右下角 + 添加远程 HTTP MCP 服务（优先 Streamable HTTP，自动兼容旧版 HTTP+SSE）。添加后可在对话中通过 `mcp list`、`mcp <alias> list`、`mcp <alias> call` 按需调用。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun McpServerCard(
+    state: McpServerCardState,
+    callbacks: McpServerCardCallbacks,
+) {
+    val server = state.server
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = callbacks.onToggleExpand),
+                ) {
+                    Text(
+                        text = "${server.name}  ·  ${server.alias}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = server.url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = server.transport.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                RhoToolbarActionReveal(visible = state.tools.isNotEmpty()) {
+                    IconButton(
+                        onClick = callbacks.onToggleExpand,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        RhoExpandChevron(
+                            expanded = state.isExpanded,
+                            contentDescription = if (state.isExpanded) "收起工具列表" else "展开工具列表",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Switch(
+                    checked = server.enabled,
+                    onCheckedChange = callbacks.onToggleEnabled,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedButton(
+                    onClick = callbacks.onTest,
+                    enabled = !state.isTesting,
+                ) {
+                    if (state.isTesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(RhoIconSize.sm),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(if (state.isTesting) "测试中…" else "测试并拉取工具")
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(onClick = callbacks.onEdit) {
+                    Icon(RhoIcons.Edit, contentDescription = "编辑", modifier = Modifier.size(RhoIconSize.md))
+                }
+                IconButton(onClick = callbacks.onDelete) {
+                    Icon(
+                        RhoIcons.Delete,
+                        contentDescription = "删除",
+                        tint = RhoThemeTokens.colors.danger,
+                        modifier = Modifier.size(RhoIconSize.md),
+                    )
+                }
+            }
+
+            RhoReveal(
+                value = state.status,
+                resetKey = server.id,
+                enterDurationMs = 180,
+                exitDurationMs = 150,
+            ) { shownStatus ->
+                Text(
+                    text = shownStatus.second,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (shownStatus.first) {
+                        RhoThemeTokens.colors.success
+                    } else {
+                        RhoThemeTokens.colors.danger
+                    },
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+
+            RhoReveal(visible = state.isExpanded && state.tools.isNotEmpty()) {
+                McpServerToolsList(
+                    tools = state.tools,
+                    disabledTools = server.disabledTools,
+                    onToggleTool = callbacks.onToggleTool,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun McpServerToolsList(
+    tools: List<McpToolInfo>,
+    disabledTools: Set<String>,
+    onToggleTool: (toolName: String, enabled: Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "工具开关（共 ${tools.size} 个）",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        tools.forEach { tool ->
+            McpToolToggleRow(
+                tool = tool,
+                enabled = tool.name !in disabledTools,
+                onToggle = { onToggleTool(tool.name, it) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun McpToolToggleRow(
+    tool: McpToolInfo,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle(!enabled) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(tool.name, style = MaterialTheme.typography.bodyMedium)
+            if (tool.description.isNotBlank()) {
+                Text(
+                    tool.description.take(100),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Checkbox(
+            checked = enabled,
+            onCheckedChange = onToggle,
         )
     }
 }
@@ -406,7 +482,7 @@ private fun McpServerEditorDialog(
     var bearerToken by remember { mutableStateOf(existingSecret?.bearerToken.orEmpty()) }
     var headersText by remember {
         mutableStateOf(
-            existingSecret?.headers?.entries?.joinToString("\n") { "${it.key}: ${it.value}" }.orEmpty()
+            existingSecret?.headers?.entries?.joinToString("\n") { "${it.key}: ${it.value}" }.orEmpty(),
         )
     }
     var transportExpanded by remember { mutableStateOf(false) }

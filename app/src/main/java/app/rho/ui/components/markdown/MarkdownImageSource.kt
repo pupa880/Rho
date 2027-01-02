@@ -1,7 +1,7 @@
 package app.rho.ui.components.markdown
 
 import app.rho.ui.components.isSafeMarkdownImageUrl
-import app.rho.ui.components.normalizeImageReferer
+import app.rho.platform.normalizeImageReferer
 import com.mikepenz.markdown.model.ReferenceLinkHandler
 import com.mikepenz.markdown.model.ReferenceLinkHandlerImpl
 import com.mikepenz.markdown.utils.getUnescapedTextInNode

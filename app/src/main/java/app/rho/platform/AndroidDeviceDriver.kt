@@ -231,7 +231,17 @@ internal class AndroidDeviceDriver(
         calendarId: Long?,
         reminderMinutes: Int?,
     ): Result<CalendarWriteResult> = AndroidDeviceCalendarHelper.createEvent(
-        appContext, title, startEpochMs, endEpochMs, allDay, location, description, calendarId, reminderMinutes,
+        appContext,
+        AndroidDeviceCalendarHelper.CalendarEventCreateParams(
+            title = title,
+            startEpochMs = startEpochMs,
+            endEpochMs = endEpochMs,
+            allDay = allDay,
+            location = location,
+            description = description,
+            calendarId = calendarId,
+            reminderMinutes = reminderMinutes,
+        ),
     )
 
     override fun updateCalendarEvent(

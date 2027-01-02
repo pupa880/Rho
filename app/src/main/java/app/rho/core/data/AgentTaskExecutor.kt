@@ -93,7 +93,7 @@ class AgentTaskExecutor(
                 val nextRun = if (isOneShot) null else {
                     AgentScheduleCalculator.computeNextRunAfterCompletion(task.schedule, startedAt, zone)
                 }
-                repository.upsertAgentTask(
+                repository.agentStore.upsertAgentTask(
                     task.copy(
                         enabled = if (isOneShot) false else task.enabled,
                         pausedReason = if (isOneShot) "离线错过触发时间已自动跳过" else task.pausedReason,
@@ -103,7 +103,7 @@ class AgentTaskExecutor(
                         updatedAt = startedAt,
                     )
                 )
-                repository.appendAgentTaskRunLog(
+                repository.agentStore.appendAgentTaskRunLog(
                     AgentTaskRunLog(
                         taskId = task.id,
                         taskName = task.name,
@@ -141,7 +141,7 @@ class AgentTaskExecutor(
                     val nextRun = if (isOneShot) null else {
                         AgentScheduleCalculator.computeNextRunAfterCompletion(task.schedule, finishedAt, zone)
                     }
-                    repository.upsertAgentTask(
+                    repository.agentStore.upsertAgentTask(
                         task.copy(
                             enabled = if (isOneShot) false else task.enabled,
                             stateJson = nextState,
@@ -154,7 +154,7 @@ class AgentTaskExecutor(
                             updatedAt = finishedAt,
                         )
                     )
-                    repository.appendAgentTaskRunLog(
+                    repository.agentStore.appendAgentTaskRunLog(
                         AgentTaskRunLog(
                             taskId = task.id,
                             taskName = task.name,
@@ -174,7 +174,7 @@ class AgentTaskExecutor(
             }
 
             // Stage 2: Wake LLM to summarize / act and send proactive message
-            val modelPair = repository.resolveAgentBackgroundModel()
+            val modelPair = repository.agentStore.resolveAgentBackgroundModel()
                 ?: return@withContext recordTaskFailure(workingTask, startedAt, zone, "未配置可用的提供商或模型")
 
             val userPrompt = RhoAgentPrompt.buildTaskExecutionUserPrompt(
@@ -221,7 +221,7 @@ class AgentTaskExecutor(
                             AgentScheduleCalculator.computeNextRunAfterCompletion(workingTask.schedule, finishedAt, zone)
                         }
                         val preview = replyMsg?.finalReplyText.orEmpty().replace(Regex("\\s+"), " ").trim().take(120)
-                        repository.upsertAgentTask(
+                        repository.agentStore.upsertAgentTask(
                             workingTask.copy(
                                 enabled = if (isOneShot) false else workingTask.enabled,
                                 pausedReason = if (isOneShot) "一次性任务已完成" else null,
@@ -235,7 +235,7 @@ class AgentTaskExecutor(
                                 updatedAt = finishedAt,
                             )
                         )
-                        repository.appendAgentTaskRunLog(
+                        repository.agentStore.appendAgentTaskRunLog(
                             AgentTaskRunLog(
                                 taskId = workingTask.id,
                                 taskName = workingTask.name,
@@ -279,14 +279,14 @@ class AgentTaskExecutor(
                     summary = if (!settings.checkInEnabled) "主动巡检已关闭" else "巡检尚未到期或已由并发调度完成",
                 )
             }
-            val modelPair = repository.resolveAgentBackgroundModel()
+            val modelPair = repository.agentStore.resolveAgentBackgroundModel()
                 ?: return@withContext AgentTaskExecutionOutcome(
                     status = AgentTaskRunStatus.ERROR,
                     summary = "未配置可用模型",
                     error = "未配置可用的提供商或模型",
                 )
 
-            val conv = repository.ensureRhoAgentConversation()
+            val conv = repository.agentStore.ensureRhoAgentConversation()
             val recentSummary = buildRecentContextExcerpt(conv)
             val prompt = RhoAgentPrompt.buildCheckInUserPrompt(
                 nowMs = startedAt,
@@ -307,13 +307,13 @@ class AgentTaskExecutor(
             )
 
             val finishedAt = nowProvider()
-            repository.updateAgentSettings { it.copy(lastCheckInAtMs = finishedAt) }
+            repository.agentStore.updateAgentSettings { it.copy(lastCheckInAtMs = finishedAt) }
 
             loopResult.fold(
                 onSuccess = { loopOutcome ->
                     if (loopOutcome.hitToolRoundLimit) {
                         val limitErr = "主动巡检达到最大工具调用轮次上限（${loopOutcome.maxToolRounds} 轮）"
-                        repository.appendAgentTaskRunLog(
+                        repository.agentStore.appendAgentTaskRunLog(
                             AgentTaskRunLog(
                                 taskId = CHECK_IN_LOG_TASK_ID,
                                 taskName = "主动关怀巡检",
@@ -330,7 +330,7 @@ class AgentTaskExecutor(
                             proactiveMessage = loopOutcome.message,
                         )
                     } else if (loopOutcome.message == null) {
-                        repository.appendAgentTaskRunLog(
+                        repository.agentStore.appendAgentTaskRunLog(
                             AgentTaskRunLog(
                                 taskId = CHECK_IN_LOG_TASK_ID,
                                 taskName = "主动关怀巡检",
@@ -347,7 +347,7 @@ class AgentTaskExecutor(
                     } else {
                         val replyMsg = loopOutcome.message
                         val preview = replyMsg.finalReplyText.replace(Regex("\\s+"), " ").trim().take(120)
-                        repository.appendAgentTaskRunLog(
+                        repository.agentStore.appendAgentTaskRunLog(
                             AgentTaskRunLog(
                                 taskId = CHECK_IN_LOG_TASK_ID,
                                 taskName = "主动关怀巡检",
@@ -369,7 +369,7 @@ class AgentTaskExecutor(
                     }
                 },
                 onFailure = { err ->
-                    repository.appendAgentTaskRunLog(
+                    repository.agentStore.appendAgentTaskRunLog(
                         AgentTaskRunLog(
                             taskId = CHECK_IN_LOG_TASK_ID,
                             taskName = "主动关怀巡检",
@@ -442,7 +442,7 @@ class AgentTaskExecutor(
                 )
             }
         }
-        repository.upsertAgentTask(
+        repository.agentStore.upsertAgentTask(
             task.copy(
                 enabled = !autoPaused && task.enabled,
                 pausedReason = if (autoPaused) "连续失败 $failures 次已自动暂停" else task.pausedReason,
@@ -454,7 +454,7 @@ class AgentTaskExecutor(
                 updatedAt = finishedAt,
             )
         )
-        repository.appendAgentTaskRunLog(
+        repository.agentStore.appendAgentTaskRunLog(
             AgentTaskRunLog(
                 taskId = task.id,
                 taskName = task.name,

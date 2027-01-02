@@ -1,4 +1,4 @@
-package app.rho.ui
+package app.rho.platform
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -14,6 +14,7 @@ import app.rho.MainActivity
 import app.rho.R
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
+import app.rho.core.model.StreamFinishReason
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class ReplyNotificationContent(

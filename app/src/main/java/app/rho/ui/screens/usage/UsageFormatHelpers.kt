@@ -1,6 +1,6 @@
 package app.rho.ui.screens.usage
 
-import app.rho.core.data.CurrencyTotals
+import app.rho.core.model.CurrencyTotals
 import app.rho.core.model.UsageCurrency
 import java.time.Instant
 import java.time.ZoneId

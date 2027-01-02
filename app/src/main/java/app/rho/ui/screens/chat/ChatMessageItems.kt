@@ -256,18 +256,27 @@ internal sealed interface ChatListItem {
     }
 }
 
+internal data class ChatListBuildOptions(
+    val lookupCapabilities: (String) -> ModelCapabilities?,
+    val resolveMessagePricing: (ProviderConfig?, String?) -> ModelPricing? = { _, _ -> null },
+    val usageConvertToCny: Boolean = false,
+    val usageUsdToCnyRate: Double = 7.2,
+    val isRhoAgentImStyle: Boolean = false,
+)
+
 internal suspend fun buildChatListItems(
     messages: List<ChatMessage>,
     providers: List<ProviderConfig>,
     branchInfoMap: Map<String, BranchInfo>,
     streamingMessageId: String?,
     lastAssistantIndex: Int,
-    lookupCapabilities: (String) -> ModelCapabilities?,
-    resolveMessagePricing: (ProviderConfig?, String?) -> ModelPricing? = { _, _ -> null },
-    usageConvertToCny: Boolean = false,
-    usageUsdToCnyRate: Double = 7.2,
-    isRhoAgentImStyle: Boolean = false,
+    options: ChatListBuildOptions,
 ): List<ChatListItem> {
+    val lookupCapabilities = options.lookupCapabilities
+    val resolveMessagePricing = options.resolveMessagePricing
+    val usageConvertToCny = options.usageConvertToCny
+    val usageUsdToCnyRate = options.usageUsdToCnyRate
+    val isRhoAgentImStyle = options.isRhoAgentImStyle
     val result = ArrayList<ChatListItem>(messages.size * 3)
     val providersById = providers.associateBy { it.id }
 

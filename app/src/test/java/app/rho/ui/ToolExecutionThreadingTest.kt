@@ -13,6 +13,8 @@ import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.StreamFinishReason
+import app.rho.ui.vm.ChatStreamController
 import app.rho.core.protocol.cli.CliExecutionEnv
 import app.rho.core.protocol.cli.CliResult
 import app.rho.core.protocol.cli.ConnectorExecutionContext
@@ -178,7 +180,7 @@ class ToolExecutionThreadingTest {
                     selectedProviderId = provider.id,
                     selectedModelId = model.id,
                 ).copy(enabledTools = setOf(BuiltInToolId.WORKSPACE))
-                repo.upsertConversation(conv)
+                repo.conversationStore.upsertConversation(conv)
 
                 val finished = CompletableDeferred<StreamFinishReason>()
                 val controller = ChatStreamController(
@@ -413,7 +415,7 @@ class ToolExecutionThreadingTest {
                     selectedProviderId = provider.id,
                     selectedModelId = model.id,
                 ).copy(enabledTools = setOf(BuiltInToolId.WORKSPACE))
-                repo.upsertConversation(conv)
+                repo.conversationStore.upsertConversation(conv)
 
                 val finished = CompletableDeferred<StreamFinishReason>()
                 val controller = ChatStreamController(

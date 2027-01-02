@@ -9,7 +9,7 @@ import app.rho.core.model.Conversation
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
-import app.rho.ui.ReplyNotificationHelper
+import app.rho.platform.ReplyNotificationHelper
 import app.rho.ui.audio.AudioTrackSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +30,8 @@ internal class ChatSessionController(
     private val onSyncForegroundFlag: () -> Unit,
     private val onBumpStorageRevision: () -> Unit,
 ) {
+    val conversations: StateFlow<List<Conversation>> = repository.conversations
+
     private val _activeConversationId = MutableStateFlow<String?>(repository.conversations.value.firstOrNull()?.id)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
 
@@ -147,30 +149,30 @@ internal class ChatSessionController(
 
     fun selectedProviderAndModel(): Pair<ProviderConfig, ModelConfig>? {
         val conv = activeConversation.value
-        repository.findModel(conv?.selectedProviderId, conv?.selectedModelId)?.let { return it }
+        repository.providerStore.findModel(conv?.selectedProviderId, conv?.selectedModelId)?.let { return it }
 
         val s = repository.settings.value
-        repository.findModel(s.lastProviderId, s.lastModelId)?.let { return it }
+        repository.providerStore.findModel(s.lastProviderId, s.lastModelId)?.let { return it }
 
         val fallbackProvider = repository.providers.value.firstOrNull { it.enabled && it.models.isNotEmpty() } ?: return null
         return fallbackProvider to fallbackProvider.models.first()
     }
 
     fun resolveProviderAndModelFor(conv: Conversation): Pair<ProviderConfig, ModelConfig>? {
-        repository.findModel(conv.selectedProviderId, conv.selectedModelId)?.let { return it }
+        repository.providerStore.findModel(conv.selectedProviderId, conv.selectedModelId)?.let { return it }
         val s = repository.settings.value
-        repository.findModel(s.lastProviderId, s.lastModelId)?.let { return it }
+        repository.providerStore.findModel(s.lastProviderId, s.lastModelId)?.let { return it }
         val fallbackProvider = repository.providers.value.firstOrNull { it.enabled && it.models.isNotEmpty() } ?: return null
         return fallbackProvider to fallbackProvider.models.first()
     }
 
     fun selectModel(provider: ProviderConfig, model: ModelConfig) {
-        repository.updateSettings {
+        repository.providerStore.updateSettings {
             it.copy(lastProviderId = provider.id, lastModelId = model.id)
         }
         val conv = activeConversation.value
         if (conv != null) {
-            repository.upsertConversation(
+            repository.conversationStore.upsertConversation(
                 conv.copy(
                     selectedProviderId = provider.id,
                     selectedModelId = model.id,
@@ -182,7 +184,7 @@ internal class ChatSessionController(
     fun selectReasoningEffort(effort: ReasoningEffort) {
         val conv = activeConversation.value
         if (conv != null) {
-            repository.upsertConversation(conv.copy(reasoningEffort = effort))
+            repository.conversationStore.upsertConversation(conv.copy(reasoningEffort = effort))
         } else {
             _draftReasoningEffort.value = effort
         }
@@ -194,14 +196,14 @@ internal class ChatSessionController(
             if (toolId == BuiltInToolId.WORKSPACE) return
             val current = conv.enabledTools + BuiltInToolId.WORKSPACE
             val next = (if (toolId in current) current - toolId else current + toolId) + BuiltInToolId.WORKSPACE
-            repository.upsertConversation(conv.copy(enabledTools = next))
+            repository.conversationStore.upsertConversation(conv.copy(enabledTools = next))
             return
         }
         val current = conv?.enabledTools ?: _draftEnabledTools.value
         val next = if (toolId in current) current - toolId else current + toolId
-        repository.updateSettings { it.copy(defaultEnabledTools = next) }
+        repository.providerStore.updateSettings { it.copy(defaultEnabledTools = next) }
         if (conv != null) {
-            repository.upsertConversation(conv.copy(enabledTools = next))
+            repository.conversationStore.upsertConversation(conv.copy(enabledTools = next))
         } else {
             _draftEnabledTools.value = next
         }
@@ -223,11 +225,11 @@ internal class ChatSessionController(
     }
 
     fun openRhoAgent() {
-        repository.ensureRhoAgentConversation()
+        repository.agentStore.ensureRhoAgentConversation()
         savedScrollPositions.remove(Conversation.RHO_AGENT_ID)
         _activeConversationId.value = Conversation.RHO_AGENT_ID
         _pendingJumpToLastUserTurn.value = true
-        repository.clearUnreadProactiveCount()
+        repository.agentStore.clearUnreadProactiveCount()
         ReplyNotificationHelper.cancelForConversation(appContext, Conversation.RHO_AGENT_ID)
         onSyncForegroundFlag()
     }
@@ -270,7 +272,7 @@ internal class ChatSessionController(
         val target = repository.conversations.value.firstOrNull { it.id == conversationId } ?: return
         val cleaned = newTitle.trim()
         if (cleaned.isEmpty()) return
-        repository.upsertConversation(target.copy(title = cleaned, isTitleCustom = true))
+        repository.conversationStore.upsertConversation(target.copy(title = cleaned, isTitleCustom = true))
     }
 
     fun deleteConversation(conversationId: String, onBeforeDelete: (String) -> Unit) {
@@ -279,7 +281,7 @@ internal class ChatSessionController(
         if (_activeConversationId.value == conversationId) {
             _activeConversationId.value = null
         }
-        repository.deleteConversation(conversationId)
+        repository.conversationStore.deleteConversation(conversationId)
         onBumpStorageRevision()
         if (_activeConversationId.value == null) {
             _activeConversationId.value = repository.conversations.value.firstOrNull { !it.isRhoAgent }?.id

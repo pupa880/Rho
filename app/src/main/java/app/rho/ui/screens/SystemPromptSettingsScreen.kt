@@ -38,8 +38,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.core.model.InjectedSystemPromptSection
 import app.rho.ui.components.LoadingFeedback
+import app.rho.ui.components.SettingsBarAction
 import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
@@ -88,15 +89,19 @@ fun SystemPromptSettingsScreen(
         },
         bottomBar = {
             SettingsSaveBottomBar(
-                primaryLabel = "保存设置",
-                primaryEnabled = isDirty,
-                onPrimaryClick = {
-                    onSave(draft)
-                    scope.launch { snackbarHostState.showSnackbar("已保存系统提示词") }
-                },
-                secondaryLabel = "清空",
-                secondaryEnabled = draft.isNotEmpty(),
-                onSecondaryClick = { draft = "" },
+                primary = SettingsBarAction(
+                    label = "保存设置",
+                    enabled = isDirty,
+                    onClick = {
+                        onSave(draft)
+                        scope.launch { snackbarHostState.showSnackbar("已保存系统提示词") }
+                    },
+                ),
+                secondary = SettingsBarAction(
+                    label = "清空",
+                    enabled = draft.isNotEmpty(),
+                    onClick = { draft = "" },
+                ),
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },

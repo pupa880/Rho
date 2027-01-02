@@ -54,7 +54,9 @@ import app.rho.ui.screens.ChatScreen
 import app.rho.ui.screens.CoolapkVerificationPrompt
 import app.rho.ui.screens.DevicePendingPromptHost
 import app.rho.ui.screens.OnboardingScreen
+import app.rho.ui.screens.agent.RhoAgentSetupActions
 import app.rho.ui.screens.agent.RhoAgentSetupDialog
+import app.rho.ui.screens.agent.RhoAgentSetupUiState
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatUiState
 import app.rho.ui.theme.RhoTheme
@@ -95,18 +97,18 @@ internal fun RhoAppRoot(
         LaunchedEffect(locateAudioTrigger, viewModel) {
             if (locateAudioTrigger > 0) {
                 pendingLocateAudioTrigger.value = 0
-                AudioPlaybackController.state.value.activeTrack?.let(viewModel::locateAudioTrack)
+                AudioPlaybackController.state.value.activeTrack?.let(viewModel.chat::locateAudioTrack)
             }
         }
         val openConvId by pendingOpenConversationId.collectAsState()
         LaunchedEffect(openConvId, viewModel) {
             val targetId = openConvId ?: return@LaunchedEffect
             pendingOpenConversationId.value = null
-            viewModel.openConversationFromNotification(targetId)
+            viewModel.chat.openConversationFromNotification(targetId)
         }
         // Only collect themeMode and navigation stack at root so streaming tokens never recompose the nav shell.
-        val themeModeFlow = remember { viewModel.settings.map { it.themeMode } }
-        val themeMode by themeModeFlow.collectAsState(initial = viewModel.settings.value.themeMode)
+        val themeModeFlow = remember { viewModel.settings.appSettings.map { it.themeMode } }
+        val themeMode by themeModeFlow.collectAsState(initial = viewModel.settings.appSettings.value.themeMode)
         RhoTheme(themeMode = themeMode) {
             val stack by viewModel.screenStack.collectAsState()
             val currentScreen = stack.lastOrNull() ?: RhoScreen.Chat
@@ -126,14 +128,14 @@ internal fun RhoAppRoot(
             ) { inOnboarding ->
                 if (inOnboarding) {
                     OnboardingScreen(
-                        lookupCapabilities = viewModel::lookupCapabilities,
-                        onFetchModels = viewModel::fetchModels,
-                        onTestModel = viewModel::testModel,
+                        lookupCapabilities = viewModel.settings::lookupCapabilities,
+                        onFetchModels = viewModel.settings::fetchModels,
+                        onTestModel = viewModel.settings::testModel,
                         onCompleteWithProvider = { provider ->
-                            viewModel.saveProvider(provider)
-                            viewModel.finishOnboarding()
+                            viewModel.settings.saveProvider(provider)
+                            viewModel.settings.finishOnboarding()
                         },
-                        onSkip = { viewModel.finishOnboarding() },
+                        onSkip = { viewModel.settings.finishOnboarding() },
                     )
                 } else {
                     MainNavigationShell(
@@ -301,38 +303,42 @@ private fun GlobalOverlayPromptsHost(
     viewModel: RhoViewModel,
     currentScreen: RhoScreen,
 ) {
-    val verifyCoolapk by viewModel.coolapkVerificationRequested.collectAsState()
+    val verifyCoolapk by viewModel.connectors.coolapkVerificationRequested.collectAsState()
     if (verifyCoolapk && currentScreen != RhoScreen.CoolapkVerification) {
         CoolapkVerificationPrompt(
             onVerify = {
-                viewModel.beginCoolapkVerification()
+                viewModel.connectors.beginCoolapkVerification()
                 viewModel.navigateTo(RhoScreen.CoolapkVerification)
             },
-            onDismiss = viewModel::dismissCoolapkVerificationRequest,
+            onDismiss = viewModel.connectors::dismissCoolapkVerificationRequest,
         )
     }
-    val devicePrompt by viewModel.devicePendingPrompt.collectAsState()
+    val devicePrompt by viewModel.connectors.devicePendingPrompt.collectAsState()
     DevicePendingPromptHost(
         prompt = devicePrompt,
-        onResolve = viewModel::resolveDevicePrompt,
-        onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
-        onOpenAppSettings = viewModel::openAppPermissionSettings,
+        onResolve = viewModel.connectors::resolveDevicePrompt,
+        onOpenExactAlarmSettings = viewModel.connectors::openExactAlarmSettings,
+        onOpenAppSettings = viewModel.connectors::openAppPermissionSettings,
     )
     if (currentScreen == RhoScreen.Chat) {
-        val firstRunAgentConv by viewModel.firstRunAgentConversation.collectAsState()
+        val firstRunAgentConv by viewModel.agent.firstRunAgentConversation.collectAsState()
         if (firstRunAgentConv != null) {
-            val globalAgentSettings by viewModel.agentSettings.collectAsState()
-            val globalProviders by viewModel.providers.collectAsState()
+            val globalAgentSettings by viewModel.agent.agentSettings.collectAsState()
+            val globalProviders by viewModel.settings.providers.collectAsState()
             RhoAgentSetupDialog(
-                conversation = firstRunAgentConv!!,
-                agentSettings = globalAgentSettings,
-                providers = globalProviders,
-                isFirstRun = true,
-                onConfirm = viewModel::completeRhoAgentSetup,
-                onDismiss = viewModel::markRhoAgentSetupSkipped,
-                onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
-                onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
-                onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
+                state = RhoAgentSetupUiState(
+                    conversation = firstRunAgentConv!!,
+                    agentSettings = globalAgentSettings,
+                    providers = globalProviders,
+                    isFirstRun = true,
+                ),
+                actions = RhoAgentSetupActions(
+                    onConfirm = viewModel.agent::completeRhoAgentSetup,
+                    onDismiss = viewModel.agent::markRhoAgentSetupSkipped,
+                    onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
+                    onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
+                    onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },
+                ),
             )
         }
     }
@@ -343,67 +349,67 @@ private fun ChatRootHost(
     viewModel: RhoViewModel,
     isForeground: Boolean,
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val providers by viewModel.providers.collectAsState()
-    val webProviders by viewModel.webProviders.collectAsState()
-    val drawerConversations by viewModel.drawerConversations.collectAsState()
-    val pinnedAgentState by viewModel.pinnedAgentState.collectAsState()
-    val activeConversation by viewModel.activeConversation.collectAsState()
-    val isCompactingAgent by viewModel.isCompactingAgent.collectAsState()
-    val draftReasoningEffort by viewModel.draftReasoningEffort.collectAsState()
-    val draftEnabledTools by viewModel.draftEnabledTools.collectAsState()
-    val draftEnabledConnectors by viewModel.draftEnabledConnectors.collectAsState()
-    val connectorConfigs by viewModel.connectorConfigs.collectAsState()
-    val streamingMessageId by viewModel.streamingMessageId.collectAsState()
-    val activeQueuedMessages by viewModel.activeQueuedMessages.collectAsState()
-    val activeComposerRestore by viewModel.activeComposerRestore.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val providers by viewModel.settings.providers.collectAsState()
+    val webProviders by viewModel.settings.webProviders.collectAsState()
+    val drawerConversations by viewModel.streaming.drawerConversations.collectAsState()
+    val pinnedAgentState by viewModel.agent.pinnedAgentState.collectAsState()
+    val activeConversation by viewModel.chat.activeConversation.collectAsState()
+    val isCompactingAgent by viewModel.agent.isCompactingAgent.collectAsState()
+    val draftReasoningEffort by viewModel.chat.draftReasoningEffort.collectAsState()
+    val draftEnabledTools by viewModel.chat.draftEnabledTools.collectAsState()
+    val draftEnabledConnectors by viewModel.chat.draftEnabledConnectors.collectAsState()
+    val connectorConfigs by viewModel.connectors.connectorConfigs.collectAsState()
+    val streamingMessageId by viewModel.streaming.streamingMessageId.collectAsState()
+    val activeQueuedMessages by viewModel.streaming.activeQueuedMessages.collectAsState()
+    val activeComposerRestore by viewModel.streaming.activeComposerRestore.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
-    val scrollToUserMessageId by viewModel.scrollToUserMessageId.collectAsState()
-    val scrollToItemKey by viewModel.scrollToItemKey.collectAsState()
-    val pendingJumpToLastUserTurn by viewModel.pendingJumpToLastUserTurn.collectAsState()
-    val pendingQuotedText by viewModel.pendingQuotedText.collectAsState()
-    val emptyStateDismissed by viewModel.emptyStateDismissed.collectAsState()
+    val scrollToUserMessageId by viewModel.chat.scrollToUserMessageId.collectAsState()
+    val scrollToItemKey by viewModel.chat.scrollToItemKey.collectAsState()
+    val pendingJumpToLastUserTurn by viewModel.chat.pendingJumpToLastUserTurn.collectAsState()
+    val pendingQuotedText by viewModel.chat.pendingQuotedText.collectAsState()
+    val emptyStateDismissed by viewModel.chat.emptyStateDismissed.collectAsState()
     val chatActions = remember(viewModel) {
         ChatActions(
-            onDismissEmptyState = viewModel::dismissEmptyState,
-            onUpdatePromptShown = viewModel::markUpdatePromptShown,
-            onSaveScrollPosition = viewModel::saveScrollPosition,
-            onAcknowledgeJumpToLastUserTurn = viewModel::acknowledgeJumpToLastUserTurn,
-            onAcknowledgePendingQuotedText = viewModel::acknowledgePendingQuotedText,
-            lookupCapabilities = viewModel::lookupCapabilities,
-            resolveMessagePricing = viewModel::resolveMessageModelPricing,
-            effectiveSupportsTools = viewModel::effectiveSupportsTools,
-            onAcknowledgeUserScroll = viewModel::acknowledgeUserScroll,
-            onAcknowledgeItemScroll = viewModel::acknowledgeItemScroll,
-            onLocateAudioTrack = viewModel::locateAudioTrack,
+            onDismissEmptyState = viewModel.chat::dismissEmptyState,
+            onUpdatePromptShown = viewModel.settings::markUpdatePromptShown,
+            onSaveScrollPosition = viewModel.chat::saveScrollPosition,
+            onAcknowledgeJumpToLastUserTurn = viewModel.chat::acknowledgeJumpToLastUserTurn,
+            onAcknowledgePendingQuotedText = viewModel.chat::acknowledgePendingQuotedText,
+            lookupCapabilities = viewModel.settings::lookupCapabilities,
+            resolveMessagePricing = viewModel.settings::resolveMessageModelPricing,
+            effectiveSupportsTools = viewModel.settings::effectiveSupportsTools,
+            onAcknowledgeUserScroll = viewModel.chat::acknowledgeUserScroll,
+            onAcknowledgeItemScroll = viewModel.chat::acknowledgeItemScroll,
+            onLocateAudioTrack = viewModel.chat::locateAudioTrack,
             onDismissBanner = viewModel::clearStatusBanner,
-            onSelectModel = viewModel::selectModel,
-            onSelectReasoningEffort = viewModel::selectReasoningEffort,
-            onToggleTool = viewModel::toggleTool,
-            onToggleConnector = viewModel::toggleConnector,
-            onSelectWebProvider = viewModel::selectWebProvider,
-            onNewConversation = viewModel::startNewConversation,
-            onOpenRhoAgent = viewModel::openRhoAgent,
+            onSelectModel = viewModel.chat::selectModel,
+            onSelectReasoningEffort = viewModel.chat::selectReasoningEffort,
+            onToggleTool = viewModel.chat::toggleTool,
+            onToggleConnector = viewModel.connectors::toggleConnector,
+            onSelectWebProvider = viewModel.settings::selectWebProvider,
+            onNewConversation = viewModel.chat::startNewConversation,
+            onOpenRhoAgent = viewModel.chat::openRhoAgent,
             onOpenRhoAgentHub = { viewModel.navigateTo(RhoScreen.RhoAgentHub) },
-            onCompactRhoAgent = { viewModel.compactRhoAgent() },
-            onFoldRhoAgentContext = viewModel::foldRhoAgentContextOnly,
-            onRunAgentTaskNow = viewModel::runAgentTaskNow,
-            onContinueProactiveMessage = viewModel::continueProactiveMessage,
-            onOpenConversation = viewModel::openConversation,
-            findConversation = viewModel::findConversation,
-            streamingMessageIdFor = viewModel::streamingMessageIdFor,
-            onRenameConversation = viewModel::renameConversation,
+            onCompactRhoAgent = { viewModel.agent.compactRhoAgent() },
+            onFoldRhoAgentContext = viewModel.agent::foldRhoAgentContextOnly,
+            onRunAgentTaskNow = viewModel.agent::runAgentTaskNow,
+            onContinueProactiveMessage = viewModel.agent::continueProactiveMessage,
+            onOpenConversation = viewModel.chat::openConversation,
+            findConversation = viewModel.chat::findConversation,
+            streamingMessageIdFor = viewModel.streaming::streamingMessageIdFor,
+            onRenameConversation = viewModel.chat::renameConversation,
             onDeleteConversation = viewModel::deleteConversation,
-            onSendMessage = viewModel::sendMessage,
-            onSendQueuedMessagesNow = viewModel::sendQueuedMessagesNow,
-            onRemoveQueuedMessage = viewModel::removeQueuedMessage,
-            onAcknowledgeComposerRestore = viewModel::acknowledgeComposerRestore,
-            onEditAndResendMessage = viewModel::editAndResendMessage,
-            onRegenerateMessage = viewModel::regenerateAssistantMessage,
-            onRetryFromUserMessage = viewModel::retryFromUserMessage,
-            onRetryCurrentRound = viewModel::retryCurrentRound,
-            onSwitchBranch = viewModel::switchBranch,
-            onStopStreaming = viewModel::stopStreaming,
+            onSendMessage = viewModel.streaming::sendMessage,
+            onSendQueuedMessagesNow = viewModel.streaming::sendQueuedMessagesNow,
+            onRemoveQueuedMessage = viewModel.streaming::removeQueuedMessage,
+            onAcknowledgeComposerRestore = viewModel.streaming::acknowledgeComposerRestore,
+            onEditAndResendMessage = viewModel.streaming::editAndResendMessage,
+            onRegenerateMessage = viewModel.streaming::regenerateAssistantMessage,
+            onRetryFromUserMessage = viewModel.streaming::retryFromUserMessage,
+            onRetryCurrentRound = viewModel.streaming::retryCurrentRound,
+            onSwitchBranch = viewModel.streaming::switchBranch,
+            onStopStreaming = viewModel.streaming::stopStreaming,
             onOpenUsageStats = { viewModel.navigateTo(RhoScreen.UsageStats) },
             onOpenSettings = { viewModel.navigateTo(RhoScreen.Settings) },
             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
@@ -434,10 +440,10 @@ private fun ChatRootHost(
             onOpenCodeViewer = { code, language ->
                 viewModel.navigateTo(RhoScreen.CodeViewer(code = code, language = language))
             },
-            onResolveAttachment = viewModel::importAttachment,
-            onListWorkspaceFiles = viewModel::listActiveWorkspaceFiles,
-            onImportWorkspaceFile = viewModel::importFileToActiveWorkspace,
-            onDeleteWorkspaceFile = viewModel::deleteActiveWorkspaceFile,
+            onResolveAttachment = viewModel.settings::importAttachment,
+            onListWorkspaceFiles = viewModel.settings::listActiveWorkspaceFiles,
+            onImportWorkspaceFile = viewModel.settings::importFileToActiveWorkspace,
+            onDeleteWorkspaceFile = viewModel.settings::deleteActiveWorkspaceFile,
         )
     }
     val selectedPair = remember(
@@ -447,13 +453,13 @@ private fun ChatRootHost(
         settings.lastProviderId,
         settings.lastModelId,
     ) {
-        viewModel.selectedProviderAndModel()
+        viewModel.chat.selectedProviderAndModel()
     }
-    val agentSettingsForChat by viewModel.agentSettings.collectAsState()
+    val agentSettingsForChat by viewModel.agent.agentSettings.collectAsState()
     val suggestCompaction = remember(activeConversation, selectedPair, agentSettingsForChat) {
-        viewModel.shouldSuggestAgentCompaction(activeConversation, selectedPair?.second)
+        viewModel.agent.shouldSuggestAgentCompaction(activeConversation, selectedPair?.second)
     }
-    val registryReady by viewModel.modelCacheReady.collectAsState()
+    val registryReady by viewModel.settings.modelCacheReady.collectAsState()
     val pendingUpdate = remember(settings.cachedLatestRelease, settings.lastPromptedUpdateVersion, settings.autoCheckUpdatesEnabled) {
         settings.pendingUpdatePrompt(BuildConfig.VERSION_NAME)
     }
@@ -483,12 +489,12 @@ private fun ChatRootHost(
         pendingJumpToLastUserTurn = pendingJumpToLastUserTurn,
         pendingQuotedText = pendingQuotedText,
         emptyStateDismissed = emptyStateDismissed,
-        savedScrollPosition = viewModel.getSavedScrollPosition(activeConversation?.id),
+        savedScrollPosition = viewModel.chat.getSavedScrollPosition(activeConversation?.id),
         isForeground = isForeground,
         usageConvertToCny = settings.usageConvertToCny,
         usageUsdToCnyRate = settings.usageUsdToCnyRate,
         activeWorkspaceDir = remember(activeConversation?.id) {
-            viewModel.workspaceDirFor(activeConversation?.id)
+            viewModel.settings.workspaceDirFor(activeConversation?.id)
         },
         webPreviewNetworkPolicy = settings.webPreviewNetworkPolicy,
     )

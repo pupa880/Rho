@@ -1,6 +1,39 @@
-package app.rho.core.data
+package app.rho.core.model
 
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.Locale
+
+sealed interface AttachmentImportResult {
+    data class Success(val attachment: Attachment) : AttachmentImportResult
+    data class Unsupported(val title: String, val message: String) : AttachmentImportResult
+}
+
+/** Metadata for a single file or directory inside a session workspace. */
+data class WorkspaceFileInfo(
+    /** Normalized workspace-relative path using `/` (e.g. `uploads/report.pdf`). */
+    val relativePath: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+    val mimeType: String,
+)
+
+/** Aggregate usage stats for a conversation workspace. */
+data class WorkspaceUsageStats(
+    val fileCount: Int,
+    val totalBytes: Long,
+)
+
+/** Optional media/document metadata captured when saving an uploaded workspace attachment. */
+data class WorkspaceUploadMetadata(
+    val width: Int? = null,
+    val height: Int? = null,
+    val lineCount: Int? = null,
+    val pageCount: Int? = null,
+    val durationMs: Long? = null,
+)
 
 enum class WorkspaceBrowserSort(val label: String) {
     SIZE_DESC("按大小"),
@@ -163,4 +196,103 @@ object WorkspaceBrowserSupport {
             totalBytes = totalBytesHere,
         )
     }
+}
+
+data class ConversationStorageItem(
+    val conversationId: String,
+    val title: String,
+    val isRhoAgent: Boolean,
+    val existsInList: Boolean,
+    val updatedAt: Long,
+    val messageCount: Int,
+    val messagesBytes: Long,
+    val workspaceBytes: Long,
+    val workspaceFileCount: Int,
+    val legacyAttachmentsBytes: Long,
+    val legacyAttachmentsFileCount: Int,
+    val toolImagesBytes: Long,
+    val toolImagesFileCount: Int,
+) {
+    val totalBytes: Long
+        get() = messagesBytes + workspaceBytes + legacyAttachmentsBytes + toolImagesBytes
+
+    val mediaAndFilesBytes: Long
+        get() = workspaceBytes + legacyAttachmentsBytes + toolImagesBytes
+
+    val totalFileCount: Int
+        get() = workspaceFileCount + legacyAttachmentsFileCount + toolImagesFileCount
+}
+
+data class StorageUsageSnapshot(
+    val scannedAtMs: Long,
+    val conversations: List<ConversationStorageItem>,
+    val orphanBytes: Long,
+    val orphanFileCount: Int,
+    val draftAndTempBytes: Long,
+    val appDataBytes: Long,
+    val imageCacheBytes: Long,
+    val widgetSnapshotCacheBytes: Long,
+    val connectorCacheBytes: Long,
+    val otherCacheBytes: Long,
+) {
+    val conversationsTotalBytes: Long
+        get() = conversations.sumOf { it.totalBytes }
+
+    val conversationsMessagesBytes: Long
+        get() = conversations.sumOf { it.messagesBytes }
+
+    val conversationsWorkspaceBytes: Long
+        get() = conversations.sumOf { it.workspaceBytes }
+
+    val conversationsWorkspaceFileCount: Int
+        get() = conversations.sumOf { it.workspaceFileCount }
+
+    val conversationsAttachmentsAndImagesBytes: Long
+        get() = conversations.sumOf { it.legacyAttachmentsBytes + it.toolImagesBytes }
+
+    val cacheBytes: Long
+        get() = imageCacheBytes + widgetSnapshotCacheBytes + connectorCacheBytes + otherCacheBytes
+
+    val otherDataBytes: Long
+        get() = appDataBytes + draftAndTempBytes + orphanBytes
+
+    val totalAppBytes: Long
+        get() = conversationsTotalBytes + otherDataBytes + cacheBytes
+}
+
+data class OrphanPruneResult(
+    val deletedDirCount: Int,
+    val deletedFileCount: Int,
+    val freedBytes: Long,
+)
+
+fun formatHumanSize(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+fun isLikelyBinaryBytes(bytes: ByteArray): Boolean {
+    if (bytes.isEmpty()) return false
+    val sample = minOf(bytes.size, 8192)
+    var controlCount = 0
+    for (i in 0 until sample) {
+        val b = bytes[i].toInt() and 0xFF
+        if (b == 0) return true
+        if (b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D && b != 0x0C) {
+            controlCount++
+        }
+    }
+    return controlCount.toDouble() / sample > 0.15
+}
+
+fun decodeStrictUtf8OrNull(bytes: ByteArray): String? {
+    if (isLikelyBinaryBytes(bytes)) return null
+    return runCatching {
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        decoder.decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+    }.getOrNull()
 }

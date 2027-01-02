@@ -35,9 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.ConversationStorageItem
-import app.rho.core.data.StorageUsageSnapshot
-import app.rho.core.protocol.workspace.WorkspaceFs
+import app.rho.core.model.ConversationStorageItem
+import app.rho.core.model.StorageUsageSnapshot
+import app.rho.core.model.formatHumanSize
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoCollapsibleSection
 import app.rho.ui.motion.RhoReveal
@@ -79,7 +79,7 @@ internal fun StorageOverviewCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = WorkspaceFs.formatHumanSize(snapshot.totalAppBytes),
+                    text = formatHumanSize(snapshot.totalAppBytes),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -119,21 +119,21 @@ internal fun StorageOverviewCard(
             ) {
                 StorageMetricCell(
                     label = "会话总计",
-                    value = WorkspaceFs.formatHumanSize(snapshot.conversationsTotalBytes),
-                    sub = "工作区 ${WorkspaceFs.formatHumanSize(snapshot.conversationsWorkspaceBytes)}",
+                    value = formatHumanSize(snapshot.conversationsTotalBytes),
+                    sub = "工作区 ${formatHumanSize(snapshot.conversationsWorkspaceBytes)}",
                     modifier = Modifier.weight(1f),
                 )
                 StorageMetricCell(
                     label = "应用缓存",
-                    value = WorkspaceFs.formatHumanSize(cacheBytes),
+                    value = formatHumanSize(cacheBytes),
                     sub = "图片·快照·连接器",
                     modifier = Modifier.weight(1f),
                 )
                 StorageMetricCell(
                     label = "配置与其他",
-                    value = WorkspaceFs.formatHumanSize(otherBytes),
+                    value = formatHumanSize(otherBytes),
                     sub = if (snapshot.orphanBytes > 0L) {
-                        "含残留 ${WorkspaceFs.formatHumanSize(snapshot.orphanBytes)}"
+                        "含残留 ${formatHumanSize(snapshot.orphanBytes)}"
                     } else {
                         "配置与用量等"
                     },
@@ -173,7 +173,7 @@ internal fun StorageOverviewCard(
                             ) {
                                 Icon(RhoIcons.CleanSweep, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("清理残留 (${WorkspaceFs.formatHumanSize(snapshot.orphanBytes)})")
+                                Text("清理残留 (${formatHumanSize(snapshot.orphanBytes)})")
                             }
                         }
                     }
@@ -217,7 +217,7 @@ private fun CacheDetailLine(label: String, bytes: Long) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = WorkspaceFs.formatHumanSize(bytes),
+            text = formatHumanSize(bytes),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -331,16 +331,16 @@ internal fun ConversationStorageRow(
     val subtitle = remember(item) {
         buildList {
             if (item.messagesBytes > 0L) {
-                add("对话 ${WorkspaceFs.formatHumanSize(item.messagesBytes)}")
+                add("对话 ${formatHumanSize(item.messagesBytes)}")
             }
             if (item.workspaceFileCount > 0 || item.workspaceBytes > 0L) {
-                add("工作区 ${WorkspaceFs.formatHumanSize(item.workspaceBytes)} (${item.workspaceFileCount})")
+                add("工作区 ${formatHumanSize(item.workspaceBytes)} (${item.workspaceFileCount})")
             } else {
                 add("无工作区文件")
             }
             val extraFilesBytes = item.legacyAttachmentsBytes + item.toolImagesBytes
             if (extraFilesBytes > 0L) {
-                add("附件/图片 ${WorkspaceFs.formatHumanSize(extraFilesBytes)}")
+                add("附件/图片 ${formatHumanSize(extraFilesBytes)}")
             }
         }.joinToString(" · ")
     }
@@ -402,7 +402,7 @@ internal fun ConversationStorageRow(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = WorkspaceFs.formatHumanSize(item.totalBytes),
+                        text = formatHumanSize(item.totalBytes),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,

@@ -20,6 +20,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -193,6 +194,12 @@ fun <T> RhoIconCrossfade(
     }
 }
 
+@Immutable
+data class RhoToggleIconColors(
+    val tint: Color = Color.Unspecified,
+    val activeTint: Color = Color.Unspecified,
+)
+
 /**
  * Binary toggle icon (e.g. Copy <-> Check, Send <-> Stop, Show <-> Hide) with consistent motion.
  */
@@ -204,15 +211,17 @@ fun RhoToggleIcon(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     activeContentDescription: String? = contentDescription,
-    tint: Color = LocalContentColor.current,
-    activeTint: Color = tint,
+    colors: RhoToggleIconColors = RhoToggleIconColors(),
     label: String = "rho_toggle_icon",
 ) {
+    val defaultTint = LocalContentColor.current
+    val resolvedTint = if (colors.tint != Color.Unspecified) colors.tint else defaultTint
+    val resolvedActiveTint = if (colors.activeTint != Color.Unspecified) colors.activeTint else resolvedTint
     RhoIconCrossfade(targetState = active, label = label) { isActive ->
         Icon(
             imageVector = if (isActive) activeIcon else inactiveIcon,
             contentDescription = if (isActive) activeContentDescription else contentDescription,
-            tint = if (isActive) activeTint else tint,
+            tint = if (isActive) resolvedActiveTint else resolvedTint,
             modifier = modifier,
         )
     }

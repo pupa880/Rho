@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.CurlConfig
+import app.rho.ui.components.SettingsBarAction
 import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
@@ -137,37 +138,41 @@ fun CurlSettingsScreen(
         },
         bottomBar = {
             SettingsSaveBottomBar(
-                primaryLabel = "保存设置",
-                primaryEnabled = parsedConfig != null && isDirty,
-                onPrimaryClick = {
-                    val cfg = parsedConfig ?: return@SettingsSaveBottomBar
-                    allowWriteMethods = cfg.allowWriteMethods
-                    allowPrivateNetwork = cfg.allowPrivateNetwork
-                    useDefaultUserAgent = cfg.useDefaultUserAgent
-                    defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
-                    maxTimeoutText = cfg.maxTimeoutSeconds.toString()
-                    maxResponseKbText = cfg.maxResponseKb.toString()
-                    maxRedirectsText = cfg.maxRedirects.toString()
-                    onSave(cfg)
-                    scope.launch { snackbarHostState.showSnackbar("已保存网络请求配置") }
-                },
-                secondaryLabel = "恢复默认",
-                secondaryEnabled = hasNonDefaultDraft,
-                onSecondaryClick = {
-                    allowWriteMethods = defaultConfig.allowWriteMethods
-                    allowPrivateNetwork = defaultConfig.allowPrivateNetwork
-                    useDefaultUserAgent = defaultConfig.useDefaultUserAgent
-                    defaultTimeoutText = defaultConfig.defaultTimeoutSeconds.toString()
-                    maxTimeoutText = defaultConfig.maxTimeoutSeconds.toString()
-                    maxResponseKbText = defaultConfig.maxResponseKb.toString()
-                    maxRedirectsText = defaultConfig.maxRedirects.toString()
-                    scope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            if (norm == defaultConfig) "当前已是默认参数" else "已填回默认参数，点击「保存设置」生效"
-                        )
-                    }
-                },
+                primary = SettingsBarAction(
+                    label = "保存设置",
+                    enabled = parsedConfig != null && isDirty,
+                    onClick = {
+                        val cfg = parsedConfig ?: return@SettingsBarAction
+                        allowWriteMethods = cfg.allowWriteMethods
+                        allowPrivateNetwork = cfg.allowPrivateNetwork
+                        useDefaultUserAgent = cfg.useDefaultUserAgent
+                        defaultTimeoutText = cfg.defaultTimeoutSeconds.toString()
+                        maxTimeoutText = cfg.maxTimeoutSeconds.toString()
+                        maxResponseKbText = cfg.maxResponseKb.toString()
+                        maxRedirectsText = cfg.maxRedirects.toString()
+                        onSave(cfg)
+                        scope.launch { snackbarHostState.showSnackbar("已保存网络请求配置") }
+                    },
+                ),
+                secondary = SettingsBarAction(
+                    label = "恢复默认",
+                    enabled = hasNonDefaultDraft,
+                    onClick = {
+                        allowWriteMethods = defaultConfig.allowWriteMethods
+                        allowPrivateNetwork = defaultConfig.allowPrivateNetwork
+                        useDefaultUserAgent = defaultConfig.useDefaultUserAgent
+                        defaultTimeoutText = defaultConfig.defaultTimeoutSeconds.toString()
+                        maxTimeoutText = defaultConfig.maxTimeoutSeconds.toString()
+                        maxResponseKbText = defaultConfig.maxResponseKb.toString()
+                        maxRedirectsText = defaultConfig.maxRedirects.toString()
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                if (norm == defaultConfig) "当前已是默认参数" else "已填回默认参数，点击「保存设置」生效"
+                            )
+                        }
+                    },
+                ),
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },

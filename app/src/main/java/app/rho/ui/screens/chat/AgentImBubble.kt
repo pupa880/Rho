@@ -10,16 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import app.rho.ui.icons.RhoIcons
-import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoRadius
-import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,11 +19,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import app.rho.core.model.ChatMessage
 import app.rho.ui.RhoMark
 import app.rho.ui.components.ActivityGroupCard
+import app.rho.ui.components.ActivityGroupStickyConfig
 import app.rho.ui.components.widget.LocalInlineSurfaceColor
+import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoReveal
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -104,9 +106,11 @@ internal fun AgentImActivityItem(
             onExpandedChange = { next -> callbacks.onToggleActivityGroup(item.group.id, next) },
             isInterrupted = item.isInterrupted,
             animateFoldTransitions = isInLastTurn && isConversationStreaming,
-            stickyThresholdProvider = callbacks.viewportTopInWindowProvider,
-            onStickyHeaderChange = callbacks.onStickyHeaderChange,
-            onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
+            stickyConfig = ActivityGroupStickyConfig(
+                thresholdProvider = callbacks.viewportTopInWindowProvider,
+                onStickyHeaderChange = callbacks.onStickyHeaderChange,
+                onCollapseScrollToHeader = callbacks.onCollapseScrollToHeader,
+            ),
         )
     }
 }
@@ -203,82 +207,13 @@ internal fun AgentImFooterItem(
             enterDurationMs = 200,
             exitDurationMs = 160,
         ) { shownErr ->
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = shownErr,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                    RhoReveal(
-                        visible = !isConversationStreaming,
-                        enterDurationMs = 180,
-                        exitDurationMs = 150,
-                    ) {
-                        val proactive = msg.proactiveMeta
-                        if (proactive != null) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Surface(
-                                    onClick = { callbacks.onContinueProactiveMessage() },
-                                    shape = RoundedCornerShape(RhoRadius.full),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                                ) {
-                                    Text(
-                                        text = "继续完成",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    )
-                                }
-                                val taskId = proactive.taskId
-                                if (!taskId.isNullOrBlank()) {
-                                    Surface(
-                                        onClick = { callbacks.onRunAgentTask(taskId) },
-                                        shape = RoundedCornerShape(RhoRadius.full),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                                    ) {
-                                        Text(
-                                            text = "重新运行任务",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Surface(
-                                onClick = { callbacks.onRetryCurrentRound(msg.id) },
-                                shape = RoundedCornerShape(RhoRadius.full),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = RhoIcons.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(RhoIconSize.xs),
-                                    )
-                                    Text(
-                                        text = if (item.hasCompletedToolRounds) "重试当前轮" else "重试",
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            AgentImErrorBanner(
+                errorText = shownErr,
+                message = msg,
+                hasCompletedToolRounds = item.hasCompletedToolRounds,
+                isConversationStreaming = isConversationStreaming,
+                callbacks = callbacks,
+            )
         }
 
         RhoReveal(
@@ -287,30 +222,9 @@ internal fun AgentImFooterItem(
             enterDurationMs = 200,
             exitDurationMs = 160,
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clickable { callbacks.onRetryCurrentRound(msg.id) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = RhoIcons.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(RhoIconSize.xs),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "继续当前轮",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+            AgentImInterruptedResumeBanner(
+                onClick = { callbacks.onRetryCurrentRound(msg.id) },
+            )
         }
 
         RhoReveal(
@@ -327,6 +241,140 @@ internal fun AgentImFooterItem(
                 branchSwitchEnabled = false,
                 onSwitchBranch = callbacks.onSwitchBranch,
                 onRegenerate = null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgentImErrorBanner(
+    errorText: String,
+    message: ChatMessage,
+    hasCompletedToolRounds: Boolean,
+    isConversationStreaming: Boolean,
+    callbacks: ChatItemRenderCallbacks,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = errorText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            RhoReveal(
+                visible = !isConversationStreaming,
+                enterDurationMs = 180,
+                exitDurationMs = 150,
+            ) {
+                AgentImErrorActions(
+                    message = message,
+                    hasCompletedToolRounds = hasCompletedToolRounds,
+                    callbacks = callbacks,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentImErrorActions(
+    message: ChatMessage,
+    hasCompletedToolRounds: Boolean,
+    callbacks: ChatItemRenderCallbacks,
+) {
+    val proactive = message.proactiveMeta
+    if (proactive != null) {
+        val taskId = proactive.taskId
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AgentImErrorActionChip(
+                label = "继续完成",
+                onClick = callbacks.onContinueProactiveMessage,
+            )
+            if (!taskId.isNullOrBlank()) {
+                AgentImErrorActionChip(
+                    label = "重新运行任务",
+                    onClick = { callbacks.onRunAgentTask(taskId) },
+                )
+            }
+        }
+        return
+    }
+
+    Surface(
+        onClick = { callbacks.onRetryCurrentRound(message.id) },
+        shape = RoundedCornerShape(RhoRadius.full),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = RhoIcons.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(RhoIconSize.xs),
+            )
+            Text(
+                text = if (hasCompletedToolRounds) "重试当前轮" else "重试",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgentImErrorActionChip(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(RhoRadius.full),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
+private fun AgentImInterruptedResumeBanner(
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = RhoIcons.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(RhoIconSize.xs),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "继续当前轮",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }

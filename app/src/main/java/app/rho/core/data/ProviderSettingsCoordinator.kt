@@ -1,4 +1,5 @@
 package app.rho.core.data
+import app.rho.core.model.ModelTestResult
 
 import app.rho.core.model.AppReleaseInfo
 import app.rho.core.model.AppSettings
@@ -16,7 +17,7 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.protocol.connectors.web.WebToolClient
-import app.rho.core.protocol.llm.DiscoveredModel
+import app.rho.core.model.DiscoveredModel
 import app.rho.core.protocol.llm.LlmChatRequest
 import app.rho.core.protocol.llm.LlmProtocolAdapter
 import app.rho.core.protocol.llm.LlmStreamEvent

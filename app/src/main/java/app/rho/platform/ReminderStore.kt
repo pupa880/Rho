@@ -10,7 +10,6 @@ import app.rho.core.model.writeTextAtomically
 import app.rho.core.protocol.connectors.device.ScheduledReminder
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
-import app.rho.ui.data.DeviceReminderReceiver
 
 /**
  * Lightweight atomic JSON store for scheduled local reminders, plus AlarmManager helpers

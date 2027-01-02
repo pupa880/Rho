@@ -427,3 +427,20 @@ object AgentScheduleCalculator {
     const val CHECK_IN_GRACE_WINDOW_MS: Long = 2L * 60L * 60L * 1000L
     const val MISSED_SCHEDULE_GRACE_MS: Long = 4L * 60L * 60L * 1000L
 }
+
+data class DailyMemoryLogEntry(
+    val fileName: String,
+    val relativePath: String,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+)
+
+data class AgentMemorySnapshot(
+    val userProfile: String,
+    val longTermMemory: String,
+    val dailyLogs: List<DailyMemoryLogEntry>,
+    val fingerprint: String,
+) {
+    val hasCoreMemory: Boolean
+        get() = userProfile.isNotBlank() || longTermMemory.isNotBlank()
+}

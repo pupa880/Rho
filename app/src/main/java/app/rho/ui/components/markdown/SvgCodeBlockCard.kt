@@ -257,10 +257,12 @@ internal fun SvgCodeBlockCard(
                             ScrollableCodeBody(
                                 code = code,
                                 language = "svg",
-                                isDark = true,
-                                isStreaming = isStreaming,
-                                fadeColor = CODE_BLOCK_DARK_BG,
-                                topPadding = CODE_UNIFIED_TOP_PADDING,
+                                options = CodeBodyOptions(
+                                    isDark = true,
+                                    isStreaming = isStreaming,
+                                    fadeColor = CODE_BLOCK_DARK_BG,
+                                    topPadding = CODE_UNIFIED_TOP_PADDING,
+                                ),
                             )
                         }
                     }
@@ -327,10 +329,12 @@ internal fun SvgCodeBlockCard(
                             ScrollableCodeBody(
                                 code = code,
                                 language = "svg",
-                                isDark = true,
-                                isStreaming = isStreaming,
-                                fadeColor = CODE_BLOCK_DARK_BG,
-                                topPadding = CODE_UNIFIED_TOP_PADDING,
+                                options = CodeBodyOptions(
+                                    isDark = true,
+                                    isStreaming = isStreaming,
+                                    fadeColor = CODE_BLOCK_DARK_BG,
+                                    topPadding = CODE_UNIFIED_TOP_PADDING,
+                                ),
                             )
                         }
                     }

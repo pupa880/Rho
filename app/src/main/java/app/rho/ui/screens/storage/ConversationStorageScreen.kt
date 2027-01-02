@@ -6,39 +6,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import app.rho.ui.components.RhoDangerMenuItem
-import app.rho.ui.components.RhoMenuIcon
-import app.rho.ui.icons.RhoIcons
-import app.rho.ui.theme.RhoIconSize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,17 +28,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.ConversationStorageItem
-import app.rho.core.data.WorkspaceBrowserEntry
-import app.rho.core.data.WorkspaceBrowserSort
-import app.rho.core.data.WorkspaceBrowserSupport
+import app.rho.core.model.AttachmentImportResult
+import app.rho.core.model.ConversationStorageItem
+import app.rho.core.model.WorkspaceBrowserEntry
+import app.rho.core.model.WorkspaceBrowserSort
+import app.rho.core.model.WorkspaceBrowserSupport
 import app.rho.core.model.WorkspaceConfig
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
-import app.rho.core.protocol.workspace.WorkspaceFs
-import app.rho.core.protocol.workspace.WorkspaceUsageStats
+import app.rho.core.model.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceUsageStats
+import app.rho.core.model.decodeStrictUtf8OrNull
+import app.rho.core.model.formatHumanSize
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
@@ -70,15 +47,11 @@ import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.VideoPlayerDialog
 import app.rho.ui.components.WORKSPACE_MAX_PREVIEW_TEXT_BYTES
-import app.rho.ui.components.WorkspaceBreadcrumbBar
 import app.rho.ui.components.WorkspaceDirectoryRow
 import app.rho.ui.components.WorkspaceFileRow
-import app.rho.ui.components.WorkspaceUsageHintBanner
 import app.rho.ui.components.isPreviewableWorkspaceText
 import app.rho.ui.components.resolveWorkspaceLocalFile
 import app.rho.ui.components.shareWorkspaceFile
-import app.rho.platform.AttachmentImportResult
-import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.rememberOverlayTransitionSettled
 import app.rho.ui.motion.rhoListItemModifier
 import java.io.File
@@ -109,7 +82,6 @@ data class ConversationStorageActions(
     val onBack: () -> Unit,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationStorageScreen(
     state: ConversationStorageUiState,
@@ -130,7 +102,6 @@ fun ConversationStorageScreen(
     var sortOrder by remember { mutableStateOf(WorkspaceBrowserSort.SIZE_DESC) }
     var currentDir by remember(state.conversationId) { mutableStateOf("") }
 
-    var showOverflowMenu by remember { mutableStateOf(false) }
     var deleteEntryTarget by remember { mutableStateOf<WorkspaceBrowserEntry?>(null) }
     var showClearWorkspaceDialog by remember { mutableStateOf(false) }
     var showClearToolImagesDialog by remember { mutableStateOf(false) }
@@ -223,7 +194,7 @@ fun ConversationStorageScreen(
                 file.length() <= WORKSPACE_MAX_PREVIEW_TEXT_BYTES -> {
                 scope.launch {
                     val text = withContext(Dispatchers.IO) {
-                        runCatching { WorkspaceFs.decodeUtf8OrThrow(file.readBytes(), info.name) }.getOrNull()
+                        runCatching { decodeStrictUtf8OrNull(file.readBytes()) }.getOrNull()
                     }
                     if (text != null) {
                         actions.onOpenCodeViewer(text, file.extension.ifBlank { "text" })
@@ -240,84 +211,18 @@ fun ConversationStorageScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = currentDetail?.title ?: "会话工作区",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (currentDetail != null) {
-                            Text(
-                                text = "共占用 ${WorkspaceFs.formatHumanSize(currentDetail.totalBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = navigateUpOrBack) {
-                        Icon(RhoIcons.Back, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    if (currentDetail?.existsInList == true) {
-                        IconButton(onClick = { actions.onOpenConversation(state.conversationId) }) {
-                            Icon(RhoIcons.OpenInNew, contentDescription = "打开会话")
-                        }
-                    }
-                    Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(RhoIcons.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("工作区配额设置") },
-                                leadingIcon = { RhoMenuIcon(RhoIcons.Tune) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    actions.onOpenWorkspaceSettings()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("清空工作区文件") },
-                                enabled = !busyAction && files.isNotEmpty(),
-                                leadingIcon = { RhoMenuIcon(RhoIcons.CleanSweep) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showClearWorkspaceDialog = true
-                                },
-                            )
-                            if ((currentDetail?.toolImagesBytes ?: 0L) > 0L) {
-                                DropdownMenuItem(
-                                    text = { Text("清理工具读取图片") },
-                                    enabled = !busyAction,
-                                    leadingIcon = { RhoMenuIcon(RhoIcons.BrokenImage) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showClearToolImagesDialog = true
-                                    },
-                                )
-                            }
-                            if (currentDetail != null && !currentDetail.isRhoAgent && currentDetail.existsInList) {
-                                RhoDangerMenuItem(
-                                    text = "删除此会话",
-                                    enabled = !busyAction,
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showDeleteConversationDialog = true
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
+            ConversationStorageTopBar(
+                detail = currentDetail,
+                busyAction = busyAction,
+                hasFiles = files.isNotEmpty(),
+                onBack = navigateUpOrBack,
+                onOpenConversation = { actions.onOpenConversation(state.conversationId) },
+                overflowActions = ConversationStorageOverflowActions(
+                    onOpenWorkspaceSettings = actions.onOpenWorkspaceSettings,
+                    onRequestClearWorkspace = { showClearWorkspaceDialog = true },
+                    onRequestClearToolImages = { showClearToolImagesDialog = true },
+                    onRequestDeleteConversation = { showDeleteConversationDialog = true },
+                ),
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -363,95 +268,20 @@ fun ConversationStorageScreen(
                 }
 
                 item(key = "files_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "工作区文件（${usage.fileCount}）",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = if (usage.fileCount == 0) {
-                                        "当前占用 0 B"
-                                    } else {
-                                        "当前占用 ${WorkspaceFs.formatHumanSize(usage.totalBytes)}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            FilledTonalButton(
-                                enabled = !busyAction,
-                                onClick = { importLauncher.launch(arrayOf("*/*")) },
-                            ) {
-                                Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
-                                Spacer(modifier = Modifier.size(4.dp))
-                                Text(if (busyAction) "处理中…" else "导入文件")
-                            }
-                        }
-
-                        RhoReveal(visible = dirView.currentDir.isNotEmpty(), label = "detail_breadcrumbs") {
-                            WorkspaceBreadcrumbBar(
-                                currentDir = dirView.currentDir,
-                                dirFileCount = dirView.totalFileCount,
-                                dirBytes = dirView.totalBytes,
-                                onNavigateDir = { currentDir = it },
-                            )
-                        }
-
-                        RhoReveal(visible = dirView.entries.size > 1, label = "workspace_files_sort") {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                WorkspaceBrowserSort.entries.forEach { order ->
-                                    FilterChip(
-                                        selected = sortOrder == order,
-                                        onClick = { sortOrder = order },
-                                        label = { Text(order.label) },
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    ConversationStorageFilesHeader(
+                        usage = usage,
+                        dirView = dirView,
+                        sortOrder = sortOrder,
+                        busyAction = busyAction,
+                        onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                        onNavigateDir = { currentDir = it },
+                        onSortOrderChange = { sortOrder = it },
+                    )
                 }
 
                 if (dirView.entries.isEmpty()) {
                     item(key = "empty_workspace") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 28.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = RhoIcons.FolderOpen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(32.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text("工作区暂无文件", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = if (currentDetail.isRhoAgent) {
-                                        "rho agent 的记忆文件（memory/）、上传附件及工具生成的文件会保存在这里。"
-                                    } else {
-                                        "该会话上传的图片、文档或模型生成的文件会保存在此工作区中。"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        EmptyWorkspaceCard(isRhoAgent = currentDetail.isRhoAgent)
                     }
                 } else {
                     items(
@@ -509,162 +339,92 @@ fun ConversationStorageScreen(
     }
 
     deleteEntryTarget?.let { target ->
-        val isDir = target is WorkspaceBrowserEntry.Directory
-        val message = when (target) {
-            is WorkspaceBrowserEntry.Directory ->
-                "确定要删除目录「${target.relativePath}」及其中的 ${target.fileCount} 个文件（共 ${WorkspaceFs.formatHumanSize(target.sizeBytes)}）吗？此操作不可撤销。"
-            is WorkspaceBrowserEntry.FileItem ->
-                "确定要从工作区删除「${target.relativePath}」（${WorkspaceFs.formatHumanSize(target.sizeBytes)}）吗？此操作不可撤销。"
-        }
-        AlertDialog(
-            onDismissRequest = { deleteEntryTarget = null },
-            title = { Text(if (isDir) "删除目录" else "删除文件") },
-            text = { Text(message) },
-            dismissButton = {
-                TextButton(onClick = { deleteEntryTarget = null }) { Text("取消") }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val rel = target.relativePath
-                        deleteEntryTarget = null
-                        scope.launch {
-                            busyAction = true
-                            val ok = try {
-                                actions.onDeleteFile(state.conversationId, rel)
-                            } finally {
-                                busyAction = false
-                            }
-                            attempt++
-                            snackbarHostState.showSnackbar(
-                                if (ok) "已删除「$rel」" else "删除失败，请重试"
-                            )
-                        }
-                    },
-                ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+        DeleteWorkspaceEntryDialog(
+            target = target,
+            onConfirm = {
+                val rel = target.relativePath
+                deleteEntryTarget = null
+                scope.launch {
+                    busyAction = true
+                    val ok = try {
+                        actions.onDeleteFile(state.conversationId, rel)
+                    } finally {
+                        busyAction = false
+                    }
+                    attempt++
+                    snackbarHostState.showSnackbar(if (ok) "已删除「$rel」" else "删除失败，请重试")
                 }
             },
+            onDismiss = { deleteEntryTarget = null },
         )
     }
 
     if (showClearWorkspaceDialog && currentDetail != null) {
-        AlertDialog(
-            onDismissRequest = { if (!busyAction) showClearWorkspaceDialog = false },
-            title = { Text("清空工作区文件") },
-            text = {
-                val base = "将删除该会话工作区内的全部 ${usage.fileCount} 个文件（共 ${WorkspaceFs.formatHumanSize(usage.totalBytes)}），对话文字记录会保留，但已删除的文件不可恢复。"
-                val msg = if (currentDetail.isRhoAgent) {
-                    "$base\n\n注意：rho agent 的工作区包含记忆文件（memory/），清空后记忆文件也会一并删除。"
-                } else {
-                    base
-                }
-                Text(msg)
-            },
-            dismissButton = {
-                TextButton(enabled = !busyAction, onClick = { showClearWorkspaceDialog = false }) {
-                    Text("取消")
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !busyAction,
-                    onClick = {
-                        showClearWorkspaceDialog = false
-                        val freedBytes = usage.totalBytes
-                        scope.launch {
-                            busyAction = true
-                            val count = try {
-                                actions.onClearWorkspace(state.conversationId)
-                            } finally {
-                                busyAction = false
-                            }
-                            currentDir = ""
-                            attempt++
-                            snackbarHostState.showSnackbar(
-                                "已清空 $count 个工作区文件（释放 ${WorkspaceFs.formatHumanSize(freedBytes)}）"
-                            )
-                        }
-                    },
-                ) {
-                    Text("清空", color = MaterialTheme.colorScheme.error)
+        ClearWorkspaceDialog(
+            usage = usage,
+            isRhoAgent = currentDetail.isRhoAgent,
+            busyAction = busyAction,
+            onConfirm = {
+                showClearWorkspaceDialog = false
+                val freedBytes = usage.totalBytes
+                scope.launch {
+                    busyAction = true
+                    val count = try {
+                        actions.onClearWorkspace(state.conversationId)
+                    } finally {
+                        busyAction = false
+                    }
+                    currentDir = ""
+                    attempt++
+                    snackbarHostState.showSnackbar(
+                        "已清空 $count 个工作区文件（释放 ${formatHumanSize(freedBytes)}）",
+                    )
                 }
             },
+            onDismiss = { showClearWorkspaceDialog = false },
         )
     }
 
     if (showClearToolImagesDialog && currentDetail != null) {
-        AlertDialog(
-            onDismissRequest = { if (!busyAction) showClearToolImagesDialog = false },
-            title = { Text("清理工具读取图片") },
-            text = {
-                Text(
-                    "将删除该会话由工具（如 read_image）保存的 ${currentDetail.toolImagesFileCount} 张本地图片（共 ${WorkspaceFs.formatHumanSize(currentDetail.toolImagesBytes)}），不影响对话文本和工作区文件。",
-                )
-            },
-            dismissButton = {
-                TextButton(enabled = !busyAction, onClick = { showClearToolImagesDialog = false }) {
-                    Text("取消")
+        ClearToolImagesDialog(
+            fileCount = currentDetail.toolImagesFileCount,
+            bytes = currentDetail.toolImagesBytes,
+            busyAction = busyAction,
+            onConfirm = {
+                showClearToolImagesDialog = false
+                val freed = currentDetail.toolImagesBytes
+                scope.launch {
+                    busyAction = true
+                    try {
+                        actions.onClearToolImages(state.conversationId)
+                    } finally {
+                        busyAction = false
+                    }
+                    attempt++
+                    snackbarHostState.showSnackbar("已清理工具读取图片（释放 ${formatHumanSize(freed)}）")
                 }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = !busyAction,
-                    onClick = {
-                        showClearToolImagesDialog = false
-                        val freed = currentDetail.toolImagesBytes
-                        scope.launch {
-                            busyAction = true
-                            try {
-                                actions.onClearToolImages(state.conversationId)
-                            } finally {
-                                busyAction = false
-                            }
-                            attempt++
-                            snackbarHostState.showSnackbar("已清理工具读取图片（释放 ${WorkspaceFs.formatHumanSize(freed)}）")
-                        }
-                    },
-                ) {
-                    Text("清理", color = MaterialTheme.colorScheme.error)
-                }
-            },
+            onDismiss = { showClearToolImagesDialog = false },
         )
     }
 
     if (showDeleteConversationDialog && currentDetail != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConversationDialog = false },
-            title = { Text("删除此会话") },
-            text = {
-                Text(
-                    "将永久删除「${currentDetail.title}」的全部对话记录、工作区文件和附件（共释放 ${WorkspaceFs.formatHumanSize(currentDetail.totalBytes)}），此操作不可恢复。",
-                )
+        DeleteConversationDialog(
+            title = currentDetail.title,
+            totalBytes = currentDetail.totalBytes,
+            onConfirm = {
+                showDeleteConversationDialog = false
+                actions.onDeleteConversation(state.conversationId)
+                actions.onBack()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConversationDialog = false }) { Text("取消") }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConversationDialog = false
-                        actions.onDeleteConversation(state.conversationId)
-                        actions.onBack()
-                    },
-                ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
+            onDismiss = { showDeleteConversationDialog = false },
         )
     }
 
     unsupportedDialog?.let { info ->
-        AlertDialog(
-            onDismissRequest = { unsupportedDialog = null },
-            title = { Text(info.title) },
-            text = { Text(info.message) },
-            confirmButton = {
-                TextButton(onClick = { unsupportedDialog = null }) { Text("知道了") }
-            },
+        UnsupportedImportDialog(
+            info = info,
+            onDismiss = { unsupportedDialog = null },
         )
     }
 
@@ -680,91 +440,6 @@ fun ConversationStorageScreen(
             file = file,
             title = title,
             onDismiss = { videoPlayerTarget = null },
-        )
-    }
-}
-
-@Composable
-private fun SessionStorageSummaryCard(
-    item: ConversationStorageItem,
-    workspaceUsage: WorkspaceUsageStats,
-    workspaceConfig: WorkspaceConfig,
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SessionMetricCell(
-                    label = "对话记录",
-                    value = WorkspaceFs.formatHumanSize(item.messagesBytes),
-                    sub = "${item.messageCount} 条消息",
-                    modifier = Modifier.weight(1f),
-                )
-                SessionMetricCell(
-                    label = "工作区文件",
-                    value = WorkspaceFs.formatHumanSize(workspaceUsage.totalBytes),
-                    sub = "${workspaceUsage.fileCount} 个文件",
-                    modifier = Modifier.weight(1f),
-                )
-                val extraBytes = item.legacyAttachmentsBytes + item.toolImagesBytes
-                val extraCount = item.legacyAttachmentsFileCount + item.toolImagesFileCount
-                SessionMetricCell(
-                    label = "附件与图片",
-                    value = WorkspaceFs.formatHumanSize(extraBytes),
-                    sub = if (extraCount > 0) "$extraCount 个文件" else "无额外文件",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            HorizontalDivider()
-
-            WorkspaceUsageHintBanner(
-                usedBytes = workspaceUsage.totalBytes,
-                fileCount = workspaceUsage.fileCount,
-                config = workspaceConfig,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SessionMetricCell(
-    label: String,
-    value: String,
-    sub: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
-        Text(
-            text = sub,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

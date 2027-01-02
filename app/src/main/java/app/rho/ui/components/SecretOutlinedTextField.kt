@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.nativeClipboardManager
 import androidx.compose.ui.text.input.KeyboardType
 import app.rho.ui.motion.RhoToggleIcon
+import app.rho.ui.motion.RhoToggleIconColors
 import app.rho.ui.motion.RhoToolbarActionReveal
 
 /**
@@ -60,8 +61,10 @@ fun SecretOutlinedTextField(
                             inactiveIcon = RhoIcons.Copy,
                             contentDescription = "复制密钥",
                             activeContentDescription = "已复制",
-                            tint = RhoThemeTokens.colors.mutedContent,
-                            activeTint = RhoThemeTokens.colors.success,
+                            colors = RhoToggleIconColors(
+                                tint = RhoThemeTokens.colors.mutedContent,
+                                activeTint = RhoThemeTokens.colors.success,
+                            ),
                             label = "secret_copy_icon",
                         )
                     }

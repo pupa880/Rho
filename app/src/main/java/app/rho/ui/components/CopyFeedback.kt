@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.rho.ui.motion.RhoToggleIcon
+import app.rho.ui.motion.RhoToggleIconColors
 import kotlinx.coroutines.delay
 
 internal const val COPY_FEEDBACK_DURATION_MS = 1500L
@@ -57,6 +58,14 @@ internal fun rememberCopyFeedback(key: Any? = Unit): CopyFeedbackState {
     return state
 }
 
+@androidx.compose.runtime.Immutable
+internal data class CopyIconStyle(
+    val iconSize: Dp = 24.dp,
+    val tint: Color = Color.Unspecified,
+    val activeTint: Color = Color.Unspecified,
+    val label: String = "copy_icon",
+)
+
 @Composable
 internal fun CopyIconButton(
     onCopy: () -> Unit,
@@ -64,12 +73,11 @@ internal fun CopyIconButton(
     modifier: Modifier = Modifier,
     key: Any? = Unit,
     enabled: Boolean = true,
-    iconSize: Dp = 24.dp,
-    tint: Color = LocalContentColor.current,
-    activeTint: Color = RhoThemeTokens.colors.success,
-    label: String = "copy_icon",
+    style: CopyIconStyle = CopyIconStyle(),
 ) {
     val feedback = rememberCopyFeedback(key)
+    val resolvedTint = if (style.tint != Color.Unspecified) style.tint else LocalContentColor.current
+    val resolvedActiveTint = if (style.activeTint != Color.Unspecified) style.activeTint else RhoThemeTokens.colors.success
     IconButton(
         onClick = {
             onCopy()
@@ -84,10 +92,12 @@ internal fun CopyIconButton(
             inactiveIcon = RhoIcons.Copy,
             contentDescription = contentDescription,
             activeContentDescription = "已复制",
-            tint = tint,
-            activeTint = activeTint,
-            modifier = Modifier.size(iconSize),
-            label = label,
+            colors = RhoToggleIconColors(
+                tint = resolvedTint,
+                activeTint = resolvedActiveTint,
+            ),
+            modifier = Modifier.size(style.iconSize),
+            label = style.label,
         )
     }
 }

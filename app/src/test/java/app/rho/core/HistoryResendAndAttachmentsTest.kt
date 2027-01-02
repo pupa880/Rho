@@ -262,7 +262,7 @@ class HistoryResendAndAttachmentsTest {
     fun `userAttachmentStorage promotes drafts and repository deletes files with conversation`() {
         val dataDir = tempFolder.newFolder("user_att_repo")
         val repo = RhoRepository(dataDir)
-        val draftAtt = repo.saveUserAttachmentBytes(
+        val draftAtt = repo.conversationStore.saveUserAttachmentBytes(
             scopeId = null,
             bytes = "sample text".toByteArray(Charsets.UTF_8),
             modality = Modality.FILE,
@@ -272,18 +272,18 @@ class HistoryResendAndAttachmentsTest {
         assertTrue(File(draftAtt.uri).isFile)
         assertTrue(draftAtt.uri.contains("_draft"))
 
-        val promoted = repo.promoteDraftAttachments("conv-99", listOf(draftAtt))
+        val promoted = repo.conversationStore.promoteDraftAttachments("conv-99", listOf(draftAtt))
         val movedFile = File(promoted.single().uri)
         assertTrue(movedFile.isFile)
         assertFalse(File(draftAtt.uri).exists())
-        assertEquals("sample text", repo.readStoredAttachmentText(promoted.single().uri))
+        assertEquals("sample text", repo.conversationStore.readStoredAttachmentText(promoted.single().uri))
 
         val conv = Conversation.fromLinear(
             id = "conv-99",
             messages = listOf(ChatMessage.user("hi", attachments = promoted)),
         )
-        repo.upsertConversation(conv)
-        repo.deleteConversation("conv-99")
+        repo.conversationStore.upsertConversation(conv)
+        repo.conversationStore.deleteConversation("conv-99")
         assertFalse(movedFile.exists())
     }
 

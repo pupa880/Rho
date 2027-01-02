@@ -1,10 +1,7 @@
 package app.rho.ui.components.widget
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,79 +14,76 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import app.rho.ui.icons.RhoIcons
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import app.rho.core.model.WebPreviewNetworkPolicy
-import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.copyPlainText
-import app.rho.ui.components.rememberCopyFeedback
-import app.rho.ui.motion.RhoIconCrossfade
-import app.rho.ui.motion.RhoMotion
-import app.rho.ui.motion.RhoReveal
-import app.rho.ui.motion.RhoToolbarActionReveal
-import app.rho.ui.motion.rhoPreviewHeightTransition
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_BG
 import app.rho.ui.components.markdown.CODE_BLOCK_DARK_MUTED
-import app.rho.ui.components.markdown.CodeStreamingBadge
+import app.rho.ui.components.markdown.CodeBodyOptions
 import app.rho.ui.components.markdown.ScrollableCodeBody
+import app.rho.ui.components.rememberCopyFeedback
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.motion.RhoMotion
+import app.rho.ui.motion.RhoReveal
+import app.rho.ui.motion.rhoPreviewHeightTransition
 import kotlinx.coroutines.delay
 
 private const val DEFAULT_WIDGET_HEIGHT_DP = 240
 private const val MIN_WIDGET_HEIGHT_DP = 110
 private const val MAX_WIDGET_HEIGHT_DP = 2400
 
-private class BoundWebViewHolder {
-    var webView: WidgetTouchWebView? = null
-    var slotId: Int = -1
-    var bindGeneration: Int = 0
-}
+@Immutable
+internal data class RhoWidgetCardColors(
+    val header: Color,
+    val body: Color,
+)
+
+@Immutable
+internal data class RhoWidgetCardActions(
+    val onPreviewFullscreen: ((code: String, title: String) -> Unit)? = null,
+    val onOpenCodeFullscreen: ((code: String, title: String) -> Unit)? = null,
+)
 
 @Composable
 internal fun RhoWidgetCard(
     widgetKey: String,
     code: String,
+    colors: RhoWidgetCardColors,
     title: String = "",
     heightHintDp: Int? = null,
     isStreaming: Boolean = false,
-    headerColor: Color,
-    bodyColor: Color,
-    onPreviewFullscreen: ((code: String, title: String) -> Unit)? = null,
-    onOpenCodeFullscreen: ((code: String, title: String) -> Unit)? = null,
+    actions: RhoWidgetCardActions = RhoWidgetCardActions(),
 ) {
+    val headerColor = colors.header
+    val bodyColor = colors.body
+    val onPreviewFullscreen = actions.onPreviewFullscreen
+    val onOpenCodeFullscreen = actions.onOpenCodeFullscreen
     val pool = LocalWidgetWebViewPool.current
     val clipboard = LocalClipboard.current
     val chatSurface = rememberInlineSurfaceColor()
@@ -270,483 +264,170 @@ internal fun RhoWidgetCard(
             ),
         )
 
-            // Keep AndroidView out of Crossfade/AnimatedContent to avoid Compose "LayoutNode should be attached"
-            // crashes when detaching a WebView mid-transition; fade-through the source overlay smoothly instead,
-            // and animate container height transitions once streaming has finished.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .rhoPreviewHeightTransition(enabled = !isStreaming),
-            ) {
-                when {
-                    isStreaming -> WidgetPlaceholderBox(
-                        heightDp = (heightHintDp ?: 168).coerceIn(132, 320),
-                        label = "正在生成交互演示…",
-                        loading = true,
-                    )
+        // Keep AndroidView out of Crossfade/AnimatedContent to avoid Compose "LayoutNode should be attached"
+        // crashes when detaching a WebView mid-transition; fade-through the source overlay smoothly instead,
+        // and animate container height transitions once streaming has finished.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .rhoPreviewHeightTransition(enabled = !isStreaming),
+        ) {
+            when {
+                isStreaming -> WidgetPlaceholderBox(
+                    heightDp = (heightHintDp ?: 168).coerceIn(132, 320),
+                    label = "正在生成交互演示…",
+                    loading = true,
+                )
 
-                    !showSource && isActive && pool != null -> LiveWidgetWebViewHost(
-                        state = LiveWidgetHostState(
-                            widgetKey = widgetKey,
-                            widgetTitle = displayTitle,
-                            snapshotKey = snapshotKey,
-                            code = code,
-                            reloadNonce = reloadNonce,
-                            themeTokens = themeTokens,
-                            bodyColor = chatSurface,
-                            heightDp = contentHeightDp,
-                            fallbackSnapshot = snapshot,
-                        ),
-                        pool = pool,
-                        actions = LiveWidgetHostActions(
-                            onHeightDpChanged = { nextDp ->
-                                isHeightClipped = nextDp > MAX_WIDGET_HEIGHT_DP
-                                val clamped = nextDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
-                                if (clamped != contentHeightDp) {
-                                    contentHeightDp = clamped
-                                }
-                            },
-                            onScriptError = { err -> scriptError = err },
-                        ),
-                    )
+                !showSource && isActive && pool != null -> LiveWidgetWebViewHost(
+                    state = LiveWidgetHostState(
+                        widgetKey = widgetKey,
+                        widgetTitle = displayTitle,
+                        snapshotKey = snapshotKey,
+                        code = code,
+                        reloadNonce = reloadNonce,
+                        themeTokens = themeTokens,
+                        bodyColor = chatSurface,
+                        heightDp = contentHeightDp,
+                        fallbackSnapshot = snapshot,
+                    ),
+                    pool = pool,
+                    actions = LiveWidgetHostActions(
+                        onHeightDpChanged = { nextDp ->
+                            isHeightClipped = nextDp > MAX_WIDGET_HEIGHT_DP
+                            val clamped = nextDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
+                            if (clamped != contentHeightDp) {
+                                contentHeightDp = clamped
+                            }
+                        },
+                        onScriptError = { err -> scriptError = err },
+                    ),
+                )
 
-                    !showSource && snapshot != null -> {
-                        val snap = snapshot
-                        val snapHeight = snap.contentHeightDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(snapHeight.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { pool?.requestActivate(widgetKey) },
-                        ) {
-                            Image(
-                                bitmap = snap.imageBitmap,
-                                contentDescription = displayTitle,
-                                contentScale = ContentScale.FillWidth,
-                                alignment = Alignment.TopCenter,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-
-                    !showSource -> {
-                        val idleHeight = (heightHintDp ?: 156).coerceIn(120, 260)
-                        WidgetPlaceholderBox(
-                            heightDp = idleHeight,
-                            label = if (diskLookupDone) "正在准备视图…" else "正在读取缓存…",
-                            loading = true,
-                            onClick = { pool?.requestActivate(widgetKey) },
-                        )
-                    }
-
-                    keepSnapshotUnderlay && snapshot != null -> {
+                !showSource && snapshot != null -> {
+                    val snap = snapshot
+                    val snapHeight = snap.contentHeightDp.coerceIn(MIN_WIDGET_HEIGHT_DP, MAX_WIDGET_HEIGHT_DP)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(snapHeight.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { pool?.requestActivate(widgetKey) },
+                    ) {
                         Image(
-                            bitmap = snapshot.imageBitmap,
-                            contentDescription = null,
+                            bitmap = snap.imageBitmap,
+                            contentDescription = displayTitle,
                             contentScale = ContentScale.FillWidth,
                             alignment = Alignment.TopCenter,
-                            modifier = Modifier.matchParentSize(),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !isStreaming && showSource,
-                    enter = RhoMotion.fadeThroughEnter(),
-                    exit = RhoMotion.fadeThroughExit(),
+                !showSource -> {
+                    val idleHeight = (heightHintDp ?: 156).coerceIn(120, 260)
+                    WidgetPlaceholderBox(
+                        heightDp = idleHeight,
+                        label = if (diskLookupDone) "正在准备视图…" else "正在读取缓存…",
+                        loading = true,
+                        onClick = { pool?.requestActivate(widgetKey) },
+                    )
+                }
+
+                keepSnapshotUnderlay && snapshot != null -> {
+                    Image(
+                        bitmap = snapshot.imageBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.FillWidth,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isStreaming && showSource,
+                enter = RhoMotion.fadeThroughEnter(),
+                exit = RhoMotion.fadeThroughExit(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CODE_BLOCK_DARK_BG),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(CODE_BLOCK_DARK_BG),
-                    ) {
-                        ScrollableCodeBody(
-                            code = code,
-                            language = "rho-widget",
+                    ScrollableCodeBody(
+                        code = code,
+                        language = "rho-widget",
+                        options = CodeBodyOptions(
                             isDark = true,
                             isStreaming = false,
                             fadeColor = CODE_BLOCK_DARK_BG,
                             topPadding = 4.dp,
-                        )
-                    }
+                        ),
+                    )
                 }
             }
+        }
 
-            RhoReveal(
-                visible = !isStreaming && !showSource && isHeightClipped && onPreviewFullscreen != null,
-                enterDurationMs = 200,
-                exitDurationMs = 180,
-                label = "widget_clipped_hint",
+        RhoReveal(
+            visible = !isStreaming && !showSource && isHeightClipped && onPreviewFullscreen != null,
+            enterDurationMs = 200,
+            exitDurationMs = 180,
+            label = "widget_clipped_hint",
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f))
+                    .clickable { onPreviewFullscreen?.invoke(code, displayTitle) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f))
-                        .clickable { onPreviewFullscreen?.invoke(code, displayTitle) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = RhoIcons.Fullscreen,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "内容较长，点击全屏查看完整视图",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
-            RhoReveal(
-                value = if (!isStreaming && !showSource) scriptError else null,
-                resetKey = widgetKey,
-                enterDurationMs = 200,
-                exitDurationMs = 180,
-                label = "widget_script_error",
-            ) { displayedScriptError ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "脚本异常：$displayedScriptError",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = reloadWidget) {
-                        Text("重试", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-    }
-
-@Composable
-private fun WidgetToolbarHeader(
-    state: WidgetToolbarState,
-    actions: WidgetToolbarActions,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = if (state.isNativeFlow) 28.dp else 36.dp)
-            .drawBehind { drawRect(state.toolbarBgColor.value) }
-            .padding(
-                start = if (state.isNativeFlow) 2.dp else 12.dp,
-                end = if (state.isNativeFlow) 0.dp else 4.dp,
-                top = if (state.isNativeFlow) 0.dp else 2.dp,
-                bottom = 2.dp,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.weight(1f, fill = false),
-        ) {
-            WidgetTintedIcon(
-                imageVector = RhoIcons.Widget,
-                contentDescription = null,
-                size = 13.dp,
-                tintState = state.toolbarIconTint,
-            )
-            WidgetTintedTitle(
-                text = state.displayTitle,
-                tintState = state.toolbarIconTint,
-            )
-        }
-
-        if (state.isStreaming) {
-            CodeStreamingBadge(lineCount = state.lineCount)
-        } else {
-            val btnSize = if (state.isNativeFlow) 28.dp else 32.dp
-            val iconSize = if (state.isNativeFlow) 15.dp else 16.dp
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RhoToolbarActionReveal(
-                    visible = state.isActive && !state.showSource,
-                    label = "widget_reload_action",
-                ) {
-                    IconButton(
-                        onClick = actions.onReload,
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        WidgetTintedIcon(
-                            imageVector = RhoIcons.Refresh,
-                            contentDescription = "重新加载",
-                            size = iconSize,
-                            tintState = state.toolbarIconTint,
-                        )
-                    }
-                }
-                if (state.hasPreviewFullscreen) {
-                    IconButton(
-                        onClick = actions.onFullscreen,
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        WidgetTintedIcon(
-                            imageVector = RhoIcons.Fullscreen,
-                            contentDescription = if (state.showSource) "全屏查看源码" else "全屏交互",
-                            size = iconSize + 1.dp,
-                            tintState = state.toolbarIconTint,
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = actions.onToggleSource,
-                    modifier = Modifier.size(btnSize),
-                ) {
-                    RhoIconCrossfade(
-                        targetState = state.showSource,
-                        label = "widget_toggle_icon",
-                    ) { inSource ->
-                        WidgetTintedIcon(
-                            imageVector = if (inSource) RhoIcons.Widget else RhoIcons.Code,
-                            contentDescription = if (inSource) "返回视图" else "查看源码",
-                            size = iconSize,
-                            tintState = state.toolbarIconTint,
-                        )
-                    }
-                }
-                RhoToolbarActionReveal(
-                    visible = state.showSource,
-                    label = "widget_copy_action",
-                ) {
-                    IconButton(
-                        onClick = actions.onCopy,
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        RhoIconCrossfade(
-                            targetState = state.copied,
-                            label = "widget_copy_icon",
-                        ) { isCopied ->
-                            WidgetTintedIcon(
-                                imageVector = if (isCopied) RhoIcons.Check else RhoIcons.Copy,
-                                contentDescription = if (isCopied) "已复制" else "复制源码",
-                                size = iconSize,
-                                tintState = state.toolbarIconTint,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WidgetTintedTitle(text: String, tintState: State<Color>) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = tintState.value,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-@Composable
-private fun WidgetTintedIcon(
-    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String?,
-    size: androidx.compose.ui.unit.Dp,
-    tintState: State<Color>,
-) {
-    Icon(
-        imageVector = imageVector,
-        contentDescription = contentDescription,
-        modifier = Modifier.size(size),
-        tint = tintState.value,
-    )
-}
-
-@Composable
-internal fun LiveWidgetWebViewHost(
-    state: LiveWidgetHostState,
-    pool: WidgetWebViewPool,
-    actions: LiveWidgetHostActions,
-) {
-    val networkPolicy = pool.networkPolicy
-    val networkDecisionVer = pool.networkDecisionVersion
-    val networkDecision = remember(state.widgetKey, networkPolicy, networkDecisionVer) {
-        pool.networkDecisionFor(state.widgetKey)
-    }
-    val allowExternalInCsp = networkPolicy != WebPreviewNetworkPolicy.BLOCK
-    val page = remember(state.widgetKey, state.code, state.reloadNonce, state.themeTokens, allowExternalInCsp) {
-        WidgetPage(
-            code = state.code,
-            theme = state.themeTokens,
-            state = if (state.reloadNonce == 0) pool.getState(state.widgetKey) else null,
-            allowExternalNetworkInCsp = allowExternalInCsp,
-        )
-    }
-    val loadKey = "${state.reloadNonce}|${state.code.hashCode()}|${networkPolicy.name}|${networkDecision == true}"
-    val surfaceArgb = state.bodyColor.toArgb()
-    val currentOnHeightDpChanged by rememberUpdatedState(actions.onHeightDpChanged)
-    val currentOnScriptError by rememberUpdatedState(actions.onScriptError)
-    val currentWidgetKey by rememberUpdatedState(state.widgetKey)
-    val holder = remember(state.widgetKey) { BoundWebViewHolder() }
-    var pageReady by remember(state.widgetKey) { mutableStateOf(false) }
-
-    val callbacks = remember(state.widgetKey, pool) {
-        object : WidgetWebViewCallbacks {
-            override fun onHeightCssPx(heightCssPx: Int) {
-                currentOnHeightDpChanged(heightCssPx)
-            }
-
-            override fun onScriptError(message: String) {
-                currentOnScriptError(message)
-            }
-
-            override fun onStateJson(stateJson: String) {
-                pool.saveState(currentWidgetKey, stateJson)
-            }
-
-            override fun onPageReady() {
-                pageReady = true
-            }
-        }
-    }
-
-    // Apply live theme changes in-place without reloading the WebView (including after warm re-attach).
-    LaunchedEffect(state.themeTokens, pageReady) {
-        if (!pageReady) return@LaunchedEffect
-        val wv = holder.webView ?: return@LaunchedEffect
-        wv.setBackgroundColor(surfaceArgb)
-        wv.evaluateJavascript(buildThemeUpdateScript(state.themeTokens), null)
-    }
-
-    DisposableEffect(state.widgetKey) {
-        onDispose {
-            holder.webView?.let { wv ->
-                pool.detachWebView(holder.slotId, holder.bindGeneration, wv)
-            }
-            holder.webView = null
-            holder.slotId = -1
-            holder.bindGeneration = 0
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(state.heightDp.dp),
-    ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val acquired = pool.acquireWebView(
-                    context = ctx,
-                    widgetKey = state.widgetKey,
-                    widgetTitle = state.widgetTitle,
-                    snapshotKey = state.snapshotKey,
-                    heightDp = state.heightDp,
-                    surfaceArgb = surfaceArgb,
-                    page = page,
-                    loadKey = loadKey,
-                    callbacks = callbacks,
-                    warmThemeScript = buildThemeUpdateScript(state.themeTokens),
-                )
-                holder.webView = acquired.webView
-                holder.slotId = acquired.slotId
-                holder.bindGeneration = acquired.bindGeneration
-                acquired.webView
-            },
-            update = { _ ->
-                pool.updateBoundState(
-                    slotId = holder.slotId,
-                    bindGeneration = holder.bindGeneration,
-                    snapshotKey = state.snapshotKey,
-                    heightDp = state.heightDp,
-                    surfaceArgb = surfaceArgb,
-                    loadKey = loadKey,
-                    widgetKey = state.widgetKey,
-                    page = page,
-                    callbacks = callbacks,
-                    onReloadStarted = { pageReady = false },
-                )
-            },
-            onRelease = { wv ->
-                pool.detachWebView(holder.slotId, holder.bindGeneration, wv)
-                if (holder.webView === wv) {
-                    holder.webView = null
-                    holder.slotId = -1
-                    holder.bindGeneration = 0
-                }
-            },
-        )
-
-        AnimatedVisibility(
-            visible = !pageReady,
-            enter = EnterTransition.None,
-            exit = fadeOut(tween(100)),
-        ) {
-            val fallbackSnapshot = state.fallbackSnapshot
-            if (state.reloadNonce == 0 && fallbackSnapshot != null) {
-                Image(
-                    bitmap = fallbackSnapshot.imageBitmap,
+                Icon(
+                    imageVector = RhoIcons.Fullscreen,
                     contentDescription = null,
-                    contentScale = ContentScale.FillWidth,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize().background(state.bodyColor),
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.primary,
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(state.bodyColor),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "内容较长，点击全屏查看完整视图",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
-    }
-}
 
-@Composable
-private fun WidgetPlaceholderBox(
-    heightDp: Int,
-    label: String,
-    loading: Boolean,
-    onClick: (() -> Unit)? = null,
-) {
-    val clickableModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(heightDp.dp)
-            .then(clickableModifier)
-            .padding(16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (loading) {
-            LoadingFeedback(label)
-        } else {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        RhoReveal(
+            value = if (!isStreaming && !showSource) scriptError else null,
+            resetKey = widgetKey,
+            enterDurationMs = 200,
+            exitDurationMs = 180,
+            label = "widget_script_error",
+        ) { displayedScriptError ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "脚本异常：$displayedScriptError",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = reloadWidget) {
+                    Text("重试", style = MaterialTheme.typography.labelSmall)
+                }
+            }
         }
     }
 }

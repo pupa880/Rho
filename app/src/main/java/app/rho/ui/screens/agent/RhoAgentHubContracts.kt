@@ -1,8 +1,8 @@
 package app.rho.ui.screens.agent
 
 import androidx.compose.runtime.Immutable
-import app.rho.core.data.AgentMemorySnapshot
-import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.core.model.AgentMemorySnapshot
+import app.rho.core.model.InjectedSystemPromptSection
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.AgentTask
 import app.rho.core.model.AgentTaskRunLog

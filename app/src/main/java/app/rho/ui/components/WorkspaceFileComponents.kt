@@ -37,10 +37,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import app.rho.core.data.WorkspaceBrowserEntry
-import app.rho.core.data.WorkspaceBrowserSupport
+import app.rho.core.model.WorkspaceBrowserEntry
+import app.rho.core.model.WorkspaceBrowserSupport
 import app.rho.core.model.WorkspaceConfig
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceFileInfo
 import app.rho.core.protocol.workspace.WorkspaceFs
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest

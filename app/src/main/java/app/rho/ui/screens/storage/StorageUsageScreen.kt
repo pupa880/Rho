@@ -45,10 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.ConversationStorageItem
-import app.rho.core.data.OrphanPruneResult
-import app.rho.core.data.StorageUsageSnapshot
-import app.rho.core.protocol.workspace.WorkspaceFs
+import app.rho.core.model.ConversationStorageItem
+import app.rho.core.model.OrphanPruneResult
+import app.rho.core.model.StorageUsageSnapshot
+import app.rho.core.model.formatHumanSize
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.RefreshProgress
 import app.rho.ui.components.RetryFeedback
@@ -340,10 +340,10 @@ fun StorageUsageScreen(
 
     if (showClearCacheDialog && currentSnapshot != null) {
         val breakdown = buildList {
-            if (currentSnapshot.imageCacheBytes > 0L) add("图片缓存 ${WorkspaceFs.formatHumanSize(currentSnapshot.imageCacheBytes)}")
-            if (currentSnapshot.widgetSnapshotCacheBytes > 0L) add("组件快照 ${WorkspaceFs.formatHumanSize(currentSnapshot.widgetSnapshotCacheBytes)}")
-            if (currentSnapshot.connectorCacheBytes > 0L) add("连接器缓存 ${WorkspaceFs.formatHumanSize(currentSnapshot.connectorCacheBytes)}")
-            if (currentSnapshot.otherCacheBytes > 0L) add("其他临时缓存 ${WorkspaceFs.formatHumanSize(currentSnapshot.otherCacheBytes)}")
+            if (currentSnapshot.imageCacheBytes > 0L) add("图片缓存 ${formatHumanSize(currentSnapshot.imageCacheBytes)}")
+            if (currentSnapshot.widgetSnapshotCacheBytes > 0L) add("组件快照 ${formatHumanSize(currentSnapshot.widgetSnapshotCacheBytes)}")
+            if (currentSnapshot.connectorCacheBytes > 0L) add("连接器缓存 ${formatHumanSize(currentSnapshot.connectorCacheBytes)}")
+            if (currentSnapshot.otherCacheBytes > 0L) add("其他临时缓存 ${formatHumanSize(currentSnapshot.otherCacheBytes)}")
         }.joinToString(" · ")
         AlertDialog(
             onDismissRequest = { if (!busyCleaning) showClearCacheDialog = false },
@@ -351,7 +351,7 @@ fun StorageUsageScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "将清理共约 ${WorkspaceFs.formatHumanSize(currentSnapshot.cacheBytes)} 的可重建缓存，不会删除任何会话记录、工作区文件或登录态。",
+                        text = "将清理共约 ${formatHumanSize(currentSnapshot.cacheBytes)} 的可重建缓存，不会删除任何会话记录、工作区文件或登录态。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (breakdown.isNotEmpty()) {
@@ -377,7 +377,7 @@ fun StorageUsageScreen(
                         scope.launch {
                             val message = try {
                                 val freed = actions.onClearCaches()
-                                if (freed > 0L) "已清理缓存，释放约 ${WorkspaceFs.formatHumanSize(freed)}"
+                                if (freed > 0L) "已清理缓存，释放约 ${formatHumanSize(freed)}"
                                 else "缓存已清空"
                             } catch (e: CancellationException) {
                                 throw e
@@ -403,7 +403,7 @@ fun StorageUsageScreen(
             title = { Text("清理残留文件") },
             text = {
                 Text(
-                    text = "检测到 ${currentSnapshot.orphanFileCount} 个未关联到现有会话的残留文件（共 ${WorkspaceFs.formatHumanSize(currentSnapshot.orphanBytes)}），清理后可立即释放空间，不影响当前所有会话。",
+                    text = "检测到 ${currentSnapshot.orphanFileCount} 个未关联到现有会话的残留文件（共 ${formatHumanSize(currentSnapshot.orphanBytes)}），清理后可立即释放空间，不影响当前所有会话。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -422,7 +422,7 @@ fun StorageUsageScreen(
                             val message = try {
                                 val res = actions.onPruneOrphans()
                                 if (res.freedBytes > 0L || res.deletedDirCount > 0) {
-                                    "已清理 ${res.deletedFileCount} 个残留文件，释放 ${WorkspaceFs.formatHumanSize(res.freedBytes)}"
+                                    "已清理 ${res.deletedFileCount} 个残留文件，释放 ${formatHumanSize(res.freedBytes)}"
                                 } else {
                                     "没有需要清理的残留文件"
                                 }

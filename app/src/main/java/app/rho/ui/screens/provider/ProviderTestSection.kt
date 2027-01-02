@@ -10,10 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import app.rho.ui.icons.RhoIcons
-import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoRadius
-import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,15 +31,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.ModelTestResult
 import app.rho.core.model.ModelConfig
+import app.rho.core.model.ModelTestResult
 import app.rho.core.model.ProviderConfig
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.UsageFormatter
+import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoReveal
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 @Composable
 fun ProviderTestSection(
@@ -118,51 +118,17 @@ fun ProviderTestSection(
                 }
             }
 
-            Box(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = testModelId,
-                    onValueChange = {
-                        testModelId = it
-                        testResult = null
-                    },
-                    label = { Text("测试模型") },
-                    placeholder = { Text("选择或输入模型 ID") },
-                    leadingIcon = if (testModelId.isNotBlank()) {
-                        { BrandIcon(modelId = testModelId, providerName = providerName, size = 18.dp) }
-                    } else null,
-                    trailingIcon = if (models.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { showModelMenu = true }) {
-                                Icon(RhoIcons.ChevronDown, contentDescription = "选择模型", modifier = Modifier.size(RhoIconSize.md))
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                DropdownMenu(
-                    expanded = showModelMenu,
-                    onDismissRequest = { showModelMenu = false },
-                ) {
-                    models.forEach { m ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = m.effectiveName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            leadingIcon = { BrandIcon(modelId = m.id, providerName = providerName, size = 18.dp) },
-                            onClick = {
-                                testModelId = m.id
-                                testResult = null
-                                showModelMenu = false
-                            },
-                        )
-                    }
-                }
-            }
+            ProviderTestModelPickerField(
+                testModelId = testModelId,
+                models = models,
+                providerName = providerName,
+                menuExpanded = showModelMenu,
+                onMenuExpandedChange = { showModelMenu = it },
+                onModelIdChange = {
+                    testModelId = it
+                    testResult = null
+                },
+            )
 
             RhoReveal(
                 visible = testing,
@@ -177,78 +143,146 @@ fun ProviderTestSection(
             }
 
             RhoReveal(value = testResult) { result ->
-                result.fold(
-                    onSuccess = { info ->
-                        Surface(
-                            color = RhoThemeTokens.colors.successContainer,
-                            shape = RoundedCornerShape(RhoRadius.sm),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = RhoIcons.Success,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(RhoIconSize.sm),
-                                        tint = RhoThemeTokens.colors.success,
-                                    )
-                                    val meta = buildList {
-                                        add("连接成功")
-                                        add("${String.format(Locale.US, "%.1f", info.durationMs / 1000.0)}s")
-                                        info.usage?.effectiveTotalTokens?.let {
-                                            add("${UsageFormatter.formatCompactCount(it)} tokens")
-                                        }
-                                        if (info.fellBackToStateless) add("已回退无状态")
-                                    }.joinToString(" · ")
-                                    Text(
-                                        text = meta,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = RhoThemeTokens.colors.onSuccessContainer,
-                                    )
-                                }
-                                Text(
-                                    text = "回复：${info.replyPreview}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = RhoThemeTokens.colors.onSuccessContainer,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                ProviderTestResultCard(result = result)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderTestModelPickerField(
+    testModelId: String,
+    models: List<ModelConfig>,
+    providerName: String,
+    menuExpanded: Boolean,
+    onMenuExpandedChange: (Boolean) -> Unit,
+    onModelIdChange: (String) -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = testModelId,
+            onValueChange = onModelIdChange,
+            label = { Text("测试模型") },
+            placeholder = { Text("选择或输入模型 ID") },
+            leadingIcon = if (testModelId.isNotBlank()) {
+                { BrandIcon(modelId = testModelId, providerName = providerName, size = 18.dp) }
+            } else {
+                null
+            },
+            trailingIcon = if (models.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onMenuExpandedChange(true) }) {
+                        Icon(RhoIcons.ChevronDown, contentDescription = "选择模型", modifier = Modifier.size(RhoIconSize.md))
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { onMenuExpandedChange(false) },
+        ) {
+            models.forEach { m ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = m.effectiveName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     },
-                    onFailure = { err ->
-                        Surface(
-                            color = RhoThemeTokens.colors.dangerContainer,
-                            shape = RoundedCornerShape(RhoRadius.sm),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = RhoIcons.Error,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(RhoIconSize.sm),
-                                    tint = RhoThemeTokens.colors.danger,
-                                )
-                                Text(
-                                    text = "测试失败：${err.message ?: "未知错误"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = RhoThemeTokens.colors.onDangerContainer,
-                                )
-                            }
-                        }
+                    leadingIcon = { BrandIcon(modelId = m.id, providerName = providerName, size = 18.dp) },
+                    onClick = {
+                        onModelIdChange(m.id)
+                        onMenuExpandedChange(false)
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ProviderTestResultCard(result: Result<ModelTestResult>) {
+    result.fold(
+        onSuccess = { info -> ProviderTestSuccessCard(info = info) },
+        onFailure = { err -> ProviderTestFailureCard(error = err) },
+    )
+}
+
+@Composable
+private fun ProviderTestSuccessCard(info: ModelTestResult) {
+    val meta = buildList {
+        add("连接成功")
+        add("${String.format(Locale.US, "%.1f", info.durationMs / 1000.0)}s")
+        info.usage?.effectiveTotalTokens?.let {
+            add("${UsageFormatter.formatCompactCount(it)} tokens")
+        }
+        if (info.fellBackToStateless) add("已回退无状态")
+    }.joinToString(" · ")
+
+    Surface(
+        color = RhoThemeTokens.colors.successContainer,
+        shape = RoundedCornerShape(RhoRadius.sm),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = RhoIcons.Success,
+                    contentDescription = null,
+                    modifier = Modifier.size(RhoIconSize.sm),
+                    tint = RhoThemeTokens.colors.success,
+                )
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RhoThemeTokens.colors.onSuccessContainer,
+                )
+            }
+            Text(
+                text = "回复：${info.replyPreview}",
+                style = MaterialTheme.typography.bodySmall,
+                color = RhoThemeTokens.colors.onSuccessContainer,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderTestFailureCard(error: Throwable) {
+    Surface(
+        color = RhoThemeTokens.colors.dangerContainer,
+        shape = RoundedCornerShape(RhoRadius.sm),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = RhoIcons.Error,
+                contentDescription = null,
+                modifier = Modifier.size(RhoIconSize.sm),
+                tint = RhoThemeTokens.colors.danger,
+            )
+            Text(
+                text = "测试失败：${error.message ?: "未知错误"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = RhoThemeTokens.colors.onDangerContainer,
+            )
         }
     }
 }

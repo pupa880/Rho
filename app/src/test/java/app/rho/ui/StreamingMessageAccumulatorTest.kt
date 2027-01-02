@@ -2,6 +2,7 @@ package app.rho.ui
 
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus
+import app.rho.ui.vm.StreamingMessageAccumulator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

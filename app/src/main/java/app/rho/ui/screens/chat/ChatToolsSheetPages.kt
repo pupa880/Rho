@@ -55,14 +55,8 @@ import app.rho.ui.theme.RhoTone
 @Composable
 internal fun ToolsCategoryListContent(
     state: ToolsSheetState,
+    actions: ToolsSheetActions,
     onSelectCategory: (ToolCategory) -> Unit,
-    onToggleWorkspace: () -> Unit,
-    onOpenWorkspaceFiles: () -> Unit,
-    onToggleQuickJs: () -> Unit,
-    onManageQuickJs: () -> Unit,
-    onToggleCurl: () -> Unit,
-    onManageCurl: () -> Unit,
-    onToggleReadImage: () -> Unit,
 ) {
     val enabledTools = state.enabledTools
     val configuredProviders = state.configuredProviders
@@ -97,43 +91,49 @@ internal fun ToolsCategoryListContent(
         for (category in ToolCategory.entries) {
             if (category == ToolCategory.WORKSPACE) {
                 StandaloneToolToggleCard(
-                    icon = RhoIcons.Workspace,
-                    label = BuiltInToolId.WORKSPACE.label,
-                    summary = if (state.isRhoAgent) {
-                        "rho agent 长期记忆载体（保持开启）"
-                    } else {
-                        toolSummary(category)
-                    },
-                    isEnabled = BuiltInToolId.WORKSPACE in enabledTools || state.isRhoAgent,
-                    toggleEnabled = !state.isRhoAgent,
-                    actionIcon = RhoIcons.FolderOpen,
-                    settingsContentDescription = "浏览工作区文件",
-                    onToggle = onToggleWorkspace,
-                    onOpenSettings = onOpenWorkspaceFiles,
+                    config = StandaloneToolCardConfig(
+                        icon = RhoIcons.Workspace,
+                        label = BuiltInToolId.WORKSPACE.label,
+                        summary = if (state.isRhoAgent) {
+                            "rho agent 长期记忆载体（保持开启）"
+                        } else {
+                            toolSummary(category)
+                        },
+                        isEnabled = BuiltInToolId.WORKSPACE in enabledTools || state.isRhoAgent,
+                        toggleEnabled = !state.isRhoAgent,
+                        actionIcon = RhoIcons.FolderOpen,
+                        settingsContentDescription = "浏览工作区文件",
+                    ),
+                    onToggle = { actions.onToggleTool(BuiltInToolId.WORKSPACE) },
+                    onOpenSettings = actions.onOpenWorkspaceFiles,
                 )
                 continue
             }
             if (category == ToolCategory.NETWORK) {
                 StandaloneToolToggleCard(
-                    icon = RhoIcons.Terminal,
-                    label = BuiltInToolId.CURL.label,
-                    summary = toolSummary(category),
-                    isEnabled = BuiltInToolId.CURL in enabledTools,
-                    settingsContentDescription = "配置网络请求限制",
-                    onToggle = onToggleCurl,
-                    onOpenSettings = onManageCurl,
+                    config = StandaloneToolCardConfig(
+                        icon = RhoIcons.Terminal,
+                        label = BuiltInToolId.CURL.label,
+                        summary = toolSummary(category),
+                        isEnabled = BuiltInToolId.CURL in enabledTools,
+                        settingsContentDescription = "配置网络请求限制",
+                    ),
+                    onToggle = { actions.onToggleTool(BuiltInToolId.CURL) },
+                    onOpenSettings = actions.onManageCurl,
                 )
                 continue
             }
             if (category == ToolCategory.SCRIPTING) {
                 StandaloneToolToggleCard(
-                    icon = RhoIcons.Code,
-                    label = BuiltInToolId.RUN_JS.label,
-                    summary = toolSummary(category),
-                    isEnabled = BuiltInToolId.RUN_JS in enabledTools,
-                    settingsContentDescription = "配置脚本限制",
-                    onToggle = onToggleQuickJs,
-                    onOpenSettings = onManageQuickJs,
+                    config = StandaloneToolCardConfig(
+                        icon = RhoIcons.Code,
+                        label = BuiltInToolId.RUN_JS.label,
+                        summary = toolSummary(category),
+                        isEnabled = BuiltInToolId.RUN_JS in enabledTools,
+                        settingsContentDescription = "配置脚本限制",
+                    ),
+                    onToggle = { actions.onToggleTool(BuiltInToolId.RUN_JS) },
+                    onOpenSettings = actions.onManageQuickJs,
                 )
                 continue
             }
@@ -142,7 +142,7 @@ internal fun ToolsCategoryListContent(
                 val isEnabled = BuiltInToolId.READ_IMAGE in enabledTools
                 val summary = toolSummary(category)
                 Surface(
-                    onClick = onToggleReadImage,
+                    onClick = { actions.onToggleTool(BuiltInToolId.READ_IMAGE) },
                     color = RhoThemeTokens.colors.cardContainer,
                     shape = RoundedCornerShape(RhoRadius.lg),
                     modifier = Modifier.fillMaxWidth(),
@@ -168,7 +168,10 @@ internal fun ToolsCategoryListContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Switch(checked = isEnabled, onCheckedChange = { onToggleReadImage() })
+                        Switch(
+                            checked = isEnabled,
+                            onCheckedChange = { actions.onToggleTool(BuiltInToolId.READ_IMAGE) },
+                        )
                     }
                 }
                 continue

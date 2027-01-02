@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
-import app.rho.core.protocol.llm.DiscoveredModel
+import app.rho.core.model.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.components.badgeLabel
 import app.rho.ui.components.rememberFormSheetState

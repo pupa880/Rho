@@ -9,11 +9,10 @@ import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.StreamFinishReason
 import app.rho.platform.AndroidAttachmentHelper
-import app.rho.ui.ChatStreamController
-import app.rho.ui.ReplyNotificationHelper
-import app.rho.ui.RhoStreamService
-import app.rho.ui.StreamFinishReason
+import app.rho.platform.ReplyNotificationHelper
+import app.rho.platform.RhoStreamService
 import app.rho.ui.screens.chat.ComposerRestoreRequest
 import app.rho.ui.screens.chat.DrawerConversationItem
 import app.rho.ui.screens.chat.QueuedChatMessage
@@ -279,7 +278,7 @@ internal class ChatStreamingBridge(
             scope.launch {
                 try {
                     val promoted = withContext(Dispatchers.IO) {
-                        repository.promoteDraftAttachments(baseConv.id, attachments)
+                        repository.conversationStore.promoteDraftAttachments(baseConv.id, attachments)
                     }
                     val latestConv = if (isNewConversation) {
                         baseConv
@@ -385,7 +384,7 @@ internal class ChatStreamingBridge(
         )
         // Update in-memory state first so UI and launchStream see the user message;
         // launchStream persists user message + assistant placeholder together in one disk write.
-        repository.upsertConversation(updatedConv, persist = false)
+        repository.conversationStore.upsertConversation(updatedConv, persist = false)
         streamController.launchStream(
             requestConv = updatedConv,
             requestMessages = updatedConv.pathTo(userMsg.id),
@@ -423,7 +422,7 @@ internal class ChatStreamingBridge(
             scope.launch {
                 try {
                     val promoted = withContext(Dispatchers.IO) {
-                        repository.promoteDraftAttachments(convId, attachments)
+                        repository.conversationStore.promoteDraftAttachments(convId, attachments)
                     }
                     val latestConv = repository.conversations.value.firstOrNull { it.id == convId } ?: return@launch
                     dispatchEditedUserMessage(latestConv, target.parentId, blocks, promoted, provider, model)
@@ -463,7 +462,7 @@ internal class ChatStreamingBridge(
             )
         session.clearScrollStateForConversation(updatedConv.id)
         // Update in-memory state; launchStream persists both the edited user node and assistant placeholder together.
-        repository.upsertConversation(updatedConv, persist = false)
+        repository.conversationStore.upsertConversation(updatedConv, persist = false)
         session.setScrollToUserMessageId(updatedUserMsg.id)
         streamController.launchStream(
             requestConv = updatedConv,
@@ -556,7 +555,7 @@ internal class ChatStreamingBridge(
         if (streamController.isConversationStreaming(conv.id)) return
         if (!conv.nodes.containsKey(targetMessageId)) return
         session.clearScrollStateForConversation(conv.id)
-        repository.upsertConversation(conv.switchBranch(targetMessageId))
+        repository.conversationStore.upsertConversation(conv.switchBranch(targetMessageId))
     }
 
     fun stopStreaming() {

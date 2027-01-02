@@ -47,16 +47,9 @@ private data class ParsedBatchEvent(
     val reminderMinutes: Int?,
 )
 
-internal suspend fun executeCalendarBatchAdd(
+internal suspend fun DeviceConnector.executeCalendarBatchAdd(
     args: List<String>,
     context: ConnectorExecutionContext,
-    driver: DeviceDriver,
-    interactionGate: DeviceInteractionGate,
-    ensureOsPermission: suspend (DeviceOsPermission, String) -> Boolean,
-    zoneId: () -> ZoneId,
-    nowMs: () -> Long,
-    checkToggle: (ConnectorExecutionContext, String, String) -> CliResult?,
-    osDenied: (DeviceOsPermission) -> CliResult,
 ): CliResult {
     val parsed = ParsedCliArgs.parse(
         args = args,

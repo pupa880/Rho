@@ -1,4 +1,5 @@
 package app.rho.core.data
+import app.rho.core.model.StagedBackup
 
 import app.rho.core.model.AgentTask
 import app.rho.core.model.BackupExportStats

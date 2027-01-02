@@ -45,3 +45,15 @@ internal data class LiveWidgetHostActions(
     val onHeightDpChanged: (Int) -> Unit,
     val onScriptError: (String) -> Unit,
 )
+
+internal data class WidgetWebViewBindSpec(
+    val widgetKey: String,
+    val widgetTitle: String = "",
+    val snapshotKey: String,
+    val heightDp: Int,
+    val surfaceArgb: Int,
+    val page: WidgetPage,
+    val loadKey: String,
+    val callbacks: WidgetWebViewCallbacks,
+    val warmThemeScript: String? = null,
+)

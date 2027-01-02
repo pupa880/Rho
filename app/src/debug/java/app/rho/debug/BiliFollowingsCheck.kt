@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 
 /** Real API probes report statuses only; list contents and credentials never enter the report. */
 internal suspend fun checkBiliFollowings(repository: RhoRepository): String {
-    val base = repository.connectorContextFor(ConnectorId.BILIBILI)
+    val base = repository.connectorStore.connectorContextFor(ConnectorId.BILIBILI)
     val context = ConnectorExecutionContext(base.isLoggedIn,
         base.grantedPermissions + BiliConnector.PERM_USER_FOLLOWINGS + BiliConnector.PERM_ME_INFO,
         base.defaultUserAgent, base::readCookie, base::prepare, base.accountScope)

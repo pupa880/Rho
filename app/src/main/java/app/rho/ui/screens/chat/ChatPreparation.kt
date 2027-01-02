@@ -294,11 +294,13 @@ private class ChatBuilder(
             branchInfoMap = branches,
             streamingMessageId = streamId,
             lastAssistantIndex = path.indexOfLast { it.role == MessageRole.ASSISTANT },
-            lookupCapabilities = actions.lookupCapabilities,
-            resolveMessagePricing = actions.resolveMessagePricing,
-            usageConvertToCny = state.usageConvertToCny,
-            usageUsdToCnyRate = state.usageUsdToCnyRate,
-            isRhoAgentImStyle = isRhoAgent,
+            options = ChatListBuildOptions(
+                lookupCapabilities = actions.lookupCapabilities,
+                resolveMessagePricing = actions.resolveMessagePricing,
+                usageConvertToCny = state.usageConvertToCny,
+                usageUsdToCnyRate = state.usageUsdToCnyRate,
+                isRhoAgentImStyle = isRhoAgent,
+            ),
         )
 }
 

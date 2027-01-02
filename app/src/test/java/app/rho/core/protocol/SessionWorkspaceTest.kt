@@ -401,8 +401,7 @@ class SessionWorkspaceTest {
             modality = Modality.IMAGE,
             displayName = "photo.png",
             mimeType = "image/png",
-            width = 1,
-            height = 1,
+            metadata = app.rho.core.model.WorkspaceUploadMetadata(width = 1, height = 1),
         )
         assertNotNull(att)
         storage.workspaceFsFor(convId).writeText("generated/report.md", "# Summary")

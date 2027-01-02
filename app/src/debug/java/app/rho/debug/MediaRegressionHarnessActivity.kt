@@ -21,13 +21,14 @@ import androidx.lifecycle.lifecycleScope
 import app.rho.ui.components.MarkdownProseChunk
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.ProvideRhoMarkdownEnvironment
-import app.rho.ui.components.imageReferer
-import app.rho.ui.components.installRhoImageLoader
+import app.rho.platform.imageReferer
+import app.rho.platform.installRhoImageLoader
 import app.rho.ui.components.markdown.MarkdownImageCard
 import app.rho.ui.components.markdown.MarkdownRenderChunk
 import app.rho.ui.components.markdown.splitMarkdownIntoRenderChunks
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.RhoWidgetCard
+import app.rho.ui.components.widget.RhoWidgetCardColors
 import app.rho.ui.components.widget.WidgetWebViewPool
 import app.rho.ui.theme.RhoTheme
 import coil3.SingletonImageLoader
@@ -83,9 +84,14 @@ class MediaRegressionHarnessActivity : ComponentActivity() {
                                 LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     item { Text("上方列表标记", Modifier.padding(vertical = 16.dp)) }
                                     item {
-                                        RhoWidgetCard(widgetKey = "media-regression", code = longWidget,
-                                            headerColor = MaterialTheme.colorScheme.surface,
-                                            bodyColor = MaterialTheme.colorScheme.surface)
+                                        RhoWidgetCard(
+                                            widgetKey = "media-regression",
+                                            code = longWidget,
+                                            colors = RhoWidgetCardColors(
+                                                header = MaterialTheme.colorScheme.surface,
+                                                body = MaterialTheme.colorScheme.surface,
+                                            ),
+                                        )
                                     }
                                     item { Text("下方列表标记", Modifier.padding(vertical = 16.dp)) }
                                     item { Spacer(Modifier.height(600.dp)) }

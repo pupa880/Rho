@@ -207,10 +207,12 @@ internal fun OverlayNavigationHost(
                 OverlayLayerContainer(
                     entry = entry,
                     topActiveEntry = topActiveEntry,
-                    isExiting = isExiting,
-                    isCovered = isCovered,
-                    isTopActive = isTopActive,
-                    isImmediateUnderlay = isImmediateUnderlay,
+                    placement = OverlayLayerPlacement(
+                        isExiting = isExiting,
+                        isCovered = isCovered,
+                        isTopActive = isTopActive,
+                        isImmediateUnderlay = isImmediateUnderlay,
+                    ),
                     predictiveBackState = predictiveBackState,
                     onExitFinished = {
                         if (syncState.removeExiting(entry)) {
@@ -225,18 +227,26 @@ internal fun OverlayNavigationHost(
     }
 }
 
+private data class OverlayLayerPlacement(
+    val isExiting: Boolean,
+    val isCovered: Boolean,
+    val isTopActive: Boolean,
+    val isImmediateUnderlay: Boolean,
+)
+
 @Composable
 private fun OverlayLayerContainer(
     entry: OverlayLayerEntry,
     topActiveEntry: OverlayLayerEntry?,
-    isExiting: Boolean,
-    isCovered: Boolean,
-    isTopActive: Boolean,
-    isImmediateUnderlay: Boolean,
+    placement: OverlayLayerPlacement,
     predictiveBackState: OverlayPredictiveBackState,
     onExitFinished: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val isExiting = placement.isExiting
+    val isCovered = placement.isCovered
+    val isTopActive = placement.isTopActive
+    val isImmediateUnderlay = placement.isImmediateUnderlay
     LaunchedEffect(entry.id, isExiting, isCovered) {
         when {
             isExiting -> {

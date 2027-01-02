@@ -206,41 +206,41 @@ class AppUpdateCheckTest {
                 val repo = RhoRepository(dataDir = tempDir, releaseClient = client)
 
                 val t0 = 1_700_000_000_000L
-                assertTrue(repo.shouldAutoCheckAppUpdate(nowMs = t0))
-                assertNull(repo.availableAppUpdate("0.3.0"))
+                assertTrue(repo.providerStore.shouldAutoCheckAppUpdate(nowMs = t0))
+                assertNull(repo.providerStore.availableAppUpdate("0.3.0"))
 
-                val check = repo.checkAppUpdate(currentVersion = "0.3.0", nowMs = t0).getOrThrow()
+                val check = repo.providerStore.checkAppUpdate(currentVersion = "0.3.0", nowMs = t0).getOrThrow()
                 assertTrue(check.hasUpdate)
-                assertNotNull(repo.availableAppUpdate("0.3.0"))
+                assertNotNull(repo.providerStore.availableAppUpdate("0.3.0"))
                 // Once installed app reaches 0.4.0, cached release is no longer reported as an update.
-                assertNull(repo.availableAppUpdate("0.4.0"))
+                assertNull(repo.providerStore.availableAppUpdate("0.4.0"))
 
-                repo.markUpdatePromptShown("0.3.1")
+                repo.providerStore.markUpdatePromptShown("0.3.1")
                 assertNotNull(repo.settings.value.pendingUpdatePrompt("0.3.0"))
-                repo.markUpdatePromptShown("0.4.0")
+                repo.providerStore.markUpdatePromptShown("0.4.0")
                 assertNull(repo.settings.value.pendingUpdatePrompt("0.3.0"))
-                assertNotNull(repo.availableAppUpdate("0.3.0"))
-                assertTrue(repo.checkAppUpdate(currentVersion = "0.3.0", nowMs = t0).getOrThrow().hasUpdate)
+                assertNotNull(repo.providerStore.availableAppUpdate("0.3.0"))
+                assertTrue(repo.providerStore.checkAppUpdate(currentVersion = "0.3.0", nowMs = t0).getOrThrow().hasUpdate)
                 assertNull(repo.settings.value.pendingUpdatePrompt("0.3.0"))
 
                 // Within 24h -> throttled.
-                assertFalse(repo.shouldAutoCheckAppUpdate(nowMs = t0 + 12L * 60 * 60 * 1000))
+                assertFalse(repo.providerStore.shouldAutoCheckAppUpdate(nowMs = t0 + 12L * 60 * 60 * 1000))
                 // After 24h -> eligible again.
-                assertTrue(repo.shouldAutoCheckAppUpdate(nowMs = t0 + GitHubReleaseClient.DEFAULT_AUTO_CHECK_INTERVAL_MS))
+                assertTrue(repo.providerStore.shouldAutoCheckAppUpdate(nowMs = t0 + GitHubReleaseClient.DEFAULT_AUTO_CHECK_INTERVAL_MS))
 
                 // User disables auto check -> never auto checks even after 24h.
-                repo.setAutoCheckUpdatesEnabled(false)
-                assertFalse(repo.shouldAutoCheckAppUpdate(nowMs = t0 + 7L * 24 * 60 * 60 * 1000))
+                repo.providerStore.setAutoCheckUpdatesEnabled(false)
+                assertFalse(repo.providerStore.shouldAutoCheckAppUpdate(nowMs = t0 + 7L * 24 * 60 * 60 * 1000))
 
                 // Persisted across repository restart.
                 val reloaded = RhoRepository(dataDir = tempDir, releaseClient = client)
                 assertFalse(reloaded.settings.value.autoCheckUpdatesEnabled)
                 assertEquals(t0, reloaded.settings.value.lastUpdateCheckAt)
                 assertEquals("0.4.0", reloaded.settings.value.lastPromptedUpdateVersion)
-                assertEquals("0.4.0", reloaded.availableAppUpdate("0.3.0")?.versionName)
+                assertEquals("0.4.0", reloaded.providerStore.availableAppUpdate("0.3.0")?.versionName)
 
                 // Backup preserves preference but strips transient release cache.
-                val backup = reloaded.parseBackupJson(reloaded.exportBackupJson()).getOrThrow()
+                val backup = reloaded.backupStore.parseBackupJson(reloaded.backupStore.exportBackupJson()).getOrThrow()
                 assertFalse(backup.settings.autoCheckUpdatesEnabled)
                 assertEquals(0L, backup.settings.lastUpdateCheckAt)
                 assertNull(backup.settings.cachedLatestRelease)

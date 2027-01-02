@@ -36,9 +36,10 @@ import app.rho.ui.audio.AudioMiniBarHost
 import app.rho.ui.audio.AudioPlaybackController
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.components.ProvideRhoMarkdownEnvironment
-import app.rho.ui.components.installRhoImageLoader
+import app.rho.platform.installRhoImageLoader
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.RhoWidgetCard
+import app.rho.ui.components.widget.RhoWidgetCardColors
 import app.rho.ui.components.widget.WebNetworkPermissionDialog
 import app.rho.ui.components.widget.WidgetWebViewPool
 import app.rho.ui.theme.RhoTheme
@@ -151,11 +152,13 @@ private fun AudioAndNetworkHarnessScreen(
                     RhoWidgetCard(
                         widgetKey = "harness_audio_widget",
                         code = AUDIO_WIDGET_CODE,
+                        colors = RhoWidgetCardColors(
+                            header = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            body = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
                         title = "工作区音频播放器",
                         heightHintDp = 240,
                         isStreaming = false,
-                        headerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        bodyColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,11 +173,13 @@ private fun AudioAndNetworkHarnessScreen(
                         RhoWidgetCard(
                             widgetKey = "harness_network_widget",
                             code = EXTERNAL_NETWORK_WIDGET_CODE,
+                            colors = RhoWidgetCardColors(
+                                header = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                body = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
                             title = "外网图片测试组件",
                             heightHintDp = 160,
                             isStreaming = false,
-                            headerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            bodyColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         )
                     }
                 }

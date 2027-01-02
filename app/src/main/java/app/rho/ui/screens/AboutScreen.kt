@@ -55,8 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.rho.BuildConfig
+import app.rho.core.model.APP_RELEASES_PAGE_URL
 import app.rho.core.model.AppReleaseInfo
-import app.rho.core.protocol.update.GitHubReleaseClient
 import app.rho.ui.RhoMark
 import app.rho.ui.components.MarkdownText
 import app.rho.ui.motion.RhoCollapsibleSection
@@ -326,7 +326,7 @@ private fun AppUpdateCard(
                     }
                 }
                 TextButton(
-                    onClick = { onOpenUrl(GitHubReleaseClient.RELEASES_PAGE_URL) },
+                    onClick = { onOpenUrl(APP_RELEASES_PAGE_URL) },
                 ) {
                     Icon(
                         imageVector = RhoIcons.OpenInNew,

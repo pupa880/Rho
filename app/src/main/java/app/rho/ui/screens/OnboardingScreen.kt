@@ -41,14 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.ModelTestResult
+import app.rho.core.model.ModelTestResult
 import app.rho.core.model.BuiltInProviderPresets
 import app.rho.core.model.CapabilitySource
 import app.rho.core.model.LlmProtocolType
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
-import app.rho.core.protocol.llm.DiscoveredModel
+import app.rho.core.model.DiscoveredModel
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.scrollableForm

@@ -336,10 +336,12 @@ internal fun LatexBlockCard(
                         ScrollableCodeBody(
                             code = code,
                             language = "latex",
-                            isDark = true,
-                            isStreaming = isStreaming,
-                            fadeColor = CODE_BLOCK_DARK_BG,
-                            topPadding = CODE_UNIFIED_TOP_PADDING,
+                            options = CodeBodyOptions(
+                                isDark = true,
+                                isStreaming = isStreaming,
+                                fadeColor = CODE_BLOCK_DARK_BG,
+                                topPadding = CODE_UNIFIED_TOP_PADDING,
+                            ),
                         )
                     }
                 }

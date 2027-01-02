@@ -1,4 +1,5 @@
 package app.rho.core.data
+import app.rho.core.model.ModelTestResult
 
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ModelConfig

@@ -13,8 +13,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.rho.BuildConfig
-import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.model.ConnectorId
+import app.rho.core.model.InjectedSystemPromptSection
 import app.rho.core.model.ToolCategory
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
@@ -50,23 +50,24 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun UsageStatsRoute(viewModel: RhoViewModel) {
-    val events by viewModel.usageEvents.collectAsState()
-    val conversations by viewModel.conversations.collectAsState()
-    val providers by viewModel.providers.collectAsState()
-    val webProviders by viewModel.webProviders.collectAsState()
-    val settings by viewModel.settings.collectAsState()
+    val events by viewModel.settings.usageEvents.collectAsState()
+    val conversations by viewModel.chat.conversations.collectAsState()
+    val providers by viewModel.settings.providers.collectAsState()
+    val webProviders by viewModel.settings.webProviders.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
     val scope = rememberCoroutineScope()
     val usageActions = remember(viewModel, scope) {
         UsageStatsActions(
-            resolveModelPricing = viewModel::resolveModelPricing,
-            resolveWebPricing = viewModel::resolveWebProviderPricing,
-            onSaveModelPricing = viewModel::updateModelPricing,
-            onSaveWebPricing = viewModel::updateWebProviderPricing,
-            onUpdateDisplaySettings = viewModel::updateUsageDisplaySettings,
-            onClearHistory = viewModel::clearUsageLedger,
+            onAggregateUsage = viewModel.settings::aggregateUsage,
+            resolveModelPricing = viewModel.settings::resolveModelPricing,
+            resolveWebPricing = viewModel.settings::resolveWebProviderPricing,
+            onSaveModelPricing = viewModel.settings::updateModelPricing,
+            onSaveWebPricing = viewModel.settings::updateWebProviderPricing,
+            onUpdateDisplaySettings = viewModel.settings::updateUsageDisplaySettings,
+            onClearHistory = viewModel.settings::clearUsageLedger,
             onOpenConversation = { id ->
                 scope.launch {
-                    viewModel.openConversation(id)
+                    viewModel.chat.openConversation(id)
                     // Let underlying ChatScreen lay out the newly selected conversation while
                     // still covered so the slide-out transition stays smooth without dropped frames.
                     withFrameNanos {}
@@ -96,9 +97,9 @@ internal fun UsageStatsRoute(viewModel: RhoViewModel) {
 
 @Composable
 internal fun SettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
-    val providers by viewModel.providers.collectAsState()
-    val conversationCount by viewModel.conversationCount.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val providers by viewModel.settings.providers.collectAsState()
+    val conversationCount by viewModel.chat.conversationCount.collectAsState()
     val transitionSettled = rememberOverlayTransitionSettled()
     var pendingReminderCount by remember { mutableStateOf(0) }
     var reminderRefreshTick by remember { mutableStateOf(0) }
@@ -106,7 +107,7 @@ internal fun SettingsRoute(viewModel: RhoViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reminderRefreshTick++ }
     LaunchedEffect(transitionSettled, reminderRefreshTick) {
         if (!transitionSettled && !loadedReminderCountOnce) return@LaunchedEffect
-        pendingReminderCount = viewModel.loadDeviceReminders().size
+        pendingReminderCount = viewModel.connectors.loadDeviceReminders().size
         loadedReminderCountOnce = true
     }
     val availableUpdateVersion = remember(settings.cachedLatestRelease) {
@@ -116,12 +117,12 @@ internal fun SettingsRoute(viewModel: RhoViewModel) {
     }
     val settingsActions = remember(viewModel) {
         SettingsActions(
-            onThemeModeChange = viewModel::setThemeMode,
-            onWidgetVisualizationChange = viewModel::setWidgetVisualizationEnabled,
-            onExportBackup = viewModel::exportBackupToUri,
-            onParseBackup = viewModel::parseBackupFromUri,
-            onApplyBackup = viewModel::applyImportedBackup,
-            onDiscardBackup = viewModel::discardPendingBackup,
+            onThemeModeChange = viewModel.settings::setThemeMode,
+            onWidgetVisualizationChange = viewModel.settings::setWidgetVisualizationEnabled,
+            onExportBackup = viewModel.settings::exportBackupToUri,
+            onParseBackup = viewModel.settings::parseBackupFromUri,
+            onApplyBackup = viewModel.settings::applyImportedBackup,
+            onDiscardBackup = viewModel.settings::discardPendingBackup,
             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
             onOpenTools = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
             onOpenPermissions = { viewModel.navigateTo(RhoScreen.PermissionsSettings) },
@@ -149,13 +150,13 @@ internal fun SettingsRoute(viewModel: RhoViewModel) {
 
 @Composable
 internal fun PermissionsSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
-    val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val enabledConnectors by viewModel.chat.activeEnabledConnectors.collectAsState()
     val permissionsActions = remember(viewModel) {
         PermissionsSettingsActions(
-            onWebPreviewNetworkPolicyChange = viewModel::setWebPreviewNetworkPolicy,
-            onToggleDeviceScope = viewModel::setDeviceApprovalScopeAllowed,
-            onResetAllDeviceScopes = viewModel::clearAutoApprovedDeviceScopes,
+            onWebPreviewNetworkPolicyChange = viewModel.settings::setWebPreviewNetworkPolicy,
+            onToggleDeviceScope = viewModel.connectors::setDeviceApprovalScopeAllowed,
+            onResetAllDeviceScopes = viewModel.connectors::clearAutoApprovedDeviceScopes,
             onOpenDeviceConnector = { viewModel.navigateTo(RhoScreen.ConnectorDetail(ConnectorId.DEVICE)) },
             onBack = { viewModel.navigateBack() },
         )
@@ -173,13 +174,13 @@ internal fun PermissionsSettingsRoute(viewModel: RhoViewModel) {
 
 @Composable
 internal fun RemindersSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
-    val enabledConnectors by viewModel.activeEnabledConnectors.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val enabledConnectors by viewModel.chat.activeEnabledConnectors.collectAsState()
     RemindersSettingsScreen(
         isDeviceConnectorEnabled = ConnectorId.DEVICE in enabledConnectors ||
             ConnectorId.DEVICE in settings.defaultEnabledConnectors,
-        onLoadReminders = viewModel::loadDeviceReminders,
-        onCancelReminder = viewModel::cancelDeviceReminder,
+        onLoadReminders = viewModel.connectors::loadDeviceReminders,
+        onCancelReminder = viewModel.connectors::cancelDeviceReminder,
         onOpenDeviceConnector = { viewModel.navigateTo(RhoScreen.ConnectorDetail(ConnectorId.DEVICE)) },
         onBack = { viewModel.navigateBack() },
     )
@@ -187,9 +188,9 @@ internal fun RemindersSettingsRoute(viewModel: RhoViewModel) {
 
 @Composable
 internal fun ToolsSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
-    val webProviders by viewModel.webProviders.collectAsState()
-    val mcpServers by viewModel.mcpServers.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val webProviders by viewModel.settings.webProviders.collectAsState()
+    val mcpServers by viewModel.connectors.mcpServers.collectAsState()
     val configuredCount = webProviders.count { it.isConfigured }
     val activeWebName = webProviders
         .firstOrNull { it.id == settings.activeWebProviderId && it.isConfigured }
@@ -224,38 +225,38 @@ internal fun ToolsSettingsRoute(viewModel: RhoViewModel) {
 
 @Composable
 internal fun QuickJsSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
     QuickJsSettingsScreen(
         config = settings.quickJsConfig,
-        onSave = viewModel::updateQuickJsConfig,
+        onSave = viewModel.settings::updateQuickJsConfig,
         onBack = { viewModel.navigateBack() },
     )
 }
 
 @Composable
 internal fun CurlSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
     CurlSettingsScreen(
         config = settings.curlConfig,
-        onSave = viewModel::updateCurlConfig,
+        onSave = viewModel.settings::updateCurlConfig,
         onBack = { viewModel.navigateBack() },
     )
 }
 
 @Composable
 internal fun WorkspaceSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
     WorkspaceSettingsScreen(
         config = settings.workspaceConfig,
-        onSave = viewModel::updateWorkspaceConfig,
+        onSave = viewModel.settings::updateWorkspaceConfig,
         onBack = { viewModel.navigateBack() },
     )
 }
 
 @Composable
 internal fun SystemPromptSettingsRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
-    val connectorConfigs by viewModel.connectorConfigs.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val connectorConfigs by viewModel.connectors.connectorConfigs.collectAsState()
     val previewKey = remember(
         settings.widgetVisualizationEnabled,
         settings.defaultEnabledTools,
@@ -283,13 +284,13 @@ internal fun SystemPromptSettingsRoute(viewModel: RhoViewModel) {
     ) {
         if (!transitionSettled && value == null) return@produceState
         value = withContext(Dispatchers.Default) {
-            viewModel.systemPromptPreviewSections()
+            viewModel.settings.systemPromptPreviewSections()
         }
     }
     SystemPromptSettingsScreen(
         systemPrompt = settings.systemPrompt,
         injectedSections = injectedSections,
-        onSave = viewModel::setSystemPrompt,
+        onSave = viewModel.settings::setSystemPrompt,
         onBack = { viewModel.navigateBack() },
     )
 }
@@ -297,12 +298,12 @@ internal fun SystemPromptSettingsRoute(viewModel: RhoViewModel) {
 @Composable
 internal fun StorageUsageRoute(viewModel: RhoViewModel) {
     val storageRevision by viewModel.storageRevision.collectAsState()
-    val conversationCount by viewModel.conversationCount.collectAsState()
+    val conversationCount by viewModel.chat.conversationCount.collectAsState()
     val storageActions = remember(viewModel) {
         StorageUsageActions(
-            onScanStorage = viewModel::scanStorageUsage,
-            onClearCaches = viewModel::clearAppCaches,
-            onPruneOrphans = viewModel::pruneOrphanStorage,
+            onScanStorage = viewModel.settings::scanStorageUsage,
+            onClearCaches = viewModel.settings::clearAppCaches,
+            onPruneOrphans = viewModel.settings::pruneOrphanStorage,
             onOpenConversationStorage = { convId ->
                 viewModel.navigateTo(RhoScreen.ConversationStorage(convId))
             },
@@ -324,23 +325,23 @@ internal fun ConversationStorageRoute(
     screen: RhoScreen.ConversationStorage,
     viewModel: RhoViewModel,
 ) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
     val storageRevision by viewModel.storageRevision.collectAsState()
     val scope = rememberCoroutineScope()
     val workspaceRoot = remember(screen.conversationId) {
-        viewModel.workspaceDirFor(screen.conversationId)
+        viewModel.settings.workspaceDirFor(screen.conversationId)
     }
     val convStorageActions = remember(viewModel, scope) {
         ConversationStorageActions(
-            onLoadDetail = viewModel::loadConversationStorageDetail,
-            onImportFile = viewModel::importFileToWorkspace,
-            onDeleteFile = viewModel::deleteWorkspaceFile,
-            onClearWorkspace = viewModel::clearConversationWorkspace,
-            onClearToolImages = viewModel::clearConversationToolImages,
+            onLoadDetail = viewModel.settings::loadConversationStorageDetail,
+            onImportFile = viewModel.settings::importFileToWorkspace,
+            onDeleteFile = viewModel.settings::deleteWorkspaceFile,
+            onClearWorkspace = viewModel.settings::clearConversationWorkspace,
+            onClearToolImages = viewModel.settings::clearConversationToolImages,
             onDeleteConversation = viewModel::deleteConversation,
             onOpenConversation = { convId ->
                 scope.launch {
-                    viewModel.openConversation(convId)
+                    viewModel.chat.openConversation(convId)
                     withFrameNanos {}
                     withFrameNanos {}
                     viewModel.navigateToChat()
@@ -366,22 +367,22 @@ internal fun ConversationStorageRoute(
 
 @Composable
 internal fun AboutRoute(viewModel: RhoViewModel) {
-    val settings by viewModel.settings.collectAsState()
-    val registryRefreshing by viewModel.registryRefreshing.collectAsState()
-    val updateChecking by viewModel.updateChecking.collectAsState()
-    val updateCheckError by viewModel.updateCheckError.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val registryRefreshing by viewModel.settings.registryRefreshing.collectAsState()
+    val updateChecking by viewModel.settings.updateChecking.collectAsState()
+    val updateCheckError by viewModel.settings.updateCheckError.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     LaunchedEffect(settings.cachedLatestRelease?.versionName) {
         settings.cachedLatestRelease?.takeIf { it.isNewerThan(BuildConfig.VERSION_NAME) }
-            ?.let { viewModel.markUpdatePromptShown(it.versionName) }
+            ?.let { viewModel.settings.markUpdatePromptShown(it.versionName) }
     }
     val aboutActions = remember(viewModel) {
         AboutActions(
-            onCheckUpdate = { viewModel.checkAppUpdate(silent = false) },
-            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdatesEnabled,
-            onDismissUpdateError = viewModel::clearUpdateCheckError,
+            onCheckUpdate = { viewModel.settings.checkAppUpdate(silent = false) },
+            onToggleAutoCheckUpdates = viewModel.settings::setAutoCheckUpdatesEnabled,
+            onDismissUpdateError = viewModel.settings::clearUpdateCheckError,
             onDismissBanner = viewModel::clearStatusBanner,
-            onRefreshRegistry = viewModel::refreshModelRegistry,
+            onRefreshRegistry = viewModel.settings::refreshModelRegistry,
             onBack = { viewModel.navigateBack() },
         )
     }

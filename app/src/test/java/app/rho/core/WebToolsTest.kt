@@ -252,14 +252,14 @@ class WebToolsTest {
             val repo = RhoRepository(dir)
             val ds = BuiltInWebProviderPresets.byKind(WebProviderKind.DEEPSEEK).toDefaultConfig().copy(apiKey = "k1")
             val tv = BuiltInWebProviderPresets.byKind(WebProviderKind.TAVILY).toDefaultConfig().copy(apiKey = "k2")
-            repo.upsertWebProvider(ds) // first configured auto-activates
+            repo.providerStore.upsertWebProvider(ds) // first configured auto-activates
             assertEquals("deepseek", repo.settings.value.activeWebProviderId)
-            repo.upsertWebProvider(tv, activate = true)
+            repo.providerStore.upsertWebProvider(tv, activate = true)
             assertEquals("tavily", repo.settings.value.activeWebProviderId)
 
             val conv = Conversation(enabledTools = setOf(BuiltInToolId.WEB_SEARCH, BuiltInToolId.WEB_FETCH))
                 .appendMessage(ChatMessage.user("hello"))
-            repo.upsertConversation(conv)
+            repo.conversationStore.upsertConversation(conv)
 
             val reloadedStore = JsonStore(dir)
             assertEquals(2, reloadedStore.loadWebProviders().size)
@@ -271,8 +271,8 @@ class WebToolsTest {
 
             // Legacy model with supportsTools == null falls back to registry; explicit false is respected.
             val p = ProviderConfig(name = "DeepSeek", protocol = LlmProtocolType.OPENAI_CHAT, baseUrl = "https://api.deepseek.com")
-            assertTrue(repo.effectiveSupportsTools(p, ModelConfig(id = "deepseek-flash", capabilities = ModelCapabilities(supportsTools = null))))
-            assertFalse(repo.effectiveSupportsTools(p, ModelConfig(id = "deepseek-flash", capabilities = ModelCapabilities(supportsTools = false))))
+            assertTrue(repo.providerStore.effectiveSupportsTools(p, ModelConfig(id = "deepseek-flash", capabilities = ModelCapabilities(supportsTools = null))))
+            assertFalse(repo.providerStore.effectiveSupportsTools(p, ModelConfig(id = "deepseek-flash", capabilities = ModelCapabilities(supportsTools = false))))
 
             // Level-1 category summary helper accurately reflects provider capabilities and enabled tools.
             assertEquals(

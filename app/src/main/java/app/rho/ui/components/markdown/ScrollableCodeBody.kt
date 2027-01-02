@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -144,18 +145,29 @@ internal fun CodeStreamingBadge(
     }
 }
 
+@Immutable
+internal data class CodeBodyOptions(
+    val isDark: Boolean = true,
+    val isStreaming: Boolean = false,
+    val textColor: Color = CODE_BLOCK_DARK_TEXT,
+    val scrollbarColor: Color = CODE_BLOCK_DARK_SCROLLBAR,
+    val fadeColor: Color? = null,
+    val topPadding: Dp = CODE_BODY_PADDING,
+)
+
 @Composable
 internal fun ScrollableCodeBody(
     code: String,
     language: String,
-    isDark: Boolean = true,
-    isStreaming: Boolean = false,
-    textColor: Color = CODE_BLOCK_DARK_TEXT,
-    scrollbarColor: Color = CODE_BLOCK_DARK_SCROLLBAR,
-    fadeColor: Color? = null,
-    topPadding: Dp = CODE_BODY_PADDING,
+    options: CodeBodyOptions = CodeBodyOptions(),
     onOverflowChanged: ((Boolean) -> Unit)? = null,
 ) {
+    val isDark = options.isDark
+    val isStreaming = options.isStreaming
+    val textColor = options.textColor
+    val scrollbarColor = options.scrollbarColor
+    val fadeColor = options.fadeColor
+    val topPadding = options.topPadding
     val plain = remember(code) { AnnotatedString(code) }
     // Skip syntax highlighting while streaming to avoid spawning non-cancellable O(N^2) highlight
     // jobs per token and polluting the LRU cache; highlight once when the block finishes.

@@ -2,10 +2,8 @@ package app.rho.platform
 
 import android.content.Context
 import app.rho.core.data.RhoRepository
-import app.rho.ui.components.installRhoImageLoader
 import kotlinx.coroutines.Dispatchers
 import java.io.File
-import app.rho.ui.RhoViewModel
 
 /**
  * Process-level singleton hosting the shared [RhoRepository] instance so foreground UI

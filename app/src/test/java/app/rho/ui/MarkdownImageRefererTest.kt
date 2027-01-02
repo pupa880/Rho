@@ -11,7 +11,7 @@ import app.rho.ui.components.markdown.cachedImageAspectRatio
 import app.rho.ui.components.markdown.decodeMarkdownImageKey
 import app.rho.ui.components.markdown.extractMarkdownImageTarget
 import app.rho.ui.components.markdown.inlineKey
-import app.rho.ui.components.normalizeImageReferer
+import app.rho.platform.normalizeImageReferer
 import app.rho.ui.components.parseMarkdownToState
 import app.rho.ui.components.resolveFastMarkdownMedia
 import app.rho.ui.components.resolveSafeMarkdownMedia

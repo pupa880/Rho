@@ -22,7 +22,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.UsageTrendBucket
+import app.rho.core.model.UsageTrendBucket
 import app.rho.core.model.UsageTimeRange
 
 @Composable

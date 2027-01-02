@@ -376,22 +376,14 @@ class WidgetWebViewPool(
 
     internal fun acquireWebView(
         context: Context,
-        widgetKey: String,
-        widgetTitle: String = "",
-        snapshotKey: String,
-        heightDp: Int,
-        surfaceArgb: Int,
-        page: WidgetPage,
-        loadKey: String,
-        callbacks: WidgetWebViewCallbacks,
-        warmThemeScript: String? = null,
+        spec: WidgetWebViewBindSpec,
     ): AcquiredWidgetWebView {
-        if (widgetTitle.isNotBlank()) {
-            widgetTitles[widgetKey] = widgetTitle
+        if (spec.widgetTitle.isNotBlank()) {
+            widgetTitles[spec.widgetKey] = spec.widgetTitle
         }
-        val slot = findSlotByWidget(widgetKey) ?: run {
-            ensureSlotFor(widgetKey, protectedKeys = activeWidgetKeys + widgetKey)
-            findSlotByWidget(widgetKey)!!
+        val slot = findSlotByWidget(spec.widgetKey) ?: run {
+            ensureSlotFor(spec.widgetKey, protectedKeys = activeWidgetKeys + spec.widgetKey)
+            findSlotByWidget(spec.widgetKey)!!
         }
         val wv = slot.webView ?: createSlotWebView(
             appContext = context.applicationContext,
@@ -403,24 +395,24 @@ class WidgetWebViewPool(
         }
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.setJsTouchLock(false)
-        wv.setBackgroundColor(surfaceArgb)
+        wv.setBackgroundColor(spec.surfaceArgb)
 
         slot.cancelPendingWork()
         val bindGen = ++slot.bindGeneration
         slot.attached = true
-        slot.callbacks = callbacks
-        slot.snapshotKey = snapshotKey
-        slot.heightDp = heightDp
+        slot.callbacks = spec.callbacks
+        slot.snapshotKey = spec.snapshotKey
+        slot.heightDp = spec.heightDp
         slot.lastUsedSeq = ++useClock
 
-        val fullLoadTag = "$widgetKey|$loadKey"
+        val fullLoadTag = "${spec.widgetKey}|${spec.loadKey}"
         val alreadyLoaded = slot.loadTag == fullLoadTag && slot.pageLoadedOnce
         if (isForeground) wv.onResume() else wv.onPause()
         if (alreadyLoaded) {
             // Apply latest theme tokens BEFORE awaiting visual frame so a warm WebView never
             // flashes stale light/dark colors after an offscreen theme switch.
-            if (!warmThemeScript.isNullOrEmpty()) {
-                wv.evaluateJavascript(warmThemeScript, null)
+            if (!spec.warmThemeScript.isNullOrEmpty()) {
+                wv.evaluateJavascript(spec.warmThemeScript, null)
             }
             // A warm WebView retains the DOM, but its new surface has no pixels yet.
             wv.post {
@@ -429,7 +421,7 @@ class WidgetWebViewPool(
                 }
             }
         } else {
-            loadPage(slot, wv, fullLoadTag, page)
+            loadPage(slot, wv, fullLoadTag, spec.page)
         }
         return AcquiredWidgetWebView(wv, slot.id, bindGen)
     }
@@ -455,31 +447,25 @@ class WidgetWebViewPool(
     internal fun updateBoundState(
         slotId: Int,
         bindGeneration: Int,
-        snapshotKey: String,
-        heightDp: Int,
-        surfaceArgb: Int,
-        loadKey: String,
-        widgetKey: String,
-        page: WidgetPage,
-        callbacks: WidgetWebViewCallbacks,
+        spec: WidgetWebViewBindSpec,
         onReloadStarted: () -> Unit,
     ) {
         val slot = slots.getOrNull(slotId) ?: return
         if (slot.bindGeneration != bindGeneration) return
         val wv = slot.webView ?: return
-        slot.callbacks = callbacks
-        val resized = slot.heightDp != heightDp || slot.snapshotKey != snapshotKey
-        slot.snapshotKey = snapshotKey
-        slot.heightDp = heightDp
+        slot.callbacks = spec.callbacks
+        val resized = slot.heightDp != spec.heightDp || slot.snapshotKey != spec.snapshotKey
+        slot.snapshotKey = spec.snapshotKey
+        slot.heightDp = spec.heightDp
         if (resized && slot.pageLoadedOnce) {
             scheduleSnapshot(slot, delayMs = INTERACTION_SNAPSHOT_DELAY_MS)
         }
-        wv.setBackgroundColor(surfaceArgb)
+        wv.setBackgroundColor(spec.surfaceArgb)
 
-        val fullLoadTag = "$widgetKey|$loadKey"
+        val fullLoadTag = "${spec.widgetKey}|${spec.loadKey}"
         if (slot.loadTag != fullLoadTag) {
             onReloadStarted()
-            loadPage(slot, wv, fullLoadTag, page)
+            loadPage(slot, wv, fullLoadTag, spec.page)
         }
     }
 

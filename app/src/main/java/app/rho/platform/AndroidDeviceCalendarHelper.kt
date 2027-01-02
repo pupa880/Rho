@@ -134,36 +134,40 @@ internal object AndroidDeviceCalendarHelper {
         }
     }
 
+    internal data class CalendarEventCreateParams(
+        val title: String,
+        val startEpochMs: Long,
+        val endEpochMs: Long,
+        val allDay: Boolean,
+        val location: String?,
+        val description: String?,
+        val calendarId: Long?,
+        val reminderMinutes: Int?,
+    )
+
     fun createEvent(
         context: Context,
-        title: String,
-        startEpochMs: Long,
-        endEpochMs: Long,
-        allDay: Boolean,
-        location: String?,
-        description: String?,
-        calendarId: Long?,
-        reminderMinutes: Int?,
+        params: CalendarEventCreateParams,
     ): Result<CalendarWriteResult> = runCatching {
-        val targetCalId = calendarId ?: findDefaultWritableCalendarId(context)
+        val targetCalId = params.calendarId ?: findDefaultWritableCalendarId(context)
             ?: throw IllegalStateException("No writable calendar account found on this device.")
         val values = ContentValues().apply {
             put(CalendarContract.Events.CALENDAR_ID, targetCalId)
-            put(CalendarContract.Events.TITLE, title)
-            put(CalendarContract.Events.DTSTART, startEpochMs)
-            put(CalendarContract.Events.DTEND, endEpochMs)
-            put(CalendarContract.Events.ALL_DAY, if (allDay) 1 else 0)
-            put(CalendarContract.Events.EVENT_TIMEZONE, if (allDay) "UTC" else TimeZone.getDefault().id)
-            if (!location.isNullOrBlank()) put(CalendarContract.Events.EVENT_LOCATION, location)
-            if (!description.isNullOrBlank()) put(CalendarContract.Events.DESCRIPTION, description)
+            put(CalendarContract.Events.TITLE, params.title)
+            put(CalendarContract.Events.DTSTART, params.startEpochMs)
+            put(CalendarContract.Events.DTEND, params.endEpochMs)
+            put(CalendarContract.Events.ALL_DAY, if (params.allDay) 1 else 0)
+            put(CalendarContract.Events.EVENT_TIMEZONE, if (params.allDay) "UTC" else TimeZone.getDefault().id)
+            if (!params.location.isNullOrBlank()) put(CalendarContract.Events.EVENT_LOCATION, params.location)
+            if (!params.description.isNullOrBlank()) put(CalendarContract.Events.DESCRIPTION, params.description)
         }
         val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
             ?: throw IllegalStateException("Calendar provider rejected event insertion.")
         val eventId = ContentUris.parseId(uri)
-        if (reminderMinutes != null) {
+        if (params.reminderMinutes != null) {
             val remValues = ContentValues().apply {
                 put(CalendarContract.Reminders.EVENT_ID, eventId)
-                put(CalendarContract.Reminders.MINUTES, reminderMinutes)
+                put(CalendarContract.Reminders.MINUTES, params.reminderMinutes)
                 put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
             }
             context.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
@@ -171,9 +175,9 @@ internal object AndroidDeviceCalendarHelper {
         CalendarWriteResult(
             mode = "direct",
             eventId = eventId,
-            title = title,
-            start = DeviceTimeParser.formatEpochMs(startEpochMs),
-            end = DeviceTimeParser.formatEpochMs(endEpochMs),
+            title = params.title,
+            start = DeviceTimeParser.formatEpochMs(params.startEpochMs),
+            end = DeviceTimeParser.formatEpochMs(params.endEpochMs),
         )
     }
 

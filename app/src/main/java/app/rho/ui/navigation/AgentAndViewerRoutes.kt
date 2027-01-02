@@ -31,10 +31,10 @@ internal fun HtmlPreviewRoute(
     screen: RhoScreen.HtmlPreview,
     viewModel: RhoViewModel,
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val activeConvId by viewModel.activeConversationId.collectAsState()
+    val settings by viewModel.settings.appSettings.collectAsState()
+    val activeConvId by viewModel.chat.activeConversationId.collectAsState()
     val workspaceDir = remember(activeConvId) {
-        viewModel.workspaceDirFor(activeConvId)
+        viewModel.settings.workspaceDirFor(activeConvId)
     }
     HtmlPreviewScreen(
         html = screen.html,
@@ -43,7 +43,7 @@ internal fun HtmlPreviewRoute(
         startInCode = screen.startInCode,
         workspaceRoot = workspaceDir,
         networkPolicy = settings.webPreviewNetworkPolicy,
-        onQuoteText = viewModel::quoteTextFromViewer,
+        onQuoteText = viewModel.chat::quoteTextFromViewer,
         onBack = { viewModel.navigateBack() },
     )
 }
@@ -56,7 +56,7 @@ internal fun CodeViewerRoute(
     CodeViewerScreen(
         code = screen.code,
         language = screen.language,
-        onQuoteText = viewModel::quoteTextFromViewer,
+        onQuoteText = viewModel.chat::quoteTextFromViewer,
         onPreviewHtml = { html, title ->
             viewModel.navigateTo(RhoScreen.HtmlPreview(html = html, title = title))
         },
@@ -69,14 +69,14 @@ internal fun CodeViewerRoute(
 
 @Composable
 internal fun RhoAgentHubRoute(viewModel: RhoViewModel) {
-    val agentSettings by viewModel.agentSettings.collectAsState()
-    val agentTasks by viewModel.agentTasks.collectAsState()
-    val runLogs by viewModel.agentTaskRunLogs.collectAsState()
-    val providers by viewModel.providers.collectAsState()
-    val rhoAgentConv by viewModel.rhoAgentConversation.collectAsState()
-    val isCompacting by viewModel.isCompactingAgent.collectAsState()
-    val runningTaskIds by viewModel.runningAgentTaskIds.collectAsState()
-    val isRunningCheckIn by viewModel.isRunningCheckIn.collectAsState()
+    val agentSettings by viewModel.agent.agentSettings.collectAsState()
+    val agentTasks by viewModel.agent.agentTasks.collectAsState()
+    val runLogs by viewModel.agent.agentTaskRunLogs.collectAsState()
+    val providers by viewModel.settings.providers.collectAsState()
+    val rhoAgentConv by viewModel.agent.rhoAgentConversation.collectAsState()
+    val isCompacting by viewModel.agent.isCompactingAgent.collectAsState()
+    val runningTaskIds by viewModel.agent.runningAgentTaskIds.collectAsState()
+    val isRunningCheckIn by viewModel.agent.isRunningCheckIn.collectAsState()
     val uncompactedCount = remember(rhoAgentConv) {
         AgentCompactionService.uncompactedMessageCount(rhoAgentConv)
     }
@@ -86,7 +86,7 @@ internal fun RhoAgentHubRoute(viewModel: RhoViewModel) {
     val agentModelContextWindow = remember(rhoAgentConv, providers) {
         val p = providers.firstOrNull { it.id == rhoAgentConv?.selectedProviderId && it.enabled }
         val m = p?.models?.firstOrNull { it.id == rhoAgentConv?.selectedModelId }
-        m?.capabilities?.contextWindow ?: m?.id?.let { viewModel.lookupCapabilities(it)?.contextWindow }
+        m?.capabilities?.contextWindow ?: m?.id?.let { viewModel.settings.lookupCapabilities(it)?.contextWindow }
     }
     val effectiveSuggestTokens = remember(agentModelContextWindow, agentSettings) {
         AgentCompactionService.effectiveSuggestTokenThreshold(agentModelContextWindow, agentSettings)
@@ -104,33 +104,33 @@ internal fun RhoAgentHubRoute(viewModel: RhoViewModel) {
         value = withContext(Dispatchers.IO) {
             val notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            val exactAlarms = viewModel.canScheduleExactAlarms()
-            val battery = viewModel.isIgnoringBatteryOptimizations()
+            val exactAlarms = viewModel.agent.canScheduleExactAlarms()
+            val battery = viewModel.agent.isIgnoringBatteryOptimizations()
             Triple(notifications, exactAlarms, battery)
         }
     }
     val (notificationsGranted, exactAlarmsGranted, batteryIgnored) = systemPermStatus
     val hubActions = remember(viewModel) {
         RhoAgentHubActions(
-            onLoadMemory = viewModel::loadAgentMemorySnapshot,
-            onSaveCoreMemory = viewModel::saveAgentCoreMemory,
-            onReadDailyLog = viewModel::readAgentDailyLog,
-            onDeleteDailyLog = viewModel::deleteAgentDailyLog,
-            onCompactNow = { viewModel.compactRhoAgent() },
-            onFoldContextOnly = viewModel::foldRhoAgentContextOnly,
-            onLoadAgentPromptPreview = viewModel::agentPromptPreviewSections,
-            onSaveTask = viewModel::saveAgentTask,
-            onToggleTask = viewModel::toggleAgentTaskEnabled,
-            onDeleteTask = viewModel::deleteAgentTask,
-            onRunTaskNow = viewModel::runAgentTaskNow,
-            onRunCheckInNow = viewModel::runAgentCheckInNow,
-            onUpdateAgentSettings = viewModel::updateAgentSettings,
-            onSaveAgentSecret = viewModel::saveAgentSecret,
-            onDeleteAgentSecret = viewModel::deleteAgentSecret,
-            onOpenAppPermissionSettings = viewModel::openAppPermissionSettings,
-            onOpenExactAlarmSettings = viewModel::openExactAlarmSettings,
-            onOpenBatteryOptimizationSettings = viewModel::openBatteryOptimizationSettings,
-            onUpdateAgentConversation = viewModel::updateRhoAgentConversation,
+            onLoadMemory = viewModel.agent::loadAgentMemorySnapshot,
+            onSaveCoreMemory = viewModel.agent::saveAgentCoreMemory,
+            onReadDailyLog = viewModel.agent::readAgentDailyLog,
+            onDeleteDailyLog = viewModel.agent::deleteAgentDailyLog,
+            onCompactNow = { viewModel.agent.compactRhoAgent() },
+            onFoldContextOnly = viewModel.agent::foldRhoAgentContextOnly,
+            onLoadAgentPromptPreview = viewModel.agent::agentPromptPreviewSections,
+            onSaveTask = viewModel.agent::saveAgentTask,
+            onToggleTask = viewModel.agent::toggleAgentTaskEnabled,
+            onDeleteTask = viewModel.agent::deleteAgentTask,
+            onRunTaskNow = viewModel.agent::runAgentTaskNow,
+            onRunCheckInNow = viewModel.agent::runAgentCheckInNow,
+            onUpdateAgentSettings = viewModel.agent::updateAgentSettings,
+            onSaveAgentSecret = viewModel.agent::saveAgentSecret,
+            onDeleteAgentSecret = viewModel.agent::deleteAgentSecret,
+            onOpenAppPermissionSettings = viewModel.connectors::openAppPermissionSettings,
+            onOpenExactAlarmSettings = viewModel.connectors::openExactAlarmSettings,
+            onOpenBatteryOptimizationSettings = viewModel.agent::openBatteryOptimizationSettings,
+            onUpdateAgentConversation = viewModel.agent::updateRhoAgentConversation,
             onOpenProviders = { viewModel.navigateTo(RhoScreen.Providers) },
             onOpenToolsSettings = { viewModel.navigateTo(RhoScreen.ToolsSettings) },
             onOpenConnectorsSettings = { viewModel.navigateTo(RhoScreen.ConnectorsSettings) },

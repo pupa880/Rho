@@ -135,18 +135,18 @@ class ResumeAndBackupTest {
             title = "导出会话",
             messages = listOf(ChatMessage.user("你好")),
         )
-        sourceRepo.upsertProvider(p1)
-        sourceRepo.upsertWebProvider(w1, activate = true)
-        sourceRepo.toggleConnectorPermission(ConnectorId.BILIBILI, "popular")
-        sourceRepo.upsertConversation(conv1)
-        sourceRepo.updateSettings {
+        sourceRepo.providerStore.upsertProvider(p1)
+        sourceRepo.providerStore.upsertWebProvider(w1, activate = true)
+        sourceRepo.connectorStore.toggleConnectorPermission(ConnectorId.BILIBILI, "popular")
+        sourceRepo.conversationStore.upsertConversation(conv1)
+        sourceRepo.providerStore.updateSettings {
             it.copy(
                 defaultEnabledTools = setOf(BuiltInToolId.RUN_JS),
                 quickJsConfig = QuickJsConfig(defaultTimeoutSeconds = 120, maxExternalCalls = 200),
             )
         }
 
-        val json = sourceRepo.exportBackupJson()
+        val json = sourceRepo.backupStore.exportBackupJson()
         // Secret cookie must never leak into backup JSON
         assertFalse(json.contains("secret_cookie"))
 
@@ -156,22 +156,22 @@ class ResumeAndBackupTest {
             title = "本机已有会话",
             messages = listOf(ChatMessage.user("本地内容")),
         )
-        targetRepo.upsertConversation(localOnlyConv)
+        targetRepo.conversationStore.upsertConversation(localOnlyConv)
 
-        val parsed = targetRepo.parseBackupJson(json).getOrThrow()
-        val mergeSummary = targetRepo.importBackup(parsed, BackupImportMode.MERGE)
+        val parsed = targetRepo.backupStore.parseBackupJson(json).getOrThrow()
+        val mergeSummary = targetRepo.backupStore.importBackup(parsed, BackupImportMode.MERGE)
         assertEquals(1, mergeSummary.providerCount)
         assertEquals(1, mergeSummary.conversationCount)
         assertEquals(2, targetRepo.conversations.value.size)
         assertEquals("sk-test-1", targetRepo.providers.value.single().apiKey)
-        assertEquals("tavily", targetRepo.activeWebProvider()?.id)
+        assertEquals("tavily", targetRepo.providerStore.activeWebProvider()?.id)
         assertEquals(120, targetRepo.settings.value.quickJsConfig.defaultTimeoutSeconds)
         assertEquals(200, targetRepo.settings.value.quickJsConfig.maxExternalCalls)
         // Target device has no cookie, so connector must be marked not logged in
         assertFalse(targetRepo.connectorConfigs.value[ConnectorId.BILIBILI]?.isLoggedIn == true)
 
         // REPLACE mode drops local-only conversation
-        targetRepo.importBackup(parsed, BackupImportMode.REPLACE)
+        targetRepo.backupStore.importBackup(parsed, BackupImportMode.REPLACE)
         assertEquals(1, targetRepo.conversations.value.size)
         assertEquals("c1", targetRepo.conversations.value.single().id)
     }
@@ -179,14 +179,14 @@ class ResumeAndBackupTest {
     @Test
     fun `composeEffectiveSystemPrompt appends fixed sections after user prompt`() {
         val repo = RhoRepository(tempFolder.newFolder("prompt"))
-        repo.updateSettings {
+        repo.providerStore.updateSettings {
             it.copy(
                 systemPrompt = "你是一个简洁的助手。",
                 widgetVisualizationEnabled = true,
             )
         }
 
-        val sections = repo.buildInjectedSystemPromptSections(
+        val sections = repo.promptComposer.buildInjectedSystemPromptSections(
             enabledTools = setOf(BuiltInToolId.CURL, BuiltInToolId.RUN_JS),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
             includeToolsPrompts = true,
@@ -198,7 +198,7 @@ class ResumeAndBackupTest {
         assertTrue(sections[1].title.contains("xh"))
         assertTrue(sections[1].title.contains("B站"))
 
-        val combined = repo.composeEffectiveSystemPrompt(
+        val combined = repo.promptComposer.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
             enabledTools = setOf(BuiltInToolId.CURL, BuiltInToolId.RUN_JS),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
@@ -217,7 +217,7 @@ class ResumeAndBackupTest {
         assertFalse(combined.contains("run_js"))
 
         // When model doesn't support tools, CLI section is omitted while rho_info & widget stay.
-        val noTools = repo.composeEffectiveSystemPrompt(
+        val noTools = repo.promptComposer.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "会话覆盖提示词",
             enabledTools = setOf(BuiltInToolId.RUN_JS),
             enabledConnectors = setOf(ConnectorId.BILIBILI),
@@ -231,8 +231,8 @@ class ResumeAndBackupTest {
 
         // Turning off widget visualization removes the widget section while keeping rho_info always on,
         // and disabled CLI exposes an empty read-only preview section.
-        repo.updateSettings { it.copy(widgetVisualizationEnabled = false) }
-        val disabledSections = repo.buildInjectedSystemPromptSections(
+        repo.providerStore.updateSettings { it.copy(widgetVisualizationEnabled = false) }
+        val disabledSections = repo.promptComposer.buildInjectedSystemPromptSections(
             enabledTools = emptySet(),
             enabledConnectors = emptySet(),
             includeToolsPrompts = true,
@@ -242,7 +242,7 @@ class ResumeAndBackupTest {
         assertEquals("", disabledConnectorsSection.content)
         assertEquals("虚拟 CLI（run_command）", disabledConnectorsSection.title)
 
-        val widgetOff = repo.composeEffectiveSystemPrompt(
+        val widgetOff = repo.promptComposer.composeEffectiveSystemPrompt(
             conversationSystemPrompt = "",
             enabledTools = emptySet(),
             enabledConnectors = emptySet(),
@@ -294,7 +294,7 @@ class ResumeAndBackupTest {
                 ChatMessage(role = app.rho.core.model.MessageRole.ASSISTANT, blocks = blocks),
             ),
         )
-        repo.upsertConversation(conv)
+        repo.conversationStore.upsertConversation(conv)
 
         val reloadedRepo = RhoRepository(dataDir)
         val reloadedBlocks = reloadedRepo.conversations.value.single().activeMessages().last().blocks
@@ -303,7 +303,7 @@ class ResumeAndBackupTest {
 
         val resumeWithImages = extractToolLoopResumeState(
             blocks = reloadedBlocks,
-            imageResolver = reloadedRepo::loadToolImageAttachment,
+            imageResolver = reloadedRepo.conversationStore::loadToolImageAttachment,
         )
         val restored = resumeWithImages.toolExchanges.single().results.single().images.single()
         assertEquals(original.dataUrl, restored.dataUrl)
@@ -311,7 +311,7 @@ class ResumeAndBackupTest {
         assertEquals("diagram.png", restored.sourceLabel)
         assertEquals("high", restored.detail)
 
-        reloadedRepo.deleteConversation("conv-42")
+        reloadedRepo.conversationStore.deleteConversation("conv-42")
         assertFalse(File(ref.path).exists())
     }
 
@@ -319,14 +319,14 @@ class ResumeAndBackupTest {
     fun `repository exports and imports full zip backup with user attachments and tool images`() = runTest {
         val srcDir = tempFolder.newFolder("zip_src")
         val srcRepo = RhoRepository(srcDir)
-        val userImg = srcRepo.saveUserAttachmentBytes(
+        val userImg = srcRepo.conversationStore.saveUserAttachmentBytes(
             scopeId = "c_media",
             bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A),
             modality = app.rho.core.model.Modality.IMAGE,
             displayName = "shot.png",
             mimeType = "image/png",
         )!!
-        val userText = srcRepo.saveUserAttachmentBytes(
+        val userText = srcRepo.conversationStore.saveUserAttachmentBytes(
             scopeId = "c_media",
             bytes = "备份里的文本附件内容".toByteArray(Charsets.UTF_8),
             modality = app.rho.core.model.Modality.FILE,
@@ -367,10 +367,10 @@ class ResumeAndBackupTest {
                 ),
             ),
         )
-        srcRepo.upsertConversation(conv)
+        srcRepo.conversationStore.upsertConversation(conv)
 
         val zipFile = File(tempFolder.root, "full_backup.zip")
-        val stats = zipFile.outputStream().use { srcRepo.exportBackupArchive(it) }
+        val stats = zipFile.outputStream().use { srcRepo.backupStore.exportBackupArchive(it) }
         assertEquals(1, stats.conversationCount)
         assertEquals(3, stats.mediaFileCount)
         assertEquals(0, stats.skippedExternalCount)
@@ -378,7 +378,7 @@ class ResumeAndBackupTest {
         // Import into a brand-new repository directory (simulates a new device or reinstall).
         val dstDir = tempFolder.newFolder("zip_dst")
         val dstRepo = RhoRepository(dstDir)
-        val orphanAtt = dstRepo.saveUserAttachmentBytes(
+        val orphanAtt = dstRepo.conversationStore.saveUserAttachmentBytes(
             scopeId = "c_old_orphan",
             bytes = "old".toByteArray(Charsets.UTF_8),
             modality = app.rho.core.model.Modality.FILE,
@@ -388,11 +388,11 @@ class ResumeAndBackupTest {
         assertTrue(File(orphanAtt.uri).isFile)
 
         val stageDir = tempFolder.newFolder("zip_stage")
-        val staged = zipFile.inputStream().use { dstRepo.stageImportBackup(it, stageDir) }.getOrThrow()
+        val staged = zipFile.inputStream().use { dstRepo.backupStore.stageImportBackup(it, stageDir) }.getOrThrow()
         assertTrue(staged.isArchive)
         assertEquals(3, staged.mediaFileCount)
 
-        val summary = dstRepo.applyStagedBackup(staged, BackupImportMode.REPLACE)
+        val summary = dstRepo.backupStore.applyStagedBackup(staged, BackupImportMode.REPLACE)
         assertEquals(1, summary.conversationCount)
         assertEquals(3, summary.mediaFileCount)
         assertFalse(stageDir.exists())
@@ -403,16 +403,16 @@ class ResumeAndBackupTest {
         val importedAtts = importedMsgs.first().attachments
         assertEquals(2, importedAtts.size)
         assertTrue(importedAtts.all { File(it.uri).isFile && it.uri.startsWith(dstDir.absolutePath) })
-        assertEquals("备份里的文本附件内容", dstRepo.readStoredAttachmentText(importedAtts[1].uri))
+        assertEquals("备份里的文本附件内容", dstRepo.conversationStore.readStoredAttachmentText(importedAtts[1].uri))
 
         val importedToolImg = (importedMsgs.last().blocks.first() as ContentBlock.ToolCallBlock).images.single()
         assertTrue(File(importedToolImg.path).isFile && importedToolImg.path.startsWith(dstDir.absolutePath))
-        val restoredAttachment = dstRepo.loadToolImageAttachment(importedToolImg)!!
+        val restoredAttachment = dstRepo.conversationStore.loadToolImageAttachment(importedToolImg)!!
         assertEquals("data:image/png;base64,iVBORw0KGgo=", restoredAttachment.dataUrl)
 
         // Legacy plain JSON backup still parses cleanly via stageImportBackup.
-        val legacyJson = srcRepo.exportBackupJson().toByteArray(Charsets.UTF_8)
-        val stagedLegacy = dstRepo.stageImportBackup(legacyJson.inputStream(), tempFolder.newFolder("legacy_stage")).getOrThrow()
+        val legacyJson = srcRepo.backupStore.exportBackupJson().toByteArray(Charsets.UTF_8)
+        val stagedLegacy = dstRepo.backupStore.stageImportBackup(legacyJson.inputStream(), tempFolder.newFolder("legacy_stage")).getOrThrow()
         assertFalse(stagedLegacy.isArchive)
         assertEquals(0, stagedLegacy.mediaFileCount)
         assertEquals(1, stagedLegacy.data.conversations.size)
@@ -424,7 +424,7 @@ class ResumeAndBackupTest {
         val dstRepo = RhoRepository(dstDir)
         val maliciousZip = File(tempFolder.root, "slip.zip")
         java.util.zip.ZipOutputStream(maliciousZip.outputStream()).use { zos ->
-            val json = dstRepo.exportBackupJson().toByteArray(Charsets.UTF_8)
+            val json = dstRepo.backupStore.exportBackupJson().toByteArray(Charsets.UTF_8)
             zos.putNextEntry(java.util.zip.ZipEntry("backup.json"))
             zos.write(json)
             zos.closeEntry()
@@ -436,10 +436,10 @@ class ResumeAndBackupTest {
             zos.closeEntry()
         }
         val stageDir = tempFolder.newFolder("zip_slip_stage")
-        val staged = maliciousZip.inputStream().use { dstRepo.stageImportBackup(it, stageDir) }.getOrThrow()
+        val staged = maliciousZip.inputStream().use { dstRepo.backupStore.stageImportBackup(it, stageDir) }.getOrThrow()
         assertEquals(0, staged.mediaFileCount)
         assertFalse(File(stageDir.parentFile, "evil.txt").exists())
-        dstRepo.discardStagedBackup(staged)
+        dstRepo.backupStore.discardStagedBackup(staged)
         assertFalse(stageDir.exists())
     }
 }

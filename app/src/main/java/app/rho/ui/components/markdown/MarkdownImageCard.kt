@@ -51,7 +51,7 @@ import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.ResolvedMarkdownMedia
-import app.rho.ui.components.imageReferer
+import app.rho.platform.imageReferer
 import app.rho.ui.components.resolveFastMarkdownMedia
 import app.rho.ui.components.resolveSafeMarkdownMedia
 import coil3.compose.AsyncImage

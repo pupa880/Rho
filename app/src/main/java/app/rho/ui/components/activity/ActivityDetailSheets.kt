@@ -1,11 +1,7 @@
 package app.rho.ui.components.activity
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,21 +10,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import app.rho.ui.icons.RhoIcons
-import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoRadius
-import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -40,29 +30,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
-import app.rho.ui.components.AttachmentThumbnailImage
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ContentBlock
+import app.rho.core.model.CoreJson
+import app.rho.core.model.ToolCallStatus
+import app.rho.core.model.int
+import app.rho.core.model.str
 import app.rho.ui.components.CopyIconButton
+import app.rho.ui.components.CopyIconStyle
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.copyPlainText
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import app.rho.core.model.Attachment
-import app.rho.core.model.BuiltInToolId
-import app.rho.core.model.ContentBlock
-import app.rho.core.model.CoreJson
-import app.rho.core.model.Modality
-import app.rho.core.model.ToolCallStatus
-import app.rho.core.model.ToolImageRef
-import app.rho.core.model.int
-import app.rho.core.model.str
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,8 +107,7 @@ internal fun ThinkingDetailBottomSheet(
                     contentDescription = "复制思考内容",
                     key = block.id,
                     enabled = fullText.isNotEmpty(),
-                    iconSize = 20.dp,
-                    label = "thinking_copy_icon",
+                    style = CopyIconStyle(iconSize = 20.dp, label = "thinking_copy_icon"),
                 )
             }
 
@@ -198,8 +184,7 @@ internal fun ProcessNoteDetailBottomSheet(
                     contentDescription = "复制内容",
                     key = fullText,
                     enabled = fullText.isNotEmpty(),
-                    iconSize = 20.dp,
-                    label = "process_note_copy_icon",
+                    style = CopyIconStyle(iconSize = 20.dp, label = "process_note_copy_icon"),
                 )
             }
 
@@ -358,8 +343,7 @@ internal fun ToolCallDetailBottomSheet(
                     onCopy = { clipboard.copyPlainText(copyPayload) },
                     contentDescription = "复制详情",
                     key = tool.id,
-                    iconSize = 20.dp,
-                    label = "tool_detail_copy_icon",
+                    style = CopyIconStyle(iconSize = 20.dp, label = "tool_detail_copy_icon"),
                 )
             }
 
@@ -384,7 +368,9 @@ internal fun ToolCallDetailBottomSheet(
                                             subtitle = formatToolImageMeta(ref),
                                             originalUrl = if (toolId == BuiltInToolId.READ_IMAGE && tool.images.size == 1) {
                                                 parsedArgs?.str("url")
-                                            } else null,
+                                            } else {
+                                                null
+                                            },
                                         )
                                     },
                                     initialIndex = index,
@@ -395,84 +381,24 @@ internal fun ToolCallDetailBottomSheet(
                 }
                 if (!jsCode.isNullOrBlank()) {
                     item(key = "js_code") {
-                        Column(
-                            modifier = Modifier.padding(bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = if (jsTimeoutSec != null) "脚本代码（超时 ${jsTimeoutSec}s）" else "脚本代码",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = jsCode,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(12.dp),
-                                    )
-                                }
-                            }
-                        }
+                        ToolMonospaceSection(
+                            title = if (jsTimeoutSec != null) "脚本代码（超时 ${jsTimeoutSec}s）" else "脚本代码",
+                            content = jsCode,
+                        )
                     }
                 } else if (!curlCommand.isNullOrBlank()) {
                     item(key = "curl_cmd") {
-                        Column(
-                            modifier = Modifier.padding(bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "请求命令",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = curlCommand,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(12.dp),
-                                    )
-                                }
-                            }
-                        }
+                        ToolMonospaceSection(
+                            title = "请求命令",
+                            content = curlCommand,
+                        )
                     }
                 } else if (prettyArgs.isNotBlank()) {
                     item(key = "pretty_args") {
-                        Column(
-                            modifier = Modifier.padding(bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "调用参数",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = prettyArgs,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(12.dp),
-                                    )
-                                }
-                            }
-                        }
+                        ToolMonospaceSection(
+                            title = "调用参数",
+                            content = prettyArgs,
+                        )
                     }
                 }
 
@@ -587,189 +513,5 @@ internal fun ToolCallDetailBottomSheet(
             request = request,
             onDismiss = { viewerRequest = null },
         )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ToolImagePreviewSection(
-    images: List<ToolImageRef>,
-    onImageClick: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val sectionTitle = if (images.size > 1) "读取的图片（${images.size}）" else "读取的图片"
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = sectionTitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (images.size == 1) {
-            val ref = images.first()
-            val attachment = remember(ref.path, ref.mimeType, ref.sourceLabel) {
-                ref.toPreviewAttachment()
-            }
-            val meta = remember(ref) { formatToolImageMeta(ref) }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .widthIn(min = 100.dp, max = 280.dp)
-                        .heightIn(min = 80.dp, max = 240.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onImageClick(0) },
-                ) {
-                    AttachmentThumbnailImage(
-                        attachment = attachment,
-                        maxSizePx = 960,
-                        preserveAspectRatio = true,
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-                if (meta.isNotBlank()) {
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                images.forEachIndexed { idx, ref ->
-                    val attachment = remember(ref.path, ref.mimeType, ref.sourceLabel) {
-                        ref.toPreviewAttachment()
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .size(96.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onImageClick(idx) },
-                    ) {
-                        AttachmentThumbnailImage(
-                            attachment = attachment,
-                            maxSizePx = 420,
-                            contentScale = ContentScale.Crop,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun ToolImageRef.toPreviewAttachment(): Attachment = Attachment(
-    id = path,
-    modality = Modality.IMAGE,
-    displayName = sourceLabel.ifBlank { "图片" },
-    mimeType = mimeType.ifBlank { "image/jpeg" },
-    uri = path,
-    sizeBytes = byteSize.takeIf { it > 0 }?.toLong(),
-)
-
-private fun formatToolImageMeta(ref: ToolImageRef): String = buildList {
-    if (ref.width > 0 && ref.height > 0) add("${ref.width}×${ref.height}")
-    if (ref.byteSize > 0) add("${((ref.byteSize + 512) / 1024).coerceAtLeast(1)} KB")
-    if (ref.mimeType.isNotBlank()) add(ref.mimeType)
-}.joinToString(" · ")
-
-internal fun splitToolOutputChunks(text: String, maxChunkChars: Int = 1600): List<String> {
-    if (text.isBlank()) return emptyList()
-    if (text.length <= maxChunkChars) return listOf(text)
-    val chunks = ArrayList<String>()
-    val buf = StringBuilder()
-    for (line in text.lineSequence()) {
-        if (buf.isNotEmpty() && buf.length + line.length + 1 > maxChunkChars) {
-            chunks.add(buf.toString())
-            buf.setLength(0)
-        }
-        if (line.length > maxChunkChars) {
-            if (buf.isNotEmpty()) {
-                chunks.add(buf.toString())
-                buf.setLength(0)
-            }
-            var start = 0
-            while (start < line.length) {
-                val end = (start + maxChunkChars).coerceAtMost(line.length)
-                chunks.add(line.substring(start, end))
-                start = end
-            }
-        } else {
-            if (buf.isNotEmpty()) buf.append('\n')
-            buf.append(line)
-        }
-    }
-    if (buf.isNotEmpty()) chunks.add(buf.toString())
-    return chunks
-}
-
-@Composable
-private fun ToolOutputChunkContent(
-    chunk: String,
-    isFirst: Boolean,
-    isLast: Boolean,
-    onOpenUrl: (String) -> Unit,
-) {
-    val segments = remember(chunk) {
-        // Group consecutive non-URL lines into a single Text block while keeping standalone URL lines clickable.
-        val out = ArrayList<Pair<Boolean, String>>()
-        val plainBuf = StringBuilder()
-        fun flushPlain() {
-            if (plainBuf.isNotEmpty()) {
-                out.add(false to plainBuf.toString())
-                plainBuf.setLength(0)
-            }
-        }
-        for (line in chunk.lineSequence()) {
-            val trimmed = line.trim()
-            val isStandaloneUrl = (trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)) &&
-                trimmed.none { it.isWhitespace() }
-            if (isStandaloneUrl) {
-                flushPlain()
-                out.add(true to trimmed)
-            } else {
-                if (plainBuf.isNotEmpty()) plainBuf.append('\n')
-                plainBuf.append(line)
-            }
-        }
-        flushPlain()
-        out
-    }
-    SelectionContainer {
-        Column(
-            modifier = Modifier.padding(
-                start = 12.dp,
-                end = 12.dp,
-                top = if (isFirst) 12.dp else 2.dp,
-                bottom = if (isLast) 12.dp else 2.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            for ((isUrl, content) in segments) {
-                if (isUrl) {
-                    Text(
-                        text = content,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            textDecoration = TextDecoration.Underline,
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { onOpenUrl(content) },
-                    )
-                } else {
-                    Text(
-                        text = content,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
     }
 }

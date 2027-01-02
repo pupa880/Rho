@@ -46,7 +46,7 @@
         </activity>
 
         <service
-            android:name=".ui.RhoStreamService"
+            android:name=".platform.RhoStreamService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
@@ -60,11 +60,11 @@
         </service>
 
         <receiver
-            android:name=".ui.data.DeviceReminderReceiver"
+            android:name=".platform.DeviceReminderReceiver"
             android:exported="false" />
 
         <receiver
-            android:name=".ui.data.DeviceReminderBootReceiver"
+            android:name=".platform.DeviceReminderBootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -74,7 +74,7 @@
         </receiver>
 
         <receiver
-            android:name=".ui.data.AgentAlarmReceiver"
+            android:name=".platform.AgentAlarmReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

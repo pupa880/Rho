@@ -1,29 +1,14 @@
 package app.rho.core.data
 
 import app.rho.core.model.AgentMemoryLimits
+import app.rho.core.model.AgentMemorySnapshot
 import app.rho.core.model.Conversation
+import app.rho.core.model.DailyMemoryLogEntry
 import app.rho.core.protocol.workspace.WorkspaceFs
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-data class DailyMemoryLogEntry(
-    val fileName: String,
-    val relativePath: String,
-    val sizeBytes: Long,
-    val lastModifiedMs: Long,
-)
-
-data class AgentMemorySnapshot(
-    val userProfile: String,
-    val longTermMemory: String,
-    val dailyLogs: List<DailyMemoryLogEntry>,
-    val fingerprint: String,
-) {
-    val hasCoreMemory: Boolean
-        get() = userProfile.isNotBlank() || longTermMemory.isNotBlank()
-}
 
 /**
  * Manages rho agent's exclusive tiered Markdown memory inside its dedicated sandboxed workspace:

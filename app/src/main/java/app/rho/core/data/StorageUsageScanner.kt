@@ -1,6 +1,9 @@
 package app.rho.core.data
 
 import app.rho.core.model.Conversation
+import app.rho.core.model.ConversationStorageItem
+import app.rho.core.model.OrphanPruneResult
+import app.rho.core.model.StorageUsageSnapshot
 import java.io.File
 
 private val STORAGE_SAFE_SEGMENT_RE = Regex("""[^a-zA-Z0-9._-]""")
@@ -8,74 +11,6 @@ private val RESERVED_SCOPE_DIRS = setOf(
     SessionWorkspaceStorage.DRAFT_DIR,
     UserAttachmentStorage.DRAFT_DIR,
     "_unscoped",
-)
-
-data class ConversationStorageItem(
-    val conversationId: String,
-    val title: String,
-    val isRhoAgent: Boolean,
-    val existsInList: Boolean,
-    val updatedAt: Long,
-    val messageCount: Int,
-    val messagesBytes: Long,
-    val workspaceBytes: Long,
-    val workspaceFileCount: Int,
-    val legacyAttachmentsBytes: Long,
-    val legacyAttachmentsFileCount: Int,
-    val toolImagesBytes: Long,
-    val toolImagesFileCount: Int,
-) {
-    val totalBytes: Long
-        get() = messagesBytes + workspaceBytes + legacyAttachmentsBytes + toolImagesBytes
-
-    val mediaAndFilesBytes: Long
-        get() = workspaceBytes + legacyAttachmentsBytes + toolImagesBytes
-
-    val totalFileCount: Int
-        get() = workspaceFileCount + legacyAttachmentsFileCount + toolImagesFileCount
-}
-
-data class StorageUsageSnapshot(
-    val scannedAtMs: Long,
-    val conversations: List<ConversationStorageItem>,
-    val orphanBytes: Long,
-    val orphanFileCount: Int,
-    val draftAndTempBytes: Long,
-    val appDataBytes: Long,
-    val imageCacheBytes: Long,
-    val widgetSnapshotCacheBytes: Long,
-    val connectorCacheBytes: Long,
-    val otherCacheBytes: Long,
-) {
-    val conversationsTotalBytes: Long
-        get() = conversations.sumOf { it.totalBytes }
-
-    val conversationsMessagesBytes: Long
-        get() = conversations.sumOf { it.messagesBytes }
-
-    val conversationsWorkspaceBytes: Long
-        get() = conversations.sumOf { it.workspaceBytes }
-
-    val conversationsWorkspaceFileCount: Int
-        get() = conversations.sumOf { it.workspaceFileCount }
-
-    val conversationsAttachmentsAndImagesBytes: Long
-        get() = conversations.sumOf { it.legacyAttachmentsBytes + it.toolImagesBytes }
-
-    val cacheBytes: Long
-        get() = imageCacheBytes + widgetSnapshotCacheBytes + connectorCacheBytes + otherCacheBytes
-
-    val otherDataBytes: Long
-        get() = appDataBytes + draftAndTempBytes + orphanBytes
-
-    val totalAppBytes: Long
-        get() = conversationsTotalBytes + otherDataBytes + cacheBytes
-}
-
-data class OrphanPruneResult(
-    val deletedDirCount: Int,
-    val deletedFileCount: Int,
-    val freedBytes: Long,
 )
 
 private data class DirStats(

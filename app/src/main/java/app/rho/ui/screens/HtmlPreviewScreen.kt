@@ -1,6 +1,7 @@
 package app.rho.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebChromeClient
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import app.rho.ui.icons.RhoIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,12 +59,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.ui.LocalOverlayTransitionSettled
 import app.rho.ui.components.CopyIconButton
+import app.rho.ui.components.CopyIconStyle
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.prepareHtmlForPreview
-import app.rho.ui.motion.RhoIconCrossfade
-import app.rho.ui.motion.RhoMotion
 import app.rho.ui.components.widget.PREVIEW_BASE_URL
 import app.rho.ui.components.widget.WIDGET_BASE_URL
 import app.rho.ui.components.widget.WebNetworkPermissionDialog
@@ -74,11 +73,49 @@ import app.rho.ui.components.widget.handleWidgetUrlLoading
 import app.rho.ui.components.widget.interceptWebPreviewRequest
 import app.rho.ui.components.widget.prepareWidgetHtml
 import app.rho.ui.components.widget.rememberWidgetThemeTokens
+import app.rho.ui.icons.RhoIcons
+import app.rho.ui.motion.RhoIconCrossfade
+import app.rho.ui.motion.RhoMotion
 import app.rho.ui.theme.LocalRhoIsDark
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private data class PreviewWebViewOptions(
+    val isWidget: Boolean,
+    val baseUrl: String,
+    val surfaceArgb: Int,
+    val content: String,
+    val isCoveredByCode: () -> Boolean,
+    val workspaceRootProvider: () -> File?,
+    val networkPolicyProvider: () -> WebPreviewNetworkPolicy,
+    val networkDecisionRef: AtomicReference<Boolean?>,
+)
+
+private data class PreviewWebViewCallbacks(
+    val onProgress: (Int) -> Unit,
+    val onPageFinished: (canGoBack: Boolean) -> Unit,
+    val onMainFrameError: (String) -> Unit,
+    val onExternalNetworkAttempt: (String) -> Unit,
+    val onWebViewCreated: (WebView) -> Unit,
+    val onWebViewReleased: (WebView) -> Unit,
+)
+
+private data class HtmlPreviewTopBarState(
+    val title: String,
+    val showCode: Boolean,
+    val softWrap: Boolean,
+    val canReload: Boolean,
+)
+
+private data class HtmlPreviewTopBarActions(
+    val onBack: () -> Unit,
+    val onReload: () -> Unit,
+    val onToggleSoftWrap: () -> Unit,
+    val onToggleCode: () -> Unit,
+    val onCopySource: () -> Unit,
+)
 
 /**
  * Unified full-screen viewer for HTML documents and `rho-widget` blocks.
@@ -156,11 +193,7 @@ fun HtmlPreviewScreen(
     // Pause underlying WebView timers/animations while covered by source overlay, resume immediately on return.
     LaunchedEffect(showCode, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
-        if (showCode) {
-            wv.onPause()
-        } else {
-            wv.onResume()
-        }
+        if (showCode) wv.onPause() else wv.onResume()
     }
 
     // Live theme switch for widget fullscreen mode without reloading the page.
@@ -177,113 +210,47 @@ fun HtmlPreviewScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewRef?.let { wv ->
-                wv.stopLoading()
-                wv.loadUrl("about:blank")
-                wv.clearHistory()
-                wv.removeAllViews()
-                wv.destroy()
-            }
+            webViewRef?.let(::destroyPreviewWebView)
             webViewRef = null
         }
     }
 
+    fun reloadPreview() {
+        val content = preparedHtml ?: return
+        pageError = null
+        pageReady = false
+        loadProgress = 0
+        webViewRef?.loadDataWithBaseURL(baseUrl, content, "text/html", "UTF-8", null)
+    }
+
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
+    val resolvedTitle = title.ifBlank { if (isWidget) "交互演示" else "HTML 预览" }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title.ifBlank { if (isWidget) "交互演示" else "HTML 预览" },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = RhoIcons.Back,
-                            contentDescription = "返回",
-                        )
-                    }
-                },
-                actions = {
-                    RhoIconCrossfade(
-                        targetState = showCode,
-                        label = "html_preview_mode_action",
-                    ) { inCodeMode ->
-                        if (!inCodeMode) {
-                            IconButton(
-                                onClick = {
-                                    val content = preparedHtml ?: return@IconButton
-                                    pageError = null
-                                    pageReady = false
-                                    loadProgress = 0
-                                    webViewRef?.loadDataWithBaseURL(
-                                        baseUrl,
-                                        content,
-                                        "text/html",
-                                        "UTF-8",
-                                        null,
-                                    )
-                                },
-                                enabled = preparedHtml != null,
-                            ) {
-                                Icon(
-                                    imageVector = RhoIcons.Refresh,
-                                    contentDescription = "重新加载",
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = { softWrap = !softWrap },
-                                colors = if (softWrap) {
-                                    IconButtonDefaults.iconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                } else {
-                                    IconButtonDefaults.iconButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = RhoIcons.WrapText,
-                                    contentDescription = if (softWrap) "切换为横向滚动" else "切换为自动换行",
-                                )
-                            }
+            HtmlPreviewTopBar(
+                state = HtmlPreviewTopBarState(
+                    title = resolvedTitle,
+                    showCode = showCode,
+                    softWrap = softWrap,
+                    canReload = preparedHtml != null,
+                ),
+                actions = HtmlPreviewTopBarActions(
+                    onBack = onBack,
+                    onReload = ::reloadPreview,
+                    onToggleSoftWrap = { softWrap = !softWrap },
+                    onToggleCode = {
+                        val next = !showCode
+                        if (!next && !hasVisitedPreview) {
+                            hasVisitedPreview = true
+                            pageReady = false
+                            loadProgress = 0
                         }
-                    }
-                    IconButton(
-                        onClick = {
-                            val next = !showCode
-                            if (!next && !hasVisitedPreview) {
-                                hasVisitedPreview = true
-                                pageReady = false
-                                loadProgress = 0
-                            }
-                            showCode = next
-                        },
-                    ) {
-                        RhoIconCrossfade(
-                            targetState = showCode,
-                            label = "html_preview_toggle_icon",
-                        ) { inCodeMode ->
-                            Icon(
-                                imageVector = if (inCodeMode) RhoIcons.Visibility else RhoIcons.Code,
-                                contentDescription = if (inCodeMode) "切换到预览" else "查看源码",
-                            )
-                        }
-                    }
-                    CopyIconButton(
-                        onCopy = { realClipboard.copyPlainText(html) },
-                        contentDescription = "复制源码",
-                        label = "html_preview_copy_icon",
-                    )
-                },
+                        showCode = next
+                    },
+                    onCopySource = { realClipboard.copyPlainText(html) },
+                ),
             )
         },
     ) { innerPadding ->
@@ -299,148 +266,63 @@ fun HtmlPreviewScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     val content = preparedHtml
                     if (mountContent && content != null) {
-                        AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    WebView(ctx).apply {
-                                        setBackgroundColor(surfaceArgb)
-                                        setOnTouchListener { _, _ -> currentShowCode }
-                                        settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = !isWidget
-                                        useWideViewPort = true
-                                        loadWithOverviewMode = !isWidget
-                                        builtInZoomControls = !isWidget
-                                        displayZoomControls = false
-                                        allowFileAccess = false
-                                        allowContentAccess = false
-                                        mediaPlaybackRequiresUserGesture = false
-                                        setSupportMultipleWindows(false)
-                                        mixedContentMode = if (currentNetworkPolicy == WebPreviewNetworkPolicy.BLOCK) {
-                                            WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                        } else {
-                                            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        PreviewWebViewContainer(
+                            options = PreviewWebViewOptions(
+                                isWidget = isWidget,
+                                baseUrl = baseUrl,
+                                surfaceArgb = surfaceArgb,
+                                content = content,
+                                isCoveredByCode = { currentShowCode },
+                                workspaceRootProvider = { currentWorkspaceRoot },
+                                networkPolicyProvider = { currentNetworkPolicy },
+                                networkDecisionRef = networkDecisionRef,
+                            ),
+                            callbacks = PreviewWebViewCallbacks(
+                                onProgress = { progress ->
+                                    loadProgress = progress
+                                    if (progress >= 100) pageReady = true
+                                },
+                                onPageFinished = { canGoBack ->
+                                    loadProgress = 100
+                                    pageReady = true
+                                    canGoBackInWeb = canGoBack
+                                },
+                                onMainFrameError = { msg ->
+                                    pageError = msg
+                                    pageReady = true
+                                },
+                                onExternalNetworkAttempt = { host ->
+                                    mainHandler.post {
+                                        if (networkDecisionRef.get() == null && host !in pendingNetworkHosts) {
+                                            pendingNetworkHosts = pendingNetworkHosts + host
                                         }
                                     }
-                                    webChromeClient = object : WebChromeClient() {
-                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                            loadProgress = newProgress
-                                            if (newProgress >= 100) {
-                                                pageReady = true
-                                            }
-                                        }
-                                    }
-                                    webViewClient = object : WebViewClient() {
-                                        override fun shouldOverrideUrlLoading(
-                                            view: WebView?,
-                                            request: WebResourceRequest?,
-                                        ): Boolean = handleWidgetUrlLoading(ctx, request, baseUrl = baseUrl)
-
-                                        override fun shouldInterceptRequest(
-                                            view: WebView?,
-                                            request: WebResourceRequest?,
-                                        ): WebResourceResponse? = interceptWebPreviewRequest(
-                                            context = ctx,
-                                            request = request,
-                                            baseUrl = baseUrl,
-                                            workspaceRoot = currentWorkspaceRoot,
-                                            networkPolicy = currentNetworkPolicy,
-                                            sessionDecision = networkDecisionRef.get(),
-                                            serveBundledWidgetAssets = isWidget,
-                                            onExternalNetworkAttempt = { host ->
-                                                mainHandler.post {
-                                                    if (networkDecisionRef.get() == null && host !in pendingNetworkHosts) {
-                                                        pendingNetworkHosts = pendingNetworkHosts + host
-                                                    }
-                                                }
-                                            },
-                                        )
-
-                                        override fun onPageFinished(view: WebView?, url: String?) {
-                                            loadProgress = 100
-                                            pageReady = true
-                                            canGoBackInWeb = view?.canGoBack() == true
-                                        }
-
-                                        override fun onReceivedError(
-                                            view: WebView?,
-                                            request: WebResourceRequest?,
-                                            error: WebResourceError?,
-                                        ) {
-                                            if (request?.isForMainFrame == true) {
-                                                pageError = error?.description?.toString() ?: "页面加载失败"
-                                                pageReady = true
-                                            }
-                                        }
-                                    }
-                                    tag = content
-                                    loadDataWithBaseURL(
-                                        baseUrl,
-                                        content,
-                                        "text/html",
-                                        "UTF-8",
-                                        null,
-                                    )
-                                    webViewRef = this
-                                }
-                            },
-                            onRelease = { wv ->
-                                wv.stopLoading()
-                                wv.loadUrl("about:blank")
-                                wv.clearHistory()
-                                wv.removeAllViews()
-                                wv.destroy()
-                                if (webViewRef === wv) {
-                                    webViewRef = null
-                                }
-                            },
-                            update = { webView ->
-                                webView.setBackgroundColor(surfaceArgb)
-                                if (webView.tag != content) {
-                                    webView.tag = content
-                                    pageError = null
-                                    pageReady = false
-                                    loadProgress = 0
-                                    webView.loadDataWithBaseURL(
-                                        baseUrl,
-                                        content,
-                                        "text/html",
-                                        "UTF-8",
-                                        null,
-                                    )
-                                }
+                                },
+                                onWebViewCreated = { webViewRef = it },
+                                onWebViewReleased = { wv ->
+                                    if (webViewRef === wv) webViewRef = null
+                                },
+                            ),
+                            onContentUpdated = {
+                                pageError = null
+                                pageReady = false
+                                loadProgress = 0
                             },
                         )
                     }
 
-                    androidx.compose.animation.AnimatedVisibility(
+                    HtmlPreviewLoadingOverlay(
                         visible = !pageReady && pageError == null,
-                        enter = fadeIn(tween(140)),
-                        exit = fadeOut(tween(160)),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
-                            Text(
-                                text = if (isWidget) "正在加载交互演示…" else "正在加载 HTML 预览…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                        isWidget = isWidget,
+                    )
 
                     AnimatedVisibility(
                         visible = !showCode && loadProgress in 1..99,
                         enter = fadeIn(tween(120)),
                         exit = fadeOut(tween(140)),
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(),
                     ) {
                         LinearProgressIndicator(
                             progress = { loadProgress / 100f },
@@ -448,84 +330,47 @@ fun HtmlPreviewScreen(
                         )
                     }
 
-                    val lastErrorHolder = remember(html, isWidget) { arrayOfNulls<String>(1) }
-                    if (pageError != null) lastErrorHolder[0] = pageError
-                    AnimatedVisibility(
-                        visible = pageError != null,
-                        enter = fadeIn(tween(160)),
-                        exit = fadeOut(tween(140)),
+                    HtmlPreviewErrorOverlay(
+                        resetKey = html to isWidget,
+                        pageError = pageError,
+                        onRetry = ::reloadPreview,
                         modifier = Modifier.align(Alignment.Center),
-                    ) {
-                        val err = pageError ?: lastErrorHolder[0].orEmpty()
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = "无法渲染 HTML：$err",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            Button(
-                                onClick = {
-                                    val retryHtml = preparedHtml ?: return@Button
-                                    pageError = null
-                                    pageReady = false
-                                    loadProgress = 0
-                                    webViewRef?.loadDataWithBaseURL(
-                                        baseUrl,
-                                        retryHtml,
-                                        "text/html",
-                                        "UTF-8",
-                                        null,
-                                    )
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = RhoIcons.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text("重试", modifier = Modifier.padding(start = 6.dp))
-                            }
-                        }
-                    }
+                    )
                 }
             }
-        AnimatedVisibility(
-            visible = showCode,
-            enter = RhoMotion.fadeThroughEnter(),
-            exit = RhoMotion.fadeThroughExit(),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            FullCodeViewerBody(
-                state = CodeViewerBodyState(
-                    softWrap = softWrap,
-                    mountCode = mountContent,
-                    prepared = preparedCode,
-                    contentReady = codeReady,
-                    vScroll = vScroll,
-                    hScroll = hScroll,
-                ),
-                actions = CodeViewerBodyActions(
-                    onContentReady = { codeReady = true },
-                    interceptingClipboard = interceptingClipboard,
-                    quoteToolbar = quoteToolbar,
-                ),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        // Consume any unhandled pointer events while overlay is mounted so touches
-                        // never leak through to the live WebView underneath.
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
+            AnimatedVisibility(
+                visible = showCode,
+                enter = RhoMotion.fadeThroughEnter(),
+                exit = RhoMotion.fadeThroughExit(),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                FullCodeViewerBody(
+                    state = CodeViewerBodyState(
+                        softWrap = softWrap,
+                        mountCode = mountContent,
+                        prepared = preparedCode,
+                        contentReady = codeReady,
+                        vScroll = vScroll,
+                        hScroll = hScroll,
+                    ),
+                    actions = CodeViewerBodyActions(
+                        onContentReady = { codeReady = true },
+                        interceptingClipboard = interceptingClipboard,
+                        quoteToolbar = quoteToolbar,
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            // Consume any unhandled pointer events while overlay is mounted so touches
+                            // never leak through to the live WebView underneath.
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
+                                }
                             }
-                        }
-                    },
-            )
-        }
+                        },
+                )
+            }
         }
     }
 
@@ -533,24 +378,267 @@ fun HtmlPreviewScreen(
         WebNetworkPermissionDialog(
             prompt = WebNetworkPermissionPrompt(
                 componentKey = "fullscreen_preview",
-                componentTitle = title.ifBlank { if (isWidget) "交互演示" else "HTML 预览" },
+                componentTitle = resolvedTitle,
                 hosts = pendingNetworkHosts,
             ),
             onAllow = {
                 networkDecisionRef.set(true)
                 pendingNetworkHosts = emptyList()
-                val content = preparedHtml
-                if (content != null) {
-                    pageError = null
-                    pageReady = false
-                    loadProgress = 0
-                    webViewRef?.loadDataWithBaseURL(baseUrl, content, "text/html", "UTF-8", null)
-                }
+                reloadPreview()
             },
             onDeny = {
                 networkDecisionRef.set(false)
                 pendingNetworkHosts = emptyList()
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HtmlPreviewTopBar(
+    state: HtmlPreviewTopBarState,
+    actions: HtmlPreviewTopBarActions,
+) {
+    TopAppBar(
+        title = {
+            Text(
+                text = state.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = actions.onBack) {
+                Icon(imageVector = RhoIcons.Back, contentDescription = "返回")
+            }
+        },
+        actions = {
+            RhoIconCrossfade(
+                targetState = state.showCode,
+                label = "html_preview_mode_action",
+            ) { inCodeMode ->
+                if (!inCodeMode) {
+                    IconButton(onClick = actions.onReload, enabled = state.canReload) {
+                        Icon(imageVector = RhoIcons.Refresh, contentDescription = "重新加载")
+                    }
+                } else {
+                    IconButton(
+                        onClick = actions.onToggleSoftWrap,
+                        colors = if (state.softWrap) {
+                            IconButtonDefaults.iconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    ) {
+                        Icon(
+                            imageVector = RhoIcons.WrapText,
+                            contentDescription = if (state.softWrap) "切换为横向滚动" else "切换为自动换行",
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = actions.onToggleCode) {
+                RhoIconCrossfade(
+                    targetState = state.showCode,
+                    label = "html_preview_toggle_icon",
+                ) { inCodeMode ->
+                    Icon(
+                        imageVector = if (inCodeMode) RhoIcons.Visibility else RhoIcons.Code,
+                        contentDescription = if (inCodeMode) "切换到预览" else "查看源码",
+                    )
+                }
+            }
+            CopyIconButton(
+                onCopy = actions.onCopySource,
+                contentDescription = "复制源码",
+                style = CopyIconStyle(label = "html_preview_copy_icon"),
+            )
+        },
+    )
+}
+
+@Composable
+private fun PreviewWebViewContainer(
+    options: PreviewWebViewOptions,
+    callbacks: PreviewWebViewCallbacks,
+    onContentUpdated: () -> Unit,
+) {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx -> createPreviewWebView(ctx, options, callbacks) },
+        onRelease = { wv ->
+            destroyPreviewWebView(wv)
+            callbacks.onWebViewReleased(wv)
+        },
+        update = { webView ->
+            webView.setBackgroundColor(options.surfaceArgb)
+            if (webView.tag != options.content) {
+                webView.tag = options.content
+                onContentUpdated()
+                webView.loadDataWithBaseURL(
+                    options.baseUrl,
+                    options.content,
+                    "text/html",
+                    "UTF-8",
+                    null,
+                )
+            }
+        },
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+private fun createPreviewWebView(
+    context: Context,
+    options: PreviewWebViewOptions,
+    callbacks: PreviewWebViewCallbacks,
+): WebView = WebView(context).apply {
+    setBackgroundColor(options.surfaceArgb)
+    setOnTouchListener { _, _ -> options.isCoveredByCode() }
+    settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = !options.isWidget
+        useWideViewPort = true
+        loadWithOverviewMode = !options.isWidget
+        builtInZoomControls = !options.isWidget
+        displayZoomControls = false
+        allowFileAccess = false
+        allowContentAccess = false
+        mediaPlaybackRequiresUserGesture = false
+        setSupportMultipleWindows(false)
+        mixedContentMode = if (options.networkPolicyProvider() == WebPreviewNetworkPolicy.BLOCK) {
+            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        } else {
+            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        }
+    }
+    webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            callbacks.onProgress(newProgress)
+        }
+    }
+    webViewClient = createPreviewWebViewClient(context, options, callbacks)
+    tag = options.content
+    loadDataWithBaseURL(options.baseUrl, options.content, "text/html", "UTF-8", null)
+    callbacks.onWebViewCreated(this)
+}
+
+private fun createPreviewWebViewClient(
+    context: Context,
+    options: PreviewWebViewOptions,
+    callbacks: PreviewWebViewCallbacks,
+): WebViewClient = object : WebViewClient() {
+    override fun shouldOverrideUrlLoading(
+        view: WebView?,
+        request: WebResourceRequest?,
+    ): Boolean = handleWidgetUrlLoading(context, request, baseUrl = options.baseUrl)
+
+    override fun shouldInterceptRequest(
+        view: WebView?,
+        request: WebResourceRequest?,
+    ): WebResourceResponse? = interceptWebPreviewRequest(
+        context = context,
+        request = request,
+        baseUrl = options.baseUrl,
+        workspaceRoot = options.workspaceRootProvider(),
+        networkPolicy = options.networkPolicyProvider(),
+        sessionDecision = options.networkDecisionRef.get(),
+        serveBundledWidgetAssets = options.isWidget,
+        onExternalNetworkAttempt = callbacks.onExternalNetworkAttempt,
+    )
+
+    override fun onPageFinished(view: WebView?, url: String?) {
+        callbacks.onPageFinished(view?.canGoBack() == true)
+    }
+
+    override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: WebResourceError?,
+    ) {
+        if (request?.isForMainFrame == true) {
+            callbacks.onMainFrameError(error?.description?.toString() ?: "页面加载失败")
+        }
+    }
+}
+
+private fun destroyPreviewWebView(webView: WebView) {
+    webView.stopLoading()
+    webView.loadUrl("about:blank")
+    webView.clearHistory()
+    webView.removeAllViews()
+    webView.destroy()
+}
+
+@Composable
+private fun HtmlPreviewLoadingOverlay(
+    visible: Boolean,
+    isWidget: Boolean,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(140)),
+        exit = fadeOut(tween(160)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+            Text(
+                text = if (isWidget) "正在加载交互演示…" else "正在加载 HTML 预览…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HtmlPreviewErrorOverlay(
+    resetKey: Any,
+    pageError: String?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lastErrorHolder = remember(resetKey) { arrayOfNulls<String>(1) }
+    if (pageError != null) lastErrorHolder[0] = pageError
+    AnimatedVisibility(
+        visible = pageError != null,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140)),
+        modifier = modifier,
+    ) {
+        val err = pageError ?: lastErrorHolder[0].orEmpty()
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "无法渲染 HTML：$err",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Button(onClick = onRetry) {
+                Icon(
+                    imageVector = RhoIcons.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text("重试", modifier = Modifier.padding(start = 6.dp))
+            }
+        }
     }
 }

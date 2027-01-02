@@ -37,7 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.rho.core.data.InjectedSystemPromptSection
+import app.rho.core.model.InjectedSystemPromptSection
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.Conversation
 import app.rho.core.protocol.agent.RhoAgentPrompt
@@ -136,83 +136,107 @@ internal fun AgentSystemPromptCard(
             }
 
             RhoReveal(visible = showPreview) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val sections = previewSections
-                    if (sections == null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LoadingFeedback("正在生成注入预览…", immediate = true)
+                InjectedPromptPreviewList(
+                    sections = previewSections,
+                    expandedSectionIds = expandedSectionIds,
+                    onToggleSection = { sectionId ->
+                        expandedSectionIds = if (sectionId in expandedSectionIds) {
+                            expandedSectionIds - sectionId
+                        } else {
+                            expandedSectionIds + sectionId
                         }
-                    } else {
-                        for (section in sections) {
-                            val expanded = section.id in expandedSectionIds
-                            val canExpand = section.content.isNotEmpty()
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = canExpand) {
-                                                expandedSectionIds = if (expanded) {
-                                                    expandedSectionIds - section.id
-                                                } else {
-                                                    expandedSectionIds + section.id
-                                                }
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = section.title,
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                            Text(
-                                                text = if (section.enabled) "已注入 · ${section.content.length} 字符" else "未启用",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (canExpand) {
-                                            RhoExpandChevron(
-                                                expanded = expanded,
-                                                contentDescription = if (expanded) "收起" else "展开",
-                                            )
-                                        }
-                                    }
-                                    RhoReveal(visible = expanded && canExpand) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                                        ) {
-                                            SelectionContainer {
-                                                Text(
-                                                    text = section.content,
-                                                    style = TextStyle(
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontSize = 11.5.sp,
-                                                        lineHeight = 17.sp,
-                                                    ),
-                                                    modifier = Modifier.padding(10.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InjectedPromptPreviewList(
+    sections: List<InjectedSystemPromptSection>?,
+    expandedSectionIds: Set<String>,
+    onToggleSection: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (sections == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                LoadingFeedback("正在生成注入预览…", immediate = true)
+            }
+            return
+        }
+        sections.forEach { section ->
+            InjectedPromptSectionCard(
+                section = section,
+                expanded = section.id in expandedSectionIds,
+                onToggle = { onToggleSection(section.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun InjectedPromptSectionCard(
+    section: InjectedSystemPromptSection,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val canExpand = section.content.isNotEmpty()
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = canExpand, onClick = onToggle)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = section.title,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        text = if (section.enabled) "已注入 · ${section.content.length} 字符" else "未启用",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (canExpand) {
+                    RhoExpandChevron(
+                        expanded = expanded,
+                        contentDescription = if (expanded) "收起" else "展开",
+                    )
+                }
+            }
+            RhoReveal(visible = expanded && canExpand) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = section.content,
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                lineHeight = 17.sp,
+                            ),
+                            modifier = Modifier.padding(10.dp),
+                        )
                     }
                 }
             }

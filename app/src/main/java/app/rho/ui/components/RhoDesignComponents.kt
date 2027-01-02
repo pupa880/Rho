@@ -116,6 +116,21 @@ fun RhoGroupDivider(
     )
 }
 
+@androidx.compose.runtime.Immutable
+data class RhoSettingsRowStyle(
+    val subtitleMaxLines: Int = 2,
+    val leadingTint: Color = Color.Unspecified,
+    val showChevron: Boolean = false,
+    val enabled: Boolean = true,
+)
+
+@androidx.compose.runtime.Immutable
+data class RhoSettingsRowSlots(
+    val leading: (@Composable () -> Unit)? = null,
+    val badge: (@Composable () -> Unit)? = null,
+    val trailing: (@Composable () -> Unit)? = null,
+)
+
 /**
  * Standard row inside a [RhoSettingsGroup] with consistent icon sizing, spacing, and hierarchy.
  */
@@ -124,16 +139,13 @@ fun RhoSettingsRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    subtitleMaxLines: Int = 2,
     leadingIcon: ImageVector? = null,
-    leadingTint: Color = RhoThemeTokens.colors.mutedContent,
-    leadingContent: (@Composable () -> Unit)? = null,
-    badge: (@Composable () -> Unit)? = null,
-    trailingContent: (@Composable () -> Unit)? = null,
-    showChevron: Boolean = false,
-    enabled: Boolean = true,
+    slots: RhoSettingsRowSlots = RhoSettingsRowSlots(),
+    style: RhoSettingsRowStyle = RhoSettingsRowStyle(),
     onClick: (() -> Unit)? = null,
 ) {
+    val enabled = style.enabled
+    val leadingTint = if (style.leadingTint != Color.Unspecified) style.leadingTint else RhoThemeTokens.colors.mutedContent
     val rowModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
@@ -146,12 +158,12 @@ fun RhoSettingsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (leadingContent != null) {
+        if (slots.leading != null) {
             Box(
                 modifier = Modifier.size(RhoIconSize.lg),
                 contentAlignment = Alignment.Center,
             ) {
-                leadingContent()
+                slots.leading()
             }
         } else if (leadingIcon != null) {
             Icon(
@@ -181,8 +193,8 @@ fun RhoSettingsRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (badge != null) {
-                    badge()
+                if (slots.badge != null) {
+                    slots.badge()
                 }
             }
             if (!subtitle.isNullOrBlank()) {
@@ -194,14 +206,14 @@ fun RhoSettingsRow(
                     } else {
                         RhoThemeTokens.colors.disabledContent
                     },
-                    maxLines = subtitleMaxLines,
+                    maxLines = style.subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (trailingContent != null) {
-            trailingContent()
-        } else if (showChevron) {
+        if (slots.trailing != null) {
+            slots.trailing()
+        } else if (style.showChevron) {
             Icon(
                 imageVector = RhoIcons.ChevronRight,
                 contentDescription = null,

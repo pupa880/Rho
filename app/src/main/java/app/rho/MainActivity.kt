@@ -12,8 +12,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
-import app.rho.ui.ReplyNotificationHelper
-import app.rho.ui.RhoStreamService
+import app.rho.platform.ReplyNotificationHelper
+import app.rho.platform.RhoStreamService
 import app.rho.ui.StartupState
 import app.rho.ui.StartupViewModel
 import app.rho.ui.audio.AudioPlaybackController

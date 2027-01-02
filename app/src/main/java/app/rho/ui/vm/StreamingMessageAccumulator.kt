@@ -1,4 +1,4 @@
-package app.rho.ui
+package app.rho.ui.vm
 
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.ToolCallStatus

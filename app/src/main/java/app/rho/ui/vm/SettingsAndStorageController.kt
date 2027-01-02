@@ -3,13 +3,19 @@ package app.rho.ui.vm
 import android.content.Context
 import android.net.Uri
 import app.rho.BuildConfig
-import app.rho.core.data.ConversationStorageItem
-import app.rho.core.data.InjectedSystemPromptSection
-import app.rho.core.data.ModelTestResult
-import app.rho.core.data.OrphanPruneResult
+import app.rho.core.model.ConversationStorageItem
+import app.rho.core.model.InjectedSystemPromptSection
+import app.rho.core.model.ModelTestResult
+import app.rho.core.model.OrphanPruneResult
 import app.rho.core.data.RhoRepository
-import app.rho.core.data.StagedBackup
-import app.rho.core.data.StorageUsageSnapshot
+import app.rho.core.data.UsageAggregator
+import app.rho.core.model.AppSettings
+import app.rho.core.model.Conversation
+import app.rho.core.model.StagedBackup
+import app.rho.core.model.StorageUsageSnapshot
+import app.rho.core.model.UsageEvent
+import app.rho.core.model.UsageOverview
+import app.rho.core.model.UsageTimeRange
 import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.CurlConfig
@@ -25,11 +31,11 @@ import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 import app.rho.core.model.WebSearchResponse
 import app.rho.core.model.WorkspaceConfig
-import app.rho.core.protocol.llm.DiscoveredModel
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
-import app.rho.core.protocol.workspace.WorkspaceUsageStats
+import app.rho.core.model.DiscoveredModel
+import app.rho.core.model.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceUsageStats
 import app.rho.platform.AndroidAttachmentHelper
-import app.rho.platform.AttachmentImportResult
+import app.rho.core.model.AttachmentImportResult
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +58,19 @@ internal class SettingsAndStorageController(
     private val onBeforeReplaceBackup: () -> Unit,
     private val onAfterBackupApplied: (BackupImportMode) -> Unit,
 ) {
+    val appSettings: StateFlow<AppSettings> = repository.settings
+    val providers: StateFlow<List<ProviderConfig>> = repository.providers
+    val webProviders: StateFlow<List<WebProviderConfig>> = repository.webProviders
+    val usageEvents: StateFlow<List<UsageEvent>> = repository.usageEvents
+    val modelCacheReady: StateFlow<Boolean> = repository.modelRegistry.cacheReady
+
+    fun aggregateUsage(
+        events: List<UsageEvent>,
+        conversations: List<Conversation>,
+        range: UsageTimeRange,
+        usdToCnyRate: Double,
+    ): UsageOverview = UsageAggregator.aggregate(events, conversations, range, usdToCnyRate = usdToCnyRate)
+
     private val _registryRefreshing = MutableStateFlow(false)
     val registryRefreshing: StateFlow<Boolean> = _registryRefreshing.asStateFlow()
 
@@ -66,41 +85,41 @@ internal class SettingsAndStorageController(
     fun initStartupChecks() {
         scope.launch(Dispatchers.IO) {
             repository.modelRegistry.ensureCacheLoaded()
-            if (repository.shouldAutoRefreshModelRegistry()) {
-                repository.refreshModelRegistry()
+            if (repository.providerStore.shouldAutoRefreshModelRegistry()) {
+                repository.providerStore.refreshModelRegistry()
             }
         }
         scope.launch {
-            if (repository.shouldAutoCheckAppUpdate()) {
+            if (repository.providerStore.shouldAutoCheckAppUpdate()) {
                 checkAppUpdate(silent = true)
             }
         }
     }
 
     fun finishOnboarding() {
-        repository.updateSettings { it.copy(onboardingCompleted = true) }
+        repository.providerStore.updateSettings { it.copy(onboardingCompleted = true) }
         onFinishOnboardingScreen()
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        repository.updateSettings { it.copy(themeMode = mode) }
+        repository.providerStore.updateSettings { it.copy(themeMode = mode) }
     }
 
     fun setWidgetVisualizationEnabled(enabled: Boolean) {
-        repository.updateSettings { it.copy(widgetVisualizationEnabled = enabled) }
+        repository.providerStore.updateSettings { it.copy(widgetVisualizationEnabled = enabled) }
     }
 
     fun setWebPreviewNetworkPolicy(policy: WebPreviewNetworkPolicy) {
-        repository.updateSettings { it.copy(webPreviewNetworkPolicy = policy) }
+        repository.providerStore.updateSettings { it.copy(webPreviewNetworkPolicy = policy) }
     }
 
     fun setSystemPrompt(prompt: String) {
-        repository.updateSettings { it.copy(systemPrompt = prompt) }
+        repository.providerStore.updateSettings { it.copy(systemPrompt = prompt) }
     }
 
     fun systemPromptPreviewSections(): List<InjectedSystemPromptSection> {
         val current = repository.settings.value
-        return repository.buildInjectedSystemPromptSections(
+        return repository.promptComposer.buildInjectedSystemPromptSections(
             enabledTools = current.defaultEnabledTools,
             enabledConnectors = current.defaultEnabledConnectors,
             includeToolsPrompts = true,
@@ -108,61 +127,61 @@ internal class SettingsAndStorageController(
     }
 
     fun updateQuickJsConfig(config: QuickJsConfig) {
-        repository.updateSettings { it.copy(quickJsConfig = config.normalized()) }
+        repository.providerStore.updateSettings { it.copy(quickJsConfig = config.normalized()) }
     }
 
     fun updateCurlConfig(config: CurlConfig) {
-        repository.updateSettings { it.copy(curlConfig = config.normalized()) }
+        repository.providerStore.updateSettings { it.copy(curlConfig = config.normalized()) }
     }
 
     fun updateWorkspaceConfig(config: WorkspaceConfig) {
-        repository.updateSettings { it.copy(workspaceConfig = config.normalized()) }
+        repository.providerStore.updateSettings { it.copy(workspaceConfig = config.normalized()) }
     }
 
-    fun activeWebProvider(): WebProviderConfig? = repository.activeWebProvider()
+    fun activeWebProvider(): WebProviderConfig? = repository.providerStore.activeWebProvider()
 
     fun selectWebProvider(providerId: String?) {
-        repository.setActiveWebProvider(providerId)
+        repository.providerStore.setActiveWebProvider(providerId)
     }
 
     fun saveWebProvider(config: WebProviderConfig, setActive: Boolean? = null) {
-        repository.upsertWebProvider(config, activate = setActive)
+        repository.providerStore.upsertWebProvider(config, activate = setActive)
     }
 
     fun deleteWebProvider(id: String) {
-        repository.deleteWebProvider(id)
+        repository.providerStore.deleteWebProvider(id)
     }
 
     suspend fun testWebSearch(config: WebProviderConfig): Result<WebSearchResponse> =
-        repository.testWebSearch(config)
+        repository.providerStore.testWebSearch(config)
 
     suspend fun testWebFetch(config: WebProviderConfig): Result<WebFetchResponse> =
-        repository.testWebFetch(config)
+        repository.providerStore.testWebFetch(config)
 
     fun effectiveSupportsTools(provider: ProviderConfig, model: ModelConfig): Boolean =
-        repository.effectiveSupportsTools(provider, model)
+        repository.providerStore.effectiveSupportsTools(provider, model)
 
     fun saveProvider(provider: ProviderConfig) {
-        repository.upsertProvider(provider)
+        repository.providerStore.upsertProvider(provider)
         if (repository.settings.value.lastProviderId == null && provider.models.isNotEmpty()) {
-            repository.updateSettings {
+            repository.providerStore.updateSettings {
                 it.copy(lastProviderId = provider.id, lastModelId = provider.models.first().id)
             }
         }
     }
 
     fun deleteProvider(providerId: String) {
-        repository.deleteProvider(providerId)
+        repository.providerStore.deleteProvider(providerId)
     }
 
     fun lookupCapabilities(
         modelId: String,
         providerBaseUrl: String? = null,
         providerName: String? = null,
-    ): ModelCapabilities? = repository.lookupCapabilities(modelId, providerBaseUrl, providerName)
+    ): ModelCapabilities? = repository.providerStore.lookupCapabilities(modelId, providerBaseUrl, providerName)
 
     suspend fun fetchModels(provider: ProviderConfig): Result<List<DiscoveredModel>> =
-        repository.fetchModels(provider)
+        repository.providerStore.fetchModels(provider)
 
     suspend fun testModel(provider: ProviderConfig, modelId: String): Result<ModelTestResult> {
         val cleanedId = modelId.trim()
@@ -174,7 +193,7 @@ internal class SettingsAndStorageController(
                 id = cleanedId,
                 capabilities = lookupCapabilities(cleanedId, provider.baseUrl, provider.name) ?: ModelCapabilities(),
             )
-        return repository.testModel(provider, model)
+        return repository.providerStore.testModel(provider, model)
     }
 
     fun refreshModelRegistry() {
@@ -182,7 +201,7 @@ internal class SettingsAndStorageController(
         scope.launch {
             _registryRefreshing.value = true
             try {
-                val res = repository.refreshModelRegistry()
+                val res = repository.providerStore.refreshModelRegistry()
                 onStatusBanner(
                     res.fold(
                         onSuccess = { "已更新模型能力库（$it 条记录）" },
@@ -210,7 +229,7 @@ internal class SettingsAndStorageController(
                 _updateCheckError.value = null
             }
             try {
-                val res = repository.checkAppUpdate(BuildConfig.VERSION_NAME)
+                val res = repository.providerStore.checkAppUpdate(BuildConfig.VERSION_NAME)
                 if (!activeUpdateCheckSilent) {
                     res.fold(
                         onSuccess = { check ->
@@ -233,10 +252,10 @@ internal class SettingsAndStorageController(
         }
     }
 
-    fun markUpdatePromptShown(version: String) = repository.markUpdatePromptShown(version)
+    fun markUpdatePromptShown(version: String) = repository.providerStore.markUpdatePromptShown(version)
 
     fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
-        repository.setAutoCheckUpdatesEnabled(enabled)
+        repository.providerStore.setAutoCheckUpdatesEnabled(enabled)
     }
 
     fun clearUpdateCheckError() {
@@ -246,7 +265,7 @@ internal class SettingsAndStorageController(
     suspend fun exportBackupToUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val stats = appContext.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                repository.exportBackupArchive(out)
+                repository.backupStore.exportBackupArchive(out)
             } ?: error("无法打开目标文件进行写入")
             val name = attachmentHelper.queryDisplayName(uri) ?: "备份文件"
             buildString {
@@ -264,7 +283,7 @@ internal class SettingsAndStorageController(
         val stageDir = File(appContext.cacheDir, "backup_import_stage")
         runCatching {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
-                repository.stageImportBackup(input, stageDir).getOrThrow()
+                repository.backupStore.stageImportBackup(input, stageDir).getOrThrow()
             } ?: error("无法读取所选文件")
         }
     }
@@ -272,7 +291,7 @@ internal class SettingsAndStorageController(
     fun discardPendingBackup(staged: StagedBackup?) {
         if (staged?.stageDir == null) return
         scope.launch(Dispatchers.IO) {
-            repository.discardStagedBackup(staged)
+            repository.backupStore.discardStagedBackup(staged)
         }
     }
 
@@ -283,34 +302,34 @@ internal class SettingsAndStorageController(
         if (mode == BackupImportMode.REPLACE) {
             onBeforeReplaceBackup()
         }
-        val summary = repository.applyStagedBackup(staged, mode)
+        val summary = repository.backupStore.applyStagedBackup(staged, mode)
         onAfterBackupApplied(mode)
         summary
     }
 
     fun resolveModelPricing(provider: ProviderConfig, model: ModelConfig): ModelPricing? =
-        repository.resolveModelPricing(provider, model)
+        repository.usageStore.resolveModelPricing(provider, model)
 
     fun resolveMessageModelPricing(provider: ProviderConfig?, modelId: String?): ModelPricing? =
-        repository.resolveMessageModelPricing(provider, modelId)
+        repository.usageStore.resolveMessageModelPricing(provider, modelId)
 
     fun resolveWebProviderPricing(provider: WebProviderConfig): WebProviderPricing? =
-        repository.resolveWebProviderPricing(provider)
+        repository.usageStore.resolveWebProviderPricing(provider)
 
     fun updateModelPricing(providerId: String, modelId: String, pricing: ModelPricing?) {
-        repository.updateModelPricing(providerId, modelId, pricing)
+        repository.providerStore.updateModelPricing(providerId, modelId, pricing)
     }
 
     fun updateWebProviderPricing(webProviderId: String, pricing: WebProviderPricing?) {
-        repository.updateWebProviderPricing(webProviderId, pricing)
+        repository.providerStore.updateWebProviderPricing(webProviderId, pricing)
     }
 
     fun updateUsageDisplaySettings(convertToCny: Boolean, usdToCnyRate: Double) {
-        repository.updateUsageDisplaySettings(convertToCny, usdToCnyRate)
+        repository.providerStore.updateUsageDisplaySettings(convertToCny, usdToCnyRate)
     }
 
     fun clearUsageLedger() {
-        repository.clearUsageLedger()
+        repository.usageStore.clearUsageLedger()
     }
 
     suspend fun importAttachment(
@@ -324,12 +343,12 @@ internal class SettingsAndStorageController(
     )
 
     fun workspaceDirFor(conversationId: String?): File =
-        repository.workspaceDirFor(conversationId)
+        repository.conversationStore.workspaceDirFor(conversationId)
 
     suspend fun listActiveWorkspaceFiles(): Pair<List<WorkspaceFileInfo>, WorkspaceUsageStats> =
         withContext(Dispatchers.IO) {
             val convId = activeConversationId.value
-            repository.listWorkspaceFiles(convId) to repository.workspaceUsage(convId)
+            repository.conversationStore.listWorkspaceFiles(convId) to repository.conversationStore.workspaceUsage(convId)
         }
 
     suspend fun importFileToActiveWorkspace(uri: Uri): AttachmentImportResult =
@@ -343,22 +362,22 @@ internal class SettingsAndStorageController(
 
     suspend fun deleteActiveWorkspaceFile(relativePath: String): Boolean =
         withContext(Dispatchers.IO) {
-            repository.deleteWorkspaceFile(activeConversationId.value, relativePath).also { deleted ->
+            repository.conversationStore.deleteWorkspaceFile(activeConversationId.value, relativePath).also { deleted ->
                 if (deleted) onBumpStorageRevision()
             }
         }
 
     suspend fun scanStorageUsage(): StorageUsageSnapshot = withContext(Dispatchers.IO) {
-        repository.scanStorageUsage(appCacheDir = appContext.cacheDir)
+        repository.conversationStore.scanStorageUsage(appCacheDir = appContext.cacheDir)
     }
 
     suspend fun loadConversationStorageDetail(
         conversationId: String,
     ): Triple<ConversationStorageItem, List<WorkspaceFileInfo>, WorkspaceUsageStats> =
         withContext(Dispatchers.IO) {
-            val item = repository.scanConversationStorage(conversationId)
-            val files = repository.listWorkspaceFiles(conversationId)
-            val usage = repository.workspaceUsage(conversationId)
+            val item = repository.conversationStore.scanConversationStorage(conversationId)
+            val files = repository.conversationStore.listWorkspaceFiles(conversationId)
+            val usage = repository.conversationStore.workspaceUsage(conversationId)
             Triple(item, files, usage)
         }
 
@@ -373,33 +392,33 @@ internal class SettingsAndStorageController(
 
     suspend fun deleteWorkspaceFile(conversationId: String, relativePath: String): Boolean =
         withContext(Dispatchers.IO) {
-            repository.deleteWorkspaceFile(conversationId, relativePath).also { deleted ->
+            repository.conversationStore.deleteWorkspaceFile(conversationId, relativePath).also { deleted ->
                 if (deleted) onBumpStorageRevision()
             }
         }
 
     suspend fun clearConversationWorkspace(conversationId: String): Int =
         withContext(Dispatchers.IO) {
-            repository.clearConversationWorkspace(conversationId).also {
+            repository.conversationStore.clearConversationWorkspace(conversationId).also {
                 onBumpStorageRevision()
             }
         }
 
     suspend fun clearConversationToolImages(conversationId: String) =
         withContext(Dispatchers.IO) {
-            repository.clearConversationToolImages(conversationId)
+            repository.conversationStore.clearConversationToolImages(conversationId)
             onBumpStorageRevision()
         }
 
     suspend fun pruneOrphanStorage(): OrphanPruneResult =
         withContext(Dispatchers.IO) {
-            repository.pruneOrphanStorageDirs().also {
+            repository.conversationStore.pruneOrphanStorageDirs().also {
                 onBumpStorageRevision()
             }
         }
 
     suspend fun clearAppCaches(): Long = withContext(Dispatchers.IO) {
-        val before = repository.scanStorageUsage(appCacheDir = appContext.cacheDir).cacheBytes
+        val before = repository.conversationStore.scanStorageUsage(appCacheDir = appContext.cacheDir).cacheBytes
         try {
             SingletonImageLoader.get(appContext).diskCache?.clear()
         } catch (_: Throwable) {
@@ -409,12 +428,12 @@ internal class SettingsAndStorageController(
         deleteChildrenQuietly(File(appContext.cacheDir, "widget_snapshots"))
         deleteChildrenQuietly(File(appContext.cacheDir, "camera"))
         try {
-            repository.clearConnectorCache()
+            repository.connectorStore.clearConnectorCache()
         } catch (_: Throwable) {
             // Best-effort connector cache clear.
         }
         onBumpStorageRevision()
-        val after = repository.scanStorageUsage(appCacheDir = appContext.cacheDir).cacheBytes
+        val after = repository.conversationStore.scanStorageUsage(appCacheDir = appContext.cacheDir).cacheBytes
         (before - after).coerceAtLeast(0L)
     }
 

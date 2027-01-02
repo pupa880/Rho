@@ -1,4 +1,4 @@
-package app.rho.ui.components
+package app.rho.platform
 
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders

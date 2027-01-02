@@ -20,8 +20,6 @@ import app.rho.core.model.AgentScheduleCalculator
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.AgentTask
 import java.util.concurrent.TimeUnit
-import app.rho.ui.data.AgentAlarmReceiver
-import app.rho.ui.data.AgentTaskWorker
 
 /**
  * Coordinates Android background scheduling for `rho agent`:
@@ -61,7 +59,7 @@ object AgentWorkScheduler {
                     .build()
                 wm.enqueueUniquePeriodicWork(
                     PERIODIC_SWEEP_WORK_NAME,
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     periodic,
                 )
             } else {

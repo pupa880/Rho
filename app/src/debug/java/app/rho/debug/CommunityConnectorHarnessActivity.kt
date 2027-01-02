@@ -59,12 +59,12 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                 if (repo != null && intent.getBooleanExtra("prompt_check", false)) {
                     val requested by repo.coolapkVerificationRequested.collectAsState()
                     if (requested) CoolapkVerificationPrompt(
-                        onVerify = { repo.beginCoolapkVerification(); login = ConnectorId.COOLAPK },
+                        onVerify = { repo.connectorAuth.beginCoolapkVerification(); login = ConnectorId.COOLAPK },
                         onDismiss = {
-                            repo.dismissCoolapkVerificationRequest()
+                            repo.connectorAuth.dismissCoolapkVerificationRequest()
                             report = "已选择暂不验证，正在检查连续调用不会重复弹窗…"
                             lifecycleScope.launch(Dispatchers.IO) {
-                                repo.cliRouter.execute("coolapk feed 75777647 --no-cache", setOf(ConnectorId.COOLAPK), repo::connectorContextFor)
+                                repo.cliRouter.execute("coolapk feed 75777647 --no-cache", setOf(ConnectorId.COOLAPK), repo.connectorStore::connectorContextFor)
                                 val text = "Declined verification; repeated prompt suppressed: ${!repo.coolapkVerificationRequested.value}"
                                 File(filesDir, "coolapk-prompt-check.txt").writeText(text)
                                 withContext(Dispatchers.Main) { report = text }
@@ -81,16 +81,16 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                         else -> ConnectorWebViewLoginConfigs.COOLAPK
                     }
                     if (id == ConnectorId.COOLAPK) CoolapkAccessScreen(
-                        CoolapkAccessActions(repo::saveCoolapkCookie, repo::prepareCoolapkVerification, repo::completeCoolapkVerification, repo::finishCoolapkVerification),
+                        CoolapkAccessActions(repo.connectorAuth::saveCoolapkCookie, repo.connectorAuth::prepareCoolapkVerification, repo.connectorAuth::completeCoolapkVerification, repo.connectorAuth::finishCoolapkVerification),
                         onSuccess = { login = null; if (!intent.getBooleanExtra("prompt_check", false)) check() }, onBack = { if (intent.getBooleanExtra("prompt_check", false)) login = null else finish() },
                         startWithVerification = intent.getBooleanExtra("verify", false) || intent.getBooleanExtra("prompt_check", false),
                     ) else ConnectorWebViewLoginScreen(config, onSaveCookie = { cookie ->
                         when (id) {
-                            ConnectorId.ZHIHU -> repo.saveZhihuCookie(cookie)
-                            ConnectorId.TIEBA -> repo.saveTiebaCookie(cookie)
-                            ConnectorId.HUPU -> repo.saveHupuCookie(cookie)
-                            ConnectorId.DOUBAN -> repo.saveDoubanCookie(cookie)
-                            else -> repo.saveCoolapkCookie(cookie)
+                            ConnectorId.ZHIHU -> repo.connectorAuth.saveZhihuCookie(cookie)
+                            ConnectorId.TIEBA -> repo.connectorAuth.saveTiebaCookie(cookie)
+                            ConnectorId.HUPU -> repo.connectorAuth.saveHupuCookie(cookie)
+                            ConnectorId.DOUBAN -> repo.connectorAuth.saveDoubanCookie(cookie)
+                            else -> repo.connectorAuth.saveCoolapkCookie(cookie)
                         }
                     }, onLoginSuccess = { login = null; check() }, onBack = { finish() })
                 } else Surface(Modifier.fillMaxSize()) {
@@ -106,7 +106,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
             if (intent.getBooleanExtra("prompt_check", false)) {
                 report = "正在查询酷安；如需验证，本次工具将等待验证完成后自动继续…"
                 val result = withContext(Dispatchers.IO) {
-                    repository!!.cliRouter.execute("coolapk feed 75777647 --no-cache", setOf(ConnectorId.COOLAPK), repository!!::connectorContextFor)
+                    repository!!.cliRouter.execute("coolapk feed 75777647 --no-cache", setOf(ConnectorId.COOLAPK), repository!!.connectorStore::connectorContextFor)
                 }
                 report = if (result.isError) "原查询已结束：${result.output}" else "原查询已自动完成：\n${result.output}"
                 withContext(Dispatchers.IO) { File(filesDir, "coolapk-prompt-result.txt").writeText(if (result.isError) "FAIL" else "PASS: original query completed") }
@@ -115,7 +115,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
             else if (intent.getBooleanExtra("repair_douban", false)) {
                 val cookie = CookieManager.getInstance().getCookie(ConnectorWebViewLoginConfigs.DOUBAN.cookieUrl).orEmpty()
                 withContext(Dispatchers.IO) {
-                    val saved = repository!!.saveDoubanCookie(cookie)
+                    val saved = repository!!.connectorAuth.saveDoubanCookie(cookie)
                     repository!!.flushPersistence()
                     File(filesDir, "douban-session-repair.txt").writeText(if (saved.isSuccess) "PASS" else "FAIL: ${saved.exceptionOrNull()?.message}")
                 }
@@ -139,7 +139,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
             snapshot("before")
             val repo = repository!!
             for (cmd in listOf("coolapk search Android --limit 1", "coolapk feed 75777647", "coolapk app com.coolapk.market")) {
-                val result = repo.cliRouter.execute("$cmd --no-cache", setOf(ConnectorId.COOLAPK), repo::connectorContextFor)
+                val result = repo.cliRouter.execute("$cmd --no-cache", setOf(ConnectorId.COOLAPK), repo.connectorStore::connectorContextFor)
                 lines += "$cmd: ${if (result.isError) result.output else "PASS"}"
                 snapshot("after")
                 withContext(Dispatchers.Main) { report = lines.joinToString("\n") }
@@ -149,7 +149,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
     }
 
     private fun diagnoseZhihuSearch() {
-        val context = repository!!.connectorContextFor(ConnectorId.ZHIHU)
+        val context = repository!!.connectorStore.connectorContextFor(ConnectorId.ZHIHU)
         lifecycleScope.launch(Dispatchers.IO) {
             val lines = mutableListOf<String>()
             val cookie = context.readCookie().orEmpty()
@@ -211,7 +211,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val lines = mutableListOf<String>()
             suspend fun run(id: ConnectorId, command: String): JsonObject? {
-                val result = repo.cliRouter.execute("$command --json --no-cache", setOf(id), repo::connectorContextFor)
+                val result = repo.cliRouter.execute("$command --json --no-cache", setOf(id), repo.connectorStore::connectorContextFor)
                 val parsed = if (result.isError) null else runCatching { CoreJson.Default.parseToJsonElement(result.output) }.getOrNull()
                 val root = parsed as? JsonObject
                 val count = ((root?.get("items") ?: root?.get("posts") ?: root?.get("comments")) as? JsonArray)?.size ?: (parsed as? JsonArray)?.size
@@ -242,9 +242,9 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                 val users = run(coolapk, "coolapk search Android --type user --limit 1")
                 users?.firstId()?.let { run(coolapk, "coolapk user $it") }
                 run(coolapk, "coolapk app com.coolapk.market")
-                if (repo.connectorContextFor(coolapk).isLoggedIn) run(coolapk, "coolapk me info")
+                if (repo.connectorStore.connectorContextFor(coolapk).isLoggedIn) run(coolapk, "coolapk me info")
                 val zhihu = ConnectorId.ZHIHU
-                if (repo.connectorContextFor(zhihu).isLoggedIn) {
+                if (repo.connectorStore.connectorContextFor(zhihu).isLoggedIn) {
                     run(zhihu, "zhihu me info")
                     val articles = run(zhihu, "zhihu search Android --type article --limit 10")
                     articles?.get("items")?.jsonArray?.firstOrNull { it.jsonObject["type"]?.jsonPrimitive?.content == "article" }
@@ -265,7 +265,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                     ConnectorId.DOUBAN to listOf("douban search 三体 --type movie --count 2", "douban info movie 1292052", "douban comments movie 1292052 --count 2", "douban chart movie_top250 --count 2", "douban rating movie 1292052", "douban reviews movie 1292052 --count 2", "douban me info"),
                 )
                 for ((id, commands) in extra) for (command in commands) {
-                    if (!command.endsWith("me info") || repo.connectorContextFor(id).isLoggedIn) run(id, command)
+                    if (!command.endsWith("me info") || repo.connectorStore.connectorContextFor(id).isLoggedIn) run(id, command)
                 }
                 val hupuSearch = run(ConnectorId.HUPU, "hupu search 篮球 --limit 2")
                 val hupuId = hupuSearch?.get("posts")?.jsonArray?.firstOrNull()?.jsonObject?.get("tid")?.jsonPrimitive?.content
@@ -273,7 +273,7 @@ class CommunityConnectorHarnessActivity : ComponentActivity() {
                     run(ConnectorId.HUPU, "hupu post $hupuId")
                     run(ConnectorId.HUPU, "hupu comments $hupuId --limit 2")
                 }
-                if (repo.connectorContextFor(ConnectorId.DOUBAN).isLoggedIn) run(ConnectorId.DOUBAN, "douban search 三体 --type all --count 2")
+                if (repo.connectorStore.connectorContextFor(ConnectorId.DOUBAN).isLoggedIn) run(ConnectorId.DOUBAN, "douban search 三体 --type all --count 2")
                 repo.flushPersistence()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { lines += "Check failed: ${e.javaClass.simpleName}" }

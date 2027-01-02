@@ -1,6 +1,5 @@
 package app.rho.core.data
 
-import app.rho.core.model.TokenUsage
 import app.rho.core.model.ToolDefinition
 import app.rho.core.model.ToolImageRef
 import app.rho.core.protocol.llm.AttachmentDataUrlResolver
@@ -18,28 +17,11 @@ import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class ModelTestResult(
-    val modelId: String,
-    val replyPreview: String,
-    val durationMs: Long,
-    val usage: TokenUsage? = null,
-    val fellBackToStateless: Boolean = false,
-)
-
 data class ExecutedToolResult(
     val protocolResult: ToolCallExecutionResult,
     val isError: Boolean,
     val displayResult: String,
     val persistedImages: List<ToolImageRef> = emptyList(),
-)
-
-data class InjectedSystemPromptSection(
-    val id: String,
-    val title: String,
-    val sourceHint: String,
-    val enabled: Boolean,
-    val content: String,
-    val locked: Boolean = false,
 )
 
 data class StreamReplyOptions(

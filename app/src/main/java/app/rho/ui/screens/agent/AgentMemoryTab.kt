@@ -46,8 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.AgentMemoryStore
-import app.rho.core.data.DailyMemoryLogEntry
+import app.rho.core.model.AgentMemoryLimits
+import app.rho.core.model.DailyMemoryLogEntry
 import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
@@ -184,13 +184,13 @@ internal fun AgentMemoryTab(
             OutlinedTextField(
                 value = state.userProfile,
                 onValueChange = { next ->
-                    if (next.length <= AgentMemoryStore.MAX_USER_PROFILE_CHARS) {
+                    if (next.length <= AgentMemoryLimits.MAX_USER_PROFILE_CHARS) {
                         actions.onUserProfileChange(next)
                     }
                 },
                 placeholder = { Text("例如：称呼、职业背景、回答风格偏好、作息习惯等") },
                 supportingText = {
-                    Text("${state.userProfile.length} / ${AgentMemoryStore.MAX_USER_PROFILE_CHARS} 字符 · 每次请求自动注入")
+                    Text("${state.userProfile.length} / ${AgentMemoryLimits.MAX_USER_PROFILE_CHARS} 字符 · 每次请求自动注入")
                 },
                 minLines = 4,
                 maxLines = 10,
@@ -208,13 +208,13 @@ internal fun AgentMemoryTab(
             OutlinedTextField(
                 value = state.longTermMemory,
                 onValueChange = { next ->
-                    if (next.length <= AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS) {
+                    if (next.length <= AgentMemoryLimits.MAX_LONG_TERM_MEMORY_CHARS) {
                         actions.onLongTermMemoryChange(next)
                     }
                 },
                 placeholder = { Text("例如：进行中的项目、关注列表、重要决定与待办线索") },
                 supportingText = {
-                    Text("${state.longTermMemory.length} / ${AgentMemoryStore.MAX_LONG_TERM_MEMORY_CHARS} 字符 · 每次请求自动注入")
+                    Text("${state.longTermMemory.length} / ${AgentMemoryLimits.MAX_LONG_TERM_MEMORY_CHARS} 字符 · 每次请求自动注入")
                 },
                 minLines = 5,
                 maxLines = 12,

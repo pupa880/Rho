@@ -456,12 +456,12 @@ class ProtocolAdaptersTest {
                     apiKey = "good-key",
                 )
                 val model = ModelConfig(id = "demo-model")
-                val okRes = repo.testModel(okProvider, model)
+                val okRes = repo.providerStore.testModel(okProvider, model)
                 assertTrue("Expected success but got: ${okRes.exceptionOrNull()}", okRes.isSuccess)
                 assertEquals("OK", okRes.getOrThrow().replyPreview)
                 assertEquals(10, okRes.getOrThrow().usage?.totalTokens)
 
-                val badRes = repo.testModel(okProvider.copy(apiKey = "bad-key"), model)
+                val badRes = repo.providerStore.testModel(okProvider.copy(apiKey = "bad-key"), model)
                 assertTrue(badRes.isFailure)
                 assertTrue("Unexpected error: ${badRes.exceptionOrNull()}", badRes.exceptionOrNull()?.message?.contains("Invalid API key") == true)
             } finally {

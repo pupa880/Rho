@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.rho.ui.components.CopyIconButton
+import app.rho.ui.components.CopyIconStyle
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.components.extractHtmlTitle
 import app.rho.ui.components.isHtmlCodeBlock
@@ -119,9 +120,11 @@ internal fun CodeBlockCard(
                             onCopy = { clipboard.copyPlainText(code) },
                             contentDescription = "复制代码",
                             modifier = Modifier.size(28.dp),
-                            iconSize = 15.dp,
-                            tint = CODE_BLOCK_DARK_MUTED,
-                            label = "code_block_copy_icon",
+                            style = CopyIconStyle(
+                                iconSize = 15.dp,
+                                tint = CODE_BLOCK_DARK_MUTED,
+                                label = "code_block_copy_icon",
+                            ),
                         )
                     }
                 }
@@ -130,10 +133,12 @@ internal fun CodeBlockCard(
             ScrollableCodeBody(
                 code = code,
                 language = language,
-                isDark = true,
-                isStreaming = isStreaming,
-                fadeColor = CODE_BLOCK_DARK_BG,
-                topPadding = CODE_UNIFIED_TOP_PADDING,
+                options = CodeBodyOptions(
+                    isDark = true,
+                    isStreaming = isStreaming,
+                    fadeColor = CODE_BLOCK_DARK_BG,
+                    topPadding = CODE_UNIFIED_TOP_PADDING,
+                ),
                 onOverflowChanged = handleOverflowChanged,
             )
         }

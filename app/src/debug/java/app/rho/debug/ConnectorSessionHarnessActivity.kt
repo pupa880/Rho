@@ -57,12 +57,12 @@ class ConnectorSessionHarnessActivity : ComponentActivity() {
                         return@withContext checkBiliFollowings(repository).also { File(filesDir, "bili-followings-check.txt").writeText(it) }
                     }
                     if (!repairCookie.isNullOrBlank()) {
-                        val repaired = repository.saveWeiboCookie(repairCookie)
+                        val repaired = repository.connectorAuth.saveWeiboCookie(repairCookie)
                         repository.flushPersistence()
                         lines += "Weibo browser session recovery: ${if (repaired.isSuccess) "PASS" else "FAIL"}"
                     }
                     ConnectorId.entries.forEach { id ->
-                        val context = repository.connectorContextFor(id)
+                        val context = repository.connectorStore.connectorContextFor(id)
                         lines += "${id.label}: ${if (context.isLoggedIn) "saved session available" else "not logged in / skipped"}"
                     }
                     val commands = linkedMapOf(
@@ -75,10 +75,10 @@ class ConnectorSessionHarnessActivity : ComponentActivity() {
                         ConnectorId.HUPU to listOf("hupu me info"),
                     )
                     commands.forEach { (id, checks) ->
-                        if (!repository.connectorContextFor(id).isLoggedIn) return@forEach
+                        if (!repository.connectorStore.connectorContextFor(id).isLoggedIn) return@forEach
                         for (command in checks) {
                             val result = repository.cliRouter.execute(
-                                "$command --no-cache", setOf(id), repository::connectorContextFor,
+                                "$command --no-cache", setOf(id), repository.connectorStore::connectorContextFor,
                             )
                             lines += "$command: ${if (result.isError) "FAIL (${result.errorCode})" else "PASS"}"
                             val progress = lines.joinToString("\n")

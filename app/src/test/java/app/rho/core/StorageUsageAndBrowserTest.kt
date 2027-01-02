@@ -2,14 +2,14 @@ package app.rho.core
 
 import app.rho.core.data.RhoRepository
 import app.rho.core.data.StorageUsageScanner
-import app.rho.core.data.WorkspaceBrowserEntry
-import app.rho.core.data.WorkspaceBrowserSort
-import app.rho.core.data.WorkspaceBrowserSupport
+import app.rho.core.model.WorkspaceBrowserEntry
+import app.rho.core.model.WorkspaceBrowserSort
+import app.rho.core.model.WorkspaceBrowserSupport
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.Conversation
 import app.rho.core.model.MessageRole
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceFileInfo
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -158,21 +158,21 @@ class StorageUsageAndBrowserTest {
             val dataDir = File(tempRoot, "rho")
             val repo = RhoRepository(dataDir = dataDir)
 
-            val initial = repo.scanStorageUsage()
+            val initial = repo.conversationStore.scanStorageUsage()
             assertEquals(1, initial.conversations.size)
             assertTrue(initial.conversations[0].isRhoAgent)
 
-            repo.workspaceFsFor(Conversation.RHO_AGENT_ID).apply {
+            repo.conversationStore.workspaceFsFor(Conversation.RHO_AGENT_ID).apply {
                 mkdir("memory", parents = true)
                 writeText("memory/USER.md", "Prefers concise replies")
             }
-            val afterWrite = repo.scanConversationStorage(Conversation.RHO_AGENT_ID)
+            val afterWrite = repo.conversationStore.scanConversationStorage(Conversation.RHO_AGENT_ID)
             assertEquals(1, afterWrite.workspaceFileCount)
             assertTrue(afterWrite.workspaceBytes > 0L)
 
-            val cleared = repo.clearConversationWorkspace(Conversation.RHO_AGENT_ID)
+            val cleared = repo.conversationStore.clearConversationWorkspace(Conversation.RHO_AGENT_ID)
             assertEquals(1, cleared)
-            val afterClear = repo.scanConversationStorage(Conversation.RHO_AGENT_ID)
+            val afterClear = repo.conversationStore.scanConversationStorage(Conversation.RHO_AGENT_ID)
             assertEquals(0, afterClear.workspaceFileCount)
             assertEquals(0L, afterClear.workspaceBytes)
         } finally {

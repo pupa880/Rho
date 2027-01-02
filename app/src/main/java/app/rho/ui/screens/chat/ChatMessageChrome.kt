@@ -43,6 +43,7 @@ import app.rho.core.model.ChatMessage
 import app.rho.ui.BrandIcon
 import app.rho.ui.RhoMark
 import app.rho.ui.components.CopyIconButton
+import app.rho.ui.components.CopyIconStyle
 import app.rho.ui.components.UsageFormatter
 import app.rho.ui.components.copyPlainText
 import app.rho.ui.icons.RhoIcons
@@ -155,9 +156,11 @@ internal fun AssistantFooterRow(
                 contentDescription = "复制",
                 key = message.id,
                 modifier = Modifier.size(30.dp),
-                iconSize = 16.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                label = "assistant_copy_icon",
+                style = CopyIconStyle(
+                    iconSize = 16.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "assistant_copy_icon",
+                ),
             )
             if (onRegenerate != null) {
                 IconButton(

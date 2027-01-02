@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.WorkspaceConfig
+import app.rho.ui.components.SettingsBarAction
 import app.rho.ui.components.SettingsSaveBottomBar
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.components.scrollableForm
@@ -120,29 +121,33 @@ fun WorkspaceSettingsScreen(
         },
         bottomBar = {
             SettingsSaveBottomBar(
-                primaryLabel = "保存设置",
-                primaryEnabled = isValid && isDirty,
-                onPrimaryClick = {
-                    val cfg = parsedConfig ?: return@SettingsSaveBottomBar
-                    maxSingleFileText = cfg.maxSingleFileMb.toString()
-                    maxTotalText = cfg.maxTotalMb.toString()
-                    maxFileCountText = cfg.maxFileCount.toString()
-                    onSave(cfg)
-                    scope.launch { snackbarHostState.showSnackbar("已保存工作区配额") }
-                },
-                secondaryLabel = "恢复默认",
-                secondaryEnabled = hasNonDefaultDraft,
-                onSecondaryClick = {
-                    maxSingleFileText = defaultConfig.maxSingleFileMb.toString()
-                    maxTotalText = defaultConfig.maxTotalMb.toString()
-                    maxFileCountText = defaultConfig.maxFileCount.toString()
-                    scope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            if (norm == defaultConfig) "当前已是默认配额" else "已填回默认配额，点击「保存设置」生效"
-                        )
-                    }
-                },
+                primary = SettingsBarAction(
+                    label = "保存设置",
+                    enabled = isValid && isDirty,
+                    onClick = {
+                        val cfg = parsedConfig ?: return@SettingsBarAction
+                        maxSingleFileText = cfg.maxSingleFileMb.toString()
+                        maxTotalText = cfg.maxTotalMb.toString()
+                        maxFileCountText = cfg.maxFileCount.toString()
+                        onSave(cfg)
+                        scope.launch { snackbarHostState.showSnackbar("已保存工作区配额") }
+                    },
+                ),
+                secondary = SettingsBarAction(
+                    label = "恢复默认",
+                    enabled = hasNonDefaultDraft,
+                    onClick = {
+                        maxSingleFileText = defaultConfig.maxSingleFileMb.toString()
+                        maxTotalText = defaultConfig.maxTotalMb.toString()
+                        maxFileCountText = defaultConfig.maxFileCount.toString()
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                if (norm == defaultConfig) "当前已是默认配额" else "已填回默认配额，点击「保存设置」生效"
+                            )
+                        }
+                    },
+                ),
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },

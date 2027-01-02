@@ -98,7 +98,7 @@ class UiTransitionPerfSupportTest {
             onOpenProviders = {},
             onPreviewHtml = { _, _ -> },
             onResolveAttachment = { _, _ ->
-                app.rho.platform.AttachmentImportResult.Unsupported("", "")
+                app.rho.core.model.AttachmentImportResult.Unsupported("", "")
             },
         )
 
@@ -165,7 +165,7 @@ class UiTransitionPerfSupportTest {
             onOpenProviders = {},
             onPreviewHtml = { _, _ -> },
             onResolveAttachment = { _, _ ->
-                app.rho.platform.AttachmentImportResult.Unsupported("", "")
+                app.rho.core.model.AttachmentImportResult.Unsupported("", "")
             },
         )
 

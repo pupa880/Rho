@@ -28,14 +28,14 @@ internal class AgentProbeRunner(
         script: String,
         stateJson: String?,
     ): ProbeDryRunResult = withContext(HeadlessBackgroundExecution.ReadOnly) {
-        val conv = repository.ensureRhoAgentConversation()
+        val conv = repository.agentStore.ensureRhoAgentConversation()
         val enabledTools = conv.enabledTools + BuiltInToolId.WORKSPACE
         val enabledConnectors = conv.enabledConnectors
-        val workspaceFs = repository.workspaceFsFor(Conversation.RHO_AGENT_ID)
-        val activeWeb = repository.activeWebProvider()
+        val workspaceFs = repository.conversationStore.workspaceFsFor(Conversation.RHO_AGENT_ID)
+        val activeWeb = repository.providerStore.activeWebProvider()
         val httpEnabled = BuiltInToolId.CURL in enabledTools
         val webRuntime = WebCliRuntime(
-            webToolClient = repository.webToolClientForAgent(),
+            webToolClient = repository.providerStore.webToolClient,
             activeProvider = activeWeb,
             defaultUserAgent = repository.settings.value.defaultUserAgent,
             searchEnabled = BuiltInToolId.WEB_SEARCH in enabledTools,
@@ -44,7 +44,7 @@ internal class AgentProbeRunner(
             workspaceFs = workspaceFs,
             usageSource = UsageEvent.SOURCE_AGENT_TASK,
             onWebUsageRecorded = { kind, wp, source ->
-                repository.recordWebUsage(
+                repository.usageStore.recordWebUsage(
                     kind = kind,
                     provider = wp,
                     conversationId = Conversation.RHO_AGENT_ID,
@@ -59,13 +59,13 @@ internal class AgentProbeRunner(
                     rawCommand = cmd,
                     env = CliExecutionEnv(
                         enabledConnectors = enabledConnectors,
-                        contextFor = repository::connectorContextFor,
+                        contextFor = repository.connectorStore::connectorContextFor,
                         workspaceFs = workspaceFs,
                         httpEnabled = httpEnabled,
                         httpConfig = repository.settings.value.curlConfig,
                         defaultUserAgent = repository.settings.value.defaultUserAgent,
                         webRuntime = webRuntime,
-                        secretResolver = repository::resolveAgentSecret,
+                        secretResolver = repository.agentStore::resolveAgentSecret,
                     ),
                 )
             },

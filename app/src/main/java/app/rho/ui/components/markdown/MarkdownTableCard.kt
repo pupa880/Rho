@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,18 +59,23 @@ private class TableGridGeometry {
     var verticalDividerXs: IntArray = IntArray(0)
 }
 
+@Immutable
+internal data class MarkdownTableStyle(
+    val codeBg: Color,
+    val codeColor: Color = Color.Unspecified,
+    val primaryColor: Color,
+    val mutedColor: Color,
+    val textColor: Color,
+    val headerBg: Color,
+    val bodyBg: Color,
+    val borderColor: Color,
+)
+
 @Composable
 internal fun MarkdownTableCard(
     rows: List<List<String>>,
     alignments: List<TableColumnAlign>,
-    codeBg: Color,
-    codeColor: Color = Color.Unspecified,
-    primaryColor: Color,
-    mutedColor: Color,
-    textColor: Color,
-    headerBg: Color,
-    bodyBg: Color,
-    borderColor: Color,
+    style: MarkdownTableStyle,
     onLinkClick: ((String) -> Unit)? = null,
 ) {
     val colCount = remember(rows, alignments) {
@@ -78,11 +84,19 @@ internal fun MarkdownTableCard(
     if (rows.isEmpty() || colCount == 0) return
 
     val rowCount = rows.size
-    val parsedRows = remember(rows, colCount, codeBg, codeColor, primaryColor, mutedColor, onLinkClick) {
+    val parsedRows = remember(
+        rows,
+        colCount,
+        style.codeBg,
+        style.codeColor,
+        style.primaryColor,
+        style.mutedColor,
+        onLinkClick,
+    ) {
         rows.map { row ->
             List(colCount) { c ->
                 val raw = row.getOrElse(c) { "" }
-                parseInlineMarkdown(raw, codeBg, primaryColor, mutedColor, onLinkClick, codeColor)
+                parseInlineMarkdown(raw, style.codeBg, style.primaryColor, style.mutedColor, onLinkClick, style.codeColor)
             }
         }
     }
@@ -91,9 +105,9 @@ internal fun MarkdownTableCard(
     }
     val headerStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
     val bodyStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)
-    val outerBorderColor = borderColor.copy(alpha = 0.7f)
-    val headerDividerColor = borderColor.copy(alpha = 0.7f)
-    val innerDividerColor = borderColor.copy(alpha = 0.4f)
+    val outerBorderColor = style.borderColor.copy(alpha = 0.7f)
+    val headerDividerColor = style.borderColor.copy(alpha = 0.7f)
+    val innerDividerColor = style.borderColor.copy(alpha = 0.4f)
 
     val density = LocalDensity.current
     val fallbackViewportWidthPx = with(density) { 360.dp.roundToPx() }
@@ -106,7 +120,7 @@ internal fun MarkdownTableCard(
     val gridGeometry = remember { TableGridGeometry() }
 
     Surface(
-        color = bodyBg,
+        color = style.bodyBg,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(0.5.dp, outerBorderColor),
         modifier = Modifier.fillMaxWidth(),
@@ -122,7 +136,7 @@ internal fun MarkdownTableCard(
                             if (totalW <= 0f || totalH <= 0f) return@drawBehind
                             if (gridGeometry.headerHeight > 0) {
                                 drawRect(
-                                    color = headerBg,
+                                    color = style.headerBg,
                                     topLeft = Offset.Zero,
                                     size = Size(totalW, gridGeometry.headerHeight.toFloat()),
                                 )
@@ -169,7 +183,7 @@ internal fun MarkdownTableCard(
                                         Text(
                                             text = extendedText,
                                             style = (if (isHeader) headerStyle else bodyStyle).copy(textAlign = textAlign),
-                                            color = textColor,
+                                            color = style.textColor,
                                             onTextLayout = { cellLayout = it },
                                             modifier = Modifier
                                                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -181,7 +195,7 @@ internal fun MarkdownTableCard(
                                         Text(
                                             text = cellText,
                                             style = (if (isHeader) headerStyle else bodyStyle).copy(textAlign = textAlign),
-                                            color = textColor,
+                                            color = style.textColor,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                         )
                                     }

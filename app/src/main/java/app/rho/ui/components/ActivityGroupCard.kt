@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,6 +77,14 @@ private class ActivePreviewCache {
     var lastTools: List<ContentBlock.ToolCallBlock> = emptyList()
 }
 
+@Immutable
+data class ActivityGroupStickyConfig(
+    val thresholdInWindowY: Float = Float.NaN,
+    val thresholdProvider: () -> Float = { thresholdInWindowY },
+    val onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
+    val onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
+)
+
 @Composable
 fun ActivityGroupCard(
     group: MessageSegment.ActivityGroup,
@@ -84,11 +93,11 @@ fun ActivityGroupCard(
     onExpandedChange: ((Boolean) -> Unit)? = null,
     isInterrupted: Boolean = false,
     animateFoldTransitions: Boolean = false,
-    stickyThresholdInWindowY: Float = Float.NaN,
-    stickyThresholdProvider: () -> Float = { stickyThresholdInWindowY },
-    onStickyHeaderChange: ((groupId: String, state: StickyThinkingHeader?) -> Unit)? = null,
-    onCollapseScrollToHeader: ((headerTopInWindowY: Float) -> Unit)? = null,
+    stickyConfig: ActivityGroupStickyConfig = ActivityGroupStickyConfig(),
 ) {
+    val stickyThresholdProvider = stickyConfig.thresholdProvider
+    val onStickyHeaderChange = stickyConfig.onStickyHeaderChange
+    val onCollapseScrollToHeader = stickyConfig.onCollapseScrollToHeader
     var localExpanded by remember(group.id) { mutableStateOf(false) }
     val isExpanded = expanded ?: localExpanded
     val setExpanded: (Boolean) -> Unit = { next ->
@@ -232,7 +241,7 @@ fun ActivityGroupCard(
         }
     }
 
-    LaunchedEffect(isExpanded, staticSummaryText, liveSummarySpec, isCurrentlyThinkingIcon, hasThinking, hasHeaderError, stickyThresholdInWindowY) {
+    LaunchedEffect(isExpanded, staticSummaryText, liveSummarySpec, isCurrentlyThinkingIcon, hasThinking, hasHeaderError, stickyConfig.thresholdInWindowY) {
         evaluateSticky()
     }
 
@@ -322,14 +331,16 @@ fun ActivityGroupCard(
             },
     ) {
         ActivitySummaryHeaderRow(
-            summaryText = staticSummaryText,
-            liveSpec = liveSummarySpec,
-            isActiveNow = isActiveNow,
-            isCurrentlyThinkingIcon = isCurrentlyThinkingIcon,
-            hasThinking = thinkingBlocks.isNotEmpty(),
-            errorToolCount = errorToolCount,
-            isExpanded = isExpanded,
-            chevronRotation = chevronRotation,
+            state = ActivitySummaryHeaderState(
+                summaryText = staticSummaryText,
+                liveSpec = liveSummarySpec,
+                isActiveNow = isActiveNow,
+                isCurrentlyThinkingIcon = isCurrentlyThinkingIcon,
+                hasThinking = thinkingBlocks.isNotEmpty(),
+                errorToolCount = errorToolCount,
+                isExpanded = isExpanded,
+                chevronRotation = chevronRotation,
+            ),
             onHeaderHeightMeasured = { measure.headerHeightPx = it },
             onClick = onToggleExpandClick,
         )

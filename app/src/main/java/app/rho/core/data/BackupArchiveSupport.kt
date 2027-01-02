@@ -3,6 +3,7 @@ package app.rho.core.data
 import app.rho.core.model.BackupExportStats
 import app.rho.core.model.ContentBlock
 import app.rho.core.model.RhoBackupData
+import app.rho.core.model.StagedBackup
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -15,13 +16,6 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 private val UNSAFE_ARCHIVE_SEGMENT_RE = Regex("""[^a-zA-Z0-9._-]""")
-
-data class StagedBackup(
-    val data: RhoBackupData,
-    val isArchive: Boolean,
-    val mediaFileCount: Int,
-    val stageDir: File? = null,
-)
 
 /**
  * Handles portable ZIP backup archives bundling `backup.json` together with local user attachments

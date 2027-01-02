@@ -12,7 +12,6 @@ import coil3.SingletonImageLoader
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import coil3.request.ImageRequest
-import app.rho.ui.components.imageReferer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File

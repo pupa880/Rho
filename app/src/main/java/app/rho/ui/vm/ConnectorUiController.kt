@@ -48,43 +48,43 @@ internal class ConnectorUiController(
 
     fun initBiliAutoRefresh() {
         scope.launch(Dispatchers.IO) {
-            val canAutoRefresh = repository.getBiliCredential()?.canAutoRefresh == true
+            val canAutoRefresh = repository.connectorAuth.getBiliCredential()?.canAutoRefresh == true
             _biliAutoRefreshEnabled.value = canAutoRefresh
             if (canAutoRefresh) {
-                repository.refreshBiliCookieIfNeeded(force = false)
-                _biliAutoRefreshEnabled.value = repository.getBiliCredential()?.canAutoRefresh == true
+                repository.connectorAuth.refreshBiliCookieIfNeeded(force = false)
+                _biliAutoRefreshEnabled.value = repository.connectorAuth.getBiliCredential()?.canAutoRefresh == true
             }
         }
     }
 
-    fun beginCoolapkVerification() = repository.beginCoolapkVerification()
+    fun beginCoolapkVerification() = repository.connectorAuth.beginCoolapkVerification()
 
-    fun dismissCoolapkVerificationRequest() = repository.dismissCoolapkVerificationRequest()
+    fun dismissCoolapkVerificationRequest() = repository.connectorAuth.dismissCoolapkVerificationRequest()
 
-    fun finishCoolapkVerification() = repository.finishCoolapkVerification()
+    fun finishCoolapkVerification() = repository.connectorAuth.finishCoolapkVerification()
 
     fun resolveDevicePrompt(promptId: String, accepted: Boolean, alwaysAllow: Boolean = false) =
-        repository.resolveDevicePrompt(promptId, accepted, alwaysAllow)
+        repository.connectorStore.resolveDevicePrompt(promptId, accepted, alwaysAllow)
 
     fun setDeviceApprovalScopeAllowed(scope: String, allowed: Boolean) =
-        repository.setDeviceApprovalScopeAllowed(scope, allowed)
+        repository.connectorStore.setDeviceApprovalScopeAllowed(scope, allowed)
 
-    fun clearAutoApprovedDeviceScopes() = repository.clearAutoApprovedDeviceScopes()
+    fun clearAutoApprovedDeviceScopes() = repository.connectorStore.clearAutoApprovedDeviceScopes()
 
     suspend fun loadDeviceReminders(): List<ScheduledReminder> =
-        withContext(Dispatchers.IO) { repository.listDeviceReminders() }
+        withContext(Dispatchers.IO) { repository.connectorStore.listDeviceReminders() }
 
     suspend fun cancelDeviceReminder(id: String): Result<Boolean> =
-        withContext(Dispatchers.IO) { repository.cancelDeviceReminder(id) }
+        withContext(Dispatchers.IO) { repository.connectorStore.cancelDeviceReminder(id) }
 
-    fun devicePermissionStatuses() = repository.devicePermissionStatuses()
+    fun devicePermissionStatuses() = repository.connectorStore.devicePermissionStatuses()
 
     fun isDevicePermissionGranted(permission: DeviceOsPermission) =
-        repository.isDevicePermissionGranted(permission)
+        repository.connectorStore.isDevicePermissionGranted(permission)
 
-    fun openExactAlarmSettings() = repository.openExactAlarmSettings()
+    fun openExactAlarmSettings() = repository.connectorStore.openExactAlarmSettings()
 
-    fun openAppPermissionSettings() = repository.openAppPermissionSettings()
+    fun openAppPermissionSettings() = repository.connectorStore.openAppPermissionSettings()
 
     fun toggleConnector(connectorId: ConnectorId) {
         val conv = getActiveConversation()
@@ -97,13 +97,13 @@ internal class ConnectorUiController(
         if (conv?.isRhoAgent == true) {
             val next = if (enabled) conv.enabledConnectors + connectorId else conv.enabledConnectors - connectorId
             if (next != conv.enabledConnectors) {
-                repository.upsertConversation(conv.copy(enabledConnectors = next))
+                repository.conversationStore.upsertConversation(conv.copy(enabledConnectors = next))
             }
             return
         }
         val current = conv?.enabledConnectors ?: getDraftEnabledConnectors()
         val next = if (enabled) current + connectorId else current - connectorId
-        repository.updateSettings { settings ->
+        repository.providerStore.updateSettings { settings ->
             val nextDefault = if (enabled) {
                 settings.defaultEnabledConnectors + connectorId
             } else {
@@ -113,7 +113,7 @@ internal class ConnectorUiController(
         }
         if (conv != null) {
             if (next != conv.enabledConnectors) {
-                repository.upsertConversation(conv.copy(enabledConnectors = next))
+                repository.conversationStore.upsertConversation(conv.copy(enabledConnectors = next))
             }
         } else {
             setDraftEnabledConnectors(next)
@@ -121,41 +121,41 @@ internal class ConnectorUiController(
     }
 
     fun permissionsForConnector(connectorId: ConnectorId): List<ConnectorPermission> =
-        repository.permissionsForConnector(connectorId)
+        repository.connectorStore.permissionsForConnector(connectorId)
 
     fun connectorHowItWorksText(connectorId: ConnectorId): String =
-        repository.connectorHowItWorksText(connectorId)
+        repository.connectorStore.connectorHowItWorksText(connectorId)
 
     fun toggleConnectorPermission(connectorId: ConnectorId, permissionId: String) {
-        repository.toggleConnectorPermission(connectorId, permissionId)
+        repository.connectorStore.toggleConnectorPermission(connectorId, permissionId)
     }
 
     fun setConnectorPermissions(connectorId: ConnectorId, permissionIds: Collection<String>, enabled: Boolean) {
-        repository.setConnectorPermissions(connectorId, permissionIds, enabled)
+        repository.connectorStore.setConnectorPermissions(connectorId, permissionIds, enabled)
     }
 
     fun biliAutoRefreshEnabled(): Boolean =
-        repository.getBiliCredential()?.canAutoRefresh == true
+        repository.connectorAuth.getBiliCredential()?.canAutoRefresh == true
 
     suspend fun generateBiliQrLogin(): Result<BiliQrLoginSession> =
-        repository.generateBiliQrLogin()
+        repository.connectorAuth.generateBiliQrLogin()
 
     suspend fun pollBiliQrLogin(qrcodeKey: String): BiliQrPollResult =
-        repository.pollBiliQrLogin(qrcodeKey)
+        repository.connectorAuth.pollBiliQrLogin(qrcodeKey)
 
     suspend fun loginBiliByPassword(
         username: String,
         password: String,
         captcha: BiliGeetestResult? = null,
     ): BiliPasswordLoginOutcome =
-        repository.loginBiliByPassword(username, password, captcha)
+        repository.connectorAuth.loginBiliByPassword(username, password, captcha)
 
     suspend fun sendBiliSmsCode(
         cid: Int,
         tel: String,
         captcha: BiliGeetestResult? = null,
     ): BiliSendSmsOutcome =
-        repository.sendBiliSmsCode(cid, tel, captcha)
+        repository.connectorAuth.sendBiliSmsCode(cid, tel, captcha)
 
     suspend fun loginBiliBySms(
         cid: Int,
@@ -163,23 +163,23 @@ internal class ConnectorUiController(
         smsCode: String,
         captchaKey: String,
     ): BiliSmsLoginOutcome =
-        repository.loginBiliBySms(cid, tel, smsCode, captchaKey)
+        repository.connectorAuth.loginBiliBySms(cid, tel, smsCode, captchaKey)
 
     suspend fun preCaptureBiliGeetest(): Result<BiliGeetestChallenge> =
-        repository.preCaptureBiliGeetest()
+        repository.connectorAuth.preCaptureBiliGeetest()
 
     suspend fun sendBiliRiskSmsCode(
         session: BiliRiskVerifySession,
         captcha: BiliGeetestResult,
     ): Result<String> =
-        repository.sendBiliRiskSmsCode(session, captcha)
+        repository.connectorAuth.sendBiliRiskSmsCode(session, captcha)
 
     suspend fun verifyBiliRiskSmsAndLogin(
         session: BiliRiskVerifySession,
         smsCode: String,
         captchaKey: String,
     ): Result<BiliCredential> =
-        repository.verifyBiliRiskSmsAndLogin(session, smsCode, captchaKey)
+        repository.connectorAuth.verifyBiliRiskSmsAndLogin(session, smsCode, captchaKey)
 
     private suspend fun <T> saveConnectorLogin(
         connectorId: ConnectorId,
@@ -194,73 +194,73 @@ internal class ConnectorUiController(
     }
 
     suspend fun saveBiliCredential(credential: BiliCredential): Result<BiliNavInfo> =
-        saveConnectorLogin(ConnectorId.BILIBILI) { repository.saveBiliCredential(credential) }
+        saveConnectorLogin(ConnectorId.BILIBILI) { repository.connectorAuth.saveBiliCredential(credential) }
             .onSuccess { _biliAutoRefreshEnabled.value = credential.canAutoRefresh }
 
     suspend fun saveDoubanCookie(cookie: String): Result<String> =
-        saveConnectorLogin(ConnectorId.DOUBAN) { repository.saveDoubanCookie(cookie) }
+        saveConnectorLogin(ConnectorId.DOUBAN) { repository.connectorAuth.saveDoubanCookie(cookie) }
 
     suspend fun saveHupuCookie(cookie: String): Result<String> =
-        saveConnectorLogin(ConnectorId.HUPU) { repository.saveHupuCookie(cookie) }
+        saveConnectorLogin(ConnectorId.HUPU) { repository.connectorAuth.saveHupuCookie(cookie) }
 
     suspend fun saveWeiboCookie(cookie: String): Result<String> =
-        saveConnectorLogin(ConnectorId.WEIBO) { repository.saveWeiboCookie(cookie) }
+        saveConnectorLogin(ConnectorId.WEIBO) { repository.connectorAuth.saveWeiboCookie(cookie) }
 
     suspend fun saveZhihuCookie(cookie: String): Result<String> =
-        saveConnectorLogin(ConnectorId.ZHIHU) { repository.saveZhihuCookie(cookie) }
+        saveConnectorLogin(ConnectorId.ZHIHU) { repository.connectorAuth.saveZhihuCookie(cookie) }
 
     suspend fun saveTiebaCookie(cookie: String): Result<String> =
-        saveConnectorLogin(ConnectorId.TIEBA) { repository.saveTiebaCookie(cookie) }
+        saveConnectorLogin(ConnectorId.TIEBA) { repository.connectorAuth.saveTiebaCookie(cookie) }
 
     suspend fun saveCoolapkCookie(cookie: String): Result<String> =
-        saveConnectorLogin(ConnectorId.COOLAPK) { repository.saveCoolapkCookie(cookie) }
+        saveConnectorLogin(ConnectorId.COOLAPK) { repository.connectorAuth.saveCoolapkCookie(cookie) }
 
     suspend fun prepareCoolapkVerification(): Result<CoolapkAccessChallenge?> =
-        repository.prepareCoolapkVerification()
+        repository.connectorAuth.prepareCoolapkVerification()
 
     suspend fun completeCoolapkVerification(
         challenge: CoolapkAccessChallenge,
         validate: String,
-    ): Result<Unit> = repository.completeCoolapkVerification(challenge, validate)
+    ): Result<Unit> = repository.connectorAuth.completeCoolapkVerification(challenge, validate)
 
     suspend fun loadMcpSecret(serverId: String): McpServerSecret? =
-        withContext(Dispatchers.IO) { repository.mcpSecretFor(serverId) }
+        withContext(Dispatchers.IO) { repository.connectorStore.mcpSecretFor(serverId) }
 
     fun saveMcpServer(config: McpServerConfig, secret: McpServerSecret?) {
-        repository.saveMcpServer(config, secret)
+        repository.connectorStore.saveMcpServer(config, secret)
     }
 
     fun deleteMcpServer(serverId: String) {
-        repository.deleteMcpServer(serverId)
+        repository.connectorStore.deleteMcpServer(serverId)
     }
 
     fun toggleMcpServer(serverId: String, enabled: Boolean) {
-        repository.toggleMcpServer(serverId, enabled)
+        repository.connectorStore.toggleMcpServer(serverId, enabled)
     }
 
     fun toggleMcpTool(serverId: String, toolName: String, enabled: Boolean) {
-        repository.toggleMcpTool(serverId, toolName, enabled)
+        repository.connectorStore.toggleMcpTool(serverId, toolName, enabled)
     }
 
     suspend fun testMcpServer(server: McpServerConfig, secret: McpServerSecret?): Result<List<McpToolInfo>> =
-        repository.testMcpServer(server, secret)
+        repository.connectorStore.testMcpServer(server, secret)
 
     fun logoutConnector(connectorId: ConnectorId) {
-        repository.logoutConnector(connectorId)
+        repository.connectorAuth.logoutConnector(connectorId)
         if (connectorId == ConnectorId.BILIBILI) {
             _biliAutoRefreshEnabled.value = false
         }
     }
 
     fun setConnectorCacheEnabled(enabled: Boolean) {
-        repository.setConnectorCacheEnabled(enabled)
+        repository.connectorStore.setConnectorCacheEnabled(enabled)
     }
 
     suspend fun refreshConnectorCacheStats() {
-        repository.refreshConnectorCacheStats()
+        repository.connectorStore.refreshConnectorCacheStats()
     }
 
     suspend fun clearConnectorCache() {
-        repository.clearConnectorCache()
+        repository.connectorStore.clearConnectorCache()
     }
 }

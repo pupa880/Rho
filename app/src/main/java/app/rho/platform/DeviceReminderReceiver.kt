@@ -1,4 +1,4 @@
-package app.rho.ui.data
+package app.rho.platform
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -17,7 +17,6 @@ import app.rho.core.protocol.connectors.device.ReminderRepeat
 import app.rho.core.protocol.connectors.device.ScheduledReminder
 import java.time.Instant
 import java.time.ZoneId
-import app.rho.platform.ReminderStore
 
 /**
  * Private receiver that posts scheduled reminder notifications and advances repeating reminders.

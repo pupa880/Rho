@@ -18,10 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import app.rho.ui.icons.RhoIcons
-import app.rho.ui.theme.RhoIconSize
-import app.rho.ui.theme.RhoRadius
-import app.rho.ui.theme.RhoThemeTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -44,12 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.WorkspaceBrowserEntry
-import app.rho.core.data.WorkspaceBrowserSort
-import app.rho.core.data.WorkspaceBrowserSupport
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
-import app.rho.core.protocol.workspace.WorkspaceFs
-import app.rho.core.protocol.workspace.WorkspaceUsageStats
+import app.rho.core.model.AttachmentImportResult
+import app.rho.core.model.WorkspaceBrowserEntry
+import app.rho.core.model.WorkspaceBrowserSort
+import app.rho.core.model.WorkspaceBrowserSupport
+import app.rho.core.model.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceUsageStats
+import app.rho.core.model.decodeStrictUtf8OrNull
+import app.rho.core.model.formatHumanSize
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
@@ -62,10 +60,13 @@ import app.rho.ui.components.WorkspaceFileRow
 import app.rho.ui.components.isPreviewableWorkspaceText
 import app.rho.ui.components.resolveWorkspaceLocalFile
 import app.rho.ui.components.shareWorkspaceFile
-import app.rho.platform.AttachmentImportResult
+import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoReveal
 import app.rho.ui.motion.RhoStateContent
 import app.rho.ui.motion.rhoListItemModifier
+import app.rho.ui.theme.RhoIconSize
+import app.rho.ui.theme.RhoRadius
+import app.rho.ui.theme.RhoThemeTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -157,7 +158,7 @@ internal fun WorkspaceFilesSheet(
                 onOpenCodeViewer != null -> {
                 scope.launch {
                     val text = withContext(Dispatchers.IO) {
-                        runCatching { WorkspaceFs.decodeUtf8OrThrow(file.readBytes(), info.name) }.getOrNull()
+                        runCatching { decodeStrictUtf8OrNull(file.readBytes()) }.getOrNull()
                     }
                     if (text != null) {
                         onDismiss()
@@ -182,52 +183,17 @@ internal fun WorkspaceFilesSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("会话工作区", style = MaterialTheme.typography.titleMedium)
-                    val summary = if (usage.fileCount == 0) {
-                        "暂无文件"
-                    } else {
-                        "${usage.fileCount} 个文件 · ${WorkspaceFs.formatHumanSize(usage.totalBytes)}"
+            WorkspaceFilesSheetHeader(
+                usage = usage,
+                busyImporting = busyImporting,
+                onOpenWorkspaceSettings = onOpenWorkspaceSettings?.let { openSettings ->
+                    {
+                        onDismiss()
+                        openSettings()
                     }
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (onOpenWorkspaceSettings != null) {
-                        IconButton(
-                            onClick = {
-                                onDismiss()
-                                onOpenWorkspaceSettings()
-                            },
-                        ) {
-                            Icon(
-                                imageVector = RhoIcons.Settings,
-                                contentDescription = "工作区设置",
-                                tint = RhoThemeTokens.colors.mutedContent,
-                            )
-                        }
-                    }
-                    FilledTonalButton(
-                        enabled = !busyImporting,
-                        onClick = { importLauncher.launch(arrayOf("*/*")) },
-                    ) {
-                        Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text(if (busyImporting) "导入中…" else "导入文件")
-                    }
-                }
-            }
+                },
+                onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+            )
 
             RhoReveal(visible = !loading && dirView.currentDir.isNotEmpty(), label = "sheet_breadcrumbs") {
                 WorkspaceBreadcrumbBar(
@@ -257,83 +223,19 @@ internal fun WorkspaceFilesSheet(
                         LoadingFeedback("正在加载工作区文件…", immediate = true)
                     }
 
-                    1 -> Surface(
-                        shape = RoundedCornerShape(RhoRadius.lg),
-                        color = RhoThemeTokens.colors.cardContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = RhoIcons.FolderOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(RhoIconSize.hero),
-                                tint = RhoThemeTokens.colors.mutedContent,
-                            )
-                            Text(
-                                text = "工作区为空",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "你上传的图片、文档或模型生成的文件都会保存在当前会话的工作目录中。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    1 -> WorkspaceFilesEmptyCard()
 
-                    else -> LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(
-                            items = dirView.entries,
-                            key = { entry ->
-                                when (entry) {
-                                    is WorkspaceBrowserEntry.Directory -> "d_${entry.relativePath}"
-                                    is WorkspaceBrowserEntry.FileItem -> "f_${entry.relativePath}"
-                                }
-                            },
-                            contentType = { entry ->
-                                if (entry is WorkspaceBrowserEntry.Directory) "dir" else "file"
-                            },
-                        ) { entry ->
-                            when (entry) {
-                                is WorkspaceBrowserEntry.Directory -> {
-                                    WorkspaceDirectoryRow(
-                                        dir = entry,
-                                        onClick = { currentDir = entry.relativePath },
-                                        onDelete = { deleteTarget = entry },
-                                        modifier = rhoListItemModifier(),
-                                    )
-                                }
-
-                                is WorkspaceBrowserEntry.FileItem -> {
-                                    val info = entry.info
-                                    WorkspaceFileRow(
-                                        info = info,
-                                        localFile = remember(info.relativePath, workspaceRoot) {
-                                            resolveWorkspaceLocalFile(workspaceRoot, info.relativePath)
-                                        },
-                                        onClick = { openFile(info) },
-                                        onShare = {
-                                            resolveWorkspaceLocalFile(workspaceRoot, info.relativePath)
-                                                ?.let { shareWorkspaceFile(context, it, info.mimeType) }
-                                        },
-                                        onDelete = { deleteTarget = entry },
-                                        modifier = rhoListItemModifier(),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    else -> WorkspaceFilesEntryList(
+                        entries = dirView.entries,
+                        workspaceRoot = workspaceRoot,
+                        onEnterDir = { currentDir = it },
+                        onOpenFile = ::openFile,
+                        onShareFile = { info ->
+                            resolveWorkspaceLocalFile(workspaceRoot, info.relativePath)
+                                ?.let { shareWorkspaceFile(context, it, info.mimeType) }
+                        },
+                        onRequestDelete = { deleteTarget = it },
+                    )
                 }
             }
 
@@ -342,36 +244,17 @@ internal fun WorkspaceFilesSheet(
     }
 
     deleteTarget?.let { target ->
-        val isDir = target is WorkspaceBrowserEntry.Directory
-        val message = when (target) {
-            is WorkspaceBrowserEntry.Directory ->
-                "确定要删除目录「${target.relativePath}」及其中的 ${target.fileCount} 个文件（共 ${WorkspaceFs.formatHumanSize(target.sizeBytes)}）吗？"
-            is WorkspaceBrowserEntry.FileItem ->
-                "确定要从当前会话工作区删除「${target.relativePath}」吗？"
-        }
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text(if (isDir) "删除目录" else "删除文件") },
-            text = { Text(message) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val rel = target.relativePath
-                        deleteTarget = null
-                        scope.launch {
-                            onDeleteFile(rel)
-                            reload()
-                        }
-                    },
-                ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+        WorkspaceDeleteConfirmDialog(
+            target = target,
+            onConfirm = {
+                val rel = target.relativePath
+                deleteTarget = null
+                scope.launch {
+                    onDeleteFile(rel)
+                    reload()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text("取消")
-                }
-            },
+            onDismiss = { deleteTarget = null },
         )
     }
 
@@ -389,4 +272,172 @@ internal fun WorkspaceFilesSheet(
             onDismiss = { videoPlayerTarget = null },
         )
     }
+}
+
+@Composable
+private fun WorkspaceFilesSheetHeader(
+    usage: WorkspaceUsageStats,
+    busyImporting: Boolean,
+    onOpenWorkspaceSettings: (() -> Unit)?,
+    onImportClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("会话工作区", style = MaterialTheme.typography.titleMedium)
+            val summary = if (usage.fileCount == 0) {
+                "暂无文件"
+            } else {
+                "${usage.fileCount} 个文件 · ${formatHumanSize(usage.totalBytes)}"
+            }
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (onOpenWorkspaceSettings != null) {
+                IconButton(onClick = onOpenWorkspaceSettings) {
+                    Icon(
+                        imageVector = RhoIcons.Settings,
+                        contentDescription = "工作区设置",
+                        tint = RhoThemeTokens.colors.mutedContent,
+                    )
+                }
+            }
+            FilledTonalButton(
+                enabled = !busyImporting,
+                onClick = onImportClick,
+            ) {
+                Icon(RhoIcons.Add, contentDescription = null, modifier = Modifier.size(RhoIconSize.md))
+                Spacer(modifier = Modifier.size(4.dp))
+                Text(if (busyImporting) "导入中…" else "导入文件")
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceFilesEmptyCard() {
+    Surface(
+        shape = RoundedCornerShape(RhoRadius.lg),
+        color = RhoThemeTokens.colors.cardContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = RhoIcons.FolderOpen,
+                contentDescription = null,
+                modifier = Modifier.size(RhoIconSize.hero),
+                tint = RhoThemeTokens.colors.mutedContent,
+            )
+            Text(
+                text = "工作区为空",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = "你上传的图片、文档或模型生成的文件都会保存在当前会话的工作目录中。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceFilesEntryList(
+    entries: List<WorkspaceBrowserEntry>,
+    workspaceRoot: File?,
+    onEnterDir: (String) -> Unit,
+    onOpenFile: (WorkspaceFileInfo) -> Unit,
+    onShareFile: (WorkspaceFileInfo) -> Unit,
+    onRequestDelete: (WorkspaceBrowserEntry) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 420.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(
+            items = entries,
+            key = { entry ->
+                when (entry) {
+                    is WorkspaceBrowserEntry.Directory -> "d_${entry.relativePath}"
+                    is WorkspaceBrowserEntry.FileItem -> "f_${entry.relativePath}"
+                }
+            },
+            contentType = { entry ->
+                if (entry is WorkspaceBrowserEntry.Directory) "dir" else "file"
+            },
+        ) { entry ->
+            when (entry) {
+                is WorkspaceBrowserEntry.Directory -> {
+                    WorkspaceDirectoryRow(
+                        dir = entry,
+                        onClick = { onEnterDir(entry.relativePath) },
+                        onDelete = { onRequestDelete(entry) },
+                        modifier = rhoListItemModifier(),
+                    )
+                }
+
+                is WorkspaceBrowserEntry.FileItem -> {
+                    val info = entry.info
+                    WorkspaceFileRow(
+                        info = info,
+                        localFile = remember(info.relativePath, workspaceRoot) {
+                            resolveWorkspaceLocalFile(workspaceRoot, info.relativePath)
+                        },
+                        onClick = { onOpenFile(info) },
+                        onShare = { onShareFile(info) },
+                        onDelete = { onRequestDelete(entry) },
+                        modifier = rhoListItemModifier(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceDeleteConfirmDialog(
+    target: WorkspaceBrowserEntry,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isDir = target is WorkspaceBrowserEntry.Directory
+    val message = when (target) {
+        is WorkspaceBrowserEntry.Directory ->
+            "确定要删除目录「${target.relativePath}」及其中的 ${target.fileCount} 个文件（共 ${formatHumanSize(target.sizeBytes)}）吗？"
+        is WorkspaceBrowserEntry.FileItem ->
+            "确定要从当前会话工作区删除「${target.relativePath}」吗？"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isDir) "删除目录" else "删除文件") },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("删除", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
 }

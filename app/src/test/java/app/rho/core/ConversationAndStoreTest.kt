@@ -168,7 +168,7 @@ class ConversationAndStoreTest {
             )
             val base = Conversation().appendMessage(ChatMessage.user("第一条消息"))
             repeat(5) { step ->
-                repo.upsertConversation(
+                repo.conversationStore.upsertConversation(
                     base.copy(
                         title = "标题-$step",
                         isTitleCustom = true,
@@ -176,7 +176,7 @@ class ConversationAndStoreTest {
                     )
                 )
             }
-            repo.updateSettings { it.copy(onboardingCompleted = true) }
+            repo.providerStore.updateSettings { it.copy(onboardingCompleted = true) }
             repo.flushPersistence()
 
             val store = JsonStore(dir)
@@ -237,11 +237,11 @@ class ConversationAndStoreTest {
                 uri = "/tmp/report.pdf",
             )
             val conv = Conversation().appendMessage(ChatMessage.user(text = "", attachments = listOf(att)))
-            repo.upsertConversation(conv, persist = false)
+            repo.conversationStore.upsertConversation(conv, persist = false)
             assertEquals(att.displayName.take(28), repo.conversations.value.single().title)
             assertFalse(File(dir, "conversations.json").exists())
 
-            repo.flushConversationsIfDirty()
+            repo.conversationStore.flushConversationsIfDirty()
             repo.flushPersistence()
             val loaded = JsonStore(dir).loadConversations()
             assertEquals(1, loaded.size)

@@ -1,4 +1,4 @@
-package app.rho.ui
+package app.rho.platform
 
 import android.app.Notification
 import android.app.NotificationChannel

@@ -125,3 +125,5 @@ data class AppUpdateCheckResult(
     val hasUpdate: Boolean,
     val checkedAt: Long,
 )
+
+const val APP_RELEASES_PAGE_URL: String = "https://github.com/pupa880/Rho/releases"

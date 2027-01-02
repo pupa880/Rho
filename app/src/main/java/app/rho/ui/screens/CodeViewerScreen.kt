@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
 import app.rho.ui.components.CopyIconButton
+import app.rho.ui.components.CopyIconStyle
 import app.rho.ui.components.ProvideQuoteTextContextMenu
 import app.rho.ui.components.QuoteInterceptingClipboard
 import app.rho.ui.components.copyPlainText
@@ -235,7 +236,7 @@ fun CodeViewerScreen(
                     CopyIconButton(
                         onCopy = { realClipboard.copyPlainText(code) },
                         contentDescription = "复制代码",
-                        label = "code_viewer_copy_icon",
+                        style = CopyIconStyle(label = "code_viewer_copy_icon"),
                     )
                 },
             )

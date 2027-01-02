@@ -25,6 +25,8 @@ import app.rho.ui.components.RhoEmptyState
 import app.rho.ui.components.RhoGroupDivider
 import app.rho.ui.components.RhoSettingsGroup
 import app.rho.ui.components.RhoSettingsRow
+import app.rho.ui.components.RhoSettingsRowSlots
+import app.rho.ui.components.RhoSettingsRowStyle
 import app.rho.ui.components.RhoStatusPill
 import app.rho.ui.icons.RhoIcons
 import app.rho.ui.theme.RhoIconSize
@@ -65,7 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.rho.core.data.StagedBackup
+import app.rho.core.model.StagedBackup
 import app.rho.core.model.BackupImportMode
 import app.rho.core.model.BackupImportSummary
 import app.rho.core.model.LlmProtocolType
@@ -222,16 +224,15 @@ fun SettingsScreen(
                     title = "提供商与模型",
                     subtitle = "已配置 $providerCount 个提供商",
                     leadingIcon = RhoIcons.Providers,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = onOpenProviders,
                 )
                 RhoGroupDivider()
                 RhoSettingsRow(
                     title = "系统提示词",
                     subtitle = promptPreview,
-                    subtitleMaxLines = 1,
                     leadingIcon = RhoIcons.SystemPrompt,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(subtitleMaxLines = 1, showChevron = true),
                     onClick = onOpenSystemPrompt,
                 )
             }
@@ -241,7 +242,7 @@ fun SettingsScreen(
                     title = "工具与连接器",
                     subtitle = "联网搜索、连接器、MCP 与沙箱限制",
                     leadingIcon = RhoIcons.Tools,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = onOpenTools,
                 )
                 RhoGroupDivider()
@@ -253,12 +254,14 @@ fun SettingsScreen(
                         "暂无待触发的本地定时通知提醒"
                     },
                     leadingIcon = RhoIcons.Reminder,
-                    badge = if (state.pendingReminderCount > 0) {
-                        { RhoStatusPill("${state.pendingReminderCount} 条待触发", tone = RhoTone.ACCENT) }
-                    } else {
-                        null
-                    },
-                    showChevron = true,
+                    slots = RhoSettingsRowSlots(
+                        badge = if (state.pendingReminderCount > 0) {
+                            { RhoStatusPill("${state.pendingReminderCount} 条待触发", tone = RhoTone.ACCENT) }
+                        } else {
+                            null
+                        },
+                    ),
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = onOpenReminders,
                 )
                 RhoGroupDivider()
@@ -270,7 +273,7 @@ fun SettingsScreen(
                         "全部本机操作每次询问 · 组件联网与操作确认策略"
                     },
                     leadingIcon = RhoIcons.Security,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = onOpenPermissions,
                 )
             }
@@ -280,7 +283,7 @@ fun SettingsScreen(
                     title = "外观主题",
                     subtitle = themeLabel,
                     leadingIcon = RhoIcons.Theme,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = { showThemeDialog = true },
                 )
                 RhoGroupDivider()
@@ -288,12 +291,14 @@ fun SettingsScreen(
                     title = "交互可视化",
                     subtitle = "允许模型输出并渲染内联交互组件",
                     leadingIcon = RhoIcons.Widget,
-                    trailingContent = {
-                        Switch(
-                            checked = widgetVisualizationEnabled,
-                            onCheckedChange = onWidgetVisualizationChange,
-                        )
-                    },
+                    slots = RhoSettingsRowSlots(
+                        trailing = {
+                            Switch(
+                                checked = widgetVisualizationEnabled,
+                                onCheckedChange = onWidgetVisualizationChange,
+                            )
+                        },
+                    ),
                     onClick = { onWidgetVisualizationChange(!widgetVisualizationEnabled) },
                 )
             }
@@ -303,7 +308,7 @@ fun SettingsScreen(
                     title = "会话文件管理",
                     subtitle = "查看各会话与 Agent 存储占用，管理工作区文件与缓存",
                     leadingIcon = RhoIcons.Storage,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = onOpenStorageUsage,
                 )
                 RhoGroupDivider()
@@ -315,13 +320,17 @@ fun SettingsScreen(
                         "导出或导入会话记录（$conversationCount 条）与全部配置"
                     },
                     leadingIcon = RhoIcons.BackupRestore,
-                    trailingContent = if (backupBusy) {
-                        { CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.md), strokeWidth = 2.dp) }
-                    } else {
-                        null
-                    },
-                    showChevron = !backupBusy,
-                    enabled = !backupBusy,
+                    slots = RhoSettingsRowSlots(
+                        trailing = if (backupBusy) {
+                            { CircularProgressIndicator(modifier = Modifier.size(RhoIconSize.md), strokeWidth = 2.dp) }
+                        } else {
+                            null
+                        },
+                    ),
+                    style = RhoSettingsRowStyle(
+                        showChevron = !backupBusy,
+                        enabled = !backupBusy,
+                    ),
                     onClick = { showBackupDialog = true },
                 )
                 RhoGroupDivider()
@@ -332,7 +341,7 @@ fun SettingsScreen(
                     title = "关于",
                     subtitle = aboutSubtitle,
                     leadingIcon = RhoIcons.Info,
-                    showChevron = true,
+                    style = RhoSettingsRowStyle(showChevron = true),
                     onClick = onOpenAbout,
                 )
             }

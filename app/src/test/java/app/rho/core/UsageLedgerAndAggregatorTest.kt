@@ -112,16 +112,16 @@ class UsageLedgerAndAggregatorTest {
             .toDefaultConfig()
             .copy(apiKey = "sk-test")
 
-        repo.upsertProvider(provider)
-        repo.upsertWebProvider(web, activate = true)
-        repo.recordLlmUsage(
+        repo.providerStore.upsertProvider(provider)
+        repo.providerStore.upsertWebProvider(web, activate = true)
+        repo.usageStore.recordLlmUsage(
             conversationId = "c1",
             conversationTitle = "测试会话",
             provider = provider,
             model = provider.models.first(),
             usage = TokenUsage(inputTokens = 100_000, outputTokens = 50_000, totalTokens = 150_000),
         )
-        repo.recordWebUsage(
+        repo.usageStore.recordWebUsage(
             kind = UsageEventKind.WEB_SEARCH,
             provider = web,
             conversationId = "c1",
@@ -167,8 +167,8 @@ class UsageLedgerAndAggregatorTest {
             title = "历史会话",
             messages = listOf(ChatMessage.user("hi"), assistantMsg),
         )
-        initialRepo.clearUsageLedger()
-        initialRepo.upsertConversation(conv)
+        initialRepo.usageStore.clearUsageLedger()
+        initialRepo.conversationStore.upsertConversation(conv)
         // Simulate upgrade from a version before usageBackfilled existed.
         val store = app.rho.core.data.JsonStore(dir)
         store.saveSettings(store.loadSettings().copy(usageBackfilled = false))

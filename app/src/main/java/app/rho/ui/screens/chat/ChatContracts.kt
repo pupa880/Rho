@@ -16,10 +16,10 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.ReasoningEffort
 import app.rho.core.model.WebPreviewNetworkPolicy
 import app.rho.core.model.WebProviderConfig
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
-import app.rho.core.protocol.workspace.WorkspaceUsageStats
+import app.rho.core.model.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceUsageStats
 import app.rho.ui.audio.AudioTrackSource
-import app.rho.platform.AttachmentImportResult
+import app.rho.core.model.AttachmentImportResult
 import java.io.File
 
 @Immutable

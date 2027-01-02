@@ -16,6 +16,20 @@ import app.rho.core.model.UsageEventKind
 import app.rho.core.model.WebProviderConfig
 import app.rho.core.model.WebProviderPricing
 
+internal data class LlmUsageEventParams(
+    val conversationId: String?,
+    val conversationTitle: String?,
+    val provider: ProviderConfig?,
+    val providerId: String?,
+    val providerName: String?,
+    val modelId: String?,
+    val usage: TokenUsage,
+    val pricing: ModelPricing?,
+    val source: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val isBackfilled: Boolean = false,
+)
+
 internal object UsageLedgerSupport {
 
     fun resolveModelPricing(
@@ -37,19 +51,8 @@ internal object UsageLedgerSupport {
     fun resolveWebProviderPricing(provider: WebProviderConfig): WebProviderPricing? =
         provider.pricing ?: BuiltInWebPricing.defaultFor(provider.kind)
 
-    fun buildLlmEvent(
-        conversationId: String?,
-        conversationTitle: String?,
-        provider: ProviderConfig?,
-        providerId: String?,
-        providerName: String?,
-        modelId: String?,
-        usage: TokenUsage,
-        pricing: ModelPricing?,
-        source: String,
-        timestamp: Long = System.currentTimeMillis(),
-        isBackfilled: Boolean = false,
-    ): UsageEvent? {
+    fun buildLlmEvent(params: LlmUsageEventParams): UsageEvent? {
+        val usage = params.usage
         if (!usage.hasAnyValue) return null
         val rawInput = (usage.inputTokens ?: 0).coerceAtLeast(0)
         val cached = (usage.cachedInputTokens ?: 0).coerceAtLeast(0)
@@ -60,18 +63,19 @@ internal object UsageLedgerSupport {
         val total = (usage.effectiveTotalTokens ?: (rawInput + output)).coerceAtLeast(0)
         if (total == 0 && rawInput == 0 && output == 0) return null
 
+        val pricing = params.pricing
         val cost = pricing?.takeIf { it.hasAnyRate }?.estimateCost(usage)
         val currency = if (cost != null) pricing.currency else null
 
         return UsageEvent(
-            timestamp = timestamp,
+            timestamp = params.timestamp,
             kind = UsageEventKind.LLM,
-            conversationId = conversationId,
-            conversationTitle = conversationTitle,
-            providerId = provider?.id ?: providerId,
-            providerName = provider?.name ?: providerName,
-            modelId = modelId,
-            source = source,
+            conversationId = params.conversationId,
+            conversationTitle = params.conversationTitle,
+            providerId = params.provider?.id ?: params.providerId,
+            providerName = params.provider?.name ?: params.providerName,
+            modelId = params.modelId,
+            source = params.source,
             inputTokens = rawInput,
             outputTokens = output,
             cachedInputTokens = cached,
@@ -81,7 +85,7 @@ internal object UsageLedgerSupport {
             totalTokens = total,
             costAmount = cost,
             currency = currency,
-            isBackfilled = isBackfilled,
+            isBackfilled = params.isBackfilled,
         )
     }
 
@@ -146,17 +150,19 @@ internal object UsageLedgerSupport {
                         else -> null
                     }
                     buildLlmEvent(
-                        conversationId = conv.id,
-                        conversationTitle = conv.title,
-                        provider = prov,
-                        providerId = msg.providerId,
-                        providerName = prov?.name,
-                        modelId = msg.modelId,
-                        usage = usage,
-                        pricing = pricing,
-                        source = UsageEvent.SOURCE_BACKFILL,
-                        timestamp = msg.createdAt,
-                        isBackfilled = true,
+                        LlmUsageEventParams(
+                            conversationId = conv.id,
+                            conversationTitle = conv.title,
+                            provider = prov,
+                            providerId = msg.providerId,
+                            providerName = prov?.name,
+                            modelId = msg.modelId,
+                            usage = usage,
+                            pricing = pricing,
+                            source = UsageEvent.SOURCE_BACKFILL,
+                            timestamp = msg.createdAt,
+                            isBackfilled = true,
+                        ),
                     )?.let { events.add(it) }
                 }
 

@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -141,16 +142,21 @@ fun StickyThinkingHeaderBar(
     }
 }
 
+@Stable
+internal data class ActivitySummaryHeaderState(
+    val summaryText: String,
+    val liveSpec: LiveSummarySpec?,
+    val isActiveNow: Boolean,
+    val isCurrentlyThinkingIcon: Boolean,
+    val hasThinking: Boolean,
+    val errorToolCount: Int,
+    val isExpanded: Boolean,
+    val chevronRotation: State<Float>,
+)
+
 @Composable
 internal fun ActivitySummaryHeaderRow(
-    summaryText: String,
-    liveSpec: LiveSummarySpec?,
-    isActiveNow: Boolean,
-    isCurrentlyThinkingIcon: Boolean,
-    hasThinking: Boolean,
-    errorToolCount: Int,
-    isExpanded: Boolean,
-    chevronRotation: State<Float>,
+    state: ActivitySummaryHeaderState,
     onHeaderHeightMeasured: (Float) -> Unit,
     onClick: () -> Unit,
 ) {
@@ -166,14 +172,14 @@ internal fun ActivitySummaryHeaderRow(
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
     ) {
-        if (!isActiveNow && errorToolCount > 0) {
+        if (!state.isActiveNow && state.errorToolCount > 0) {
             Icon(
                 imageVector = RhoIcons.Error,
                 contentDescription = "存在工具调用失败",
                 modifier = Modifier.size(RhoIconSize.md),
                 tint = RhoThemeTokens.colors.danger,
             )
-        } else if (isCurrentlyThinkingIcon) {
+        } else if (state.isCurrentlyThinkingIcon) {
             Box(
                 modifier = Modifier.size(RhoIconSize.md),
                 contentAlignment = Alignment.Center,
@@ -186,16 +192,16 @@ internal fun ActivitySummaryHeaderRow(
             }
         } else {
             Icon(
-                imageVector = if (hasThinking) RhoIcons.Thinking else RhoIcons.Tools,
+                imageVector = if (state.hasThinking) RhoIcons.Thinking else RhoIcons.Tools,
                 contentDescription = null,
                 modifier = Modifier.size(RhoIconSize.md),
                 tint = RhoThemeTokens.colors.mutedContent,
             )
         }
         ActivitySummaryTitleText(
-            staticText = summaryText,
-            liveSpec = liveSpec,
-            color = if (!isActiveNow && errorToolCount > 0) {
+            staticText = state.summaryText,
+            liveSpec = state.liveSpec,
+            color = if (!state.isActiveNow && state.errorToolCount > 0) {
                 RhoThemeTokens.colors.danger
             } else {
                 RhoThemeTokens.colors.mutedContent
@@ -204,10 +210,10 @@ internal fun ActivitySummaryHeaderRow(
         )
         Icon(
             imageVector = RhoIcons.ChevronRight,
-            contentDescription = if (isExpanded) "收起" else "展开",
+            contentDescription = if (state.isExpanded) "收起" else "展开",
             modifier = Modifier
                 .size(RhoIconSize.md)
-                .graphicsLayer { rotationZ = chevronRotation.value },
+                .graphicsLayer { rotationZ = state.chevronRotation.value },
             tint = RhoThemeTokens.colors.mutedContent.copy(alpha = 0.7f),
         )
     }

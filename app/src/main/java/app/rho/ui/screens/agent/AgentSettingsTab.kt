@@ -26,9 +26,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.rho.core.model.AgentScheduleCalculator
+import app.rho.core.model.BuiltInToolId
+import app.rho.core.model.ConnectorId
+import app.rho.core.model.ModelConfig
+import app.rho.core.model.ReasoningEffort
 import app.rho.ui.components.menuLabel
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -96,140 +101,45 @@ internal fun AgentSettingsTab(
         // so switching into this tab never composes 20+ chips in one monolithic item.
         if (agentConv != null) {
             item(key = "primary_chat_model") {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                PrimaryChatModelCard(
                     shape = topSegmentShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("主对话专属配置", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "与普通聊天完全隔离；rho agent 聊天页不再显示这些切换按钮。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SettingsSubSectionHeader(
-                            title = "主模型",
-                            actionLabel = "提供商设置",
-                            onAction = actions.onOpenProviders,
-                        )
-                        OutlinedButton(
-                            onClick = { showPrimaryModelPicker = true },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(selectedPrimaryModelLabel)
-                        }
-                        Text("思考深度", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val primaryCaps = selectedPrimaryModel?.capabilities
-                        val supportsEffort = primaryCaps?.let { it.supportsReasoning || it.supportsEffortControl } == true
-                        if (supportsEffort) {
-                            val effortOptions = remember(primaryCaps) { primaryCaps.effectiveEffortOptions() }
-                            val displayEffort = remember(primaryCaps, agentConv.reasoningEffort) {
-                                primaryCaps.effectiveDisplayEffort(agentConv.reasoningEffort)
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                effortOptions.forEach { effort ->
-                                    FilterChip(
-                                        selected = displayEffort == effort,
-                                        onClick = {
-                                            onUpdateAgentConversation { it.copy(reasoningEffort = effort) }
-                                        },
-                                        label = { Text(effort.menuLabel()) },
-                                    )
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = if (selectedPrimaryModel == null) "请先选择主模型" else "当前主模型不支持思考深度调节",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                    selectedModel = selectedPrimaryModel,
+                    selectedModelLabel = selectedPrimaryModelLabel,
+                    reasoningEffort = agentConv.reasoningEffort,
+                    onPickPrimaryModel = { showPrimaryModelPicker = true },
+                    onSelectEffort = { effort ->
+                        onUpdateAgentConversation { it.copy(reasoningEffort = effort) }
+                    },
+                    onOpenProviders = actions.onOpenProviders,
+                )
             }
 
             item(key = "primary_chat_tools") {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                PrimaryChatToolsCard(
                     shape = midSegmentShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SettingsSubSectionHeader(
-                            title = "专属工具",
-                            actionLabel = "工具设置",
-                            onAction = actions.onOpenToolsSettings,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            app.rho.core.model.BuiltInToolId.entries.forEach { tool ->
-                                val isWorkspace = tool == app.rho.core.model.BuiltInToolId.WORKSPACE
-                                val checked = isWorkspace || tool in agentConv.enabledTools
-                                FilterChip(
-                                    selected = checked,
-                                    enabled = !isWorkspace,
-                                    onClick = {
-                                        if (!isWorkspace) {
-                                            onUpdateAgentConversation { c ->
-                                                val next = if (tool in c.enabledTools) c.enabledTools - tool else c.enabledTools + tool
-                                                c.copy(enabledTools = next + app.rho.core.model.BuiltInToolId.WORKSPACE)
-                                            }
-                                        }
-                                    },
-                                    label = { Text(if (isWorkspace) "${tool.label}（必选）" else tool.label) },
-                                )
-                            }
+                    enabledTools = agentConv.enabledTools,
+                    onToggleTool = { tool ->
+                        onUpdateAgentConversation { c ->
+                            val next = if (tool in c.enabledTools) c.enabledTools - tool else c.enabledTools + tool
+                            c.copy(enabledTools = next + BuiltInToolId.WORKSPACE)
                         }
-                    }
-                }
+                    },
+                    onOpenToolsSettings = actions.onOpenToolsSettings,
+                )
             }
 
             item(key = "primary_chat_connectors") {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                PrimaryChatConnectorsCard(
                     shape = bottomSegmentShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 5.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SettingsSubSectionHeader(
-                            title = "专属连接器",
-                            actionLabel = "连接器设置",
-                            onAction = actions.onOpenConnectorsSettings,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            app.rho.core.model.ConnectorId.entries.forEach { conn ->
-                                FilterChip(
-                                    selected = conn in agentConv.enabledConnectors,
-                                    onClick = {
-                                        onUpdateAgentConversation { c ->
-                                            val next = if (conn in c.enabledConnectors) c.enabledConnectors - conn else c.enabledConnectors + conn
-                                            c.copy(enabledConnectors = next)
-                                        }
-                                    },
-                                    label = { Text(conn.label) },
-                                )
-                            }
+                    enabledConnectors = agentConv.enabledConnectors,
+                    onToggleConnector = { conn ->
+                        onUpdateAgentConversation { c ->
+                            val next = if (conn in c.enabledConnectors) c.enabledConnectors - conn else c.enabledConnectors + conn
+                            c.copy(enabledConnectors = next)
                         }
-                    }
-                }
+                    },
+                    onOpenConnectorsSettings = actions.onOpenConnectorsSettings,
+                )
             }
         }
 
@@ -484,5 +394,155 @@ internal fun AgentSettingsTab(
             },
             onDismiss = { showModelPicker = false },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrimaryChatModelCard(
+    shape: Shape,
+    selectedModel: ModelConfig?,
+    selectedModelLabel: String,
+    reasoningEffort: ReasoningEffort,
+    onPickPrimaryModel: () -> Unit,
+    onSelectEffort: (ReasoningEffort) -> Unit,
+    onOpenProviders: () -> Unit,
+) {
+    val primaryCaps = selectedModel?.capabilities
+    val supportsEffort = primaryCaps?.let { it.supportsReasoning || it.supportsEffortControl } == true
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = shape,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("主对话专属配置", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "与普通聊天完全隔离；rho agent 聊天页不再显示这些切换按钮。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingsSubSectionHeader(
+                title = "主模型",
+                actionLabel = "提供商设置",
+                onAction = onOpenProviders,
+            )
+            OutlinedButton(
+                onClick = onPickPrimaryModel,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(selectedModelLabel)
+            }
+            Text(
+                "思考深度",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (supportsEffort) {
+                val effortOptions = remember(primaryCaps) { primaryCaps.effectiveEffortOptions() }
+                val displayEffort = remember(primaryCaps, reasoningEffort) {
+                    primaryCaps.effectiveDisplayEffort(reasoningEffort)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    effortOptions.forEach { effort ->
+                        FilterChip(
+                            selected = displayEffort == effort,
+                            onClick = { onSelectEffort(effort) },
+                            label = { Text(effort.menuLabel()) },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = if (selectedModel == null) "请先选择主模型" else "当前主模型不支持思考深度调节",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrimaryChatToolsCard(
+    shape: Shape,
+    enabledTools: Set<BuiltInToolId>,
+    onToggleTool: (BuiltInToolId) -> Unit,
+    onOpenToolsSettings: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = shape,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SettingsSubSectionHeader(
+                title = "专属工具",
+                actionLabel = "工具设置",
+                onAction = onOpenToolsSettings,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BuiltInToolId.entries.forEach { tool ->
+                    val isWorkspace = tool == BuiltInToolId.WORKSPACE
+                    FilterChip(
+                        selected = isWorkspace || tool in enabledTools,
+                        enabled = !isWorkspace,
+                        onClick = { if (!isWorkspace) onToggleTool(tool) },
+                        label = { Text(if (isWorkspace) "${tool.label}（必选）" else tool.label) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrimaryChatConnectorsCard(
+    shape: Shape,
+    enabledConnectors: Set<ConnectorId>,
+    onToggleConnector: (ConnectorId) -> Unit,
+    onOpenConnectorsSettings: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = shape,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 5.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SettingsSubSectionHeader(
+                title = "专属连接器",
+                actionLabel = "连接器设置",
+                onAction = onOpenConnectorsSettings,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ConnectorId.entries.forEach { conn ->
+                    FilterChip(
+                        selected = conn in enabledConnectors,
+                        onClick = { onToggleConnector(conn) },
+                        label = { Text(conn.label) },
+                    )
+                }
+            }
+        }
     }
 }

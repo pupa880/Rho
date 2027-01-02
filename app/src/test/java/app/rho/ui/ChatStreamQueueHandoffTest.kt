@@ -11,8 +11,10 @@ import app.rho.core.model.MessageRole
 import app.rho.core.model.ModelCapabilities
 import app.rho.core.model.ModelConfig
 import app.rho.core.model.ProviderConfig
+import app.rho.core.model.StreamFinishReason
 import app.rho.core.model.ToolCallStatus
 import app.rho.core.withLocalServer
+import app.rho.ui.vm.ChatStreamController
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +93,7 @@ class ChatStreamQueueHandoffTest {
                 selectedProviderId = provider.id,
                 selectedModelId = model.id,
             ).copy(enabledTools = setOf(BuiltInToolId.RUN_JS))
-            repo.upsertConversation(conv)
+            repo.conversationStore.upsertConversation(conv)
 
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val finished = CompletableDeferred<StreamFinishReason>()
@@ -176,7 +178,7 @@ class ChatStreamQueueHandoffTest {
                 selectedProviderId = provider.id,
                 selectedModelId = model.id,
             ).copy(enabledTools = setOf(BuiltInToolId.RUN_JS))
-            repo.upsertConversation(conv)
+            repo.conversationStore.upsertConversation(conv)
 
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val finished = CompletableDeferred<StreamFinishReason>()

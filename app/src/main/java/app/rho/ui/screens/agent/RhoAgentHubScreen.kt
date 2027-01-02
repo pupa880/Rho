@@ -25,8 +25,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import app.rho.core.data.AgentMemorySnapshot
-import app.rho.core.data.DailyMemoryLogEntry
+import app.rho.core.model.AgentMemorySnapshot
+import app.rho.core.model.DailyMemoryLogEntry
 import app.rho.ui.components.UnsavedChangesDialog
 import app.rho.ui.motion.RhoTabContent
 import app.rho.ui.motion.rememberOverlayTransitionSettled

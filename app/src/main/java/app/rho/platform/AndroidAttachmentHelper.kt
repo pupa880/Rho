@@ -10,7 +10,9 @@ import app.rho.core.data.RhoRepository
 import app.rho.core.data.TextAttachmentValidator
 import app.rho.core.data.TextFileCheckResult
 import app.rho.core.model.Attachment
+import app.rho.core.model.AttachmentImportResult
 import app.rho.core.model.Modality
+import app.rho.core.model.WorkspaceUploadMetadata
 import app.rho.core.protocol.tools.ImageOutputFormat
 import app.rho.core.protocol.tools.ImageReader
 import app.rho.core.protocol.tools.ImageTransformRequest
@@ -34,11 +36,6 @@ private const val MAX_RAW_GIF_BYTES = 5 * 1024 * 1024
 private const val MAX_RAW_IMAGE_READ_BYTES = 25 * 1024 * 1024
 private const val MAX_USER_FILE_READ_BYTES = 50 * 1024 * 1024
 private const val MAX_LINE_COUNT_PROBE_BYTES = 5 * 1024 * 1024
-
-sealed interface AttachmentImportResult {
-    data class Success(val attachment: Attachment) : AttachmentImportResult
-    data class Unsupported(val title: String, val message: String) : AttachmentImportResult
-}
 
 /**
  * Handles importing user-picked images and arbitrary files (up to 50 MB) into the conversation's
@@ -103,7 +100,7 @@ internal class AndroidAttachmentHelper(
      */
     fun resolveTextContent(attachment: Attachment): String? {
         if (attachment.modality != Modality.FILE) return null
-        val localBytes = repository.readStoredAttachmentBytes(attachment.uri)
+        val localBytes = repository.conversationStore.readStoredAttachmentBytes(attachment.uri)
         if (localBytes != null) {
             if (localBytes.size > TextAttachmentValidator.MAX_TEXT_FILE_BYTES) return null
             return when (val check = TextAttachmentValidator.validateTextFile(attachment.displayName, attachment.mimeType, localBytes)) {
@@ -229,14 +226,13 @@ internal class AndroidAttachmentHelper(
             }
         }
 
-        val saved = repository.saveWorkspaceUploadBytes(
+        val saved = repository.conversationStore.saveWorkspaceUploadBytes(
             scopeId = conversationId,
             bytes = finalBytes,
             modality = Modality.IMAGE,
             displayName = displayName,
             mimeType = finalMime,
-            width = width,
-            height = height,
+            metadata = WorkspaceUploadMetadata(width = width, height = height),
         ) ?: return AttachmentImportResult.Unsupported(
             title = "保存图片失败",
             message = "无法将「$displayName」保存到会话工作区，请检查空间配额或可用存储。",
@@ -279,13 +275,13 @@ internal class AndroidAttachmentHelper(
             null
         }
 
-        val saved = repository.saveWorkspaceUploadBytes(
+        val saved = repository.conversationStore.saveWorkspaceUploadBytes(
             scopeId = conversationId,
             bytes = rawBytes,
             modality = Modality.FILE,
             displayName = displayName,
             mimeType = effectiveMime,
-            lineCount = lineCount,
+            metadata = WorkspaceUploadMetadata(lineCount = lineCount),
         ) ?: return AttachmentImportResult.Unsupported(
             title = "保存文件失败",
             message = "无法将「$displayName」保存到会话工作区，请检查工作区配额（单会话上限 200 MB）或可用空间。",
@@ -294,7 +290,7 @@ internal class AndroidAttachmentHelper(
         val savedFile = File(saved.uri)
         val enriched = when {
             effectiveMime == "application/pdf" -> {
-                val pages = repository.probePdfPageCount(savedFile)
+                val pages = repository.conversationStore.probePdfPageCount(savedFile)
                 if (pages != null) saved.copy(pageCount = pages) else saved
             }
             effectiveMime.startsWith("video/") -> {
@@ -351,7 +347,7 @@ internal class AndroidAttachmentHelper(
     }.getOrNull()
 
     private fun readAttachmentBytes(uriOrPath: String): ByteArray? {
-        repository.readStoredAttachmentBytes(uriOrPath)?.let { return it }
+        repository.conversationStore.readStoredAttachmentBytes(uriOrPath)?.let { return it }
         val uri = Uri.parse(uriOrPath)
         return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
     }

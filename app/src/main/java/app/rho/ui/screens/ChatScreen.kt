@@ -52,7 +52,7 @@ import app.rho.ui.audio.AudioMiniBarHost
 import app.rho.ui.components.ImageViewerItem
 import app.rho.ui.components.ImageViewerRequest
 import app.rho.ui.components.widget.WidgetTouchWebView
-import app.rho.platform.AttachmentImportResult
+import app.rho.core.model.AttachmentImportResult
 import app.rho.ui.screens.chat.BottomOverlayMetricsState
 import app.rho.ui.screens.chat.ChatActions
 import app.rho.ui.screens.chat.ChatComposerHost

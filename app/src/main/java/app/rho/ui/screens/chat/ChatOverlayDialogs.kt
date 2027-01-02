@@ -14,7 +14,7 @@ import app.rho.core.model.ProviderConfig
 import app.rho.core.model.WebProviderConfig
 import app.rho.ui.components.ImageViewerDialog
 import app.rho.ui.components.ImageViewerRequest
-import app.rho.platform.AttachmentImportResult
+import app.rho.core.model.AttachmentImportResult
 import java.io.File
 
 @Immutable

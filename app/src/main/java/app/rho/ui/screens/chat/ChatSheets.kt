@@ -105,50 +105,70 @@ internal fun ModelSwitchBottomSheet(
                             )
                         }
                         items(provider.models, key = { "${provider.id}_${it.id}" }) { model ->
-                            val isSelected = selectedPair?.first?.id == provider.id && selectedPair.second.id == model.id
-                            Surface(
-                                onClick = { onSelect(provider, model) },
-                                shape = RoundedCornerShape(RhoRadius.md),
-                                color = if (isSelected) RhoThemeTokens.colors.selectedContainer else MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    BrandIcon(modelId = model.id, providerName = provider.name, size = RhoIconSize.lg)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(model.effectiveName, style = MaterialTheme.typography.bodyMedium)
-                                        val tags = buildList {
-                                            if (model.capabilities.supportsVision) add("视觉")
-                                            if (model.capabilities.supportsReasoning) add("思考")
-                                            if (effectiveSupportsTools(provider, model)) add("工具")
-                                            model.capabilities.contextWindow?.let { add("${it / 1000}K") }
-                                        }
-                                        if (tags.isNotEmpty()) {
-                                            Text(
-                                                tags.joinToString(" · "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = RhoThemeTokens.colors.mutedContent,
-                                            )
-                                        }
-                                    }
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = RhoIcons.Check,
-                                            contentDescription = "已选中",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(RhoIconSize.md),
-                                        )
-                                    }
-                                }
-                            }
+                            val isSelected = selectedPair?.first?.id == provider.id &&
+                                selectedPair.second.id == model.id
+                            ModelSwitchRow(
+                                provider = provider,
+                                model = model,
+                                isSelected = isSelected,
+                                supportsTools = effectiveSupportsTools(provider, model),
+                                onSelect = { onSelect(provider, model) },
+                            )
                         }
                     }
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ModelSwitchRow(
+    provider: ProviderConfig,
+    model: ModelConfig,
+    isSelected: Boolean,
+    supportsTools: Boolean,
+    onSelect: () -> Unit,
+) {
+    val tags = remember(model, supportsTools) {
+        buildList {
+            if (model.capabilities.supportsVision) add("视觉")
+            if (model.capabilities.supportsReasoning) add("思考")
+            if (supportsTools) add("工具")
+            model.capabilities.contextWindow?.let { add("${it / 1000}K") }
+        }
+    }
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(RhoRadius.md),
+        color = if (isSelected) RhoThemeTokens.colors.selectedContainer else MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BrandIcon(modelId = model.id, providerName = provider.name, size = RhoIconSize.lg)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(model.effectiveName, style = MaterialTheme.typography.bodyMedium)
+                if (tags.isNotEmpty()) {
+                    Text(
+                        tags.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RhoThemeTokens.colors.mutedContent,
+                    )
+                }
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = RhoIcons.Check,
+                    contentDescription = "已选中",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(RhoIconSize.md),
+                )
+            }
         }
     }
 }
@@ -176,6 +196,17 @@ internal data class ToolsSheetActions(
     val onManageCurl: () -> Unit = {},
     val onOpenWorkspaceFiles: () -> Unit = {},
     val onDismiss: () -> Unit,
+)
+
+@Immutable
+internal data class StandaloneToolCardConfig(
+    val icon: ImageVector,
+    val label: String,
+    val summary: String,
+    val isEnabled: Boolean,
+    val settingsContentDescription: String,
+    val toggleEnabled: Boolean = true,
+    val actionIcon: ImageVector = RhoIcons.Settings,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -214,17 +245,12 @@ internal fun ToolsQuickSheet(
             label = "tools_sheet_level",
         ) { category ->
             when (category) {
-                null, ToolCategory.WORKSPACE, ToolCategory.SCRIPTING, ToolCategory.NETWORK, ToolCategory.VISION -> ToolsCategoryListContent(
-                    state = state,
-                    onSelectCategory = { selectedCategory = it },
-                    onToggleWorkspace = { actions.onToggleTool(BuiltInToolId.WORKSPACE) },
-                    onOpenWorkspaceFiles = actions.onOpenWorkspaceFiles,
-                    onToggleQuickJs = { actions.onToggleTool(BuiltInToolId.RUN_JS) },
-                    onManageQuickJs = actions.onManageQuickJs,
-                    onToggleCurl = { actions.onToggleTool(BuiltInToolId.CURL) },
-                    onManageCurl = actions.onManageCurl,
-                    onToggleReadImage = { actions.onToggleTool(BuiltInToolId.READ_IMAGE) },
-                )
+                null, ToolCategory.WORKSPACE, ToolCategory.SCRIPTING, ToolCategory.NETWORK, ToolCategory.VISION ->
+                    ToolsCategoryListContent(
+                        state = state,
+                        actions = actions,
+                        onSelectCategory = { selectedCategory = it },
+                    )
 
                 ToolCategory.INTERNET -> InternetToolsDetailContent(
                     state = state,
@@ -244,18 +270,12 @@ internal fun ToolsQuickSheet(
 
 @Composable
 internal fun StandaloneToolToggleCard(
-    icon: ImageVector,
-    label: String,
-    summary: String,
-    isEnabled: Boolean,
-    settingsContentDescription: String,
+    config: StandaloneToolCardConfig,
     onToggle: () -> Unit,
     onOpenSettings: () -> Unit,
-    toggleEnabled: Boolean = true,
-    actionIcon: ImageVector = RhoIcons.Settings,
 ) {
     Surface(
-        onClick = { if (toggleEnabled) onToggle() else onOpenSettings() },
+        onClick = { if (config.toggleEnabled) onToggle() else onOpenSettings() },
         color = RhoThemeTokens.colors.cardContainer,
         shape = RoundedCornerShape(RhoRadius.lg),
         modifier = Modifier.fillMaxWidth(),
@@ -266,21 +286,21 @@ internal fun StandaloneToolToggleCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = config.icon,
                 contentDescription = null,
                 modifier = Modifier.size(RhoIconSize.lg),
-                tint = if (isEnabled) {
+                tint = if (config.isEnabled) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     RhoThemeTokens.colors.mutedContent
                 },
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
+                Text(config.label, style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    text = summary,
+                    text = config.summary,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isEnabled) {
+                    color = if (config.isEnabled) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         RhoThemeTokens.colors.mutedContent
@@ -294,16 +314,16 @@ internal fun StandaloneToolToggleCard(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = actionIcon,
-                    contentDescription = settingsContentDescription,
+                    imageVector = config.actionIcon,
+                    contentDescription = config.settingsContentDescription,
                     modifier = Modifier.size(RhoIconSize.md),
                     tint = RhoThemeTokens.colors.mutedContent,
                 )
             }
             Switch(
-                checked = isEnabled,
-                enabled = toggleEnabled,
-                onCheckedChange = { if (toggleEnabled) onToggle() },
+                checked = config.isEnabled,
+                enabled = config.toggleEnabled,
+                onCheckedChange = { if (config.toggleEnabled) onToggle() },
             )
         }
     }

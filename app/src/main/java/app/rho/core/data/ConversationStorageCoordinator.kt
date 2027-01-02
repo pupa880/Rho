@@ -1,4 +1,7 @@
 package app.rho.core.data
+import app.rho.core.model.ConversationStorageItem
+import app.rho.core.model.StorageUsageSnapshot
+import app.rho.core.model.OrphanPruneResult
 
 import app.rho.core.model.AppSettings
 import app.rho.core.model.Attachment
@@ -10,9 +13,10 @@ import app.rho.core.model.Modality
 import app.rho.core.model.ToolImageRef
 import app.rho.core.protocol.llm.ToolImageAttachment
 import app.rho.core.protocol.tools.PdfToolDriver
-import app.rho.core.protocol.workspace.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceFileInfo
 import app.rho.core.protocol.workspace.WorkspaceFs
-import app.rho.core.protocol.workspace.WorkspaceUsageStats
+import app.rho.core.model.WorkspaceUploadMetadata
+import app.rho.core.model.WorkspaceUsageStats
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -191,22 +195,14 @@ internal class ConversationStorageCoordinator(
         modality: Modality,
         displayName: String,
         mimeType: String,
-        width: Int? = null,
-        height: Int? = null,
-        lineCount: Int? = null,
-        pageCount: Int? = null,
-        durationMs: Long? = null,
+        metadata: WorkspaceUploadMetadata = WorkspaceUploadMetadata(),
     ): Attachment? = workspaceStorage.saveUploadBytes(
         scopeId = scopeId,
         bytes = bytes,
         modality = modality,
         displayName = displayName,
         mimeType = mimeType,
-        width = width,
-        height = height,
-        lineCount = lineCount,
-        pageCount = pageCount,
-        durationMs = durationMs,
+        metadata = metadata,
     )
 
     fun saveUserAttachmentBytes(

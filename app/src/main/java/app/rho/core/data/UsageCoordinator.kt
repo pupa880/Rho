@@ -64,15 +64,17 @@ internal class UsageCoordinator(
     ) {
         val pricing = resolveModelPricing(provider, model)
         val event = UsageLedgerSupport.buildLlmEvent(
-            conversationId = conversationId,
-            conversationTitle = conversationTitle,
-            provider = provider,
-            providerId = provider.id,
-            providerName = provider.name,
-            modelId = model.id,
-            usage = usage,
-            pricing = pricing,
-            source = source,
+            LlmUsageEventParams(
+                conversationId = conversationId,
+                conversationTitle = conversationTitle,
+                provider = provider,
+                providerId = provider.id,
+                providerName = provider.name,
+                modelId = model.id,
+                usage = usage,
+                pricing = pricing,
+                source = source,
+            ),
         ) ?: return
         appendUsageEvent(event)
     }

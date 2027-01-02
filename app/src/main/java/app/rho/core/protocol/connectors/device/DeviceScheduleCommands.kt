@@ -132,17 +132,7 @@ internal suspend fun DeviceConnector.handleCalendar(args: List<String>, context:
         "events" -> handleCalendarEvents(rest, context)
         "get", "info" -> handleCalendarGet(rest, context)
         "add", "create" -> handleCalendarAdd(rest, context)
-        "batch-add", "batch_add", "bulk-add" -> executeCalendarBatchAdd(
-            args = rest,
-            context = context,
-            driver = driver,
-            interactionGate = interactionGate,
-            ensureOsPermission = this::ensureOsPermission,
-            zoneId = zoneId,
-            nowMs = nowMs,
-            checkToggle = this::checkToggle,
-            osDenied = this::osDenied,
-        )
+        "batch-add", "batch_add", "bulk-add" -> executeCalendarBatchAdd(rest, context)
         "update", "edit" -> handleCalendarUpdate(rest, context)
         "delete", "rm" -> handleCalendarDelete(rest, context)
         else -> CliResult.error(CliErrorCode.UNKNOWN_COMMAND, "Unknown calendar subcommand \"$action\". Run `device calendar -h`.")

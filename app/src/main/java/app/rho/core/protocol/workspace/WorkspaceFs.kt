@@ -1,31 +1,14 @@
 package app.rho.core.protocol.workspace
 
+import app.rho.core.model.WorkspaceFileInfo
+import app.rho.core.model.WorkspaceUsageStats
+import app.rho.core.model.formatHumanSize as formatHumanSizeCore
+import app.rho.core.model.isLikelyBinaryBytes
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
-
-/**
- * Metadata for a single file or directory inside a session workspace.
- */
-data class WorkspaceFileInfo(
-    /** Normalized workspace-relative path using `/` (e.g. `uploads/report.pdf`). */
-    val relativePath: String,
-    val name: String,
-    val isDirectory: Boolean,
-    val sizeBytes: Long,
-    val lastModifiedMs: Long,
-    val mimeType: String,
-)
-
-/**
- * Aggregate usage stats for a conversation workspace.
- */
-data class WorkspaceUsageStats(
-    val fileCount: Int,
-    val totalBytes: Long,
-)
 
 /**
  * Sandboxed per-conversation virtual filesystem rooted strictly at [rootDir].
@@ -485,12 +468,7 @@ class WorkspaceFs(
         const val DEFAULT_MAX_FILE_COUNT: Int = 500
         const val DEFAULT_MAX_SINGLE_WRITE_BYTES: Long = 50L * 1024L * 1024L
 
-        fun formatHumanSize(bytes: Long): String = when {
-            bytes < 1024L -> "$bytes B"
-            bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
-            bytes < 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-            else -> String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
-        }
+        fun formatHumanSize(bytes: Long): String = formatHumanSizeCore(bytes)
 
         fun decodeUtf8OrThrow(bytes: ByteArray, label: String): String {
             if (isLikelyBinary(bytes)) {
