@@ -63,6 +63,7 @@ import app.rho.core.protocol.tools.ImageCompressor
 import app.rho.core.protocol.tools.ImageReader
 import app.rho.core.protocol.tools.ImageToolDriver
 import app.rho.core.protocol.tools.PdfToolDriver
+import app.rho.core.protocol.tools.TtsToolDriver
 import app.rho.core.protocol.update.GitHubReleaseClient
 import app.rho.core.protocol.workspace.WorkspaceFileInfo
 import app.rho.core.protocol.workspace.WorkspaceFs
@@ -88,6 +89,7 @@ class RhoRepository(
     imageCompressor: ImageCompressor? = null,
     private val imageDriver: ImageToolDriver? = null,
     private val pdfDriver: PdfToolDriver? = null,
+    private val ttsDriver: TtsToolDriver? = null,
     private val deviceDriver: DeviceDriver? = null,
     private val cacheDir: File = File(dataDir, "connector_cache"),
     deferModelCache: Boolean = false,
@@ -131,6 +133,7 @@ class RhoRepository(
         deviceDriver = deviceDriver,
         pdfDriver = pdfDriver,
         imageDriver = imageDriver,
+        ttsDriver = ttsDriver,
         settingsProvider = { providerCoordinator.settings.value },
         updateSettings = providerCoordinator::updateSettings,
     )

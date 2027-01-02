@@ -62,6 +62,9 @@
 -keep class com.dokar.quickjs.** { *; }
 -dontwarn com.dokar.quickjs.**
 
+# Native offline TTS JNI bridge (Lvdou + Zhima G2P + Kanti Tiny)
+-keep class app.rho.platform.NativeTtsBridge { *; }
+
 # PdfBox-Android optional JPEG2000 decoder (unused; page rendering uses Android PdfRenderer)
 -dontwarn com.gemalto.jp2.**
 

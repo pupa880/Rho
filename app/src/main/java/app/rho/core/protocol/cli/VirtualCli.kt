@@ -7,8 +7,10 @@ import app.rho.core.protocol.agent.agentCliCommand
 import app.rho.core.protocol.connectors.web.webCliCommand
 import app.rho.core.protocol.tools.ImageToolDriver
 import app.rho.core.protocol.tools.PdfToolDriver
+import app.rho.core.protocol.tools.TtsToolDriver
 import app.rho.core.protocol.tools.imageCliCommands
 import app.rho.core.protocol.tools.pdfCliCommands
+import app.rho.core.protocol.tools.ttsCliCommands
 import app.rho.core.protocol.workspace.WorkspaceFs
 import app.rho.shell.DefaultShellFactory
 import app.rho.shell.core.CliErrorCode as ShellErrorCode
@@ -39,6 +41,7 @@ class VirtualCliRouter(
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val pdfDriver: PdfToolDriver? = null,
     private val imageDriver: ImageToolDriver? = null,
+    private val ttsDriver: TtsToolDriver? = null,
     private val httpTransport: HttpTransport = OkHttpTransport(),
 ) {
     private val connectorByName = connectors.associateBy { it.commandName.lowercase() }
@@ -96,6 +99,7 @@ class VirtualCliRouter(
             if (env.workspaceFs != null) {
                 addAll(pdfCliCommands(pdfDriver, env.workspaceFs))
                 addAll(imageCliCommands(imageDriver, env.workspaceFs))
+                addAll(ttsCliCommands(ttsDriver, env.workspaceFs))
             }
             val webRuntime = env.webRuntime
             if (webRuntime != null && webRuntime.hasAnyEnabled) {
@@ -370,7 +374,7 @@ class VirtualCliRouter(
             appendLine("## Virtual CLI (`run_command`)")
             if (workspaceEnabled) {
                 appendLine("Sandboxed workspace at `/` (uploads in `uploads/`); POSIX-like shell (pipes, `;`/`&&`/`||`, `\$VAR`, `\$(...)`, redirections/heredocs).")
-                appendLine("Built-ins: standard file/text/archive utils plus `timeout`, `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`, `magick`/`identify`.")
+                appendLine("Built-ins: standard file/text/archive utils plus `timeout`, `read`/`write`/`replace`, `rg`/`fd`/`sd` (no grep/find/sed), `jq`/`yq`/`htmlq`/`awk`, `pdfinfo`/`pdftotext`/`pdf2img`, `magick`/`identify`, `tts`.")
             } else {
                 appendLine("Sandboxed CLI (file I/O disabled); POSIX-like pipelines with standard Unix filters plus `timeout`, `rg`/`sd`/`jq`/`yq`/`htmlq`/`awk`.")
             }
@@ -407,7 +411,7 @@ class VirtualCliRouter(
         }
         return buildString {
             if (env.workspaceFs != null) {
-                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, timeout, pdfinfo, pdftotext, pdf2img, magick, identify")
+                appendLine("Workspace: read, write, replace, cat, bat, head, tail, sd, diff, patch, ls, tree, fd, rg, jq, yq, htmlq, awk, tar, unzip, timeout, pdfinfo, pdftotext, pdf2img, magick, identify, tts")
             }
             if (webSubs.isNotEmpty()) {
                 appendLine("Web: web (${webSubs.joinToString("/")})")
