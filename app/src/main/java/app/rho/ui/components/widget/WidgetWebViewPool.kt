@@ -1,19 +1,12 @@
 package app.rho.ui.components.widget
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -22,14 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.rho.core.model.WebPreviewNetworkPolicy
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,84 +34,6 @@ private const val WIDGET_STATE_CACHE_MAX_ENTRIES = 64
 private const val WIDGET_STATE_MAX_BYTES = 16 * 1024
 private const val INITIAL_SNAPSHOT_DELAY_MS = 350L
 private const val INTERACTION_SNAPSHOT_DELAY_MS = 1200L
-
-data class CachedWidgetSnapshot(
-    val imageBitmap: ImageBitmap,
-    val widthPx: Int,
-    val heightPx: Int,
-    val contentHeightDp: Int,
-    val byteCount: Int,
-)
-
-internal data class AcquiredWidgetWebView(
-    val webView: WidgetTouchWebView,
-    val slotId: Int,
-    val bindGeneration: Int,
-)
-
-internal interface WidgetWebViewCallbacks {
-    fun onHeightCssPx(heightCssPx: Int)
-    fun onScriptError(message: String)
-    fun onStateJson(stateJson: String)
-    fun onPageReady()
-}
-
-private class SlotWidgetBridge(
-    private val mainHandler: Handler,
-    private val onTouchLock: (Boolean) -> Unit,
-    private val onEditorFocused: () -> Unit,
-    private val callbacksProvider: () -> WidgetWebViewCallbacks?,
-) {
-    @JavascriptInterface
-    fun onHeight(heightCssPx: Int) {
-        if (heightCssPx <= 0) return
-        mainHandler.post { callbacksProvider()?.onHeightCssPx(heightCssPx) }
-    }
-
-    @JavascriptInterface
-    fun onTouchLock(locked: Boolean) {
-        mainHandler.post { onTouchLock(locked) }
-    }
-
-    @JavascriptInterface
-    fun onEditorFocus() {
-        mainHandler.post { onEditorFocused() }
-    }
-
-    @JavascriptInterface
-    fun onError(message: String) {
-        mainHandler.post { callbacksProvider()?.onScriptError(message) }
-    }
-
-    @JavascriptInterface
-    fun onStateChange(stateJson: String) {
-        mainHandler.post { callbacksProvider()?.onStateJson(stateJson) }
-    }
-}
-
-internal class WebViewSlot(val id: Int) {
-    var webView: WidgetTouchWebView? = null
-    var boundWidgetKey: String? = null
-    var loadTag: String? = null
-    var loadSequence: Long = 0L
-    var expectedLoadUrl: String? = null
-    var pageLoadedOnce: Boolean = false
-    var bindGeneration: Int = 0
-    var attached: Boolean = false
-    var callbacks: WidgetWebViewCallbacks? = null
-    var snapshotKey: String? = null
-    var heightDp: Int = 0
-    var preparation: Job? = null
-    var pendingSnapshot: Job? = null
-    var lastUsedSeq: Long = 0L
-
-    fun cancelPendingWork() {
-        preparation?.cancel()
-        pendingSnapshot?.cancel()
-        preparation = null
-        pendingSnapshot = null
-    }
-}
 
 /**
  * Fixed-capacity LRU pool of reusable [WidgetTouchWebView] instances (default 3 slots),
@@ -187,6 +100,16 @@ class WidgetWebViewPool(
     private var lastExplicitKey: String? = null
     private var isForeground: Boolean = true
     private val scrolling = MutableStateFlow(false)
+
+    private val slotHostCallbacks = SlotWebViewHostCallbacks(
+        workspaceRootProvider = { workspaceRoot },
+        networkPolicyProvider = { activeNetworkPolicy },
+        networkDecisionProvider = { networkDecisions[it] },
+        onExternalNetworkAttempt = ::recordExternalNetworkAttempt,
+        onEditorFocused = { editorFocusVersion++ },
+        onPageLoaded = { slot, wv -> awaitVisualFrame(slot, wv, fresh = true) },
+        onMainFrameError = ::releaseOneShotWidget,
+    )
 
     internal fun setScrolling(active: Boolean) {
         scrolling.value = active
@@ -373,7 +296,12 @@ class WidgetWebViewPool(
             return
         }
 
-        val desired = selectDesiredVisibleKeys(uniqueVisible)
+        val desired = selectDesiredVisibleKeys(
+            uniqueVisible = uniqueVisible,
+            maxSlots = maxSlots,
+            lastExplicitKey = lastExplicitKey,
+            hasWarmSlot = { findSlotByWidget(it) != null },
+        )
         for (key in desired) {
             ensureSlotFor(key, protectedKeys = desired)
         }
@@ -465,7 +393,12 @@ class WidgetWebViewPool(
             ensureSlotFor(widgetKey, protectedKeys = activeWidgetKeys + widgetKey)
             findSlotByWidget(widgetKey)!!
         }
-        val wv = slot.webView ?: createSlotWebView(context.applicationContext, slot).also {
+        val wv = slot.webView ?: createSlotWebView(
+            appContext = context.applicationContext,
+            slot = slot,
+            mainHandler = mainHandler ?: Handler(Looper.getMainLooper()),
+            host = slotHostCallbacks,
+        ).also {
             slot.webView = it
         }
         (wv.parent as? ViewGroup)?.removeView(wv)
@@ -551,24 +484,13 @@ class WidgetWebViewPool(
     }
 
     private fun awaitVisualFrame(slot: WebViewSlot, wv: WebView, fresh: Boolean = false) {
-        val generation = slot.bindGeneration
-        val tag = slot.loadTag
-        var ready = false
-        fun showPage() {
-            if (ready || !slot.attached || slot.bindGeneration != generation || slot.loadTag != tag) return
-            ready = true
-            slot.callbacks?.onPageReady()
-            if (fresh || slot.snapshotKey?.let(::getSnapshot) == null) {
-                scheduleSnapshot(slot)
-            }
-        }
-        wv.postVisualStateCallback(generation.toLong(), object : WebView.VisualStateCallback() {
-            override fun onComplete(requestId: Long) {
-                // Chromium guarantees the *next* draw contains the requested visual state.
-                wv.postOnAnimation { wv.postOnAnimation { showPage() } }
-            }
-        })
-        wv.postDelayed({ showPage() }, 350L)
+        awaitSlotVisualFrame(
+            slot = slot,
+            wv = wv,
+            fresh = fresh,
+            hasCachedSnapshot = { getSnapshot(it) != null },
+            onScheduleSnapshot = ::scheduleSnapshot,
+        )
     }
 
     // Never draw a software bitmap during lazy item disposal. Apart from blocking the
@@ -596,19 +518,7 @@ class WidgetWebViewPool(
     ) {
         val slot = slots.getOrNull(slotId) ?: return
         if (slot.bindGeneration != bindGeneration || slot.webView !== webView) return
-
-        if (!slot.attached) return
-        slot.cancelPendingWork()
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webView.setJsTouchLock(false)
-        if (!slot.pageLoadedOnce) {
-            webView.stopLoading()
-        }
-        webView.onPause()
-        slot.attached = false
-        slot.callbacks = null
-        // Intentionally preserve slot.boundWidgetKey, slot.loadTag, and slot.pageLoadedOnce
-        // so scrolling back to this widget re-attaches in 0ms with DOM & JS state intact.
+        slot.detachAndPause()
     }
 
     fun release() {
@@ -619,45 +529,8 @@ class WidgetWebViewPool(
         val toDestroy = slots.toList()
         slots.clear()
         for (slot in toDestroy) {
-            slot.callbacks = null
-            slot.attached = false
-            slot.boundWidgetKey = null
-            val wv = slot.webView ?: continue
-            slot.webView = null
-            try {
-                (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.onPause()
-                wv.stopLoading()
-                wv.loadUrl("about:blank")
-                wv.clearHistory()
-                wv.removeAllViews()
-                wv.destroy()
-            } catch (_: Throwable) {
-            }
+            slot.destroyWebView()
         }
-    }
-
-    private fun selectDesiredVisibleKeys(uniqueVisible: List<String>): Set<String> {
-        if (uniqueVisible.size <= maxSlots) {
-            return LinkedHashSet(uniqueVisible)
-        }
-        val selected = LinkedHashSet<String>(maxSlots)
-        val explicit = lastExplicitKey
-        if (explicit != null && explicit in uniqueVisible) {
-            selected.add(explicit)
-        }
-        // Prefer widgets that already own warm slots to avoid needless slot churn.
-        for (key in uniqueVisible) {
-            if (selected.size >= maxSlots) break
-            if (findSlotByWidget(key) != null) {
-                selected.add(key)
-            }
-        }
-        for (key in uniqueVisible) {
-            if (selected.size >= maxSlots) break
-            selected.add(key)
-        }
-        return selected
     }
 
     /**
@@ -679,39 +552,8 @@ class WidgetWebViewPool(
             return null
         }
 
-        val victim = pickEvictionCandidate(protectedKeys)
-        val evictedKey = victim.boundWidgetKey
-        victim.cancelPendingWork()
-        // Invalidate the evicted host's bindGeneration and detach immediately so late
-        // updateBoundState / onPageFinished callbacks from the old widget cannot leak into the new one.
-        victim.bindGeneration++
-        victim.attached = false
-        victim.webView?.let { wv ->
-            (wv.parent as? ViewGroup)?.removeView(wv)
-            wv.setJsTouchLock(false)
-            wv.stopLoading()
-            wv.onPause()
-        }
-        victim.heightDp = 0
-        victim.boundWidgetKey = widgetKey
-        victim.loadTag = null
-        victim.expectedLoadUrl = null
-        victim.pageLoadedOnce = false
-        victim.callbacks = null
-        victim.snapshotKey = null
-        victim.lastUsedSeq = ++useClock
-        return evictedKey
-    }
-
-    private fun pickEvictionCandidate(protectedKeys: Set<String>): WebViewSlot {
-        slots.firstOrNull { it.boundWidgetKey == null }?.let { return it }
-        val unprotected = slots.filter { it.boundWidgetKey !in protectedKeys }
-        val poolToPick = unprotected.ifEmpty { slots }
-        // Evict offscreen (unattached) warm slots first in strict LRU order, then attached LRU.
-        return poolToPick
-            .filter { !it.attached }
-            .minByOrNull { it.lastUsedSeq }
-            ?: poolToPick.minBy { it.lastUsedSeq }
+        val victim = pickEvictionCandidate(slots, protectedKeys)
+        return victim.evictAndRebind(widgetKey = widgetKey, useSeq = ++useClock)
     }
 
     private fun findSlotByWidget(widgetKey: String): WebViewSlot? =
@@ -721,91 +563,6 @@ class WidgetWebViewPool(
         for (slot in slots) {
             if (!slot.attached) {
                 slot.webView?.onPause()
-            }
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun createSlotWebView(appContext: Context, slot: WebViewSlot): WidgetTouchWebView {
-        val handler = mainHandler ?: Handler(Looper.getMainLooper())
-        return WidgetTouchWebView(appContext).apply {
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = false
-                allowFileAccess = false
-                allowContentAccess = false
-                setSupportMultipleWindows(false)
-                builtInZoomControls = false
-                displayZoomControls = false
-                useWideViewPort = true
-                loadWithOverviewMode = false
-                mediaPlaybackRequiresUserGesture = false
-                mixedContentMode = if (activeNetworkPolicy == WebPreviewNetworkPolicy.BLOCK) {
-                    WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                } else {
-                    WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                }
-            }
-            addJavascriptInterface(
-                SlotWidgetBridge(
-                    mainHandler = handler,
-                    onTouchLock = { locked -> setJsTouchLock(locked) },
-                    onEditorFocused = { if (slot.attached && hasFocus()) editorFocusVersion++ },
-                    callbacksProvider = { slot.callbacks },
-                ),
-                WIDGET_JS_BRIDGE_NAME,
-            )
-            webChromeClient = WebChromeClient()
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                ): Boolean = handleWidgetUrlLoading(appContext, request)
-
-                override fun shouldInterceptRequest(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                ): WebResourceResponse? {
-                    val key = slot.boundWidgetKey
-                    val decision = key?.let { networkDecisions[it] }
-                    return interceptWidgetRequest(
-                        context = appContext,
-                        request = request,
-                        workspaceRoot = workspaceRoot,
-                        networkPolicy = activeNetworkPolicy,
-                        sessionDecision = decision,
-                        onExternalNetworkAttempt = key?.let { k ->
-                            { host -> recordExternalNetworkAttempt(k, host) }
-                        },
-                    )
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    val wv = view ?: return
-                    if (!slot.attached || slot.boundWidgetKey == null || slot.preparation?.isActive == true) return
-                    val expectedUrl = slot.expectedLoadUrl
-                    if (expectedUrl != null && url != null && url != expectedUrl) return
-                    slot.pageLoadedOnce = true
-                    awaitVisualFrame(slot, wv, fresh = true)
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?,
-                ) {
-                    if (request?.isForMainFrame == true) {
-                        val genAtError = slot.bindGeneration
-                        val keyAtError = slot.boundWidgetKey
-                        slot.callbacks?.onScriptError(error?.description?.toString() ?: "页面加载失败")
-                        slot.callbacks?.onPageReady()
-                        if (keyAtError != null && slot.bindGeneration == genAtError) {
-                            releaseOneShotWidget(keyAtError)
-                        }
-                    }
-                }
             }
         }
     }
@@ -823,36 +580,6 @@ class WidgetWebViewPool(
         )
         diskCache?.writeAsync(snapshotKey, bitmap, heightDp)
         snapshotVersion++
-    }
-}
-
-private class ByteBoundedLruCache<K, V>(
-    private val maxBytes: Int,
-    private val sizeOf: (V) -> Int,
-) {
-    private val map = LinkedHashMap<K, V>(16, 0.75f, true)
-    private var currentBytes = 0
-
-    @Synchronized
-    fun get(key: K): V? = map[key]
-
-    @Synchronized
-    fun put(key: K, value: V) {
-        map.remove(key)?.let { prev -> currentBytes -= sizeOf(prev) }
-        val entryBytes = sizeOf(value)
-        map[key] = value
-        currentBytes += entryBytes
-        val iter = map.entries.iterator()
-        while (currentBytes > maxBytes && iter.hasNext()) {
-            val eldest = iter.next()
-            currentBytes -= sizeOf(eldest.value)
-            iter.remove()
-        }
-    }
-
-    @Synchronized
-    fun remove(key: K) {
-        map.remove(key)?.let { prev -> currentBytes -= sizeOf(prev) }
     }
 }
 
