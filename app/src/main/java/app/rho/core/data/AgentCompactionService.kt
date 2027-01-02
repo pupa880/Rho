@@ -1,5 +1,6 @@
 package app.rho.core.data
 
+import app.rho.core.model.AgentSettings
 import app.rho.core.model.ChatMessage
 import app.rho.core.model.CompactionCheckpointMeta
 import app.rho.core.model.Conversation
@@ -13,9 +14,22 @@ import app.rho.core.protocol.LlmChatRequest
 import app.rho.core.protocol.LlmProtocolAdapter
 import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.RhoAgentPrompt
+import app.rho.core.protocol.TransientStreamRetryPolicy
 import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+
+enum class CompactionMode {
+    /** Full memory consolidation: updates USER.md, MEMORY.md, daily log, and inserts context checkpoint. */
+    FULL_MEMORY,
+    /** Lightweight context-only folding: summarizes into a checkpoint without modifying USER.md / MEMORY.md. */
+    CONTEXT_ONLY,
+}
+
+enum class AutoCompactionReason {
+    TOKEN_LIMIT,
+    IDLE_GAP,
+}
 
 data class CompactionOutcome(
     val checkpoint: CompactionCheckpointMeta,
@@ -25,8 +39,8 @@ data class CompactionOutcome(
 )
 
 /**
- * Compacts unarchived turns of `rho agent` into `USER.md`, `MEMORY.md`, and today's daily log,
- * returning a [CompactionCheckpointMeta] that divides archived UI history from the active LLM context.
+ * Compacts unarchived turns of `rho agent` either into tiered long-term memory (`FULL_MEMORY`)
+ * or into a lightweight context-only handoff checkpoint (`CONTEXT_ONLY`).
  */
 class AgentCompactionService(
     private val memoryStore: AgentMemoryStore,
@@ -38,6 +52,7 @@ class AgentCompactionService(
         conversation: Conversation,
         provider: ProviderConfig,
         model: ModelConfig,
+        mode: CompactionMode = CompactionMode.FULL_MEMORY,
     ): Result<CompactionOutcome> = runCatching {
         val activePath = conversation.activeMessages()
         val lastCheckpointIdx = activePath.indexOfLast { it.compactionMeta != null }
@@ -50,22 +65,30 @@ class AgentCompactionService(
         require(segment.isNotEmpty()) { "当前上下文没有需要整理的新对话内容" }
 
         val transcript = formatTranscript(segment)
-        val currentUser = memoryStore.readUserProfile()
-        val currentMemory = memoryStore.readLongTermMemory()
+        val currentUser = if (mode == CompactionMode.FULL_MEMORY) memoryStore.readUserProfile() else ""
+        val currentMemory = if (mode == CompactionMode.FULL_MEMORY) memoryStore.readLongTermMemory() else ""
 
         val request = LlmChatRequest(
             provider = provider,
             model = model,
             messages = listOf(
                 ChatMessage.user(
-                    RhoAgentPrompt.buildCompactionUserPrompt(
-                        currentUserProfile = currentUser,
-                        currentLongTermMemory = currentMemory,
-                        transcript = transcript,
-                    )
+                    if (mode == CompactionMode.CONTEXT_ONLY) {
+                        RhoAgentPrompt.buildContextFoldUserPrompt(transcript)
+                    } else {
+                        RhoAgentPrompt.buildCompactionUserPrompt(
+                            currentUserProfile = currentUser,
+                            currentLongTermMemory = currentMemory,
+                            transcript = transcript,
+                        )
+                    }
                 )
             ),
-            systemPrompt = RhoAgentPrompt.buildCompactionSystemPrompt(),
+            systemPrompt = if (mode == CompactionMode.CONTEXT_ONLY) {
+                RhoAgentPrompt.buildContextFoldSystemPrompt()
+            } else {
+                RhoAgentPrompt.buildCompactionSystemPrompt()
+            },
             previousResponseId = null,
             defaultUserAgent = defaultUserAgentProvider(),
         )
@@ -73,7 +96,9 @@ class AgentCompactionService(
         val textBuf = StringBuilder()
         var usage: TokenUsage? = null
         var streamError: String? = null
-        adapterFor(provider.protocol).streamChat(request).collect { event ->
+        TransientStreamRetryPolicy.streamWithRetry {
+            adapterFor(provider.protocol).streamChat(request)
+        }.collect { event ->
             when (event) {
                 is LlmStreamEvent.TextDelta -> textBuf.append(event.text)
                 is LlmStreamEvent.UsageReported -> usage = event.usage
@@ -82,7 +107,8 @@ class AgentCompactionService(
             }
         }
         if (streamError != null && textBuf.isBlank()) {
-            error("整理记忆失败：$streamError")
+            val actionLabel = if (mode == CompactionMode.CONTEXT_ONLY) "折叠上下文失败" else "整理记忆失败"
+            error("$actionLabel：$streamError")
         }
 
         val rawOutput = textBuf.toString().trim()
@@ -92,23 +118,27 @@ class AgentCompactionService(
         val now = nowProvider()
 
         var userUpdated = false
-        parsed.userProfileMd?.trim()?.let { nextUser ->
-            if (nextUser.isNotEmpty() && nextUser != currentUser.trim()) {
-                memoryStore.writeUserProfile(nextUser)
-                userUpdated = true
-            }
-        }
-
         var memoryUpdated = false
-        parsed.memoryMd?.trim()?.let { nextMem ->
-            if (nextMem.isNotEmpty() && nextMem != currentMemory.trim()) {
-                memoryStore.writeLongTermMemory(nextMem)
-                memoryUpdated = true
-            }
-        }
+        var dailyPath: String? = null
 
-        val dailyText = parsed.dailyNote?.trim().orEmpty().ifEmpty { parsed.summary }
-        val dailyPath = memoryStore.appendDailyLog(dailyText, timestampMs = now)
+        if (mode == CompactionMode.FULL_MEMORY) {
+            parsed.userProfileMd?.trim()?.let { nextUser ->
+                if (nextUser.isNotEmpty() && nextUser != currentUser.trim()) {
+                    memoryStore.writeUserProfile(nextUser)
+                    userUpdated = true
+                }
+            }
+
+            parsed.memoryMd?.trim()?.let { nextMem ->
+                if (nextMem.isNotEmpty() && nextMem != currentMemory.trim()) {
+                    memoryStore.writeLongTermMemory(nextMem)
+                    memoryUpdated = true
+                }
+            }
+
+            val dailyText = parsed.dailyNote?.trim().orEmpty().ifEmpty { parsed.summary }
+            dailyPath = memoryStore.appendDailyLog(dailyText, timestampMs = now)
+        }
 
         val turnCount = segment.count { it.role == MessageRole.USER }.coerceAtLeast(1)
         CompactionOutcome(
@@ -117,6 +147,7 @@ class AgentCompactionService(
                 compactedTurnCount = turnCount,
                 dailyLogPath = dailyPath,
                 createdAt = now,
+                contextOnly = mode == CompactionMode.CONTEXT_ONLY,
             ),
             userProfileUpdated = userUpdated,
             longTermMemoryUpdated = memoryUpdated,
@@ -181,7 +212,7 @@ class AgentCompactionService(
     }
 
     private fun formatTranscript(messages: List<ChatMessage>): String {
-        val sb = StringBuilder()
+        val formatted = ArrayList<String>(messages.size)
         for (msg in messages) {
             val roleLabel = when (msg.role) {
                 MessageRole.USER -> "User"
@@ -192,12 +223,28 @@ class AgentCompactionService(
                 .trim()
                 .take(MAX_SINGLE_MESSAGE_CHARS)
             if (body.isEmpty()) continue
-            val line = "[$roleLabel]\n$body\n\n"
-            if (sb.length + line.length > MAX_TRANSCRIPT_CHARS) {
-                sb.append("... (earlier/excess turns truncated for length)\n")
+            formatted.add("[$roleLabel]\n$body\n\n")
+        }
+        // Preserve the most recent turns when the uncompacted segment exceeds the budget.
+        val keptReversed = ArrayList<String>(formatted.size)
+        var usedChars = 0
+        var truncated = false
+        for (i in formatted.indices.reversed()) {
+            val chunk = formatted[i]
+            if (usedChars + chunk.length > MAX_TRANSCRIPT_CHARS) {
+                truncated = true
                 break
             }
-            sb.append(line)
+            keptReversed.add(chunk)
+            usedChars += chunk.length
+        }
+        keptReversed.reverse()
+        val sb = StringBuilder(usedChars + 64)
+        if (truncated) {
+            sb.append("... (earlier turns truncated for length)\n\n")
+        }
+        for (chunk in keptReversed) {
+            sb.append(chunk)
         }
         return sb.toString().trim()
     }
@@ -208,63 +255,125 @@ class AgentCompactionService(
         const val MIN_UNCOMPACTED_TURNS_FOR_SUGGESTION: Int = 2
         const val FALLBACK_AUTO_COMPACT_CHARS: Int = 180_000
         private const val MAX_SINGLE_MESSAGE_CHARS: Int = 2_400
-        private const val MAX_TRANSCRIPT_CHARS: Int = 36_000
+        private const val MAX_TRANSCRIPT_CHARS: Int = 48_000
         private const val MAX_FALLBACK_SUMMARY_CHARS: Int = 2_000
 
+        fun effectiveSuggestTokenThreshold(
+            contextWindow: Int?,
+            settings: AgentSettings = AgentSettings(),
+        ): Int {
+            val cap = settings.normalized().compactionSuggestTokens
+            return if (contextWindow != null && contextWindow > 0) {
+                minOf((contextWindow * SUGGESTION_CONTEXT_RATIO).toInt(), cap)
+            } else {
+                cap
+            }
+        }
+
+        fun effectiveAutoTokenThreshold(
+            contextWindow: Int?,
+            settings: AgentSettings = AgentSettings(),
+        ): Int {
+            val cap = settings.normalized().compactionAutoTokens
+            return if (contextWindow != null && contextWindow > 0) {
+                minOf((contextWindow * AUTO_COMPACT_CONTEXT_RATIO).toInt(), cap)
+            } else {
+                cap
+            }
+        }
+
+        fun latestContextInputTokens(conversation: Conversation?): Int? {
+            if (conversation == null || !conversation.isRhoAgent) return null
+            val active = conversation.activeMessages()
+            val checkpointIdx = active.indexOfLast { it.compactionMeta != null }
+            val uncompacted = if (checkpointIdx >= 0) active.subList(checkpointIdx + 1, active.size) else active
+            return uncompacted
+                .lastOrNull { it.role == MessageRole.ASSISTANT && it.usage != null }
+                ?.usage
+                ?.latestRequest
+                ?.inputTokens
+        }
+
         /**
-         * Returns true when uncompacted conversation tokens exceed 75% of [contextWindow],
-         * signaling the UI to offer a one-tap "Compact memory & start fresh context" banner.
+         * Returns true when uncompacted conversation exceeds the effective token cap
+         * (`min(contextWindow * 75%, settings.compactionSuggestTokens)`) or turn threshold.
          */
         fun shouldSuggestCompaction(
             conversation: Conversation?,
             contextWindow: Int?,
+            settings: AgentSettings = AgentSettings(),
         ): Boolean {
             if (conversation == null || !conversation.isRhoAgent) return false
-            if (contextWindow == null || contextWindow <= 0) return false
+            val norm = settings.normalized()
             val active = conversation.activeMessages()
             val checkpointIdx = active.indexOfLast { it.compactionMeta != null }
             val uncompacted = if (checkpointIdx >= 0) active.subList(checkpointIdx + 1, active.size) else active
             val turnCount = uncompacted.count { it.role == MessageRole.USER }
             if (turnCount < MIN_UNCOMPACTED_TURNS_FOR_SUGGESTION) return false
+            if (turnCount >= norm.compactionSuggestTurns) return true
             val latestInputTokens = uncompacted
                 .lastOrNull { it.role == MessageRole.ASSISTANT && it.usage != null }
                 ?.usage
                 ?.latestRequest
                 ?.inputTokens
                 ?: return false
-            return latestInputTokens >= (contextWindow * SUGGESTION_CONTEXT_RATIO).toInt()
+            return latestInputTokens >= effectiveSuggestTokenThreshold(contextWindow, norm)
         }
 
         /**
-         * Hard guard when `rho agent` context is nearly full (>= 90% of model context window,
-         * or very large uncompacted transcript when context window is unknown): triggers automatic
-         * pre-send compaction so the user never gets stuck with a context-overflow dead-end.
+         * Determines whether sending a new message should first auto-fold the uncompacted context
+         * (either because tokens hit the auto-fold ceiling, or because the conversation sat idle
+         * longer than [AgentSettings.idleFoldHours] with enough accumulated turns).
          */
-        fun shouldAutoCompactBeforeSend(
+        fun resolveAutoCompactBeforeSend(
             conversation: Conversation?,
             contextWindow: Int?,
-        ): Boolean {
-            if (conversation == null || !conversation.isRhoAgent) return false
+            settings: AgentSettings = AgentSettings(),
+            nowMs: Long = System.currentTimeMillis(),
+        ): AutoCompactionReason? {
+            if (conversation == null || !conversation.isRhoAgent) return null
+            val norm = settings.normalized()
             val active = conversation.activeMessages()
             val checkpointIdx = active.indexOfLast { it.compactionMeta != null }
             val uncompacted = if (checkpointIdx >= 0) active.subList(checkpointIdx + 1, active.size) else active
             val turnCount = uncompacted.count { it.role == MessageRole.USER }
-            if (turnCount < MIN_UNCOMPACTED_TURNS_FOR_SUGGESTION) return false
-            if (contextWindow != null && contextWindow > 0) {
-                val latestInputTokens = uncompacted
-                    .lastOrNull { it.role == MessageRole.ASSISTANT && it.usage != null }
-                    ?.usage
-                    ?.latestRequest
-                    ?.inputTokens
-                if (latestInputTokens != null) {
-                    return latestInputTokens >= (contextWindow * AUTO_COMPACT_CONTEXT_RATIO).toInt()
+            if (turnCount < MIN_UNCOMPACTED_TURNS_FOR_SUGGESTION) return null
+
+            val latestInputTokens = uncompacted
+                .lastOrNull { it.role == MessageRole.ASSISTANT && it.usage != null }
+                ?.usage
+                ?.latestRequest
+                ?.inputTokens
+            if (latestInputTokens != null) {
+                if (latestInputTokens >= effectiveAutoTokenThreshold(contextWindow, norm)) {
+                    return AutoCompactionReason.TOKEN_LIMIT
+                }
+            } else {
+                val totalChars = uncompacted.sumOf { msg ->
+                    if (msg.role == MessageRole.ASSISTANT) msg.finalReplyText.length else msg.plainText.length
+                }
+                if (totalChars >= FALLBACK_AUTO_COMPACT_CHARS) {
+                    return AutoCompactionReason.TOKEN_LIMIT
                 }
             }
-            val totalChars = uncompacted.sumOf { msg ->
-                if (msg.role == MessageRole.ASSISTANT) msg.finalReplyText.length else msg.plainText.length
+
+            if (norm.idleFoldEnabled && turnCount >= norm.idleFoldMinTurns) {
+                val lastInteractionAt = uncompacted
+                    .lastOrNull { it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT }
+                    ?.createdAt
+                if (lastInteractionAt != null && nowMs - lastInteractionAt >= norm.idleFoldHours * 3_600_000L) {
+                    return AutoCompactionReason.IDLE_GAP
+                }
             }
-            return totalChars >= FALLBACK_AUTO_COMPACT_CHARS
+            return null
         }
+
+        fun shouldAutoCompactBeforeSend(
+            conversation: Conversation?,
+            contextWindow: Int?,
+            settings: AgentSettings = AgentSettings(),
+            nowMs: Long = System.currentTimeMillis(),
+        ): Boolean = resolveAutoCompactBeforeSend(conversation, contextWindow, settings, nowMs) != null
 
         fun uncompactedMessageCount(conversation: Conversation?): Int {
             if (conversation == null || !conversation.isRhoAgent) return 0

@@ -221,25 +221,59 @@ internal fun AgentImFooterItem(
                         enterDurationMs = 180,
                         exitDurationMs = 150,
                     ) {
-                        Surface(
-                            onClick = { callbacks.onRetryCurrentRound(msg.id) },
-                            shape = RoundedCornerShape(RhoRadius.full),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        ) {
+                        val proactive = msg.proactiveMeta
+                        if (proactive != null) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Icon(
-                                    imageVector = RhoIcons.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(RhoIconSize.xs),
-                                )
-                                Text(
-                                    text = if (item.hasCompletedToolRounds) "重试当前轮" else "重试",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
+                                Surface(
+                                    onClick = { callbacks.onContinueProactiveMessage() },
+                                    shape = RoundedCornerShape(RhoRadius.full),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                ) {
+                                    Text(
+                                        text = "继续完成",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                                val taskId = proactive.taskId
+                                if (!taskId.isNullOrBlank()) {
+                                    Surface(
+                                        onClick = { callbacks.onRunAgentTask(taskId) },
+                                        shape = RoundedCornerShape(RhoRadius.full),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    ) {
+                                        Text(
+                                            text = "重新运行任务",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(
+                                onClick = { callbacks.onRetryCurrentRound(msg.id) },
+                                shape = RoundedCornerShape(RhoRadius.full),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = RhoIcons.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(RhoIconSize.xs),
+                                    )
+                                    Text(
+                                        text = if (item.hasCompletedToolRounds) "重试当前轮" else "重试",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -248,7 +282,8 @@ internal fun AgentImFooterItem(
         }
 
         RhoReveal(
-            visible = errMsg == null && !item.isMsgStreaming && msg.isInterrupted && item.hasCompletedToolRounds && !isConversationStreaming,
+            visible = errMsg == null && !item.isMsgStreaming && msg.isInterrupted &&
+                msg.proactiveMeta == null && item.hasCompletedToolRounds && !isConversationStreaming,
             enterDurationMs = 200,
             exitDurationMs = 160,
         ) {
@@ -288,10 +323,10 @@ internal fun AgentImFooterItem(
                 isLastAssistant = item.isLastAssistant,
                 contextWindow = item.contextWindow,
                 estimatedCostText = item.estimatedCostText,
-                branchInfo = item.branchInfo,
-                branchSwitchEnabled = !isConversationStreaming,
+                branchInfo = null,
+                branchSwitchEnabled = false,
                 onSwitchBranch = callbacks.onSwitchBranch,
-                onRegenerate = { callbacks.onRegenerateMessage(msg.id) },
+                onRegenerate = null,
             )
         }
     }

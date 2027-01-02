@@ -30,6 +30,7 @@ import app.rho.core.protocol.QuickJsRunner
 import app.rho.core.protocol.RhoAgentPrompt
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
+import app.rho.core.protocol.TransientStreamRetryPolicy
 import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.WebCliRuntime
 import kotlinx.coroutines.CancellationException
@@ -168,6 +169,12 @@ class AgentTaskExecutor(
                 summary = "任务不存在",
                 error = "Task $taskId not found",
             )
+        if (!manualTrigger && (!task.enabled || (task.nextRunAtMs != null && task.nextRunAtMs > startedAt))) {
+            return@withLock AgentTaskExecutionOutcome(
+                status = AgentTaskRunStatus.NO_ACTION,
+                summary = "任务尚未到期或已由并发调度完成",
+            )
+        }
         val headlessCtx = HeadlessBackgroundExecution(allowedScopes = task.allowedBackgroundScopes)
         withContext(headlessCtx) {
             // Offline missed-window guard: skip stale timed schedules missed by > 4h and advance cleanly.
@@ -208,12 +215,12 @@ class AgentTaskExecutor(
             var workingTask = task
             var probePayload: String? = null
 
-            // Stage 1: Zero-LLM watcher probe
-            if (task.kind == AgentTaskKind.WATCHER) {
-                val script = task.probeScript?.trim().orEmpty()
-                if (script.isEmpty()) {
-                    return@withContext recordTaskFailure(task, startedAt, zone, "监控任务缺少探测脚本")
-                }
+            // Stage 1: Zero-LLM probe script (runs whenever configured, orthogonal to task kind)
+            val script = task.probeScript?.trim().orEmpty()
+            if (task.kind == AgentTaskKind.WATCHER && script.isEmpty()) {
+                return@withContext recordTaskFailure(task, startedAt, zone, "监控任务缺少探测脚本")
+            }
+            if (script.isNotEmpty()) {
                 val probe = dryRunProbe(script, task.stateJson)
                 if (!probe.ok) {
                     val transient = looksLikeNetworkFailure(probe.error)
@@ -222,9 +229,14 @@ class AgentTaskExecutor(
                 val nextState = probe.nextStateJson ?: task.stateJson
                 if (!probe.triggered) {
                     val finishedAt = nowProvider()
-                    val nextRun = AgentScheduleCalculator.computeNextRunAfterCompletion(task.schedule, finishedAt, zone)
+                    val isOneShot = task.kind == AgentTaskKind.ONE_SHOT ||
+                        task.schedule is app.rho.core.model.AgentTaskSchedule.Once
+                    val nextRun = if (isOneShot) null else {
+                        AgentScheduleCalculator.computeNextRunAfterCompletion(task.schedule, finishedAt, zone)
+                    }
                     repository.upsertAgentTask(
                         task.copy(
+                            enabled = if (isOneShot) false else task.enabled,
                             stateJson = nextState,
                             consecutiveFailures = 0,
                             lastCheckedAtMs = finishedAt,
@@ -277,51 +289,67 @@ class AgentTaskExecutor(
             )
 
             loopResult.fold(
-                onSuccess = { replyMsg ->
-                    val finishedAt = nowProvider()
-                    val isOneShot = workingTask.kind == AgentTaskKind.ONE_SHOT ||
-                        workingTask.schedule is app.rho.core.model.AgentTaskSchedule.Once
-                    val nextRun = if (isOneShot) {
-                        null
-                    } else {
-                        AgentScheduleCalculator.computeNextRunAfterCompletion(workingTask.schedule, finishedAt, zone)
-                    }
-                    val preview = replyMsg?.finalReplyText.orEmpty().replace(Regex("\\s+"), " ").trim().take(120)
-                    repository.upsertAgentTask(
-                        workingTask.copy(
-                            enabled = if (isOneShot) false else workingTask.enabled,
-                            pausedReason = if (isOneShot) "一次性任务已完成" else null,
-                            consecutiveFailures = 0,
-                            lastCheckedAtMs = finishedAt,
-                            lastTriggeredAtMs = finishedAt,
-                            nextRunAtMs = nextRun,
-                            lastStatus = AgentTaskRunStatus.TRIGGERED,
-                            lastSummary = preview.ifEmpty { "已发送主动提醒" },
-                            lastError = null,
-                            updatedAt = finishedAt,
-                        )
-                    )
-                    repository.appendAgentTaskRunLog(
-                        AgentTaskRunLog(
+                onSuccess = { loopOutcome ->
+                    if (loopOutcome.hitToolRoundLimit) {
+                        val limitErr = "已达到后台任务最大工具调用轮次上限（${loopOutcome.maxToolRounds} 轮），任务未完成"
+                        val failureOutcome = recordTaskFailure(workingTask, startedAt, zone, limitErr)
+                        val notif = failureOutcome.notification ?: ProactiveNotificationEvent(
+                            title = "rho agent · ${workingTask.name} 未完成",
+                            body = limitErr,
                             taskId = workingTask.id,
-                            taskName = workingTask.name,
-                            startedAtMs = startedAt,
-                            durationMs = (finishedAt - startedAt).coerceAtLeast(1L),
+                            isError = true,
+                        )
+                        failureOutcome.copy(
+                            proactiveMessage = loopOutcome.message,
+                            notification = notif,
+                        )
+                    } else {
+                        val replyMsg = loopOutcome.message
+                        val finishedAt = nowProvider()
+                        val isOneShot = workingTask.kind == AgentTaskKind.ONE_SHOT ||
+                            workingTask.schedule is app.rho.core.model.AgentTaskSchedule.Once
+                        val nextRun = if (isOneShot) {
+                            null
+                        } else {
+                            AgentScheduleCalculator.computeNextRunAfterCompletion(workingTask.schedule, finishedAt, zone)
+                        }
+                        val preview = replyMsg?.finalReplyText.orEmpty().replace(Regex("\\s+"), " ").trim().take(120)
+                        repository.upsertAgentTask(
+                            workingTask.copy(
+                                enabled = if (isOneShot) false else workingTask.enabled,
+                                pausedReason = if (isOneShot) "一次性任务已完成" else null,
+                                consecutiveFailures = 0,
+                                lastCheckedAtMs = finishedAt,
+                                lastTriggeredAtMs = finishedAt,
+                                nextRunAtMs = nextRun,
+                                lastStatus = AgentTaskRunStatus.TRIGGERED,
+                                lastSummary = preview.ifEmpty { "已发送主动提醒" },
+                                lastError = null,
+                                updatedAt = finishedAt,
+                            )
+                        )
+                        repository.appendAgentTaskRunLog(
+                            AgentTaskRunLog(
+                                taskId = workingTask.id,
+                                taskName = workingTask.name,
+                                startedAtMs = startedAt,
+                                durationMs = (finishedAt - startedAt).coerceAtLeast(1L),
+                                status = AgentTaskRunStatus.TRIGGERED,
+                                summary = preview.ifEmpty { "已发送主动提醒" },
+                            )
+                        )
+                        val notification = ProactiveNotificationEvent(
+                            title = "rho agent · ${workingTask.name}",
+                            body = preview.ifEmpty { "有一条新的定时提醒，点击查看" },
+                            taskId = workingTask.id,
+                        )
+                        AgentTaskExecutionOutcome(
                             status = AgentTaskRunStatus.TRIGGERED,
                             summary = preview.ifEmpty { "已发送主动提醒" },
+                            proactiveMessage = replyMsg,
+                            notification = notification,
                         )
-                    )
-                    val notification = ProactiveNotificationEvent(
-                        title = "rho agent · ${workingTask.name}",
-                        body = preview.ifEmpty { "有一条新的定时提醒，点击查看" },
-                        taskId = workingTask.id,
-                    )
-                    AgentTaskExecutionOutcome(
-                        status = AgentTaskRunStatus.TRIGGERED,
-                        summary = preview.ifEmpty { "已发送主动提醒" },
-                        proactiveMessage = replyMsg,
-                        notification = notification,
-                    )
+                    }
                 },
                 onFailure = { err ->
                     val transient = err is IOException || looksLikeNetworkFailure(err.message)
@@ -338,10 +366,10 @@ class AgentTaskExecutor(
             val startedAt = nowProvider()
             val zone = zoneId()
             val settings = repository.agentSettings.value.normalized()
-            if (!manualTrigger && !settings.checkInEnabled) {
+            if (!manualTrigger && (!settings.checkInEnabled || !AgentScheduleCalculator.isCheckInDue(settings, startedAt, zone))) {
                 return@withContext AgentTaskExecutionOutcome(
                     status = AgentTaskRunStatus.NO_ACTION,
-                    summary = "主动巡检已关闭",
+                    summary = if (!settings.checkInEnabled) "主动巡检已关闭" else "巡检尚未到期或已由并发调度完成",
                 )
             }
             val modelPair = repository.resolveAgentBackgroundModel()
@@ -375,8 +403,26 @@ class AgentTaskExecutor(
             repository.updateAgentSettings { it.copy(lastCheckInAtMs = finishedAt) }
 
             loopResult.fold(
-                onSuccess = { replyMsg ->
-                    if (replyMsg == null) {
+                onSuccess = { loopOutcome ->
+                    if (loopOutcome.hitToolRoundLimit) {
+                        val limitErr = "主动巡检达到最大工具调用轮次上限（${loopOutcome.maxToolRounds} 轮）"
+                        repository.appendAgentTaskRunLog(
+                            AgentTaskRunLog(
+                                taskId = CHECK_IN_LOG_TASK_ID,
+                                taskName = "主动关怀巡检",
+                                startedAtMs = startedAt,
+                                durationMs = (finishedAt - startedAt).coerceAtLeast(1L),
+                                status = AgentTaskRunStatus.ERROR,
+                                error = limitErr,
+                            )
+                        )
+                        AgentTaskExecutionOutcome(
+                            status = AgentTaskRunStatus.ERROR,
+                            summary = limitErr,
+                            error = limitErr,
+                            proactiveMessage = loopOutcome.message,
+                        )
+                    } else if (loopOutcome.message == null) {
                         repository.appendAgentTaskRunLog(
                             AgentTaskRunLog(
                                 taskId = CHECK_IN_LOG_TASK_ID,
@@ -392,6 +438,7 @@ class AgentTaskExecutor(
                             summary = "巡检完成：暂无需要打扰的事项",
                         )
                     } else {
+                        val replyMsg = loopOutcome.message
                         val preview = replyMsg.finalReplyText.replace(Regex("\\s+"), " ").trim().take(120)
                         repository.appendAgentTaskRunLog(
                             AgentTaskRunLog(
@@ -529,13 +576,19 @@ class AgentTaskExecutor(
         )
     }
 
+    private data class HeadlessLoopOutcome(
+        val message: ChatMessage?,
+        val hitToolRoundLimit: Boolean = false,
+        val maxToolRounds: Int = 0,
+    )
+
     private suspend fun runHeadlessAgentLoop(
         provider: ProviderConfig,
         model: ModelConfig,
         triggerPrompt: String,
         proactiveMeta: ProactiveMessageMeta,
         suppressIfNoAction: Boolean = false,
-    ): Result<ChatMessage?> = runCatching {
+    ): Result<HeadlessLoopOutcome> = runCatching {
         val agentCfg = repository.agentSettings.value.normalized()
         withContext(Dispatchers.IO) {
             withTimeout(agentCfg.taskTimeoutSeconds * 1_000L) {
@@ -594,6 +647,7 @@ class AgentTaskExecutor(
             var totalUsage: TokenUsage? = null
             val allowedToolNames = tools.map { it.name }.toSet()
             val startMs = nowProvider()
+            var finishedNaturally = false
 
             for (round in 0 until agentCfg.maxTaskToolRounds) {
                 val roundText = StringBuilder()
@@ -604,20 +658,22 @@ class AgentTaskExecutor(
                 var roundError: String? = null
                 var roundUsage: TokenUsage? = null
 
-                repository.streamReply(
-                    conversation = conv,
-                    provider = provider,
-                    model = model,
-                    messages = requestMessages,
-                    options = StreamReplyOptions(
-                        tools = tools,
-                        toolExchanges = toolExchanges.toList(),
-                        systemPromptOverride = systemPrompt,
-                        forceStateless = true,
-                        workspaceEnabled = workspaceEnabled,
-                        readImageEnabled = readImageEnabled,
-                    ),
-                ).collect { event ->
+                TransientStreamRetryPolicy.streamWithRetry {
+                    repository.streamReply(
+                        conversation = conv,
+                        provider = provider,
+                        model = model,
+                        messages = requestMessages,
+                        options = StreamReplyOptions(
+                            tools = tools,
+                            toolExchanges = toolExchanges.toList(),
+                            systemPromptOverride = systemPrompt,
+                            forceStateless = true,
+                            workspaceEnabled = workspaceEnabled,
+                            readImageEnabled = readImageEnabled,
+                        ),
+                    )
+                }.collect { event ->
                     when (event) {
                         is LlmStreamEvent.TextDelta -> roundText.append(event.text)
                         is LlmStreamEvent.ReasoningDelta -> roundReasoning.append(event.text)
@@ -665,7 +721,10 @@ class AgentTaskExecutor(
                     blocks.add(ContentBlock.TextBlock(text = roundText.toString()))
                 }
 
-                if (toolOrder.isEmpty()) break
+                if (toolOrder.isEmpty()) {
+                    finishedNaturally = true
+                    break
+                }
 
                 val invocations = toolOrder.map { callId ->
                     ToolCallInvocation(
@@ -729,6 +788,33 @@ class AgentTaskExecutor(
                 )
             }
 
+            val hitToolRoundLimit = !finishedNaturally
+            if (hitToolRoundLimit) {
+                val limitErr = "已达到后台任务最大工具调用轮次上限（${agentCfg.maxTaskToolRounds} 轮），任务未完成"
+                val latestConv = repository.ensureRhoAgentConversation()
+                val parentId = latestConv.activeMessages().lastOrNull()?.id
+                val now = nowProvider()
+                val message = ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    parentId = parentId,
+                    role = MessageRole.ASSISTANT,
+                    blocks = blocks.toList(),
+                    providerId = provider.id,
+                    modelId = model.id,
+                    proactiveMeta = proactiveMeta,
+                    usage = totalUsage,
+                    durationMs = (now - startMs).coerceAtLeast(1L),
+                    errorMessage = limitErr,
+                    createdAt = now,
+                )
+                repository.appendProactiveAgentMessage(message)
+                return@withTimeout HeadlessLoopOutcome(
+                    message = message,
+                    hitToolRoundLimit = true,
+                    maxToolRounds = agentCfg.maxTaskToolRounds,
+                )
+            }
+
             val finalText = blocks.filterIsInstance<ContentBlock.TextBlock>()
                 .lastOrNull { it.text.isNotBlank() }
                 ?.text
@@ -740,7 +826,7 @@ class AgentTaskExecutor(
             }
 
             if (suppressIfNoAction && isNoActionReply(finalText)) {
-                return@withTimeout null
+                return@withTimeout HeadlessLoopOutcome(message = null)
             }
 
             val latestConv = repository.ensureRhoAgentConversation()
@@ -759,7 +845,7 @@ class AgentTaskExecutor(
                 createdAt = now,
             )
             repository.appendProactiveAgentMessage(message)
-            message
+            HeadlessLoopOutcome(message = message)
         }
         }
     }

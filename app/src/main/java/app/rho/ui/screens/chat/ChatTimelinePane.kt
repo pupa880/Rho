@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,9 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -60,7 +65,9 @@ import app.rho.ui.components.QuoteTextToolbar
 import app.rho.ui.components.RetryFeedback
 import app.rho.ui.components.StickyThinkingHeader
 import app.rho.ui.components.StickyThinkingHeaderBar
+import app.rho.ui.icons.RhoIcons
 import app.rho.ui.motion.RhoReveal
+import app.rho.ui.theme.RhoIconSize
 import app.rho.ui.components.widget.LocalWidgetWebViewPool
 import app.rho.ui.components.widget.WebNetworkPermissionDialog
 import app.rho.ui.components.widget.WidgetTouchWebView
@@ -267,9 +274,57 @@ internal fun ChatTimelinePane(
     }
 
     val isRhoAgent = state.activeConversation?.isRhoAgent == true
+    val hiddenOlderMessageCount = prepared?.hiddenOlderMessageCount ?: 0
+    val pendingEarlierAnchor = remember(activeConvId) { arrayOfNulls<Pair<String, Int>>(1) }
+    val currentChatItemsForAnchor by rememberUpdatedState(chatItems)
+    val triggerLoadEarlier = remember(preparation, listState, pendingEarlierAnchor) {
+        {
+            val itemsNow = currentChatItemsForAnchor
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstItem = itemsNow.getOrNull(firstIdx)
+            val anchor = if (firstItem != null && firstItem !is ChatListItem.LoadEarlierBanner) {
+                firstItem.key to listState.firstVisibleItemScrollOffset
+            } else {
+                itemsNow.firstOrNull { it !is ChatListItem.LoadEarlierBanner }?.let { it.key to 0 }
+            }
+            pendingEarlierAnchor[0] = anchor
+            preparation.loadMoreEarlier()
+        }
+    }
+
+    // Restore visual scroll anchor after prepending older messages so the viewport never jumps.
+    LaunchedEffect(chatItems, activeConvId) {
+        val anchor = pendingEarlierAnchor[0] ?: return@LaunchedEffect
+        val newIdx = chatItems.indexOfFirst { it.key == anchor.first }
+        if (newIdx >= 0) {
+            pendingEarlierAnchor[0] = null
+            listState.scrollToItem(index = newIdx, scrollOffset = anchor.second)
+        }
+    }
+
+    // Automatically expand window if an explicit jump target (e.g. audio mini bar) sits in older history.
+    LaunchedEffect(state.scrollToItemKey, hiddenOlderMessageCount, chatItems) {
+        val targetKey = state.scrollToItemKey ?: return@LaunchedEffect
+        if (hiddenOlderMessageCount > 0 && chatItems.none { it.key == targetKey }) {
+            preparation.ensureAllLoaded()
+        }
+    }
+
+    // Auto-load next older page when the user scrolls up to the LoadEarlierBanner.
+    LaunchedEffect(listState, activeConvId, hiddenOlderMessageCount, scrollController.mode) {
+        if (hiddenOlderMessageCount <= 0 || scrollController.mode != ChatScrollMode.FREE_BROWSING) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { (firstIdx, scrolling) ->
+                if (firstIdx == 0 && !scrolling && pendingEarlierAnchor[0] == null) {
+                    triggerLoadEarlier()
+                }
+            }
+    }
+
     val codeBg = MaterialTheme.colorScheme.surfaceContainerLow
     val codeHeaderBg = MaterialTheme.colorScheme.surfaceContainer
-    val itemCallbacks = remember(activeConvId, isRhoAgent, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx) {
+    val itemCallbacks = remember(activeConvId, isRhoAgent, codeBg, codeHeaderBg, actions, quoteToolbar, listTopPaddingPx, triggerLoadEarlier) {
         ChatItemRenderCallbacks(
             conversationId = activeConvId,
             isRhoAgent = isRhoAgent,
@@ -308,6 +363,9 @@ internal fun ChatTimelinePane(
             },
             onRegenerateMessage = actions.onRegenerateMessage,
             onRetryCurrentRound = actions.onRetryCurrentRound,
+            onLoadEarlierMessages = triggerLoadEarlier,
+            onRunAgentTask = actions.onRunAgentTaskNow,
+            onContinueProactiveMessage = actions.onContinueProactiveMessage,
             onPreviewHtml = actions.onPreviewHtml,
             onOpenHtmlCode = actions.onOpenHtmlCode,
             onPreviewWidget = actions.onPreviewWidget,
@@ -383,6 +441,23 @@ internal fun ChatTimelinePane(
             header = if (hasMessages) stickyThinkingHeader else null,
             modifier = Modifier.align(Alignment.TopCenter),
         )
+
+        if (hasMessages && !waitingForChat) {
+            JumpToBottomButtonOverlay(
+                listState = listState,
+                lastMessageIndex = chatItems.lastIndex,
+                bottomOverlayHeightDpProvider = resolveBottomOverlayHeightDp,
+                onJumpToBottom = {
+                    scrollController.releasePin()
+                    scope.launch {
+                        if (chatItems.isNotEmpty()) {
+                            listState.animateScrollToItem(index = chatItems.size)
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
     }
 
     widgetWebViewPool.pendingNetworkPrompt?.let { prompt ->
@@ -507,6 +582,55 @@ private fun ChatTimelineLazyColumn(
                 density = density,
             )
             Spacer(modifier = Modifier.height(spacerDp))
+        }
+    }
+}
+
+@Composable
+private fun JumpToBottomButtonOverlay(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    lastMessageIndex: Int,
+    bottomOverlayHeightDpProvider: () -> Dp,
+    onJumpToBottom: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val showButton by remember(listState, lastMessageIndex) {
+        derivedStateOf {
+            if (lastMessageIndex < 0) return@derivedStateOf false
+            val layoutInfo = listState.layoutInfo
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
+            when {
+                lastVisible.index < lastMessageIndex -> true
+                lastVisible.index == lastMessageIndex ->
+                    lastVisible.offset + lastVisible.size > layoutInfo.viewportEndOffset + 48
+                else -> false
+            }
+        }
+    }
+    val bottomPad = bottomOverlayHeightDpProvider() + 12.dp
+    RhoReveal(
+        visible = showButton,
+        modifier = modifier.padding(end = 14.dp, bottom = bottomPad),
+        enterDurationMs = 180,
+        exitDurationMs = 140,
+        label = "chat_jump_to_bottom",
+    ) {
+        Surface(
+            onClick = onJumpToBottom,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 3.dp,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = RhoIcons.ChevronDown,
+                    contentDescription = "回到底部",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(RhoIconSize.md),
+                )
+            }
         }
     }
 }

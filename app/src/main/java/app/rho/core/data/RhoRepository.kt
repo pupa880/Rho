@@ -743,12 +743,13 @@ class RhoRepository(
                     longTermMemory = memSnapshot.longTermMemory,
                     tasks = _agentTasks.value,
                     secrets = _agentSettings.value.secrets,
+                    customBasePrompt = _agentSettings.value.customBasePrompt,
                 )
                 add(
                     InjectedSystemPromptSection(
                         id = "rho_agent_memory",
-                        title = "rho agent 记忆与任务",
-                        sourceHint = "仅在 rho agent 会话注入，来自专属工作区的 USER.md、MEMORY.md 与活跃任务",
+                        title = "rho agent 基础模板、记忆与任务",
+                        sourceHint = "仅在 rho agent 会话注入，包含基础模板（可在运行设置编辑）、USER.md、MEMORY.md 与活跃任务",
                         enabled = true,
                         content = agentSection,
                         locked = true,
@@ -1279,6 +1280,7 @@ class RhoRepository(
     suspend fun compactRhoAgentConversation(
         providerOverride: ProviderConfig? = null,
         modelOverride: ModelConfig? = null,
+        mode: CompactionMode = CompactionMode.FULL_MEMORY,
     ): Result<CompactionOutcome> {
         val conv = ensureRhoAgentConversation()
         val pair = if (providerOverride != null && modelOverride != null) {
@@ -1287,7 +1289,7 @@ class RhoRepository(
             resolveAgentBackgroundModel()
         } ?: return Result.failure(IllegalStateException("请先配置提供商和模型"))
 
-        val outcome = agentCompactionService.compact(conv, pair.first, pair.second)
+        val outcome = agentCompactionService.compact(conv, pair.first, pair.second, mode = mode)
         return outcome.onSuccess { res ->
             res.usage?.let { usage ->
                 recordLlmUsage(

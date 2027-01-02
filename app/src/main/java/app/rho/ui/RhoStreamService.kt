@@ -92,21 +92,56 @@ class RhoStreamService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val EXTRA_ACTIVE_COUNT = "active_count"
 
+        @Volatile
+        private var currentActiveCount: Int = 0
+
+        @Volatile
+        private var foregroundServiceRunning: Boolean = false
+
         fun syncActiveStreams(context: Context, activeCount: Int) {
+            val clamped = activeCount.coerceAtLeast(0)
+            currentActiveCount = clamped
+            if (clamped <= 0) {
+                stopKeepAlive(context)
+            } else if (!ReplyNotificationHelper.isAppInForeground()) {
+                startKeepAlive(context, clamped)
+            }
+        }
+
+        fun onAppEnteredForeground(context: Context) {
+            if (foregroundServiceRunning) {
+                stopKeepAlive(context)
+            }
+        }
+
+        fun onAppLeavingForeground(context: Context) {
+            val count = currentActiveCount
+            if (count > 0) {
+                startKeepAlive(context, count)
+            }
+        }
+
+        private fun startKeepAlive(context: Context, activeCount: Int) {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, RhoStreamService::class.java).apply {
                 putExtra(EXTRA_ACTIVE_COUNT, activeCount)
             }
-            if (activeCount > 0) {
-                try {
-                    ContextCompat.startForegroundService(appCtx, intent)
-                } catch (_: Throwable) {
-                }
-            } else {
-                try {
-                    appCtx.stopService(intent)
-                } catch (_: Throwable) {
-                }
+            try {
+                ContextCompat.startForegroundService(appCtx, intent)
+                foregroundServiceRunning = true
+            } catch (_: Throwable) {
+            }
+        }
+
+        private fun stopKeepAlive(context: Context) {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, RhoStreamService::class.java).apply {
+                putExtra(EXTRA_ACTIVE_COUNT, 0)
+            }
+            foregroundServiceRunning = false
+            try {
+                appCtx.stopService(intent)
+            } catch (_: Throwable) {
             }
         }
     }

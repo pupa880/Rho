@@ -86,8 +86,10 @@ object ReplyNotificationHelper {
     private const val PROACTIVE_NOTIFICATION_ID_BASE = 40_000
     private const val REQUEST_CODE_BASE = 30_000
     private const val PROACTIVE_REQUEST_CODE_BASE = 40_000
+    private const val PROACTIVE_NOTIFICATION_TAG = "rho_agent_proactive"
 
     private val appInForeground = AtomicBoolean(false)
+    private val postedProactiveIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
     /** Optional UI hook registered by MainActivity to request POST_NOTIFICATIONS when sending. */
     var onRequestNotificationPermission: (() -> Unit)? = null
@@ -183,7 +185,9 @@ object ReplyNotificationHelper {
             .setContentIntent(pendingIntent)
             .build()
 
-        nm.notify(PROACTIVE_NOTIFICATION_ID_BASE + offset, notification)
+        val notifId = PROACTIVE_NOTIFICATION_ID_BASE + offset
+        postedProactiveIds.add(notifId)
+        nm.notify(PROACTIVE_NOTIFICATION_TAG, notifId, notification)
     }
 
     fun cancelForConversation(context: Context, conversationId: String) {
@@ -192,6 +196,21 @@ object ReplyNotificationHelper {
         nm.cancel(NOTIFICATION_ID_BASE + offset)
         if (conversationId == Conversation.RHO_AGENT_ID) {
             nm.cancel(PROACTIVE_NOTIFICATION_ID_BASE + offset)
+            nm.cancel(PROACTIVE_NOTIFICATION_TAG, PROACTIVE_NOTIFICATION_ID_BASE + offset)
+            val idsToClear = postedProactiveIds.toList()
+            postedProactiveIds.clear()
+            for (id in idsToClear) {
+                nm.cancel(PROACTIVE_NOTIFICATION_TAG, id)
+                nm.cancel(id)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    nm.activeNotifications
+                        .filter { it.tag == PROACTIVE_NOTIFICATION_TAG }
+                        .forEach { nm.cancel(it.tag, it.id) }
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 

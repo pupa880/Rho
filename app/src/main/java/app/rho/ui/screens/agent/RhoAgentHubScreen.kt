@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import app.rho.core.data.AgentMemorySnapshot
 import app.rho.core.data.DailyMemoryLogEntry
 import app.rho.ui.components.UnsavedChangesDialog
@@ -141,14 +142,21 @@ fun RhoAgentHubScreen(
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 AgentHubTab.entries.forEachIndexed { idx, tab ->
                     val label = if (tab == AgentHubTab.TASKS && state.tasks.isNotEmpty()) {
-                        "${tab.title} (${state.tasks.count { it.enabled }}/${state.tasks.size})"
+                        "${tab.title} ${state.tasks.count { it.enabled }}/${state.tasks.size}"
                     } else {
                         tab.title
                     }
                     Tab(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
-                        text = { Text(label) },
+                        text = {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -168,6 +176,8 @@ fun RhoAgentHubScreen(
                         isDirty = isMemoryDirty,
                         isSaving = isSavingMemory,
                         uncompactedMessageCount = state.uncompactedMessageCount,
+                        latestContextTokens = state.latestContextTokens,
+                        effectiveSuggestTokens = state.effectiveSuggestTokens,
                         isCompacting = state.isCompacting,
                         onUserProfileChange = { draftUserProfile = it },
                         onLongTermMemoryChange = { draftLongTermMemory = it },
@@ -177,6 +187,7 @@ fun RhoAgentHubScreen(
                             draftLongTermMemory = loadedLongTermMemory
                         },
                         onCompactNow = actions.onCompactNow,
+                        onFoldContextOnly = actions.onFoldContextOnly,
                         onReadDailyLog = actions.onReadDailyLog,
                         onDeleteDailyLog = { fileName ->
                             scope.launch {

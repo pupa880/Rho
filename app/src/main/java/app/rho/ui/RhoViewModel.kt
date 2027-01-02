@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import app.rho.BuildConfig
 import app.rho.core.data.AgentMemorySnapshot
 import app.rho.core.data.AgentCompactionService
+import app.rho.core.data.AutoCompactionReason
+import app.rho.core.data.CompactionMode
 import app.rho.core.data.ConversationStorageItem
 import app.rho.core.data.ModelTestResult
 import app.rho.core.data.OrphanPruneResult
@@ -386,6 +388,15 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
         }
     }
 
+    fun onForegroundResumed() {
+        syncRhoAgentForegroundFlag()
+        if (_screenStack.value.lastOrNull() == RhoScreen.Chat) {
+            _activeConversationId.value?.let { convId ->
+                ReplyNotificationHelper.cancelForConversation(appContext, convId)
+            }
+        }
+    }
+
     fun finishOnboarding() {
         repository.updateSettings { it.copy(onboardingCompleted = true) }
         _screenStack.value = listOf(RhoScreen.Chat)
@@ -413,6 +424,16 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             enabledTools = current.defaultEnabledTools,
             enabledConnectors = current.defaultEnabledConnectors,
             includeToolsPrompts = true,
+        )
+    }
+
+    suspend fun agentPromptPreviewSections(): List<InjectedSystemPromptSection> = withContext(Dispatchers.IO) {
+        val conv = repository.ensureRhoAgentConversation()
+        repository.buildInjectedSystemPromptSections(
+            enabledTools = conv.enabledTools + BuiltInToolId.WORKSPACE,
+            enabledConnectors = conv.enabledConnectors,
+            includeToolsPrompts = true,
+            isRhoAgent = true,
         )
     }
 
@@ -825,13 +846,17 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
     fun shouldSuggestAgentCompaction(conv: Conversation?, selectedModel: ModelConfig?): Boolean {
         val contextWindow = selectedModel?.capabilities?.contextWindow
             ?: selectedModel?.id?.let { lookupCapabilities(it)?.contextWindow }
-        return AgentCompactionService.shouldSuggestCompaction(conv, contextWindow)
+        return AgentCompactionService.shouldSuggestCompaction(
+            conversation = conv,
+            contextWindow = contextWindow,
+            settings = repository.agentSettings.value,
+        )
     }
 
-    fun compactRhoAgent() {
+    fun compactRhoAgent(mode: CompactionMode = CompactionMode.FULL_MEMORY) {
         if (_isCompactingAgent.value) return
         if (streamController.isConversationStreaming(Conversation.RHO_AGENT_ID)) {
-            _statusBanner.value = "请等待当前回复完成后再整理记忆"
+            _statusBanner.value = "请等待当前回复完成后再整理"
             return
         }
         viewModelScope.launch {
@@ -842,23 +867,43 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
                     repository.compactRhoAgentConversation(
                         providerOverride = pair?.first,
                         modelOverride = pair?.second,
+                        mode = mode,
                     )
                 }
                 _statusBanner.value = res.fold(
                     onSuccess = { outcome ->
-                        val parts = buildList {
-                            add("已归档 ${outcome.checkpoint.compactedTurnCount} 轮对话并开启新上下文")
-                            if (outcome.userProfileUpdated) add("已更新 USER.md")
-                            if (outcome.longTermMemoryUpdated) add("已更新 MEMORY.md")
+                        if (mode == CompactionMode.CONTEXT_ONLY) {
+                            "已折叠 ${outcome.checkpoint.compactedTurnCount} 轮对话上下文（未修改长期记忆）"
+                        } else {
+                            val parts = buildList {
+                                add("已归档 ${outcome.checkpoint.compactedTurnCount} 轮对话并开启新上下文")
+                                if (outcome.userProfileUpdated) add("已更新 USER.md")
+                                if (outcome.longTermMemoryUpdated) add("已更新 MEMORY.md")
+                            }
+                            parts.joinToString(" · ")
                         }
-                        parts.joinToString(" · ")
                     },
-                    onFailure = { "整理记忆失败：${it.message ?: "请稍后重试"}" },
+                    onFailure = {
+                        val prefix = if (mode == CompactionMode.CONTEXT_ONLY) "折叠上下文失败" else "整理记忆失败"
+                        "$prefix：${it.message ?: "请稍后重试"}"
+                    },
                 )
             } finally {
                 _isCompactingAgent.value = false
             }
         }
+    }
+
+    fun foldRhoAgentContextOnly() {
+        compactRhoAgent(CompactionMode.CONTEXT_ONLY)
+    }
+
+    fun continueProactiveMessage() {
+        if (_activeConversationId.value != Conversation.RHO_AGENT_ID) return
+        sendMessage(
+            blocks = listOf(ContentBlock.TextBlock(text = "请基于上面的进度继续完成未完成的任务")),
+            attachments = emptyList(),
+        )
     }
 
     suspend fun loadAgentMemorySnapshot(): AgentMemorySnapshot = withContext(Dispatchers.IO) {
@@ -1125,18 +1170,28 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
             selectedModelId = model.id,
         )
         val contextWindow = model.capabilities.contextWindow ?: lookupCapabilities(model.id)?.contextWindow
-        if (baseConv.isRhoAgent &&
-            !_isCompactingAgent.value &&
-            AgentCompactionService.shouldAutoCompactBeforeSend(baseConv, contextWindow)
-        ) {
+        val autoReason = if (baseConv.isRhoAgent && !_isCompactingAgent.value) {
+            AgentCompactionService.resolveAutoCompactBeforeSend(
+                conversation = baseConv,
+                contextWindow = contextWindow,
+                settings = repository.agentSettings.value,
+            )
+        } else {
+            null
+        }
+        if (autoReason != null) {
             viewModelScope.launch {
                 _isCompactingAgent.value = true
-                _statusBanner.value = "上下文接近上限，正在自动整理记忆并继续发送…"
+                _statusBanner.value = when (autoReason) {
+                    AutoCompactionReason.IDLE_GAP -> "距上次对话已闲置，正在自动折叠上下文并继续发送…"
+                    AutoCompactionReason.TOKEN_LIMIT -> "上下文接近上限，正在自动折叠上下文并继续发送…"
+                }
                 try {
                     withContext(Dispatchers.IO) {
                         repository.compactRhoAgentConversation(
                             providerOverride = provider,
                             modelOverride = model,
+                            mode = CompactionMode.CONTEXT_ONLY,
                         )
                     }
                 } finally {
@@ -1483,6 +1538,7 @@ class RhoViewModel(application: Application, private val repository: RhoReposito
 
     fun regenerateAssistantMessage(assistantMessageId: String) {
         val conv = activeConversation.value ?: return
+        if (conv.isRhoAgent) return
         val target = conv.nodes[assistantMessageId] ?: return
         launchReplyFromParent(conv, replyParentId = target.parentId)
     }

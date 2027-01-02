@@ -63,6 +63,7 @@ import app.rho.ui.NAV_SLIDE_EASING
 import app.rho.ui.OverlayNavigationHost
 import app.rho.ui.OverlayPredictiveBackState
 import app.rho.ui.ReplyNotificationHelper
+import app.rho.ui.RhoStreamService
 import app.rho.ui.RhoScreen
 import app.rho.ui.RhoViewModel
 import app.rho.ui.StartupScreen
@@ -184,6 +185,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ReplyNotificationHelper.setAppInForeground(true)
+        RhoStreamService.onAppEnteredForeground(applicationContext)
+    }
+
+    override fun onPause() {
+        if (!isChangingConfigurations) {
+            RhoStreamService.onAppLeavingForeground(applicationContext)
+        }
+        super.onPause()
     }
 
     override fun onStop() {
@@ -226,6 +235,9 @@ class MainActivity : ComponentActivity() {
                     viewModelFactory { initializer { RhoViewModel(application, ready.repository) } }
                 }
                 val viewModel: RhoViewModel = viewModel(factory = factory)
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    viewModel.onForegroundResumed()
+                }
                 val locateAudioTrigger by pendingLocateAudioTrigger.collectAsState()
                 LaunchedEffect(locateAudioTrigger, viewModel) {
                     if (locateAudioTrigger > 0) {
@@ -511,7 +523,10 @@ private fun ChatRootHost(
             onNewConversation = viewModel::startNewConversation,
             onOpenRhoAgent = viewModel::openRhoAgent,
             onOpenRhoAgentHub = { viewModel.navigateTo(RhoScreen.RhoAgentHub) },
-            onCompactRhoAgent = viewModel::compactRhoAgent,
+            onCompactRhoAgent = { viewModel.compactRhoAgent() },
+            onFoldRhoAgentContext = viewModel::foldRhoAgentContextOnly,
+            onRunAgentTaskNow = viewModel::runAgentTaskNow,
+            onContinueProactiveMessage = viewModel::continueProactiveMessage,
             onOpenConversation = viewModel::openConversation,
             findConversation = viewModel::findConversation,
             streamingMessageIdFor = viewModel::streamingMessageIdFor,
@@ -572,7 +587,8 @@ private fun ChatRootHost(
     ) {
         viewModel.selectedProviderAndModel()
     }
-    val suggestCompaction = remember(activeConversation, selectedPair) {
+    val agentSettingsForChat by viewModel.agentSettings.collectAsState()
+    val suggestCompaction = remember(activeConversation, selectedPair, agentSettingsForChat) {
         viewModel.shouldSuggestAgentCompaction(activeConversation, selectedPair?.second)
     }
     val registryReady by viewModel.modelCacheReady.collectAsState()
@@ -1215,6 +1231,17 @@ private fun OverlayScreenHost(
             val uncompactedCount = remember(rhoAgentConv) {
                 AgentCompactionService.uncompactedMessageCount(rhoAgentConv)
             }
+            val latestContextTokens = remember(rhoAgentConv) {
+                AgentCompactionService.latestContextInputTokens(rhoAgentConv)
+            }
+            val agentModelContextWindow = remember(rhoAgentConv, providers) {
+                val p = providers.firstOrNull { it.id == rhoAgentConv?.selectedProviderId && it.enabled }
+                val m = p?.models?.firstOrNull { it.id == rhoAgentConv?.selectedModelId }
+                m?.capabilities?.contextWindow ?: m?.id?.let { viewModel.lookupCapabilities(it)?.contextWindow }
+            }
+            val effectiveSuggestTokens = remember(agentModelContextWindow, agentSettings) {
+                AgentCompactionService.effectiveSuggestTokenThreshold(agentModelContextWindow, agentSettings)
+            }
             val transitionSettled = app.rho.ui.motion.rememberOverlayTransitionSettled()
             val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
             var permRefreshTick by remember { mutableStateOf(0) }
@@ -1240,7 +1267,9 @@ private fun OverlayScreenHost(
                     onSaveCoreMemory = viewModel::saveAgentCoreMemory,
                     onReadDailyLog = viewModel::readAgentDailyLog,
                     onDeleteDailyLog = viewModel::deleteAgentDailyLog,
-                    onCompactNow = viewModel::compactRhoAgent,
+                    onCompactNow = { viewModel.compactRhoAgent() },
+                    onFoldContextOnly = viewModel::foldRhoAgentContextOnly,
+                    onLoadAgentPromptPreview = viewModel::agentPromptPreviewSections,
                     onSaveTask = viewModel::saveAgentTask,
                     onToggleTask = viewModel::toggleAgentTaskEnabled,
                     onDeleteTask = viewModel::deleteAgentTask,
@@ -1266,6 +1295,8 @@ private fun OverlayScreenHost(
                     runLogs = runLogs,
                     providers = providers,
                     uncompactedMessageCount = uncompactedCount,
+                    latestContextTokens = latestContextTokens,
+                    effectiveSuggestTokens = effectiveSuggestTokens,
                     isCompacting = isCompacting,
                     runningTaskIds = runningTaskIds,
                     isRunningCheckIn = isRunningCheckIn,

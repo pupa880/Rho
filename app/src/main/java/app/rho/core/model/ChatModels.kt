@@ -208,6 +208,8 @@ data class CompactionCheckpointMeta(
     val compactedTurnCount: Int = 0,
     val dailyLogPath: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** True when created by lightweight context-only folding (without touching USER.md / MEMORY.md). */
+    val contextOnly: Boolean = false,
 )
 
 @Serializable

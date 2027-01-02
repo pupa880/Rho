@@ -94,6 +94,20 @@ internal sealed interface ChatListItem {
     val contentType: String
 
     @Immutable
+    data class LoadEarlierBanner(
+        val remainingCount: Int,
+    ) : ChatListItem {
+        override val key: String = KEY
+        override val messageId: String = KEY
+        override val isMessageStart: Boolean = true
+        override val contentType: String = "load_earlier"
+
+        companion object {
+            const val KEY: String = "__load_earlier__"
+        }
+    }
+
+    @Immutable
     data class UserMessage(
         override val key: String,
         override val messageId: String,

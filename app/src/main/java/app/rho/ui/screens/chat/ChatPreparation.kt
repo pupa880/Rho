@@ -22,10 +22,24 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
 private const val PREWARM_VISIBLE_ITEM_WINDOW = 16
+internal const val DEFAULT_VISIBLE_MESSAGE_WINDOW = 36
+internal const val MESSAGE_WINDOW_PAGE_STEP = 36
+
+internal fun sliceVisibleMessageWindow(
+    path: List<ChatMessage>,
+    maxVisibleCount: Int,
+): Pair<List<ChatMessage>, Int> {
+    if (maxVisibleCount <= 0 || path.size <= maxVisibleCount) {
+        return path to 0
+    }
+    val hiddenCount = path.size - maxVisibleCount
+    return path.subList(hiddenCount, path.size) to hiddenCount
+}
 
 internal class PreparedChat(
     val items: List<ChatListItem>,
     val hasMessages: Boolean,
+    val hiddenOlderMessageCount: Int = 0,
 ) {
     val lastUserIndex = items.indexOfLast { it is ChatListItem.UserMessage }
     val lastTurnKeys = if (lastUserIndex < 0) emptySet() else
@@ -37,12 +51,28 @@ internal class ChatPreparation {
     var failed by mutableStateOf(false)
     var attempt by mutableStateOf(0)
         private set
+    var visibleMessageLimit by mutableStateOf(DEFAULT_VISIBLE_MESSAGE_WINDOW)
+        private set
     internal var prewarmedSignature: Pair<Conversation, String?>? = null
     internal var initialStreamingPrefix: StreamingPrefix? = null
 
     fun retry() {
         failed = false
         attempt++
+    }
+
+    fun loadMoreEarlier() {
+        if (visibleMessageLimit < Int.MAX_VALUE - MESSAGE_WINDOW_PAGE_STEP) {
+            visibleMessageLimit += MESSAGE_WINDOW_PAGE_STEP
+        } else {
+            visibleMessageLimit = Int.MAX_VALUE
+        }
+    }
+
+    fun ensureAllLoaded() {
+        if (visibleMessageLimit != Int.MAX_VALUE) {
+            visibleMessageLimit = Int.MAX_VALUE
+        }
     }
 }
 
@@ -81,7 +111,7 @@ internal class PrewarmedChatStore {
         actions: ChatActions,
     ) {
         val builder = ChatBuilder(state, actions)
-        val prepared = builder.build(conversation, streamId)
+        val prepared = builder.build(conversation, streamId, DEFAULT_VISIBLE_MESSAGE_WINDOW)
         entry = Entry(
             conversation = conversation,
             streamId = streamId,
@@ -120,7 +150,7 @@ internal class PrewarmedChatStore {
             current.streamId == streamId
         val streamingDeltaMatch = !exactMatch &&
             current.conversation.id == conversation.id &&
-            current.streamingPrefix?.matchingTail(conversation, streamId) != null
+            current.streamingPrefix?.matchingTail(conversation, streamId, DEFAULT_VISIBLE_MESSAGE_WINDOW) != null
         if (!exactMatch && !streamingDeltaMatch) {
             return null
         }
@@ -145,8 +175,15 @@ internal class StreamingPrefix(
     private val tail: ChatMessage,
     val branches: Map<String, BranchInfo>,
     val items: List<ChatListItem>,
+    val visibleLimit: Int = DEFAULT_VISIBLE_MESSAGE_WINDOW,
+    val hiddenOlderMessageCount: Int = 0,
 ) {
-    fun matchingTail(next: Conversation, streamId: String?): ChatMessage? {
+    fun matchingTail(
+        next: Conversation,
+        streamId: String?,
+        requestedLimit: Int = visibleLimit,
+    ): ChatMessage? {
+        if (requestedLimit != visibleLimit) return null
         if (next.id != original.id || (streamId != null && streamId != tail.id)) return null
         if (next.selectedChildByParent !== original.selectedChildByParent ||
             next.nodes.size != original.nodes.size) return null
@@ -197,22 +234,50 @@ private class ChatBuilder(
 
     fun currentPrefix(): StreamingPrefix? = prefix
 
-    suspend fun build(conversation: Conversation, streamId: String?): PreparedChat {
+    suspend fun build(
+        conversation: Conversation,
+        streamId: String?,
+        visibleMessageLimit: Int = DEFAULT_VISIBLE_MESSAGE_WINDOW,
+    ): PreparedChat {
         val cached = prefix
-        val tail = cached?.matchingTail(conversation, streamId)
+        val tail = cached?.matchingTail(conversation, streamId, visibleMessageLimit)
         if (cached != null && tail != null) {
             val suffix = items(listOf(tail), cached.branches, streamId, conversation.isRhoAgent)
             if (streamId == null) prefix = null
-            return PreparedChat(cached.items + suffix, true)
+            return PreparedChat(
+                items = cached.items + suffix,
+                hasMessages = true,
+                hiddenOlderMessageCount = cached.hiddenOlderMessageCount,
+            )
         }
-        val path = conversation.activeMessages()
-        val branches = conversation.branchInfoMap(path)
-        val result = items(path, branches, streamId, conversation.isRhoAgent)
-        val last = path.lastOrNull()
+        val fullPath = conversation.activeMessages()
+        val (visiblePath, hiddenCount) = sliceVisibleMessageWindow(fullPath, visibleMessageLimit)
+        val branches = conversation.branchInfoMap(visiblePath)
+        val builtItems = items(visiblePath, branches, streamId, conversation.isRhoAgent)
+        val result = if (hiddenCount > 0) {
+            ArrayList<ChatListItem>(builtItems.size + 1).apply {
+                add(ChatListItem.LoadEarlierBanner(remainingCount = hiddenCount))
+                addAll(builtItems)
+            }
+        } else {
+            builtItems
+        }
+        val last = visiblePath.lastOrNull()
         prefix = if (last != null && last.id == streamId && last.role == MessageRole.ASSISTANT) {
-            StreamingPrefix(conversation, last, branches, result.dropLastWhile { it.messageId == streamId })
+            StreamingPrefix(
+                original = conversation,
+                tail = last,
+                branches = branches,
+                items = result.dropLastWhile { it.messageId == streamId },
+                visibleLimit = visibleMessageLimit,
+                hiddenOlderMessageCount = hiddenCount,
+            )
         } else null
-        val prepared = PreparedChat(result, path.isNotEmpty())
+        val prepared = PreparedChat(
+            items = result,
+            hasMessages = fullPath.isNotEmpty(),
+            hiddenOlderMessageCount = hiddenCount,
+        )
         prewarmFirstScreenProseAsts(prepared)
         return prepared
     }
@@ -259,7 +324,7 @@ internal fun rememberChatPreparation(
         }
     }
     if (conversation == null) return result
-    val current by rememberUpdatedState(conversation to state.streamingMessageId)
+    val current by rememberUpdatedState(Triple(conversation, state.streamingMessageId, result.visibleMessageLimit))
     LaunchedEffect(
         result, result.attempt, state.providers, state.usageConvertToCny, state.usageUsdToCnyRate,
         state.registryReady, state.registryUpdatedAt, actions.lookupCapabilities, actions.resolveMessagePricing,
@@ -268,17 +333,22 @@ internal fun rememberChatPreparation(
         result.initialStreamingPrefix = null
         var skippedPrewarmed = result.prewarmedSignature
         // Conflate tokens instead of cancelling every parse and starving a fast stream.
-        snapshotFlow { current }.conflate().collect { (next, streamId) ->
+        snapshotFlow { current }.conflate().collect { (next, streamId, visibleLimit) ->
             val prewarmed = skippedPrewarmed
             if (prewarmed != null) {
                 skippedPrewarmed = null
                 result.prewarmedSignature = null
-                if ((prewarmed.first === next || prewarmed.first == next) && prewarmed.second == streamId) {
+                if ((prewarmed.first === next || prewarmed.first == next) &&
+                    prewarmed.second == streamId &&
+                    visibleLimit == DEFAULT_VISIBLE_MESSAGE_WINDOW
+                ) {
                     return@collect
                 }
             }
             try {
-                val prepared = withContext(Dispatchers.Default) { builder.build(next, streamId) }
+                val prepared = withContext(Dispatchers.Default) {
+                    builder.build(next, streamId, visibleLimit)
+                }
                 if (next.selectedChildByParent == current.first.selectedChildByParent) {
                     result.content = prepared
                     result.failed = false

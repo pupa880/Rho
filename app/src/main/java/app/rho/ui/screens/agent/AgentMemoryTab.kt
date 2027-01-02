@@ -6,6 +6,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,7 @@ import app.rho.ui.components.LoadingFeedback
 import app.rho.ui.components.scrollableForm
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentMemoryTab(
     innerBottomPadding: Dp,
@@ -59,12 +62,15 @@ internal fun AgentMemoryTab(
     isDirty: Boolean,
     isSaving: Boolean,
     uncompactedMessageCount: Int,
+    latestContextTokens: Int?,
+    effectiveSuggestTokens: Int,
     isCompacting: Boolean,
     onUserProfileChange: (String) -> Unit,
     onLongTermMemoryChange: (String) -> Unit,
     onSaveMemory: () -> Unit,
     onResetDraft: () -> Unit,
     onCompactNow: () -> Unit,
+    onFoldContextOnly: () -> Unit,
     onReadDailyLog: suspend (String) -> String,
     onDeleteDailyLog: (String) -> Unit,
 ) {
@@ -114,30 +120,44 @@ internal fun AgentMemoryTab(
                     )
                     Text("上下文压缩与记忆整理", style = MaterialTheme.typography.titleSmall)
                 }
+                val tokenHint = latestContextTokens?.let { tok ->
+                    val tokLabel = if (tok >= 1000) "${tok / 1000}k" else tok.toString()
+                    val thresholdLabel = "${effectiveSuggestTokens / 1000}k"
+                    "当前上下文约 $tokLabel / 建议阈值 $thresholdLabel tokens · "
+                }.orEmpty()
                 Text(
                     text = if (uncompactedMessageCount > 0) {
-                        "当前有 $uncompactedMessageCount 条未归档消息。整理后将提炼关键事实到下方记忆文件、归档至每日日志，并在对话中插入新上下文分隔线（历史消息仍保留可见）。"
+                        "${tokenHint}共 $uncompactedMessageCount 条未归档消息。可选择「整理记忆」同步更新下方记忆文件，或「仅折叠上下文」只压缩对话不改长期记忆。"
                     } else {
                         "当前上下文已处于最新状态，暂无待整理的新对话内容。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FilledTonalButton(
-                    onClick = onCompactNow,
-                    enabled = uncompactedMessageCount > 0 && !isCompacting,
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (isCompacting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("正在整理记忆…")
-                    } else {
-                        Icon(RhoIcons.Agent, contentDescription = null, modifier = Modifier.size(RhoIconSize.sm))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("整理记忆并开启新上下文")
+                    FilledTonalButton(
+                        onClick = onCompactNow,
+                        enabled = uncompactedMessageCount > 0 && !isCompacting,
+                    ) {
+                        if (isCompacting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("正在整理…")
+                        } else {
+                            Text("整理记忆并开启新上下文")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onFoldContextOnly,
+                        enabled = uncompactedMessageCount > 0 && !isCompacting,
+                    ) {
+                        Text("仅折叠上下文")
                     }
                 }
             }

@@ -81,6 +81,7 @@ internal fun AgentSettingsTab(
     var showAddSlotDialog by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showPrimaryModelPicker by remember { mutableStateOf(false) }
+    var showPromptEditor by remember { mutableStateOf(false) }
     var editingLimitKind by remember { mutableStateOf<String?>(null) }
 
     val nextCheckInMs = remember(cfg) {
@@ -262,6 +263,31 @@ internal fun AgentSettingsTab(
                     }
                 }
             }
+        }
+
+        // Agent System Prompt & Injected Preview card
+        if (agentConv != null) {
+            item(key = "agent_system_prompt") {
+                Spacer(modifier = Modifier.height(14.dp))
+                AgentSystemPromptCard(
+                    agentConv = agentConv,
+                    cfg = cfg,
+                    onEditPrompts = { showPromptEditor = true },
+                    onLoadPromptPreview = actions.onLoadAgentPromptPreview,
+                )
+            }
+        }
+
+        // Compaction & Idle Context Folding Settings card
+        item(key = "compaction_settings") {
+            Spacer(modifier = Modifier.height(14.dp))
+            AgentCompactionSettingsCard(
+                cfg = cfg,
+                onToggleIdleFold = { enabled ->
+                    onUpdateSettings { it.copy(idleFoldEnabled = enabled) }
+                },
+                onEditCompactionLimit = { kind -> editingLimitKind = kind },
+            )
         }
 
         // Proactive Check-in card
@@ -502,6 +528,11 @@ internal fun AgentSettingsTab(
             "rounds" -> LimitSpec("最大工具轮数 (4–60)", cfg.maxTaskToolRounds, 4, 60)
             "taskTimeout" -> LimitSpec("后台任务总超时秒数 (30–1200)", cfg.taskTimeoutSeconds, 30, 1_200)
             "probeTimeout" -> LimitSpec("探测脚本超时秒数 (10–300)", cfg.probeTimeoutSeconds, 10, 300)
+            "suggestTokens" -> LimitSpec("提示整理上下文上限 (16–500，单位 k tokens)", cfg.compactionSuggestTokens / 1000, 16, 500)
+            "autoTokens" -> LimitSpec("发送前自动折叠上限 (24–800，单位 k tokens)", cfg.compactionAutoTokens / 1000, 24, 800)
+            "suggestTurns" -> LimitSpec("提示整理对话轮数 (5–200)", cfg.compactionSuggestTurns, 5, 200)
+            "idleHours" -> LimitSpec("闲置自动折叠时长 (1–72 小时)", cfg.idleFoldHours, 1, 72)
+            "idleMinTurns" -> LimitSpec("闲置折叠最少对话轮数 (2–50)", cfg.idleFoldMinTurns, 2, 50)
             else -> LimitSpec("连续失败自动暂停阈值 (1–20)", cfg.maxFailuresBeforePause, 1, 20)
         }
         NumberLimitInputDialog(
@@ -516,11 +547,29 @@ internal fun AgentSettingsTab(
                         "rounds" -> s.copy(maxTaskToolRounds = v)
                         "taskTimeout" -> s.copy(taskTimeoutSeconds = v)
                         "probeTimeout" -> s.copy(probeTimeoutSeconds = v)
+                        "suggestTokens" -> s.copy(compactionSuggestTokens = v * 1000)
+                        "autoTokens" -> s.copy(compactionAutoTokens = v * 1000)
+                        "suggestTurns" -> s.copy(compactionSuggestTurns = v)
+                        "idleHours" -> s.copy(idleFoldHours = v)
+                        "idleMinTurns" -> s.copy(idleFoldMinTurns = v)
                         else -> s.copy(maxFailuresBeforePause = v)
                     }
                 }
             },
             onDismiss = { editingLimitKind = null },
+        )
+    }
+
+    if (showPromptEditor && agentConv != null) {
+        AgentPromptEditorDialog(
+            initialConversationPrompt = agentConv.systemPrompt,
+            initialCustomBasePrompt = cfg.customBasePrompt,
+            onSave = { nextConvPrompt, nextBasePrompt ->
+                showPromptEditor = false
+                onUpdateAgentConversation { it.copy(systemPrompt = nextConvPrompt) }
+                onUpdateSettings { it.copy(customBasePrompt = nextBasePrompt) }
+            },
+            onDismiss = { showPromptEditor = false },
         )
     }
 

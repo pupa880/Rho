@@ -49,6 +49,7 @@ import app.rho.core.model.AgentTaskKind
 import app.rho.core.model.AgentTaskRunLog
 import app.rho.core.model.AgentTaskRunStatus
 import app.rho.core.model.AgentTaskSchedule
+import app.rho.core.model.CoreJson
 import app.rho.ui.components.FormDialog
 import app.rho.ui.motion.RhoExpandChevron
 import app.rho.ui.motion.RhoReveal
@@ -330,6 +331,12 @@ private fun AgentTaskCard(
                 if (task.allowedBackgroundScopes.isNotEmpty()) {
                     add("后台授权：${task.allowedBackgroundScopes.joinToString("、") { it.label }}")
                 }
+                if (!task.probeScript.isNullOrBlank()) {
+                    add("含探测脚本")
+                }
+                if (!task.stateJson.isNullOrBlank()) {
+                    add("状态：${task.stateJson.take(40)}")
+                }
             }.joinToString(" · ")
             if (metaLine.isNotEmpty()) {
                 Text(
@@ -415,6 +422,7 @@ private fun AgentTaskEditorDialog(
     }
     var prompt by remember { mutableStateOf(initial?.prompt.orEmpty()) }
     var probeScript by remember { mutableStateOf(initial?.probeScript.orEmpty()) }
+    var stateJson by remember { mutableStateOf(initial?.stateJson.orEmpty()) }
     var allowedScopes by remember { mutableStateOf(initial?.allowedBackgroundScopes ?: emptySet()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -494,21 +502,32 @@ private fun AgentTaskEditorDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                RhoReveal(
-                    visible = kind == AgentTaskKind.WATCHER,
-                    enterDurationMs = 200,
-                    exitDurationMs = 170,
-                ) {
-                    OutlinedTextField(
-                        value = probeScript,
-                        onValueChange = { probeScript = it },
-                        label = { Text("QuickJS 探测脚本（零 token）") },
-                        placeholder = { Text("返回 { triggered: true/false, payload, state }") },
-                        minLines = 3,
-                        maxLines = 8,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                OutlinedTextField(
+                    value = probeScript,
+                    onValueChange = { probeScript = it },
+                    label = {
+                        Text(
+                            if (kind == AgentTaskKind.WATCHER) {
+                                "QuickJS 探测脚本（必填，零 token）"
+                            } else {
+                                "QuickJS 探测脚本（可选，触发前零 token 执行）"
+                            }
+                        )
+                    },
+                    placeholder = { Text("返回 { triggered: true/false, payload, state }") },
+                    minLines = 3,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = stateJson,
+                    onValueChange = { stateJson = it },
+                    label = { Text("持久化状态 STATE（JSON，可选）") },
+                    placeholder = { Text("""例如 {"idx": 0}""") },
+                    minLines = 1,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "后台自动写入预授权（单次上限 5 条，仅限新增）",
@@ -557,6 +576,11 @@ private fun AgentTaskEditorDialog(
                         errorMsg = "条件监控任务需要填写探测脚本"
                         return@Button
                     }
+                    val trimmedState = stateJson.trim().takeIf { it.isNotEmpty() }
+                    if (trimmedState != null && CoreJson.parseElementOrNull(trimmedState) == null) {
+                        errorMsg = "状态 STATE 必须是合法 JSON"
+                        return@Button
+                    }
                     val schedule: AgentTaskSchedule = if (useDaily) {
                         val parts = dailyTimeText.trim().split(':')
                         val h = parts.getOrNull(0)?.toIntOrNull()
@@ -592,7 +616,8 @@ private fun AgentTaskEditorDialog(
                             kind = kind,
                             schedule = schedule,
                             prompt = cleanPrompt,
-                            probeScript = if (kind == AgentTaskKind.WATCHER) probeScript.trim() else null,
+                            probeScript = probeScript.trim().takeIf { it.isNotEmpty() },
+                            stateJson = trimmedState,
                             allowedBackgroundScopes = allowedScopes,
                             nextRunAtMs = nextRun,
                             updatedAt = now,

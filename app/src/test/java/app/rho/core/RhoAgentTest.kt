@@ -612,4 +612,266 @@ class RhoAgentTest {
         assertTrue(nestedTestRes.protocolResult.output, nestedTestRes.protocolResult.output.contains("\"errorCode\": \"UNSUPPORTED\""))
         assertTrue(nestedTestRes.protocolResult.output, nestedTestRes.protocolResult.output.contains("Nested QuickJS execution is not supported"))
     }
+
+    @Test
+    fun `scheduledTaskWithProbeScript runs probe advances state and passes payload`() = runTest {
+        var capturedRequestBody = ""
+        val sseBody = "data: {\"choices\":[{\"delta\":{\"content\":\"今天讲第 8 课\"}}]}\n\n" +
+            "data: [DONE]\n\n"
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val buf = okio.Buffer()
+                chain.request().body?.writeTo(buf)
+                capturedRequestBody = buf.readUtf8()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(sseBody.toResponseBody("text/event-stream".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = RhoRepository(tempFolder.newFolder("sched-probe-repo"), httpClient = mockHttp)
+        val provider = ProviderConfig(
+            id = "p1",
+            name = "Mock",
+            protocol = LlmProtocolType.OPENAI_CHAT,
+            baseUrl = "https://mock.local/v1",
+            apiKey = "sk-mock",
+            models = listOf(ModelConfig(id = "mock-1", capabilities = ModelCapabilities(supportsTools = false))),
+        )
+        repo.upsertProvider(provider)
+        repo.updateSettings { it.copy(lastProviderId = provider.id, lastModelId = "mock-1") }
+        repo.ensureRhoAgentConversation()
+
+        val task = repo.upsertAgentTask(
+            AgentTask(
+                id = "sched_with_probe",
+                name = "每日一课",
+                kind = AgentTaskKind.SCHEDULED_PROMPT,
+                schedule = AgentTaskSchedule.Daily(6, 30),
+                probeScript = """
+                    const idx = STATE && typeof STATE.idx === 'number' ? STATE.idx : 0;
+                    return { triggered: true, payload: { lessonNo: idx + 1 }, state: { idx: idx + 1 } };
+                """.trimIndent(),
+                stateJson = """{"idx":7}""",
+                prompt = "按 payload 讲课",
+            )
+        )
+
+        val outcome = repo.agentTaskExecutor.executeTask(task.id, manualTrigger = true)
+        assertEquals(AgentTaskRunStatus.TRIGGERED, outcome.status)
+        assertTrue("body=$capturedRequestBody", capturedRequestBody.contains("lessonNo") && capturedRequestBody.contains(":8"))
+        val updated = repo.agentTasks.value.first { it.id == task.id }
+        assertTrue(updated.stateJson.orEmpty().contains("8"))
+
+        // Concurrent non-manual call after nextRunAtMs was advanced must NOT double-run.
+        val dupOutcome = repo.agentTaskExecutor.executeTask(task.id, manualTrigger = false)
+        assertEquals(AgentTaskRunStatus.NO_ACTION, dupOutcome.status)
+    }
+
+    @Test
+    fun `executeTask reports explicit error when hitting maxTaskToolRounds`() = runTest {
+        val toolCallSse = "data: {\"choices\":[{\"delta\":{\"content\":\"我先查一下\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"run_command\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}]}}]}\n\n" +
+            "data: [DONE]\n\n"
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(toolCallSse.toResponseBody("text/event-stream".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = RhoRepository(tempFolder.newFolder("limit-repo"), httpClient = mockHttp)
+        val provider = ProviderConfig(
+            id = "p1",
+            name = "Mock",
+            protocol = LlmProtocolType.OPENAI_CHAT,
+            baseUrl = "https://mock.local/v1",
+            apiKey = "sk-mock",
+            models = listOf(ModelConfig(id = "mock-1", capabilities = ModelCapabilities(supportsTools = true))),
+        )
+        repo.upsertProvider(provider)
+        repo.updateSettings { it.copy(lastProviderId = provider.id, lastModelId = "mock-1") }
+        repo.updateAgentSettings { it.copy(maxTaskToolRounds = 4) }
+        repo.ensureRhoAgentConversation()
+
+        val task = repo.upsertAgentTask(
+            AgentTask(
+                id = "t_loop",
+                name = "死循环测试",
+                kind = AgentTaskKind.SCHEDULED_PROMPT,
+                schedule = AgentTaskSchedule.Daily(8, 0),
+                prompt = "测试工具上限",
+            )
+        )
+
+        val outcome = repo.agentTaskExecutor.executeTask(task.id, manualTrigger = true)
+        assertEquals(AgentTaskRunStatus.ERROR, outcome.status)
+        assertNotNull(outcome.proactiveMessage)
+        assertTrue(outcome.proactiveMessage?.errorMessage.orEmpty().contains("4 轮"))
+        assertTrue(outcome.notification?.isError == true)
+    }
+
+    @Test
+    fun `compaction supports absolute caps idle fold and contextOnly mode`() = runTest {
+        val now = epochAt(2027, 1, 2, 16, 0)
+        val sevenHoursAgo = now - 7L * 3_600_000L
+
+        var conv = Conversation(id = Conversation.RHO_AGENT_ID, title = Conversation.RHO_AGENT_TITLE)
+        var prevId: String? = null
+        for (i in 1..6) {
+            val u = ChatMessage(
+                parentId = prevId,
+                role = MessageRole.USER,
+                blocks = listOf(ContentBlock.TextBlock(text = "question $i")),
+                createdAt = sevenHoursAgo + i * 1_000L,
+            )
+            val a = ChatMessage(
+                parentId = u.id,
+                role = MessageRole.ASSISTANT,
+                blocks = listOf(ContentBlock.TextBlock(text = "answer $i")),
+                usage = TokenUsage(inputTokens = 120_000, outputTokens = 500),
+                createdAt = sevenHoursAgo + i * 1_000L + 500L,
+            )
+            conv = conv.appendMessage(u).appendMessage(a)
+            prevId = a.id
+        }
+
+        val settings = AgentSettings(
+            compactionSuggestTokens = 100_000,
+            compactionAutoTokens = 180_000,
+            idleFoldEnabled = true,
+            idleFoldHours = 6,
+            idleFoldMinTurns = 6,
+        )
+        // Even with 1M context window, 120k input triggers suggestion because of 100k absolute cap
+        assertTrue(AgentCompactionService.shouldSuggestCompaction(conv, contextWindow = 1_048_000, settings = settings))
+        // Idle 7h with 6 turns triggers IDLE_GAP auto-fold
+        assertEquals(
+            app.rho.core.data.AutoCompactionReason.IDLE_GAP,
+            AgentCompactionService.resolveAutoCompactBeforeSend(conv, contextWindow = 1_048_000, settings = settings, nowMs = now),
+        )
+        // Disabling idleFold prevents IDLE_GAP trigger
+        assertNull(
+            AgentCompactionService.resolveAutoCompactBeforeSend(
+                conv,
+                contextWindow = 1_048_000,
+                settings = settings.copy(idleFoldEnabled = false),
+                nowMs = now,
+            )
+        )
+
+        // CONTEXT_ONLY compaction must not touch USER.md or MEMORY.md
+        val sseBody = "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"summary\\\":\\\"- Folded summary\\\"}\"}}]}\n\n" +
+            "data: [DONE]\n\n"
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(sseBody.toResponseBody("text/event-stream".toMediaType()))
+                    .build()
+            }
+            .build()
+        val repo = RhoRepository(tempFolder.newFolder("fold-repo"), httpClient = mockHttp)
+        repo.agentMemoryStore.writeUserProfile("Original User")
+        repo.agentMemoryStore.writeLongTermMemory("Original Memory")
+        val provider = ProviderConfig(
+            id = "p1",
+            name = "Mock",
+            protocol = LlmProtocolType.OPENAI_CHAT,
+            baseUrl = "https://mock.local/v1",
+            apiKey = "sk-mock",
+            models = listOf(ModelConfig(id = "mock-1")),
+        )
+        val res = repo.agentCompactionService.compact(
+            conversation = conv,
+            provider = provider,
+            model = provider.models.first(),
+            mode = app.rho.core.data.CompactionMode.CONTEXT_ONLY,
+        ).getOrThrow()
+        assertTrue(res.checkpoint.contextOnly)
+        assertFalse(res.userProfileUpdated)
+        assertFalse(res.longTermMemoryUpdated)
+        assertNull(res.checkpoint.dailyLogPath)
+        assertEquals("Original User", repo.agentMemoryStore.readUserProfile().trim())
+        assertEquals("Original Memory", repo.agentMemoryStore.readLongTermMemory().trim())
+    }
+
+    @Test
+    fun `agentPrompt omits hard char caps and honors customBasePrompt`() {
+        val defaultSection = app.rho.core.protocol.RhoAgentPrompt.buildAgentSystemPromptSection(
+            userProfile = "u",
+            longTermMemory = "m",
+            tasks = emptyList(),
+        )
+        assertFalse(defaultSection.contains("4000 chars"))
+        assertFalse(defaultSection.contains("6000 chars"))
+
+        val customSection = app.rho.core.protocol.RhoAgentPrompt.buildAgentSystemPromptSection(
+            userProfile = "u",
+            longTermMemory = "m",
+            tasks = emptyList(),
+            customBasePrompt = "Custom agent base template line.",
+        )
+        assertTrue(customSection.contains("Custom agent base template line."))
+    }
+
+    @Test
+    fun `transientStreamRetry retries zero-output transient errors and never retries client or partial errors`() = runTest {
+        val attempts = AtomicInteger(0)
+        val collected = mutableListOf<app.rho.core.protocol.LlmStreamEvent>()
+        app.rho.core.protocol.TransientStreamRetryPolicy.streamWithRetry(
+            maxRetries = 2,
+            backoffDelaysMs = listOf(0L, 0L),
+        ) {
+            kotlinx.coroutines.flow.flow {
+                val n = attempts.incrementAndGet()
+                if (n <= 2) {
+                    emit(app.rho.core.protocol.LlmStreamEvent.Error("HTTP 502 Bad Gateway", statusCode = 502))
+                } else {
+                    emit(app.rho.core.protocol.LlmStreamEvent.TextDelta("recovered"))
+                    emit(app.rho.core.protocol.LlmStreamEvent.Completed())
+                }
+            }
+        }.collect { collected.add(it) }
+        assertEquals(3, attempts.get())
+        assertTrue(collected.any { it is app.rho.core.protocol.LlmStreamEvent.TextDelta && it.text == "recovered" })
+
+        // 400 error must NOT retry
+        val badReqAttempts = AtomicInteger(0)
+        app.rho.core.protocol.TransientStreamRetryPolicy.streamWithRetry(
+            maxRetries = 2,
+            backoffDelaysMs = listOf(0L, 0L),
+        ) {
+            kotlinx.coroutines.flow.flow {
+                badReqAttempts.incrementAndGet()
+                emit(app.rho.core.protocol.LlmStreamEvent.Error("Invalid request", statusCode = 400))
+            }
+        }.collect {}
+        assertEquals(1, badReqAttempts.get())
+
+        // Error after partial text emitted must NOT retry
+        val partialAttempts = AtomicInteger(0)
+        app.rho.core.protocol.TransientStreamRetryPolicy.streamWithRetry(
+            maxRetries = 2,
+            backoffDelaysMs = listOf(0L, 0L),
+        ) {
+            kotlinx.coroutines.flow.flow {
+                partialAttempts.incrementAndGet()
+                emit(app.rho.core.protocol.LlmStreamEvent.TextDelta("partial"))
+                emit(app.rho.core.protocol.LlmStreamEvent.Error("Connection reset"))
+            }
+        }.collect {}
+        assertEquals(1, partialAttempts.get())
+    }
 }

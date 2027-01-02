@@ -17,6 +17,7 @@ import app.rho.core.protocol.LlmStreamEvent
 import app.rho.core.protocol.ToolCallExecutionResult
 import app.rho.core.protocol.ToolCallInvocation
 import app.rho.core.protocol.ToolLoopExchange
+import app.rho.core.protocol.TransientStreamRetryPolicy
 import app.rho.core.protocol.VirtualCliToolDefinition
 import app.rho.core.protocol.extractToolLoopResumeState
 import kotlinx.coroutines.CancellationException
@@ -388,25 +389,31 @@ internal class ChatStreamController(
                     var preemptedBeforeTool = false
 
                     try {
-                        repository.streamReply(
-                            conversation = requestConv,
-                            provider = provider,
-                            model = model,
-                            messages = requestMessages,
-                            options = StreamReplyOptions(
-                                attachmentDataUrlResolver = encodeAttachmentToDataUrl,
-                                attachmentTextResolver = resolveAttachmentText,
-                                toolImageResolver = repository::loadToolImageAttachment,
-                                tools = availableTools,
-                                toolExchanges = toolExchanges.toList(),
-                                systemPromptOverride = effectiveSystemPrompt,
-                                systemPromptFingerprint = systemPromptFingerprint,
-                                previousResponseIdOverride = roundPrevResponseId,
-                                forceStateless = forceStatelessRound,
-                                workspaceEnabled = workspaceEnabled,
-                                readImageEnabled = readImageEnabled,
-                            ),
-                        ).collect { event ->
+                        TransientStreamRetryPolicy.streamWithRetry(
+                            onRetry = { attempt, maxRetries, _, _ ->
+                                onStatusBanner("上游连接波动，正在第 $attempt/$maxRetries 次重试…")
+                            },
+                        ) {
+                            repository.streamReply(
+                                conversation = requestConv,
+                                provider = provider,
+                                model = model,
+                                messages = requestMessages,
+                                options = StreamReplyOptions(
+                                    attachmentDataUrlResolver = encodeAttachmentToDataUrl,
+                                    attachmentTextResolver = resolveAttachmentText,
+                                    toolImageResolver = repository::loadToolImageAttachment,
+                                    tools = availableTools,
+                                    toolExchanges = toolExchanges.toList(),
+                                    systemPromptOverride = effectiveSystemPrompt,
+                                    systemPromptFingerprint = systemPromptFingerprint,
+                                    previousResponseIdOverride = roundPrevResponseId,
+                                    forceStateless = forceStatelessRound,
+                                    workspaceEnabled = workspaceEnabled,
+                                    readImageEnabled = readImageEnabled,
+                                ),
+                            )
+                        }.collect { event ->
                             val now = System.currentTimeMillis()
                             when (event) {
                                 is LlmStreamEvent.ResponseStarted -> {

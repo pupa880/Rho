@@ -206,6 +206,20 @@ data class AgentSettings(
     val probeTimeoutSeconds: Int = DEFAULT_PROBE_TIMEOUT_SECONDS,
     /** Default consecutive non-network failures before a task auto-pauses. */
     val maxFailuresBeforePause: Int = AgentTask.DEFAULT_MAX_FAILURES,
+    /** Optional user override replacing the built-in rho agent base prompt template (null/blank uses default). */
+    val customBasePrompt: String? = null,
+    /** Absolute input-token cap for suggesting compaction (combined with 75% of model context window). */
+    val compactionSuggestTokens: Int = DEFAULT_COMPACTION_SUGGEST_TOKENS,
+    /** Absolute input-token cap for auto-folding context before sending (combined with 90% of model context window). */
+    val compactionAutoTokens: Int = DEFAULT_COMPACTION_AUTO_TOKENS,
+    /** Uncompacted user-turn count threshold for suggesting compaction. */
+    val compactionSuggestTurns: Int = DEFAULT_COMPACTION_SUGGEST_TURNS,
+    /** Whether long idle gaps automatically fold context (checkpoint only, without modifying USER.md/MEMORY.md). */
+    val idleFoldEnabled: Boolean = true,
+    /** Minimum idle gap in hours before auto-folding uncompacted context on the next user send. */
+    val idleFoldHours: Int = DEFAULT_IDLE_FOLD_HOURS,
+    /** Minimum uncompacted user turns required before an idle gap triggers auto-folding. */
+    val idleFoldMinTurns: Int = DEFAULT_IDLE_FOLD_MIN_TURNS,
 ) {
     fun normalized(): AgentSettings {
         val cleanCheckIns = checkInTimesMinutes
@@ -214,6 +228,8 @@ data class AgentSettings(
             .sorted()
             .take(MAX_CHECK_IN_SLOTS)
             .ifEmpty { DEFAULT_CHECK_IN_TIMES }
+        val normSuggestTokens = compactionSuggestTokens.coerceIn(16_000, 500_000)
+        val normAutoTokens = compactionAutoTokens.coerceIn(maxOf(normSuggestTokens + 8_000, 24_000), 800_000)
         return copy(
             checkInTimesMinutes = cleanCheckIns,
             unreadProactiveCount = unreadProactiveCount.coerceAtLeast(0),
@@ -221,15 +237,26 @@ data class AgentSettings(
             taskTimeoutSeconds = taskTimeoutSeconds.coerceIn(30, 1_200),
             probeTimeoutSeconds = probeTimeoutSeconds.coerceIn(10, 300),
             maxFailuresBeforePause = maxFailuresBeforePause.coerceIn(1, 20),
+            customBasePrompt = customBasePrompt?.trim()?.takeIf { it.isNotEmpty() },
+            compactionSuggestTokens = normSuggestTokens,
+            compactionAutoTokens = normAutoTokens,
+            compactionSuggestTurns = compactionSuggestTurns.coerceIn(5, 200),
+            idleFoldHours = idleFoldHours.coerceIn(1, 72),
+            idleFoldMinTurns = idleFoldMinTurns.coerceIn(2, 50),
         )
     }
 
     companion object {
         const val MINUTES_PER_DAY: Int = 24 * 60
         const val MAX_CHECK_IN_SLOTS: Int = 6
-        const val DEFAULT_MAX_TASK_TOOL_ROUNDS: Int = 14
-        const val DEFAULT_TASK_TIMEOUT_SECONDS: Int = 240
+        const val DEFAULT_MAX_TASK_TOOL_ROUNDS: Int = 25
+        const val DEFAULT_TASK_TIMEOUT_SECONDS: Int = 360
         const val DEFAULT_PROBE_TIMEOUT_SECONDS: Int = 45
+        const val DEFAULT_COMPACTION_SUGGEST_TOKENS: Int = 100_000
+        const val DEFAULT_COMPACTION_AUTO_TOKENS: Int = 180_000
+        const val DEFAULT_COMPACTION_SUGGEST_TURNS: Int = 25
+        const val DEFAULT_IDLE_FOLD_HOURS: Int = 6
+        const val DEFAULT_IDLE_FOLD_MIN_TURNS: Int = 6
         val DEFAULT_CHECK_IN_TIMES: List<Int> = listOf(9 * 60, 20 * 60)
 
         fun formatMinutesOfDay(minutes: Int): String {

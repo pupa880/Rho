@@ -159,6 +159,9 @@ internal data class ChatItemRenderCallbacks(
     val onSwitchBranch: (String) -> Unit,
     val onRegenerateMessage: (String) -> Unit,
     val onRetryCurrentRound: (String) -> Unit,
+    val onLoadEarlierMessages: () -> Unit = {},
+    val onRunAgentTask: (String) -> Unit = {},
+    val onContinueProactiveMessage: () -> Unit = {},
     val onPreviewHtml: (html: String, title: String) -> Unit,
     val onOpenHtmlCode: (html: String, title: String) -> Unit,
     val onPreviewWidget: (code: String, title: String) -> Unit,
@@ -176,6 +179,26 @@ internal fun ChatListItemContent(
     isInLastTurn: Boolean = false,
 ) {
     when (item) {
+        is ChatListItem.LoadEarlierBanner -> Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Surface(
+                onClick = callbacks.onLoadEarlierMessages,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = "加载更早的对话（还有 ${item.remainingCount} 条）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+        }
+
         is ChatListItem.UserMessage -> UserBubbleItem(
             message = item.message,
             branchInfo = item.branchInfo,
@@ -459,10 +482,15 @@ private fun CompactionDividerCard(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = if (meta.compactedTurnCount > 0) {
-                            "已整理记忆 · 归档 ${meta.compactedTurnCount} 轮对话"
-                        } else {
-                            "已整理记忆并开启新上下文"
+                        text = when {
+                            meta.contextOnly && meta.compactedTurnCount > 0 ->
+                                "已折叠上下文 · 归档 ${meta.compactedTurnCount} 轮对话"
+                            meta.contextOnly ->
+                                "已折叠上下文并开启新对话段"
+                            meta.compactedTurnCount > 0 ->
+                                "已整理记忆 · 归档 ${meta.compactedTurnCount} 轮对话"
+                            else ->
+                                "已整理记忆并开启新上下文"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

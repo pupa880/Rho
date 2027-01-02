@@ -96,7 +96,7 @@ internal fun AssistantFooterRow(
     branchInfo: BranchInfo?,
     branchSwitchEnabled: Boolean,
     onSwitchBranch: (String) -> Unit,
-    onRegenerate: () -> Unit,
+    onRegenerate: (() -> Unit)? = null,
 ) {
     val realClipboard = LocalClipboard.current
     var showUsagePopup by remember(message.id) { mutableStateOf(false) }
@@ -159,16 +159,18 @@ internal fun AssistantFooterRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 label = "assistant_copy_icon",
             )
-            IconButton(
-                onClick = onRegenerate,
-                modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    imageVector = RhoIcons.Refresh,
-                    contentDescription = "重新生成",
-                    modifier = Modifier.size(RhoIconSize.sm),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (onRegenerate != null) {
+                IconButton(
+                    onClick = onRegenerate,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = RhoIcons.Refresh,
+                        contentDescription = "重新生成",
+                        modifier = Modifier.size(RhoIconSize.sm),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (branchInfo != null) {
                 Spacer(modifier = Modifier.width(2.dp))

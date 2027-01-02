@@ -2,6 +2,7 @@ package app.rho.ui.screens.agent
 
 import androidx.compose.runtime.Immutable
 import app.rho.core.data.AgentMemorySnapshot
+import app.rho.core.data.InjectedSystemPromptSection
 import app.rho.core.model.AgentSettings
 import app.rho.core.model.AgentTask
 import app.rho.core.model.AgentTaskRunLog
@@ -14,6 +15,8 @@ data class RhoAgentHubUiState(
     val runLogs: List<AgentTaskRunLog>,
     val providers: List<ProviderConfig>,
     val uncompactedMessageCount: Int,
+    val latestContextTokens: Int? = null,
+    val effectiveSuggestTokens: Int = AgentSettings.DEFAULT_COMPACTION_SUGGEST_TOKENS,
     val isCompacting: Boolean,
     val runningTaskIds: Set<String>,
     val isRunningCheckIn: Boolean,
@@ -30,6 +33,8 @@ data class RhoAgentHubActions(
     val onReadDailyLog: suspend (fileName: String) -> String,
     val onDeleteDailyLog: suspend (fileName: String) -> Boolean,
     val onCompactNow: () -> Unit,
+    val onFoldContextOnly: () -> Unit = {},
+    val onLoadAgentPromptPreview: suspend () -> List<InjectedSystemPromptSection> = { emptyList() },
     val onSaveTask: (AgentTask) -> Unit,
     val onToggleTask: (taskId: String, enabled: Boolean) -> Unit,
     val onDeleteTask: (taskId: String) -> Unit,

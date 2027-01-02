@@ -426,7 +426,7 @@ private suspend fun handleTaskTest(args: List<String>, runtime: AgentCliRuntime)
     val id = parsed.positionals.firstOrNull()?.trim().orEmpty()
     if (id.isEmpty()) return CliResult.error(CliErrorCode.INVALID_ARGS, "Missing task ID.")
     val task = runtime.getTask(id) ?: return CliResult.error(CliErrorCode.NOT_FOUND, "Task \"$id\" not found.")
-    if (task.kind != AgentTaskKind.WATCHER || task.probeScript.isNullOrBlank()) {
+    if (task.probeScript.isNullOrBlank()) {
         return CliResult.ok(
             "Task [${task.id}] \"${task.name}\" (${task.kind.cliName}) has no probe script; prompt (${task.prompt.length} chars) is ready for scheduled execution.",
             displaySummary = "任务配置有效",
@@ -694,7 +694,7 @@ Actions:
   test <id> [--json]              Dry-run saved watcher probe without notifying
   probe (--probe-js <js> | --probe-file <path>) [--state-json <json>] [--json]
 
-Watcher probe script contract (runs in QuickJS with zero LLM tokens):
+Probe script contract (optional on scheduled/once tasks, required on watcher tasks; runs in QuickJS with zero LLM tokens before invoking the LLM):
 - Available globals: `STATE` (parsed JSON or null), `NOW_MS` (epoch ms), async `cli(cmd)`, `fs_*`.
 - Return an object: `{ triggered: boolean, payload?: string|object, state?: object }`.
   - When `triggered` is false, updated `state` (if returned) is saved and no LLM call is made.
