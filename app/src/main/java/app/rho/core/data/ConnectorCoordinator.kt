@@ -22,6 +22,7 @@ import app.rho.core.protocol.mcp.McpClient
 import app.rho.core.protocol.mcp.McpConnector
 import app.rho.core.protocol.tools.ImageToolDriver
 import app.rho.core.protocol.tools.PdfToolDriver
+import app.rho.core.protocol.tools.TtsToolDriver
 import app.rho.shell.core.OkHttpTransport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +45,7 @@ internal class ConnectorCoordinator(
     deviceDriver: DeviceDriver?,
     pdfDriver: PdfToolDriver?,
     imageDriver: ImageToolDriver?,
+    ttsDriver: TtsToolDriver? = null,
     private val settingsProvider: () -> AppSettings,
     private val updateSettings: ((AppSettings) -> AppSettings) -> Unit,
 ) {
@@ -80,6 +82,7 @@ internal class ConnectorCoordinator(
         cacheEnabledProvider = { settingsProvider().connectorCacheEnabled },
         pdfDriver = pdfDriver,
         imageDriver = imageDriver,
+        ttsDriver = ttsDriver,
         httpTransport = OkHttpTransport(standardHttpClient),
     )
 

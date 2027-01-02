@@ -24,6 +24,7 @@ import app.rho.core.protocol.tools.ImageCompressor
 import app.rho.core.protocol.tools.ImageReader
 import app.rho.core.protocol.tools.ImageToolDriver
 import app.rho.core.protocol.tools.PdfToolDriver
+import app.rho.core.protocol.tools.TtsToolDriver
 import app.rho.core.protocol.update.GitHubReleaseClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ class RhoRepository(
     imageCompressor: ImageCompressor? = null,
     private val imageDriver: ImageToolDriver? = null,
     private val pdfDriver: PdfToolDriver? = null,
+    private val ttsDriver: TtsToolDriver? = null,
     private val deviceDriver: DeviceDriver? = null,
     private val cacheDir: File = File(dataDir, "connector_cache"),
     deferModelCache: Boolean = false,
@@ -89,6 +91,7 @@ class RhoRepository(
         deviceDriver = deviceDriver,
         pdfDriver = pdfDriver,
         imageDriver = imageDriver,
+        ttsDriver = ttsDriver,
         settingsProvider = { providerStore.settings.value },
         updateSettings = providerStore::updateSettings,
     )

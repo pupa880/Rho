@@ -28,6 +28,7 @@ object RhoRuntime {
                 imageCompressor = AndroidImageCompressor,
                 imageDriver = AndroidImageToolDriver,
                 pdfDriver = AndroidPdfToolDriver(appCtx),
+                ttsDriver = AndroidTtsToolDriver(appCtx),
                 deviceDriver = AndroidDeviceDriver(appCtx),
                 cacheDir = File(appCtx.cacheDir, "connector_cache"),
                 deferModelCache = true,

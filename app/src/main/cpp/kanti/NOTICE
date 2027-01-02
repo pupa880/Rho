@@ -1,0 +1,13 @@
+Kanti Tiny
+Copyright 2026 Kanti AI (https://kantiai.com)
+
+The pronunciation dictionary in engine/g2p_words_data.h is made from the CMU Pronouncing Dictionary,
+Copyright (C) 1993-2015 Carnegie Mellon University. Its licence is in CMUDICT-LICENSE and must travel with every copy.
+
+The voice was trained on speech made by Ming-3.0-tts-0.5B (MIT, Copyright (c) 2025 inclusionAI).
+Kokoro 82M (Apache-2.0) was used to time the training clips. No code or weights of either are included.
+
+The SIMD paths for computers, phones and browsers (engine/kt_fast.inc, engine/kt_simd.inc) follow speed ideas from two projects,
+both under the Apache License, Version 2.0:
+Kanti Blood by fspecii (https://github.com/fspecii/kanti-blood), our voice rewritten in the Blood language, and
+Warp (warp-tts), Copyright 2026 Chuanqi Sun (https://github.com/chuanqisun/warp-tts), whose browser kernels versions 1.0.2 to 1.0.4 used.
